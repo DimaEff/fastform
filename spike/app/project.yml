@@ -1,0 +1,62 @@
+# Проект генерируется xcodegen (plan/52 §7): project.pbxproj руками не правится.
+# make -C spike project
+name: FastFormSpike
+
+options:
+  bundleIdPrefix: dev.fastform
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "18.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ONLY_ACTIVE_ARCH: YES
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  FastFormSpike:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: FastFormSpike
+        CFBundleShortVersionString: "0.0.1"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities: [arm64]
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.fastform.spike
+        PRODUCT_NAME: FastFormSpike
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/App/Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/App
+        LIBRARY_SEARCH_PATHS:
+          - $(SRCROOT)/../ws/target/aarch64-apple-ios/release
+        OTHER_LDFLAGS:
+          - -lfastform_spike
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "2"
+        SUPPORTED_PLATFORMS: iphoneos
+        SUPPORTS_MACCATALYST: NO
+    preBuildScripts:
+      - name: cargo build staticlib
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cd "$SRCROOT/../ws"
+          cargo build --release --target aarch64-apple-ios

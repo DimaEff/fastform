@@ -1,0 +1,73 @@
+# Все команды фазы S — здесь, чтобы агент не вспоминал флаги xcodebuild (plan/52 §7).
+# TEAM и DEVICE задаются явно: угадывать их нельзя, ошибка стоит сессии.
+SHELL := /bin/bash
+export PATH := $(HOME)/.cargo/bin:$(PATH)
+
+WS      := ws
+APP     := app
+SCHEME  := FastFormSpike
+BUNDLE  := dev.fastform.spike
+DD      := $(APP)/build
+APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
+
+TEAM   ?=
+DEVICE ?=
+
+.PHONY: help lib test project build signed install run devices logs clean
+
+help:
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
+
+lib: ## staticlib под устройство (aarch64-apple-ios)
+	cd $(WS) && cargo build --release --target aarch64-apple-ios
+
+test: ## тесты API и FFI на хосте
+	cd $(WS) && cargo test --quiet
+
+golden: ## R8: побайтовое совпадение геометрии на aarch64, x86_64 и wasm32
+	cd $(WS) && cargo build --release --quiet -p golden --target aarch64-apple-darwin
+	cd $(WS) && cargo build --release --quiet -p golden --target x86_64-apple-darwin
+	cd $(WS) && cargo build --release --quiet -p golden --target wasm32-wasip1
+	cd $(WS) && ./target/aarch64-apple-darwin/release/golden > /tmp/ff-golden-arm.txt
+	cd $(WS) && ./target/x86_64-apple-darwin/release/golden > /tmp/ff-golden-x86.txt
+	cd $(WS) && wasmtime run target/wasm32-wasip1/release/golden.wasm > /tmp/ff-golden-wasm.txt
+	@test "$$(grep -c 'fnv1a=' /tmp/ff-golden-arm.txt)" = "4" || { echo "golden: вывод пустой или неполный — diff ниже ничего бы не поймал"; exit 1; }
+	@test "$$(grep -c 'vertices=0' /tmp/ff-golden-arm.txt)" = "1" || { echo "golden: кейс вне домена не отвергнут"; exit 1; }
+	@diff /tmp/ff-golden-arm.txt /tmp/ff-golden-x86.txt
+	@diff /tmp/ff-golden-arm.txt /tmp/ff-golden-wasm.txt
+	@echo "D1-D3: геометрия совпала побайтово на aarch64 / x86_64 / wasm32"
+	@cat /tmp/ff-golden-arm.txt
+
+project: lib ## сгенерировать FastFormSpike.xcodeproj из project.yml
+	cd $(APP) && xcodegen generate
+
+build: project ## компиляция без подписи: проверяет, что код собирается
+	cd $(APP) && xcodebuild -project $(SCHEME).xcodeproj -scheme $(SCHEME) \
+		-configuration Debug -destination 'generic/platform=iOS' \
+		-derivedDataPath build CODE_SIGNING_ALLOWED=NO build -quiet
+
+signed: project ## сборка с подписью; требует TEAM
+	@test -n "$(TEAM)" || { echo "нужен TEAM: Xcode → Settings → Accounts → Team ID"; exit 1; }
+	cd $(APP) && xcodebuild -project $(SCHEME).xcodeproj -scheme $(SCHEME) \
+		-configuration Debug -destination 'generic/platform=iOS' \
+		-derivedDataPath build DEVELOPMENT_TEAM=$(TEAM) -allowProvisioningUpdates build -quiet
+
+install: signed ## установить на устройство; требует DEVICE
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	xcrun devicectl device install app --device $(DEVICE) $(APP_PATH)
+
+run: install ## установить и запустить
+	xcrun devicectl device process launch --device $(DEVICE) --console $(BUNDLE)
+
+devices: ## список подключённых устройств
+	xcrun devicectl list devices
+
+logs: ## забрать Documents/spike с устройства в spike/logs
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	rm -rf logs && mkdir -p logs
+	xcrun devicectl device copy from --device $(DEVICE) \
+		--domain-type appDataContainer --domain-identifier $(BUNDLE) \
+		--source Documents/spike --destination logs || true
+
+clean:
+	rm -rf $(APP)/build $(APP)/$(SCHEME).xcodeproj
