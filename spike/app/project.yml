@@ -21,6 +21,9 @@ targets:
     platform: iOS
     sources:
       - path: App
+      # R5: wasm-модуль лежит в бандле как ресурс — как плагин в продукте, а не как часть кода.
+      - path: Resources/fastform_wasm.wasm
+        buildPhase: resources
     info:
       path: App/Info.plist
       properties:
@@ -59,4 +62,4 @@ targets:
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
           cd "$SRCROOT/../ws"
-          cargo build --release --target aarch64-apple-ios
+          cargo build --release --quiet --target aarch64-apple-ios -p fastform-spike-ffi

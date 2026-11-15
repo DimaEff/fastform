@@ -10,3 +10,5 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 fastform-api = { path = "../api" }
+# R5: второй путь геометрии — тот же .wasm, что в R3, но исполняется на устройстве.
+wasmi = "2.0.0"

@@ -1,0 +1,318 @@
+import Foundation
+import QuartzCore
+
+// R5: оснастка задержки. Три времени на событие:
+//   t0 — `UITouch.timestamp` (момент события в системе), в replay — запланированный момент выдачи;
+//   t_submit — сразу после `commit` командного буфера (наш конвейер закончил кадр);
+//   t1 — `presentedTime` из `addPresentedHandler` (кадр показан).
+// Задержка = t1 − t0. Стадии: t0→t_proc (доставка), t_proc→t_submit (наш конвейер),
+// t_submit→t1 (презентация). Смешивать их в одно число нельзя — это разные виновники.
+
+/// Одна ячейка измерения: источник × путь × состояние.
+struct Cell {
+    enum Source: String { case live, replay }
+    var source: Source
+    var path: GeometryPath
+    /// `cold` — первые 180 с после запуска, `warm` — после прогрева.
+    var state: String
+
+    var name: String { "\(source.rawValue)_\(path.rawValue)_\(state)" }
+}
+
+/// Событие, которое ждёт своего кадра.
+struct PendingEvent {
+    var t0: Double
+    var tProc: Double
+    var samples: Int
+    var stroke: Int
+}
+
+/// Итог ячейки — то, что печатается в консоль и пишется в CSV.
+struct CellSummary {
+    var cell: Cell
+    var events: Int
+    var frames: Int
+    var presented: Int
+    var dropped: Int
+    var p50: Double
+    var p95: Double
+    var p99: Double
+    var max: Double
+    /// `t_proc → t_submit` целиком: включает и нашу работу, и ожидание буфера.
+    var cpuP95: Double
+    /// `t_drawable → t_submit`: только наша работа (геометрия, кодирование, commit).
+    var workP95: Double
+    /// `t_frame → t_drawable`: ожидание свободного буфера презентации. Это не наш код.
+    var waitP95: Double
+    var gpuP95: Double
+}
+
+/// Журнал сессии: то же, что `NSLog`, но ещё и в файл. Консоль через `devicectl` не сохраняется,
+/// а файл забирается командой `make latency` и остаётся в отчёте.
+enum R5Log {
+    private static let queue = DispatchQueue(label: "dev.fastform.r5log")
+    private static var fileURL: URL { LatencyLog.fileURL.deletingLastPathComponent()
+        .appendingPathComponent("session.log") }
+
+    static func write(_ format: String, _ args: CVarArg...) {
+        let message = String(format: format, arguments: args)
+        NSLog("%@", message)
+        queue.async {
+            let url = fileURL
+            let line = "\(message)\n"
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try? line.write(to: url, atomically: true, encoding: .utf8)
+                return
+            }
+            guard let handle = try? FileHandle(forWritingTo: url) else { return }
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(line.utf8))
+        }
+    }
+
+    static func reset() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+}
+
+func percentile(_ sorted: [Double], _ p: Double) -> Double {
+    guard !sorted.isEmpty else { return .nan }
+    let index = Int((Double(sorted.count) * p).rounded(.up)) - 1
+    return sorted[max(0, min(index, sorted.count - 1))]
+}
+
+/// Кадр в полёте: ждёт `presentedTime` и GPU-время, потом пишет строки своего события.
+final class FrameRecord {
+    private let lock = NSLock()
+    private let events: [PendingEvent]
+    private let cell: Cell
+    private let frameIndex: Int
+    /// Начало работы над кадром — до `nextDrawable`.
+    private let frameAt: Double
+    /// Момент, когда `nextDrawable` вернул буфер. `drawableAt - frameAt` — ожидание свободного
+    /// буфера (плата за глубину конвейера презентации), а не наша работа.
+    private let drawableAt: Double
+    private var submittedAt: Double?
+    private var presentedAt: Double?
+    private var gpuMs: Double?
+    private var emitted = false
+    /// Вызывается на главной очереди после того, как строки кадра записаны.
+    var onEmit: (() -> Void)?
+
+    init(events: [PendingEvent], cell: Cell, frameIndex: Int, frameAt: Double, drawableAt: Double) {
+        self.events = events
+        self.cell = cell
+        self.frameIndex = frameIndex
+        self.frameAt = frameAt
+        self.drawableAt = drawableAt
+    }
+
+    /// Регистрирует оба обработчика. Вызывать до `present` — иначе `presentedTime` не придёт.
+    func attach(drawable: CAMetalDrawable, commandBuffer: MTLCommandBuffer) {
+        drawable.addPresentedHandler { [self] presented in
+            let t = presented.presentedTime
+            lock.lock()
+            let lost = t <= 0 && !emitted
+            if lost { emitted = true } else { presentedAt = t }
+            lock.unlock()
+            if lost {
+                // presentedTime == 0 — кадр не показан (потерян). Строк у него нет, но кадр
+                // обязан закрыться, иначе счётчик кадров в полёте не вернётся к нулю.
+                LatencyLog.shared.frameDropped()
+                DispatchQueue.main.async { [self] in onEmit?() }
+                return
+            }
+            tryEmit()
+        }
+        commandBuffer.addCompletedHandler { [self] buffer in
+            let start = buffer.gpuStartTime
+            let end = buffer.gpuEndTime
+            lock.lock()
+            gpuMs = end > start ? (end - start) * 1000 : nil
+            lock.unlock()
+            tryEmit()
+        }
+    }
+
+    func submitted(at time: Double) {
+        lock.lock()
+        submittedAt = time
+        lock.unlock()
+        tryEmit()
+    }
+
+    private func tryEmit() {
+        // GPU-время не обязательное: если его нет (сборка без Metal-таймингов), строка всё равно
+        // должна попасть в CSV, иначе ячейка «зависает» и число событий перестаёт расти.
+        lock.lock()
+        guard !emitted, let submit = submittedAt, let presented = presentedAt else {
+            lock.unlock()
+            return
+        }
+        let gpu = gpuMs ?? -1
+        emitted = true
+        lock.unlock()
+
+        for event in events {
+            LatencyLog.shared.append(
+                cell: cell,
+                event: event,
+                tFrame: frameAt,
+                tDrawable: drawableAt,
+                tSubmit: submit,
+                tPresented: presented,
+                gpuMs: gpu,
+                frame: frameIndex
+            )
+        }
+        LatencyLog.shared.framePresented(cell: cell)
+        DispatchQueue.main.async { [self] in onEmit?() }
+    }
+}
+
+/// Приёмник строк. Пишет CSV по завершении ячейки, чтобы обрыв сессии не съел уже снятое.
+final class LatencyLog {
+    static let shared = LatencyLog()
+
+    private let queue = DispatchQueue(label: "dev.fastform.latency")
+    private var rows: [String] = []
+    private var samples: [(latency: Double, cpu: Double, work: Double, wait: Double, gpu: Double)]
+        = []
+    private var cell: Cell?
+    private var eventIndex = 0
+    private var framesSubmitted = 0
+    private var framesPresented = 0
+    private var framesDropped = 0
+    private var loggedGpuAvailability = false
+
+    static let header =
+        "cell,path,source,state,event,stroke,samples,latency_ms,t0_us,t_proc_us,t_frame_us,"
+        + "t_drawable_us,t_submit_us,t_presented_us,cpu_ms,gpu_ms,frame\n"
+
+    static var fileURL: URL {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = documents.appendingPathComponent("spike", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir.appendingPathComponent("latency.csv")
+    }
+
+    var currentCell: Cell? { queue.sync { cell } }
+    var currentEvents: Int { queue.sync { eventIndex } }
+
+    func begin(_ cell: Cell) {
+        queue.sync {
+            self.cell = cell
+            rows.removeAll(keepingCapacity: true)
+            samples.removeAll(keepingCapacity: true)
+            eventIndex = 0
+            framesSubmitted = 0
+            framesPresented = 0
+            framesDropped = 0
+        }
+    }
+
+    func frameSubmitted() {
+        queue.sync { if cell != nil { framesSubmitted += 1 } }
+    }
+
+    func framePresented(cell: Cell) {
+        queue.sync { if self.cell?.name == cell.name { framesPresented += 1 } }
+    }
+
+    func frameDropped() {
+        queue.sync { if cell != nil { framesDropped += 1 } }
+    }
+
+    func append(cell: Cell, event: PendingEvent, tFrame: Double, tDrawable: Double,
+                tSubmit: Double, tPresented: Double, gpuMs: Double, frame: Int) {
+        queue.sync {
+            guard let active = self.cell, active.name == cell.name else { return }
+            eventIndex += 1
+            let latency = (tPresented - event.t0) * 1000
+            let cpu = (tSubmit - event.tProc) * 1000
+            let work = (tSubmit - tDrawable) * 1000
+            let wait = (tDrawable - tFrame) * 1000
+            samples.append((latency, cpu, work, wait, gpuMs))
+            if !loggedGpuAvailability {
+                loggedGpuAvailability = true
+                if gpuMs >= 0 {
+                    R5Log.write("R5: GPU-время кадра доступно: %.3f мс", gpuMs)
+                } else {
+                    R5Log.write("R5: GPU-время кадра НЕдоступно (gpuStartTime/gpuEndTime = 0) — "
+                                + "бюджет кадра считается только по CPU")
+                }
+            }
+            rows.append(String(
+                format: "%@,%@,%@,%@,%d,%d,%d,%.3f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f,%.3f,%d\n",
+                cell.name, cell.path.rawValue, cell.source.rawValue, cell.state,
+                eventIndex, event.stroke, event.samples,
+                latency, event.t0 * 1e6, event.tProc * 1e6, tFrame * 1e6, tDrawable * 1e6,
+                tSubmit * 1e6, tPresented * 1e6, cpu, gpuMs, frame
+            ))
+        }
+    }
+
+    /// Закрывает ячейку: дописывает строки в файл и возвращает сводку для консоли.
+    @discardableResult
+    func end() -> CellSummary? {
+        queue.sync { () -> CellSummary? in
+            guard let active = cell else { return nil }
+            let written = rows
+            let captured = samples
+            let frames = framesSubmitted
+            let presented = framesPresented
+            let dropped = framesDropped
+            cell = nil
+            rows.removeAll(keepingCapacity: true)
+            samples.removeAll(keepingCapacity: true)
+            eventIndex = 0
+            framesSubmitted = 0
+            framesPresented = 0
+            framesDropped = 0
+
+            if !written.isEmpty { Self.appendToFile(written) }
+
+            let latencies = captured.map(\.latency).sorted()
+            let cpus = captured.map(\.cpu).sorted()
+            let works = captured.map(\.work).sorted()
+            let waits = captured.map(\.wait).sorted()
+            let gpus = captured.map(\.gpu).sorted()
+            return CellSummary(
+                cell: active,
+                events: captured.count,
+                frames: frames,
+                presented: presented,
+                dropped: dropped,
+                p50: percentile(latencies, 0.50),
+                p95: percentile(latencies, 0.95),
+                p99: percentile(latencies, 0.99),
+                max: latencies.last ?? .nan,
+                cpuP95: percentile(cpus, 0.95),
+                workP95: percentile(works, 0.95),
+                waitP95: percentile(waits, 0.95),
+                gpuP95: percentile(gpus, 0.95)
+            )
+        }
+    }
+
+    private static func appendToFile(_ rows: [String]) {
+        let url = fileURL
+        let text = rows.joined()
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? (header + text).write(to: url, atomically: true, encoding: .utf8)
+            return
+        }
+        guard let handle = try? FileHandle(forWritingTo: url) else { return }
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: Data(text.utf8))
+    }
+
+    /// Полная очистка файла — перед сессией, чтобы ячейки не смешивались с прошлыми.
+    static func resetFile() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+}

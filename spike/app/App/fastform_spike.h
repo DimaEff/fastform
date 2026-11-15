@@ -34,4 +34,12 @@ size_t ff_stroke_vertices(const FFSample *samples, size_t count, float width,
 // Фиксированный жест R1: одинаковый на любом устройстве.
 size_t ff_demo_vertices(size_t n, float width, FFVertex *out, size_t cap);
 
+// R5: второй путь геометрии — wasm-модуль из бандла под wasmi.
+// ff_wasm_init возвращает 1 при успехе, 0 при ошибке (текст — ff_wasm_last_error).
+uint32_t ff_wasm_init(const uint8_t *bytes, size_t len);
+const uint8_t *ff_wasm_last_error(void);
+size_t ff_wasm_max_samples(void);
+size_t ff_wasm_stroke(const FFSample *samples, size_t count, float width,
+                      FFVertex *out, size_t cap);
+
 #endif /* FASTFORM_SPIKE_H */

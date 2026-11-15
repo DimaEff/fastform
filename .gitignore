@@ -5,6 +5,8 @@ target/
 spike/app/*.xcodeproj
 spike/app/build/
 spike/app/App/Info.plist
+# wasm-модуль кладётся в бандл из ws/target — это артефакт сборки, а не исходник
+spike/app/Resources/
 DerivedData/
 *.xcuserstate
 xcuserdata/

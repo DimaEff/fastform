@@ -37,6 +37,7 @@ name = "fastform-spike-ffi"
 version = "0.0.1"
 dependencies = [
  "fastform-api",
+ "wasmi",
 ]
 
 [[package]]

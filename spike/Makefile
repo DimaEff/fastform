@@ -13,13 +13,19 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib test wasm project build signed install run devices logs dump clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
 
 lib: ## staticlib под устройство (aarch64-apple-ios)
-	cd $(WS) && cargo build --release --target aarch64-apple-ios
+	cd $(WS) && cargo build --release --quiet --target aarch64-apple-ios -p fastform-spike-ffi
+
+wasm-module: ## R5: wasm-модуль в бандл приложения (тот же, что мерил R3)
+	cd $(WS) && cargo build --release --quiet --target wasm32-unknown-unknown -p fastform-wasm
+	@mkdir -p $(APP)/Resources
+	cp $(WS)/target/wasm32-unknown-unknown/release/fastform_wasm.wasm $(APP)/Resources/fastform_wasm.wasm
+	@echo "wasm-модуль в бандле: $$(wc -c < $(APP)/Resources/fastform_wasm.wasm) байт"
 
 test: ## тесты API и FFI на хосте
 	cd $(WS) && cargo test --quiet
@@ -43,7 +49,7 @@ wasm: ## R3: wasm-модуль и замер стоимости границы �
 	cd $(WS) && cargo run --release --quiet -p bench -- ../dumps/s02.f32dump \
 		target/wasm32-unknown-unknown/release/fastform_wasm.wasm ../reports/wasm.csv
 
-project: lib ## сгенерировать FastFormSpike.xcodeproj из project.yml
+project: wasm-module lib ## сгенерировать FastFormSpike.xcodeproj из project.yml
 	cd $(APP) && xcodegen generate
 
 build: project ## компиляция без подписи: проверяет, что код собирается
@@ -73,6 +79,14 @@ logs: ## забрать Documents/spike с устройства в spike/logs
 	xcrun devicectl device copy from --device $(DEVICE) \
 		--domain-type appDataContainer --domain-identifier $(BUNDLE) \
 		--source Documents/spike --destination logs || true
+
+latency: ## R5: забрать latency.csv с устройства и напечатать сводку с вердиктами
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@mkdir -p reports
+	xcrun devicectl device copy from --device $(DEVICE) \
+		--domain-type appDataContainer --domain-identifier $(BUNDLE) \
+		--source Documents/spike/latency.csv --destination reports/latency.csv
+	python3 -I tools/latency_stats.py reports/latency.csv
 
 dump: ## R2: забрать дамп ввода с устройства и напечатать сводку
 	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
