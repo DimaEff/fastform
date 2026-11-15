@@ -1,0 +1,12 @@
+[package]
+name = "fastform-spike-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "fastform_spike"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+fastform-api = { path = "../api" }
