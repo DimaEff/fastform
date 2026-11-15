@@ -92,6 +92,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private var lastWait: Double = 0
     /// Диагностика кадров текущей ячейки — пишется в `session.log` при её закрытии.
     private var frameTrace: [String] = []
+    /// R5c: ритм реплея. `steady` — событие каждый тик (R5, R5b), `recorded` — по временам дампа,
+    /// с паузами между штрихами, как у живой руки.
+    private var replayRhythm: ReplaySource.Rhythm = .steady
 
     // Ячейки R5
     private enum Target { case live, replay, warmup }
@@ -331,6 +334,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
         if let raw = value(after: "-r5-guard"), let n = Int(raw), n >= 1, n <= 3 {
             maxFramesInFlight = n
+        }
+        // R5c: ритм реплея.
+        if let raw = value(after: "-r5-rhythm"), let rhythm = ReplaySource.Rhythm(rawValue: raw) {
+            replayRhythm = rhythm
         }
         if args.contains("-r5-replay-suite") {
             autoSteps = [
@@ -619,10 +626,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
         do {
             let (loaded, viewSize) = try Dump.load(from: url)
-            replay = ReplaySource(strokes: loaded, viewSize: viewSize)
-            R5Log.write("R5: реплей готов: штрихов %d, сэмплов %d, вид %.0f×%.0f",
+            replay = ReplaySource(strokes: loaded, viewSize: viewSize, rhythm: replayRhythm)
+            R5Log.write("R5: реплей готов: штрихов %d, сэмплов %d, вид %.0f×%.0f, ритм %@",
                   loaded.count, loaded.reduce(0) { $0 + $1.samples.count },
-                  viewSize.width, viewSize.height)
+                  viewSize.width, viewSize.height, replayRhythm.rawValue)
         } catch {
             R5Log.write("R5: дамп не прочитан: %@", String(describing: error))
         }
@@ -631,7 +638,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     /// Возвращает `true`, если в этом тике пришло событие — тогда кадру есть что показать.
     private func pumpReplay() -> Bool {
         guard target == .replay, let replay = replay else { return false }
-        guard let event = replay.nextEvent(for: canvas.bounds.size) else { return false }
+        guard let event = replay.nextEvent(for: canvas.bounds.size, at: CACurrentMediaTime())
+        else { return false }
 
         if event.beginsStroke {
             strokes.append(Stroke(kind: Dump.kindPencil, samples: [], delivered: 0, predicted: 0))
@@ -647,8 +655,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         strokes[strokes.count - 1] = stroke
 
         if !closingCell, LatencyLog.shared.currentCell != nil {
-            let t0 = CACurrentMediaTime()
-            pendingEvents.append(PendingEvent(t0: t0, tProc: t0,
+            // В `recorded`-ритме `t0` — запланированный момент события, а не момент выдачи:
+            // так задержка учитывает квантование доставки, как `UITouch.timestamp` на живой руке.
+            let t0 = event.scheduled
+            pendingEvents.append(PendingEvent(t0: t0, tProc: CACurrentMediaTime(),
                                               samples: event.points.count, stroke: strokes.count))
             Self.signposter.emitEvent("input")
         }
@@ -720,7 +730,12 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             }
         case .replay:
             pumped = pumpReplay()
-            if LatencyLog.shared.currentEvents >= cellEventsTarget {
+            // R5c: в ритме дампа поток конечен. Когда он кончился, ячейка закрывается даже
+            // с недобором: иначе она ждала бы событий, которых больше не будет (потерянные
+            // кадры уносят и свои события).
+            let exhausted = replay?.isExhausted ?? false
+            if LatencyLog.shared.currentEvents >= cellEventsTarget
+                || (exhausted && pendingEvents.isEmpty && framesInFlight == 0) {
                 closingCell = true
             }
         case .warmup:

@@ -6,6 +6,8 @@
 #   tools/r5b_variant.sh demand -r5-frame demand
 #
 # Ждёт столько, сколько нужно сессии: 4 реплея по ~17 с плюс прогрев (`-r5-warm`, по умолчанию 180 с).
+# Для длинных сессий (R5c: ячейки в ритме дампа идут по 100+ с) — добавочное ожидание:
+#   WAIT_EXTRA=700 tools/r5b_variant.sh rhythm-180 -r5-rhythm recorded -r5-events 3508
 # Артефакты: logs/<имя-варианта>/latency.csv, logs/<имя-варианта>/session.log.
 set -u
 
@@ -24,7 +26,7 @@ for ((i = 1; i <= $#; i++)); do
     fi
 done
 # 4 ячейки по 1000 событий на 60 Гц ≈ 4×17 с, плюс прогрев и по 5 с запаса на ячейку.
-wait_s=$((warm + 120))
+wait_s=$((warm + 120 + ${WAIT_EXTRA:-0}))
 
 echo "R5b: вариант $VARIANT, прогрев ${warm} с, ждём ${wait_s} с"
 echo "R5b: аргументы: $*"
