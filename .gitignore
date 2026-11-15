@@ -11,7 +11,9 @@ xcuserdata/
 
 # Артефакты сессий и выгрузки с устройства
 spike/logs/
-spike/dumps/
+spike/dumps/*
+# ...кроме одного эталонного дампа на жест: на него ссылается отчёт R2 (plan/51 §7)
+!spike/dumps/s02.f32dump
 
 # macOS
 .DS_Store

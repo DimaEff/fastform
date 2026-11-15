@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib test project build signed install run devices logs clean
+.PHONY: help lib test project build signed install run devices logs dump clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -68,6 +68,14 @@ logs: ## забрать Documents/spike с устройства в spike/logs
 	xcrun devicectl device copy from --device $(DEVICE) \
 		--domain-type appDataContainer --domain-identifier $(BUNDLE) \
 		--source Documents/spike --destination logs || true
+
+dump: ## R2: забрать дамп ввода с устройства и напечатать сводку
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@mkdir -p dumps
+	xcrun devicectl device copy from --device $(DEVICE) \
+		--domain-type appDataContainer --domain-identifier $(BUNDLE) \
+		--source Documents/spike/s02.f32dump --destination dumps/s02.f32dump
+	python3 -I tools/dump_stats.py dumps/s02.f32dump
 
 clean:
 	rm -rf $(APP)/build $(APP)/$(SCHEME).xcodeproj
