@@ -1,0 +1,17 @@
+# Rust
+target/
+
+# Xcode: проект генерируется xcodegen, руками не правится (plan/52 §7)
+spike/app/*.xcodeproj
+spike/app/build/
+spike/app/App/Info.plist
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Артефакты сессий и выгрузки с устройства
+spike/logs/
+spike/dumps/
+
+# macOS
+.DS_Store
