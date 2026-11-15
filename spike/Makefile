@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib test project build signed install run devices logs dump clean
+.PHONY: help lib test wasm project build signed install run devices logs dump clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -37,6 +37,11 @@ golden: ## R8: побайтовое совпадение геометрии на
 	@diff /tmp/ff-golden-arm.txt /tmp/ff-golden-wasm.txt
 	@echo "D1-D3: геометрия совпала побайтово на aarch64 / x86_64 / wasm32"
 	@cat /tmp/ff-golden-arm.txt
+
+wasm: ## R3: wasm-модуль и замер стоимости границы против static (дамп R2, wasmi)
+	cd $(WS) && cargo build --release --quiet --target wasm32-unknown-unknown -p fastform-wasm
+	cd $(WS) && cargo run --release --quiet -p bench -- ../dumps/s02.f32dump \
+		target/wasm32-unknown-unknown/release/fastform_wasm.wasm ../reports/wasm.csv
 
 project: lib ## сгенерировать FastFormSpike.xcodeproj из project.yml
 	cd $(APP) && xcodegen generate

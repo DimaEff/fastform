@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["api", "ffi", "golden"]
+members = ["api", "ffi", "golden", "wasm", "bench"]
 
 [workspace.package]
 version = "0.0.1"
