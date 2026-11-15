@@ -1,0 +1,4 @@
+Launched application with dev.fastform.spike bundle identifier.
+Waiting for the application to terminate…
+2026-11-15 21:07:24.706 FastFormSpike[691:20885] R1: 1024 вершин из Rust, api_version=1
+App terminated due to signal 15.
