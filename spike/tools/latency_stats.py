@@ -7,7 +7,8 @@ N >= 1000 событий, и печатает вердикты:
   W1-AΔ  — live: p95(wasm) - p95(static) <= 16,7 мс (один кадр 60 Гц);
   кадр   — p95(CPU) + p95(GPU) против бюджета 8,33 мс (F4).
 
-Запуск: python3 -I tools/latency_stats.py reports/latency.csv
+Запуск: python3 -I tools/latency_stats.py [--scope full|replay] reports/latency.csv
+        --scope replay — прогоны R5b и любая проверка без живых ячеек (4 реплея вместо 8).
 Код возврата 1 — приёмка не пройдена (ячейки нет, N мало, NaN, порог пробит).
 """
 
@@ -21,12 +22,17 @@ W1A_P99 = 50.0
 W1A_DELTA = 16.7
 FRAME_BUDGET = 8.33
 
-REQUIRED = [
-    f"{source}_{path}_{state}"
-    for source in ("live", "replay")
-    for path in ("static", "wasm")
-    for state in ("cold", "warm")
-]
+# `--scope replay` — приёмка прогонов R5b: там только реплеи (человека нет), живых ячеек быть
+# не должно, и W1-A по ним не считается. Полная приёмка R5 — все восемь ячеек.
+SCOPES = {
+    "full": [f"{source}_{path}_{state}"
+             for source in ("live", "replay")
+             for path in ("static", "wasm")
+             for state in ("cold", "warm")],
+    "replay": [f"replay_{path}_{state}"
+               for path in ("static", "wasm")
+               for state in ("cold", "warm")],
+}
 
 
 def fail(message):
@@ -111,11 +117,29 @@ def cell_stats(rows):
     }
 
 
-def main():
-    if len(sys.argv) != 2:
-        print("usage: latency_stats.py <latency.csv>", file=sys.stderr)
+def parse_args(argv):
+    scope = "full"
+    paths = []
+    i = 1
+    while i < len(argv):
+        if argv[i] == "--scope":
+            if i + 1 >= len(argv) or argv[i + 1] not in SCOPES:
+                print(f"usage: --scope {{{'|'.join(SCOPES)}}}", file=sys.stderr)
+                sys.exit(2)
+            scope = argv[i + 1]
+            i += 2
+            continue
+        paths.append(argv[i])
+        i += 1
+    if len(paths) != 1:
+        print("usage: latency_stats.py [--scope full|replay] <latency.csv>", file=sys.stderr)
         sys.exit(2)
-    rows = load(sys.argv[1])
+    return SCOPES[scope], paths[0]
+
+
+def main():
+    required, path = parse_args(sys.argv)
+    rows = load(path)
     cells = group(rows)
     stats = {name: cell_stats(rows) for name, rows in cells.items()}
 
@@ -130,7 +154,7 @@ def main():
               f"{s['gpuMissing']:8d}")
 
     problems = []
-    for name in REQUIRED:
+    for name in required:
         if name not in stats:
             problems.append(f"нет ячейки {name}")
         elif stats[name]["n"] < MIN_EVENTS:

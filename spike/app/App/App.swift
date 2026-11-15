@@ -56,6 +56,43 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private var frameIndex = 0
     private var framesInFlight = 0
 
+    // R5b: схема кадра.
+    /// `tick` — кадр на каждый колбэк дисплея (как в R5, включая пустые кадры);
+    /// `demand` — кадр начинается событием ввода, пустые кадры не коммитятся;
+    /// `paced` — то же плюс кадр после того, как предыдущий показан: буфер к этому моменту
+    /// освобождён, и `nextDrawable` не ждёт (гипотеза R5b «дело в фазе кадра»);
+    /// `guarded` — как `demand`, но кадр не запрашивается, пока в полёте все буферы: вместо
+    /// блокировки на `nextDrawable` кадр начинается, когда буфер освободится.
+    private enum FrameMode: String { case tick, demand, paced, guarded }
+    // Решение R5b: кадр по требованию без блокировки и не больше двух кадров в полёте.
+    // `-r5-frame tick` воспроизводит схему R5 (кадр на каждый тик).
+    private var frameMode: FrameMode = .guarded
+    /// Пауза без рендера между автоматическими шагами: проверка, «отлипает» ли конвейер
+    /// презентации после простоя.
+    private var idleBetweenSteps: Double = 0
+    private var stepGateUntil: Double = 0
+    /// Кадр нужен без ввода: смена сцены (начало ячейки, новый холст).
+    private var needsFrame = true
+    /// Частота, которую просит `CADisplayLink`; 60 — верхняя граница панели этого iPad.
+    private var requestedHz: Double = 120
+    /// `maximumDrawableCount`; 0 — не трогать системное значение. Больше 3 система не принимает:
+    /// попытка поставить 4 валит приложение в `viewDidLoad` (R5b).
+    private var drawablePool = 0
+    /// Сколько буферов у слоя на самом деле — от этого зависит, когда кадр запрашивать нельзя.
+    private var drawableLimit = 3
+    /// Предел наших кадров в полёте: остальные буферы — запас на то, что компоновщик держит
+    /// их дольше, чем мы их отдали (R5b: без запаса пул исчерпывается и кадр ждёт 16 мс).
+    private var maxFramesInFlight = 2
+    /// Блокировка на `nextDrawable` переводит конвейер в «плохую фазу», и она держится: 16 мс
+    /// ожидания повторяются на каждом следующем кадре (R5b: в `demand` после одной блокировки
+    /// ждали 1003 кадра из 1004). Поэтому после блокировки кадры 2,5 интервала не отдаются
+    /// вовсе — за это время компоновщик освобождает буфер, и фаза сбрасывается.
+    private var blackoutUntil: Double = 0
+    /// Сколько ждал буфер предыдущий кадр — по этому и решается, нужен ли простой.
+    private var lastWait: Double = 0
+    /// Диагностика кадров текущей ячейки — пишется в `session.log` при её закрытии.
+    private var frameTrace: [String] = []
+
     // Ячейки R5
     private enum Target { case live, replay, warmup }
     private var target: Target?
@@ -136,8 +173,19 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             R5Log.write("%@", Geometry.selfCheck())
         }
 
+        if drawablePool > 0 {
+            canvas.metalLayer.maximumDrawableCount = drawablePool
+        }
+        drawableLimit = Int(canvas.metalLayer.maximumDrawableCount)
+        R5Log.write("R5: кадров в полёте не больше %d из %d буферов", maxFramesInFlight, drawableLimit)
+        R5Log.write("R5: кадр: режим %@, просим %.0f Гц, буферов %d, пауза между шагами %.0f с, "
+                    + "allowsNextDrawableTimeout %@",
+                    frameMode.rawValue, requestedHz, Int(canvas.metalLayer.maximumDrawableCount),
+                    idleBetweenSteps, canvas.metalLayer.allowsNextDrawableTimeout ? "да" : "нет")
+
         let link = CADisplayLink(target: self, selector: #selector(onFrame))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(requestedHz),
+                                                       preferred: Float(requestedHz))
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -266,6 +314,23 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
         if let raw = value(after: "-r5-delay"), let n = Double(raw), n >= 0 {
             suiteStartAt = CACurrentMediaTime() + n
+        }
+        // R5b: схема кадра. По умолчанию `guarded` (решение R5b); `-r5-frame tick` воспроизводит
+        // схему R5 на той же сборке.
+        if let raw = value(after: "-r5-frame"), let mode = FrameMode(rawValue: raw) {
+            frameMode = mode
+        }
+        if let raw = value(after: "-r5-hz"), let n = Double(raw), n >= 30, n <= 240 {
+            requestedHz = n
+        }
+        if let raw = value(after: "-r5-pool"), let n = Int(raw), n >= 1, n <= 3 {
+            drawablePool = n
+        }
+        if let raw = value(after: "-r5-idle"), let n = Double(raw), n >= 0 {
+            idleBetweenSteps = n
+        }
+        if let raw = value(after: "-r5-guard"), let n = Int(raw), n >= 1, n <= 3 {
+            maxFramesInFlight = n
         }
         if args.contains("-r5-replay-suite") {
             autoSteps = [
@@ -409,6 +474,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         LatencyLog.shared.begin(cell)
         closingCell = false
         frameIndex = 0
+        frameTrace.removeAll(keepingCapacity: true)
+        needsFrame = true
         R5Log.write("R5: ячейка %@ начата", cell.name)
         refreshStatus()
     }
@@ -423,6 +490,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                     summary.cell.name, summary.events, summary.frames, summary.presented,
                     summary.dropped, summary.p50, summary.p95, summary.p99, summary.max,
                     summary.workP95, summary.waitP95, summary.cpuP95, summary.gpuP95)
+        // Диагностика по кадрам — в файл, минуя консоль: строк на ячейку порядка тысячи.
+        R5Log.dump(["R5: кадры ячейки \(summary.cell.name): frame wait_ms work_ms present_ms "
+                    + "events gpu_ms"] + frameTrace)
+        frameTrace.removeAll(keepingCapacity: true)
+        // Пауза без рендера перед следующим шагом: проверка R5b «отлипает ли конвейер».
+        if idleBetweenSteps > 0, !autoSteps.isEmpty, autoIndex < autoSteps.count {
+            stepGateUntil = CACurrentMediaTime() + idleBetweenSteps
+            R5Log.write("R5: пауза без рендера %.0f с перед шагом %d", idleBetweenSteps, autoIndex + 1)
+        }
         if !autoSteps.isEmpty, autoIndex >= autoSteps.count {
             R5Log.write("R5: автоматическая часть закончена")
             autoSteps = []
@@ -521,6 +597,16 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             Self.signposter.emitEvent("input")
         }
         rebuildLastStroke()
+
+        // R5b: кадр по событию — коммит прямо здесь, а не на ближайшем тике дисплея. Так система
+        // получает кадр раньше, а пустые кадры не занимают буферы презентации.
+        // `guarded`: кадр только если буферы свободны — иначе событие подождёт освобождения
+        // (его кадр начнётся из `onFramePresented`), а поток не встанет на `nextDrawable`.
+        if frameMode == .guarded {
+            if framesInFlight < drawableLimit { requestFrame() }
+        } else if frameMode != .tick {
+            requestFrame()
+        }
     }
 
     // MARK: - Реплей дампа (R5)
@@ -542,9 +628,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
     }
 
-    private func pumpReplay() {
-        guard target == .replay, let replay = replay else { return }
-        guard let event = replay.nextEvent(for: canvas.bounds.size) else { return }
+    /// Возвращает `true`, если в этом тике пришло событие — тогда кадру есть что показать.
+    private func pumpReplay() -> Bool {
+        guard target == .replay, let replay = replay else { return false }
+        guard let event = replay.nextEvent(for: canvas.bounds.size) else { return false }
 
         if event.beginsStroke {
             strokes.append(Stroke(kind: Dump.kindPencil, samples: [], delivered: 0, predicted: 0))
@@ -566,6 +653,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             Self.signposter.emitEvent("input")
         }
         rebuildLastStroke()
+        return true
     }
 
     // MARK: - Геометрия
@@ -620,17 +708,18 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     @objc private func onFrame() {
         let now = CACurrentMediaTime()
 
-        if autoIndex < autoSteps.count, target == nil, now >= suiteStartAt {
+        if autoIndex < autoSteps.count, target == nil, now >= suiteStartAt, now >= stepGateUntil {
             startNextAutoStep()
         }
 
+        var pumped = false
         switch target {
         case .live:
             if now - cellStartedAt > Self.liveSeconds || LatencyLog.shared.currentEvents >= cellEventsTarget {
                 closingCell = true
             }
         case .replay:
-            pumpReplay()
+            pumped = pumpReplay()
             if LatencyLog.shared.currentEvents >= cellEventsTarget {
                 closingCell = true
             }
@@ -656,7 +745,25 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             }
         }
 
-        render()
+        // R5b. `tick` — кадр на каждый колбэк, как в R5 (пустые кадры тоже). `demand` — только
+        // когда есть что показать: ввод отдаёт свой кадр прямо из обработчика, здесь остаются
+        // реплей, смена сцены и прогрев (прогрев обязан греть, поэтому рендерит непрерывно).
+        let idle = now < stepGateUntil
+        let wantsOnTick: Bool
+        switch frameMode {
+        case .tick: wantsOnTick = true
+        case .demand: wantsOnTick = pumped
+        // `paced`: кадр начнётся из «предыдущий показан», а не здесь — иначе теряется смысл.
+        // Но если в полёте ничего нет, буферы свободны, и ждать нечего: кадр здесь.
+        case .paced: wantsOnTick = framesInFlight == 0 && (!pendingEvents.isEmpty || needsFrame)
+        // `guarded`: как `demand`, плюс страховка — если буферов в полёте не осталось, кадр
+        // ждёт освобождения, а не блокирует поток.
+        case .guarded: wantsOnTick = pumped && framesInFlight < drawableLimit
+        }
+        let wantsFrame = !idle && (wantsOnTick || needsFrame || target == .warmup)
+        if wantsFrame {
+            if render() { needsFrame = false }
+        }
         // Панель обновляется 4 раза в секунду, а не каждый кадр: иначе обновление текста само
         // попадает в измеряемый путь и портит числа.
         if now - lastStatusRefresh > 0.25 {
@@ -665,14 +772,39 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
     }
 
-    private func render() {
+    /// Кадр по требованию: из обработчика ввода или из «предыдущий кадр показан». В простое между
+    /// шагами кадры не рисуются — это и есть проверка «отлипает ли конвейер после простоя».
+    private func requestFrame(fromPresentation: Bool = false) {
+        guard CACurrentMediaTime() >= stepGateUntil else { return }
+        if frameMode == .guarded, !fromPresentation, framesInFlight >= maxFramesInFlight { return }
+        render()
+    }
+
+    /// Предыдущий кадр показан: буфер к этому моменту свободен. Если с прошлого кадра пришёл
+    /// ввод — самое время начать следующий: `nextDrawable` не будет ждать.
+    private func onFramePresented() {
+        // Показ кадра — это и есть момент, когда буфер освободился: `nextDrawable` не будет ждать.
+        guard frameMode == .paced || frameMode == .guarded else { return }
+        guard needsFrame || !pendingEvents.isEmpty else { return }
+        requestFrame(fromPresentation: true)
+    }
+
+    @discardableResult
+    private func render() -> Bool {
+        // Простой после блокировки: кадр не отдаётся, события копятся до следующего.
+        guard CACurrentMediaTime() >= blackoutUntil else { return false }
         let layer = canvas.metalLayer
         // Два времени стадии: до `nextDrawable` и сразу после. Разница — ожидание свободного
         // буфера презентации; она зависит от глубины конвейера системы, а не от нашего кода.
         let tFrame = CACurrentMediaTime()
         guard let drawable = layer.nextDrawable(),
-              let commandBuffer = queue.makeCommandBuffer() else { return }
+              let commandBuffer = queue.makeCommandBuffer() else { return false }
         let tDrawable = CACurrentMediaTime()
+        lastWait = (tDrawable - tFrame) * 1000
+        if frameMode != .tick, lastWait > 8 {
+            blackoutUntil = tDrawable + 2.5 / 60.0
+            R5Log.write("R5: кадр %d ждал буфер %.1f мс — простой 2,5 интервала", frameIndex, lastWait)
+        }
 
         let signpostID = Self.signposter.makeSignpostID()
         let encodeInterval = Self.signposter.beginInterval("encode", id: signpostID)
@@ -683,7 +815,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = Self.placeholderColor
 
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         encoder.setRenderPipelineState(pipeline)
         for (index, buffer) in strokeBuffers.enumerated() {
             guard let buffer = buffer else { continue }
@@ -702,6 +834,12 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             inFlight.onEmit = { [weak self] in
                 self?.framesInFlight = max(0, (self?.framesInFlight ?? 1) - 1)
             }
+            inFlight.onDiagnostics = { [weak self] diag in
+                self?.frameTrace.append(diag.line)
+            }
+            inFlight.onPresented = { [weak self] in
+                self?.onFramePresented()
+            }
             inFlight.attach(drawable: drawable, commandBuffer: commandBuffer)
             record = inFlight
             frameIndex += 1
@@ -714,6 +852,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         commandBuffer.commit()
         Self.signposter.emitEvent("submitted", id: signpostID)
         record?.submitted(at: CACurrentMediaTime())
+        return true
     }
 }
 

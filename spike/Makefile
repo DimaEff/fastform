@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -87,6 +87,13 @@ latency: ## R5: забрать latency.csv с устройства и напеч
 		--domain-type appDataContainer --domain-identifier $(BUNDLE) \
 		--source Documents/spike/latency.csv --destination reports/latency.csv
 	python3 -I tools/latency_stats.py reports/latency.csv
+
+presentation: ## R5b: один вариант прогона реплеев без человека, VARIANT=<имя> [ARGS="-r5-frame tick"]
+	@test -n "$(VARIANT)" || { echo "нужен VARIANT: имя папки в logs/"; exit 1; }
+	DEVICE=$(DEVICE) tools/r5b_variant.sh $(VARIANT) $(ARGS)
+
+frames: ## R5b: гистограмма ожидания буфера по кадрам, VARIANT=<имя>
+	python3 -I tools/frame_trace.py logs/$(VARIANT)/session.log
 
 dump: ## R2: забрать дамп ввода с устройства и напечатать сводку
 	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }

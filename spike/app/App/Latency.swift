@@ -71,6 +71,24 @@ enum R5Log {
         }
     }
 
+    /// Пачка строк только в файл: диагностика кадров пишется тысячами строк на ячейку, и звать
+    /// ради каждой `NSLog` — значит мерить собственную запись в консоль.
+    static func dump(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        let payload = lines.map { $0 + "\n" }.joined()
+        queue.async {
+            let url = fileURL
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try? payload.write(to: url, atomically: true, encoding: .utf8)
+                return
+            }
+            guard let handle = try? FileHandle(forWritingTo: url) else { return }
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(payload.utf8))
+        }
+    }
+
     static func reset() {
         try? FileManager.default.removeItem(at: fileURL)
     }
@@ -80,6 +98,22 @@ func percentile(_ sorted: [Double], _ p: Double) -> Double {
     guard !sorted.isEmpty else { return .nan }
     let index = Int((Double(sorted.count) * p).rounded(.up)) - 1
     return sorted[max(0, min(index, sorted.count - 1))]
+}
+
+/// Одна строка диагностики кадра. Все времена в миллисекундах, путь кадра — от `commit`
+/// до `presentedTime`.
+struct FrameDiag {
+    var frameIndex: Int
+    var wait: Double
+    var work: Double
+    var present: Double
+    var events: Int
+    var gpuMs: Double
+
+    var line: String {
+        String(format: "frame %d wait=%.2f work=%.2f present=%.2f events=%d gpu=%.2f",
+               frameIndex, wait, work, present, events, gpuMs)
+    }
 }
 
 /// Кадр в полёте: ждёт `presentedTime` и GPU-время, потом пишет строки своего события.
@@ -99,6 +133,11 @@ final class FrameRecord {
     private var emitted = false
     /// Вызывается на главной очереди после того, как строки кадра записаны.
     var onEmit: (() -> Void)?
+    /// Диагностика кадра — одна строка в `session.log`. Нужна, чтобы видеть гистограмму ожидания
+    /// буфера по кадрам, а не только p95 по событиям: ожидание живёт на кадре, а не на событии.
+    var onDiagnostics: ((FrameDiag) -> Void)?
+    /// Вызывается на главной очереди, когда кадр показан: в этот момент буфер уже свободен.
+    var onPresented: (() -> Void)?
 
     init(events: [PendingEvent], cell: Cell, frameIndex: Int, frameAt: Double, drawableAt: Double) {
         self.events = events
@@ -115,14 +154,25 @@ final class FrameRecord {
             lock.lock()
             let lost = t <= 0 && !emitted
             if lost { emitted = true } else { presentedAt = t }
+            let gpu = gpuMs ?? -1
+            let work = submittedAt.map { ($0 - drawableAt) * 1000 } ?? 0
             lock.unlock()
             if lost {
                 // presentedTime == 0 — кадр не показан (потерян). Строк у него нет, но кадр
                 // обязан закрыться, иначе счётчик кадров в полёте не вернётся к нулю.
                 LatencyLog.shared.frameDropped()
-                DispatchQueue.main.async { [self] in onEmit?() }
+                DispatchQueue.main.async { [self] in
+                    onDiagnostics?(FrameDiag(frameIndex: frameIndex,
+                                             wait: (drawableAt - frameAt) * 1000,
+                                             work: work,
+                                             present: 0,
+                                             events: events.count,
+                                             gpuMs: gpu))
+                    onEmit?()
+                }
                 return
             }
+            DispatchQueue.main.async { [self] in onPresented?() }
             tryEmit()
         }
         commandBuffer.addCompletedHandler { [self] buffer in
@@ -154,6 +204,13 @@ final class FrameRecord {
         emitted = true
         lock.unlock()
 
+        let diag = FrameDiag(frameIndex: frameIndex,
+                             wait: (drawableAt - frameAt) * 1000,
+                             work: (submit - drawableAt) * 1000,
+                             present: (presented - submit) * 1000,
+                             events: events.count,
+                             gpuMs: gpu)
+
         for event in events {
             LatencyLog.shared.append(
                 cell: cell,
@@ -167,7 +224,10 @@ final class FrameRecord {
             )
         }
         LatencyLog.shared.framePresented(cell: cell)
-        DispatchQueue.main.async { [self] in onEmit?() }
+        DispatchQueue.main.async { [self] in
+            onDiagnostics?(diag)
+            onEmit?()
+        }
     }
 }
 
