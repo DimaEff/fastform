@@ -617,7 +617,18 @@ def analyse_flash(path, args):
             start = record["i"]
     runs.append((state, start, records[-1]["i"]))
 
-    contacts = [r for r in runs if r[0] and r[2] - r[1] + 1 >= args.min_tap_frames]
+    # Касание засчитывается, только если перед ним перо действительно отсутствовало в круге
+    # достаточно долго. Иначе «касание» — это дребезг счёта пера у порога: человек держит перо над
+    # точкой, отрыв в кадре не виден, и первый живой заход провалился именно так.
+    gaps = {}
+    for state, begin, end in runs:
+        if not state:
+            gaps[end + 1] = end - begin + 1
+    found = [r for r in runs if r[0] and r[2] - r[1] + 1 >= args.min_tap_frames]
+    contacts = [r for r in found if gaps.get(r[1], 0) >= args.min_gap_frames]
+    if dropped := len(found) - len(contacts):
+        print(f"R6: отброшено касаний {dropped} из {len(found)}: перед ними перо не уходило из круга "
+              f"на {args.min_gap_frames} кадров", file=sys.stderr)
 
     flashes = []
     previous = records[0]["flash"]
@@ -631,7 +642,9 @@ def analyse_flash(path, args):
         on = next((f for f, state in flashes if state and f >= begin), None)
         # Гашение ищем в пределах этого же цикла — от конца касания, а не от начала следующего:
         # вспышка гаснет через задержку после физического отрыва.
-        off = next((f for f, state in flashes if not state and f > end), None)
+        # Гашение ищем от конца касания включительно: в правильном клипе оно не может наступить
+        # раньше отрыва, а нулевая задержка (гашение в том же кадре) — законный крайний случай.
+        off = next((f for f, state in flashes if not state and f >= end), None)
         row = {"contact": begin, "lift": end,
                "latency": None if on is None else (on - begin) / args.fps * 1000.0,
                "lift_latency": None if off is None else (off - end) / args.fps * 1000.0}
@@ -647,21 +660,23 @@ def analyse_flash(path, args):
         print(f"R6: кадров {total}, дублей {duplicates} ({share:.1f} %)", file=sys.stderr)
     if err:
         print(f"R6: ffmpeg: {err}", file=sys.stderr)
-    return {"path": path, "frames": index, "taps": len(contacts), "results": good,
-            "all": results, "dot": (dot_y, dot_x), "fps": args.fps}
+    return {"path": path, "frames": index, "taps": len(contacts), "found": len(found),
+            "results": good, "all": results, "dot": (dot_y, dot_x), "fps": args.fps}
 
 
 def summarise_flash(info):
     results = info["results"]
     if not results:
-        print(f"R6: {info['path']}: пригодных касаний 0 из {info['taps']} — метод не сработал")
+        print(f"R6: {info['path']}: пригодных касаний 0 из {info.get('found', info['taps'])} — "
+              f"метод не сработал")
         return None
     lags = sorted(r["latency"] for r in results)
     lifts = sorted(r["lift_latency"] for r in results if r["lift_latency"] is not None)
     median = lags[len(lags) // 2]
     spread = (lags[-1] - lags[0]) / 2.0
     print(f"R6: {info['path']}")
-    print(f"R6:   кадров {info['frames']}, касаний {info['taps']}, пригодных {len(results)}")
+    print(f"R6:   кадров {info['frames']}, касаний найдено {info.get('found', info['taps'])}, "
+          f"принято {info['taps']}, пригодных {len(results)}")
     print(f"R6:   задержка от касания до вспышки: медиана {median:.1f} мс, половина разброса "
           f"±{spread:.1f}, крайние {lags[0]:.1f}…{lags[-1]:.1f}")
     if lifts:
@@ -728,6 +743,8 @@ def main():
                         help="ярких пикселей в строках вспышки, чтобы считать её зажжённой")
     parser.add_argument("--min-tap-frames", type=int, default=2,
                         help="кадров подряд «перо на точке», чтобы считать это касанием")
+    parser.add_argument("--min-gap-frames", type=int, default=30,
+                        help="приёмка: кадров, на которых перо должно уйти из круга перед касанием")
     parser.add_argument("--probe-frames", type=int, default=60,
                         help="сколько первых кадров искать точку-цель")
     args = parser.parse_args()
