@@ -37,6 +37,11 @@ import sys
 INK_R_MAX = 95
 INK_GB_MIN = 145
 PEN_MIN = 165
+# Порог пера в режиме стимула-вспышки. На реальной съёмке экран освещён сбоку и перо выходит
+# бледным: в разобранных клипах максимум третьего канала по перу — 166, а тело пера лежит в
+# 128…159, тогда как фон не выше 100. Строгий порог штрихов (165) на таком кадре не видит пера
+# вовсе — отсюда отдельный, мягкий, но применённый только к квадрату вокруг точки-цели.
+PEN_LOW = 120
 MAGENTA_R_MIN, MAGENTA_G_MAX, MAGENTA_B_MIN = 110, 95, 110
 # Точка-цель (0.2, 0.9, 0.3): зелёный высокий, остальные каналы низкие. Отдельные пороги, чтобы
 # бирюзовые чернила (синий высокий) и белое перо (все каналы высокие) в точку не попадали.
@@ -54,6 +59,7 @@ def _table(lo, hi):
 T_INK_R = _table(0, INK_R_MAX)
 T_INK_GB = _table(INK_GB_MIN, 255)
 T_PEN = _table(PEN_MIN, 255)
+T_PEN_LOW = _table(PEN_LOW, 255)
 T_GREEN_G = _table(GREEN_G_MIN, 255)
 T_GREEN_OTHER = _table(0, GREEN_OTHER_MAX)
 
@@ -236,6 +242,14 @@ def pen_mask(data):
     return int.from_bytes(r.translate(T_PEN), "big") \
         & int.from_bytes(g.translate(T_PEN), "big") \
         & int.from_bytes(b.translate(T_PEN), "big")
+
+
+def pen_low_mask(data):
+    """Перо мягким порогом — для стимула-вспышки, где перо под лампой бледное."""
+    r, g, b = frame_masks(data)
+    return int.from_bytes(r.translate(T_PEN_LOW), "big") \
+        & int.from_bytes(g.translate(T_PEN_LOW), "big") \
+        & int.from_bytes(b.translate(T_PEN_LOW), "big")
 
 
 # ---------------------------------------------------------------- разбор клипа
@@ -465,6 +479,29 @@ def blob_centre(mask, width, height):
     return sy / count, sx / count
 
 
+def find_dot_in_band(path, y0, crop_h, frames=30):
+    """Точка-цель в полосе: (y, x, ширина кадра) или None.
+
+    Отдельный короткий проход, потому что квадрат вокруг точки нарезается уже по ходу основного
+    потока, а координата нужна на первом же кадре. Тридцати кадров хватает: точка статична.
+    """
+    cmd = ["ffmpeg", "-v", "error", "-i", path, "-vf", f"crop=iw:{crop_h}:0:{y0}",
+           "-frames:v", str(frames), "-fps_mode", "passthrough",
+           "-f", "image2pipe", "-pix_fmt", "rgb24", "-vcodec", "ppm", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    found = None
+    try:
+        for fw, fh, data in ppm_frames(proc.stdout):
+            centre = blob_centre(green_mask(data), fw, fh)
+            if centre is not None:
+                found = (centre[0], centre[1], fw)
+                break
+    finally:
+        proc.stdout.close()
+        proc.wait()
+    return found
+
+
 def analyse_flash(path, args):
     """Задержка по стимулу-вспышке: касание точки пером против полосы, зажёгшейся по касанию.
 
@@ -499,6 +536,24 @@ def analyse_flash(path, args):
     if crop_h < 40:
         raise SystemExit(f"R6: полоса {y0}…{y1} слишком узкая для {path}")
 
+    # Точку-цель ищем до основного прохода: квадрат вокруг неё нарезается уже по ходу потока.
+    found = find_dot_in_band(path, y0, crop_h)
+    if found is None:
+        print(f"R6: {path}: точка-цель не найдена — это не клип стимула-вспышки", file=sys.stderr)
+        return {"path": path, "taps": 0, "results": [], "frames": 0}
+    dot_y, dot_x = int(found[0]), int(found[1])
+    radius = int(args.touch_radius)
+    # Круг точки по строкам: для каждой строки — отрезок [x0, x1) внутри круга. Так счёт пера в
+    # круге идёт прогонами строк, а не перебором пикселей: кадров тысячи, перебор не окупается.
+    circle_rows = []
+    for y in range(max(0, dot_y - radius), min(crop_h, dot_y + radius + 1)):
+        dy = y - dot_y
+        dx = int((radius * radius - dy * dy) ** 0.5)
+        x0 = max(0, dot_x - dx)
+        x1 = min(width, dot_x + dx + 1)
+        if x1 > x0:
+            circle_rows.append((y, x0, x1))
+
     # Две области одним проходом: полоса около точки и две строки полосы вспышки, склеенные в один
     # кадр. Отдельный проход по видео стоил бы второго декодирования — а оно здесь дороже разбора.
     graph = (f"[0:v]crop=iw:{crop_h}:0:{y0}[a];"
@@ -511,30 +566,27 @@ def analyse_flash(path, args):
     print(f"R6: {path}", file=sys.stderr)
     print(f"R6: кадр {width}×{height}, полоса пера y={y0}…{y1} ({crop_h} px), строки вспышки "
           f"y={bar}…{bar + 1}, {note}", file=sys.stderr)
+    print(f"R6: точка-цель y={dot_y}, x={dot_x}; круг касания радиусом {radius} px",
+          file=sys.stderr)
 
-    max_run = args.max_run if args.max_run > 0 else max(40, width // 10)
-    dot = None
+    # Касание — «сколько пера видно в круге точки». Так событие не зависит от того, как человек
+    # держит перо: кончик, тело и тень попадают в круг одинаково, а наклон пера на счёт не влияет.
     records = []
     index = 0
     duplicates = 0
     prev_hash = None
-    fw = fh = 0
-    band_rows = crop_h
     for fw, fh, data in ppm_frames(proc.stdout):
         band_rows = fh - 2
         band_bytes = band_rows * fw * 3
         band_data = data[:band_bytes]
         bar_data = data[band_bytes:]
-        if dot is None and index >= args.probe_frames:
-            found = blob_centre(green_mask(band_data), fw, band_rows)
-            if found is not None:
-                dot = found
-                print(f"R6: точка-цель найдена: y={dot[0]:.0f}, x={dot[1]:.0f} "
-                      f"(кадр {index})", file=sys.stderr)
-        tip = pen_tip(pen_mask(band_data).to_bytes(band_rows * fw, "big"),
-                      fw, band_rows, args.min_run, max_run)
+        mask = pen_low_mask(band_data).to_bytes(band_rows * fw, "big")
+        pen = 0
+        for y, x0, x1 in circle_rows:
+            if y < band_rows:
+                pen += mask[y * fw + x0:y * fw + x1].count(ONE)
         bar_ink = ink_mask(bar_data).to_bytes(len(bar_data) // 3, "big").count(ONE)
-        records.append({"i": index, "tip": tip, "bar": bar_ink})
+        records.append({"i": index, "pen": pen, "bar": bar_ink})
         digest = hash(data[::997])
         if digest == prev_hash:
             duplicates += 1
@@ -548,20 +600,13 @@ def analyse_flash(path, args):
     if not records:
         print(f"R6: {path}: кадров нет", file=sys.stderr)
         return {"path": path, "taps": 0, "results": [], "frames": 0}
-    if dot is None:
-        print(f"R6: {path}: точка-цель не найдена за {args.probe_frames} кадров", file=sys.stderr)
-        return {"path": path, "taps": 0, "results": [], "frames": index}
 
-    dot_y, dot_x = dot
-    radius2 = args.tap_radius ** 2
     for record in records:
-        tip = record["tip"]
-        record["over"] = (tip is not None
-                          and (tip[0] - dot_y) ** 2 + (tip[1] - dot_x) ** 2 <= radius2)
+        record["over"] = record["pen"] >= args.touch_px
         record["flash"] = record["bar"] >= args.flash_px
 
-    # Касания — прогоны «перо в круге» длиной не меньше двух кадров: одиночный кадр — это шум или
-    # пролёт кончика. Подъём — начало следующего прогона «перо вне круга».
+    # Касания — прогоны «кончик в круге точки» длиной не меньше двух кадров: одиночный кадр — это
+    # шум. Конец прогона — отрыв пера (перо ушло из круга), по нему меряется гашение полосы.
     runs = []
     start = 0
     state = records[0]["over"]
@@ -573,26 +618,6 @@ def analyse_flash(path, args):
     runs.append((state, start, records[-1]["i"]))
 
     contacts = [r for r in runs if r[0] and r[2] - r[1] + 1 >= args.min_tap_frames]
-    # Подъём — не «перо вышло из круга» (оно выходит уже пролетев несколько сантиметров, и эта
-    # задержка зависит от скорости движения), а «кончик пошёл вверх от точки»: первый кадр после
-    # касания, где кончик пропал или стал выше точки-цели. Это ближе к физическому отрыву.
-    lifts = []
-    limit = int(0.25 * args.fps)
-    for _, begin, end in contacts:
-        run = [records[i] for i in range(begin, end + 1) if records[i]["tip"] is not None]
-        rest = None
-        if run:
-            lowest = max(record["tip"][0] for record in run)
-            # Последний кадр, где кончик ещё на нижней точке: это и есть конец стоянки на точке.
-            rest = max(record["i"] for record in run if record["tip"][0] >= lowest - 1)
-        lift_frame = None
-        if rest is not None:
-            for record in records[rest + 1:rest + 1 + limit]:
-                tip = record["tip"]
-                if tip is None or tip[0] < lowest - 3:
-                    lift_frame = record["i"]
-                    break
-        lifts.append(lift_frame)
 
     flashes = []
     previous = records[0]["flash"]
@@ -602,19 +627,18 @@ def analyse_flash(path, args):
             previous = record["flash"]
 
     results = []
-    for (_, begin, end), lift in zip(contacts, lifts):
+    for _, begin, end in contacts:
         on = next((f for f, state in flashes if state and f >= begin), None)
-        # Гашение ищем в пределах этого же цикла — от касания, а не от найденного подъёма:
-        # вспышка гаснет через задержку после физического отрыва, а он на кадр-два раньше.
-        off = next((f for f, state in flashes if not state and f > begin), None)
-        row = {"contact": begin, "lift": lift,
+        # Гашение ищем в пределах этого же цикла — от конца касания, а не от начала следующего:
+        # вспышка гаснет через задержку после физического отрыва.
+        off = next((f for f, state in flashes if not state and f > end), None)
+        row = {"contact": begin, "lift": end,
                "latency": None if on is None else (on - begin) / args.fps * 1000.0,
-               "lift_latency": (None if off is None or lift is None
-                                else (off - lift) / args.fps * 1000.0)}
+               "lift_latency": None if off is None else (off - end) / args.fps * 1000.0}
         results.append(row)
         if args.debug:
             latency = "—" if row["latency"] is None else f"{row['latency']:.1f}"
-            print(f"R6:   касание {begin}, подъём {lift}, вспышка {on}, задержка {latency} мс",
+            print(f"R6:   касание {begin}…{end}, вспышка {on}, задержка {latency} мс",
                   file=sys.stderr)
 
     good = [r for r in results if r["latency"] is not None]
@@ -624,7 +648,7 @@ def analyse_flash(path, args):
     if err:
         print(f"R6: ffmpeg: {err}", file=sys.stderr)
     return {"path": path, "frames": index, "taps": len(contacts), "results": good,
-            "all": results, "dot": dot, "fps": args.fps}
+            "all": results, "dot": (dot_y, dot_x), "fps": args.fps}
 
 
 def summarise_flash(info):
@@ -696,8 +720,10 @@ def main():
     # Стимул-вспышка: тот же прибор, другое событие в кадре (см. `runs/R6-camera.md`).
     parser.add_argument("--flash", action="store_true",
                         help="режим стимула-вспышки: задержка от касания точки до полосы")
-    parser.add_argument("--tap-radius", type=float, default=40.0,
-                        help="радиус круга «перо на точке» вокруг центра точки, px")
+    parser.add_argument("--touch-radius", type=int, default=45,
+                        help="радиус круга вокруг точки-цели, где считается перо, px")
+    parser.add_argument("--touch-px", type=int, default=250,
+                        help="пикселей пера в круге точки, чтобы считать это касанием")
     parser.add_argument("--flash-px", type=int, default=200,
                         help="ярких пикселей в строках вспышки, чтобы считать её зажжённой")
     parser.add_argument("--min-tap-frames", type=int, default=2,

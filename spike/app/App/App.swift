@@ -115,6 +115,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     /// Точка-цель: человек касается её пером и держит. Одна, а не три: рисовать больше нечего —
     /// событие замера это касание, а не отрезок, и повторять движение человека не нужно.
     private let cameraDot = UIView()
+    /// Кольцо-стоянка: сюда человек уводит перо между касаниями. Без этого перо висит над точкой,
+    /// и момент касания в кадре не виден — первый живой заход на стимул-вспышку провалился именно так.
+    private let cameraPark = UIView()
     /// Вспышка: полоса в верхней части экрана зажигается в том кадре, который приложение
     /// выпустило по касанию. Рисуется в том же проходе Metal, что и чернила: вопрос прогона — про
     /// содержимое `CAMetalLayer`, и отдельный слой `UIView` отвечал бы не на него.
@@ -386,7 +389,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         cameraHint.numberOfLines = 0
         cameraHint.translatesAutoresizingMaskIntoConstraints = false
 
-        cameraViews = [border, cameraTitle, cameraHint, cameraDot]
+        cameraPark.isUserInteractionEnabled = false
+        cameraPark.layer.borderWidth = 4
+        cameraPark.layer.borderColor = UIColor(white: 0.85, alpha: 1).cgColor
+        cameraPark.layer.cornerRadius = 34
+        cameraPark.translatesAutoresizingMaskIntoConstraints = false
+
+        cameraViews = [border, cameraTitle, cameraHint, cameraDot, cameraPark]
         for subview in cameraViews {
             canvas.addSubview(subview)
             subview.isHidden = true
@@ -410,6 +419,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                                toItem: canvas, attribute: .bottom, multiplier: 0.62, constant: 0),
             cameraDot.widthAnchor.constraint(equalToConstant: 48),
             cameraDot.heightAnchor.constraint(equalToConstant: 48),
+            // Стоянка — в правом нижнем углу, далеко от точки и ниже полосы пера: перо в ней не
+            // мешает ни поиску точки, ни счёту вспышки.
+            cameraPark.centerXAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -84),
+            NSLayoutConstraint(item: cameraPark, attribute: .centerY, relatedBy: .equal,
+                               toItem: canvas, attribute: .bottom, multiplier: 0.86, constant: 0),
+            cameraPark.widthAnchor.constraint(equalToConstant: 68),
+            cameraPark.heightAnchor.constraint(equalToConstant: 68),
         ])
     }
 
@@ -438,7 +454,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         let name = enabled ? "транзакция" : "обычная презентация"
         cameraTitle.text = "R6 · \(name)"
         cameraHint.text = "Тапни зелёную точку пером и держи на ней ~0,5 с, потом отпусти.\n"
-            + "Перо держи почти вертикально. Между касаниями — ~0,5 с, всего 12 раз"
+            + "Между касаниями перо — в кольцо внизу справа: точка должна быть видна целиком.\n"
+            + "Всего 12 раз, последний — тоже с уходом в кольцо"
         R5Log.write("R6: presentsWithTransaction = %@", enabled ? "да" : "нет")
     }
 
