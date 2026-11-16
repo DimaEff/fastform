@@ -112,8 +112,21 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private var txPresentSum: Double = 0
     private let cameraTitle = UILabel()
     private let cameraHint = UILabel()
-    private let cameraRail = UIView()
+    /// Точка-цель: человек касается её пером и держит. Одна, а не три: рисовать больше нечего —
+    /// событие замера это касание, а не отрезок, и повторять движение человека не нужно.
     private let cameraDot = UIView()
+    /// Вспышка: полоса в верхней части экрана зажигается в том кадре, который приложение
+    /// выпустило по касанию. Рисуется в том же проходе Metal, что и чернила: вопрос прогона — про
+    /// содержимое `CAMetalLayer`, и отдельный слой `UIView` отвечал бы не на него.
+    private var cameraFlash = false
+    private var flashQuad: MTLBuffer?
+    /// `-r6-flash-demo`: мигать полосой без человека (самопроверка агента).
+    private var cameraFlashDemo = false
+    /// Самая верхняя полоса экрана в NDC (Metal: +1 сверху). Инструмент ищет вспышку здесь.
+    private static let flashQuadCorners: [SIMD4<Float>] = [
+        SIMD4<Float>(-0.95, 0.60, 1, 1), SIMD4<Float>(-0.95, 0.98, 1, 1),
+        SIMD4<Float>( 0.95, 0.60, 1, 1), SIMD4<Float>( 0.95, 0.98, 1, 1),
+    ]
     /// Всё, что показывается только в режиме съёмки.
     private var cameraViews: [UIView] = []
     /// Цвет чернил. Для камеры — бирюзовый: его нет ни у белого пера, ни у серого рельса, ни у
@@ -176,6 +189,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private static let signposter = OSSignposter(subsystem: "dev.fastform.spike", category: "latency")
     private static let placeholderColor = MTLClearColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1.0)
     private static let strokeWidth: Float = 0.06
+    /// В режиме съёмки линия была толще (0,10): по её концу мерился зазор. Стимул-вспышка чернила
+    /// не меряет, и толстая линия только мешала — человеку она закрывала точки и конец линии, и в
+    /// кадре от палочек оставались кляксы. Вернули обычную.
+    private static let cameraStrokeWidth: Float = 0.06
 
     override func loadView() {
         view = canvas
@@ -195,6 +212,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         parseLaunchArguments()
         loadReplaySource()
         if cameraMode { enterCameraMode() }
+        // Самопроверка агента: `-r6-flash-demo` мигает полосой без человека — по стоп-кадру видно,
+        // что вспышка вообще рисуется и где она на экране. В протоколе человека не участвует.
+        if cameraMode, cameraFlashDemo {
+            Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                self.cameraFlash.toggle()
+                self.requestFrame()
+            }
+        }
 
         R5Log.write("R5: запуск, %.0f мс до первого кадра", (CACurrentMediaTime() - launchAt) * 1000)
         if let error = Geometry.loadWasmModule() {
@@ -267,6 +293,11 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         } catch {
             fatalError("pipeline: \(error)")
         }
+        // Вспышка — четыре вершины в NDC, тот же конвейер, что у чернил: цвет и фаза те же, поэтому
+        // полоса обязана попасть на экран ровно тем же путём, что и штрих.
+        flashQuad = device.makeBuffer(bytes: Self.flashQuadCorners,
+                                      length: MemoryLayout<SIMD4<Float>>.stride * 4,
+                                      options: .storageModeShared)
     }
 
     // MARK: - Панель R5
@@ -328,7 +359,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     // MARK: - R6: экран-мишень для камеры
 
     /// Раскладка мишени: пурпурная рамка по краю экрана (по ней инструмент находит экран в кадре),
-    /// серый рельс на 60 % высоты, зелёная точка «отсюда», подпись режима сверху. Всё это — обычные
+    /// зелёная точка-цель на 62 % высоты, подпись режима и подсказка под вспышкой. Всё это — обычные
     /// UIView поверх канвы, нажатий не перехватывают (иначе перо не дойдёт до холста).
     private func setUpCameraScreen() {
         let border = UIView()
@@ -337,13 +368,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         border.layer.borderColor = Self.cameraMagenta.cgColor
         border.translatesAutoresizingMaskIntoConstraints = false
 
-        cameraRail.isUserInteractionEnabled = false
-        cameraRail.backgroundColor = UIColor(white: 0.35, alpha: 1)
-        cameraRail.translatesAutoresizingMaskIntoConstraints = false
-
         cameraDot.isUserInteractionEnabled = false
         cameraDot.backgroundColor = UIColor(red: 0.2, green: 0.9, blue: 0.3, alpha: 1)
-        cameraDot.layer.cornerRadius = 14
+        cameraDot.layer.cornerRadius = 24
         cameraDot.translatesAutoresizingMaskIntoConstraints = false
 
         cameraTitle.isUserInteractionEnabled = false
@@ -359,33 +386,30 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         cameraHint.numberOfLines = 0
         cameraHint.translatesAutoresizingMaskIntoConstraints = false
 
-        cameraViews = [border, cameraRail, cameraDot, cameraTitle, cameraHint]
+        cameraViews = [border, cameraTitle, cameraHint, cameraDot]
         for subview in cameraViews {
             canvas.addSubview(subview)
             subview.isHidden = true
         }
+        // Подписи ниже вспышки (её полоса — верхние 20 % экрана): белый текст на бирюзовой полосе
+        // не читался бы, а инструмент искал бы вспышку вместе с текстом.
         NSLayoutConstraint.activate([
             border.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
             border.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
             border.topAnchor.constraint(equalTo: canvas.topAnchor),
             border.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
-            // Рельс — 60 % высоты: ниже центра, но выше панели. Инструмент берёт полосу вокруг него.
-            cameraRail.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 96),
-            cameraRail.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -96),
-            cameraRail.heightAnchor.constraint(equalToConstant: 3),
-            NSLayoutConstraint(item: cameraRail, attribute: .centerY, relatedBy: .equal,
-                               toItem: canvas, attribute: .bottom, multiplier: 0.60, constant: 0),
-            cameraDot.centerXAnchor.constraint(equalTo: cameraRail.leadingAnchor, constant: 40),
-            cameraDot.centerYAnchor.constraint(equalTo: cameraRail.centerYAnchor),
-            cameraDot.widthAnchor.constraint(equalToConstant: 28),
-            cameraDot.heightAnchor.constraint(equalToConstant: 28),
             cameraTitle.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
             NSLayoutConstraint(item: cameraTitle, attribute: .centerY, relatedBy: .equal,
-                               toItem: canvas, attribute: .bottom, multiplier: 0.16, constant: 0),
+                               toItem: canvas, attribute: .bottom, multiplier: 0.28, constant: 0),
             cameraHint.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 80),
             cameraHint.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -80),
             NSLayoutConstraint(item: cameraHint, attribute: .centerY, relatedBy: .equal,
-                               toItem: canvas, attribute: .bottom, multiplier: 0.30, constant: 0),
+                               toItem: canvas, attribute: .bottom, multiplier: 0.38, constant: 0),
+            cameraDot.centerXAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 84),
+            NSLayoutConstraint(item: cameraDot, attribute: .centerY, relatedBy: .equal,
+                               toItem: canvas, attribute: .bottom, multiplier: 0.62, constant: 0),
+            cameraDot.widthAnchor.constraint(equalToConstant: 48),
+            cameraDot.heightAnchor.constraint(equalToConstant: 48),
         ])
     }
 
@@ -398,7 +422,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         frameMode = .demand
         for subview in cameraViews { subview.isHidden = false }
         applyTransaction(txWanted)
-        R5Log.write("R6: режим камеры, чернила (%.2f %.2f %.2f), рамка пурпурная, рельс 60 %%",
+        R5Log.write("R6: режим камеры, стимул-вспышка: чернила (%.2f %.2f %.2f), рамка пурпурная, "
+                    + "точка на 62 %%, вспышка в NDC y=0.60…0.98",
                     Double(Self.cameraTint.x), Double(Self.cameraTint.y), Double(Self.cameraTint.z))
         R5Log.write("R6: presentedTime в этом режиме не используется (%@), прибор — камера",
                     txMode ? "транзакция" : "обычная презентация")
@@ -412,8 +437,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         canvas.metalLayer.presentsWithTransaction = enabled
         let name = enabled ? "транзакция" : "обычная презентация"
         cameraTitle.text = "R6 · \(name)"
-        cameraHint.text = "Рисуйте быстрые палочки слева направо вдоль серой линии\n"
-            + "перо поднимайте и уводите вверх между палочками"
+        cameraHint.text = "Тапни зелёную точку пером и держи на ней ~0,5 с, потом отпусти.\n"
+            + "Перо держи почти вертикально. Между касаниями — ~0,5 с, всего 12 раз"
         R5Log.write("R6: presentsWithTransaction = %@", enabled ? "да" : "нет")
     }
 
@@ -460,6 +485,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             replayRhythm = rhythm
         }
         // R6: экран-мишень для съёмки и режим презентации.
+        if args.contains("-r6-flash-demo") {
+            cameraFlashDemo = true
+        }
         if args.contains("-r6-camera") {
             cameraMode = true
         }
@@ -667,8 +695,16 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
 
     // MARK: - Ввод (R2, R5)
 
+    /// Реакция мишени на касание: полоса зажигается и гаснет в том кадре, который приложение
+    /// выпускает по событию. Флаг ставится до `appendSamples` — тот и просит кадр.
+    private func setCameraFlash(_ on: Bool) {
+        guard cameraMode, cameraFlash != on else { return }
+        cameraFlash = on
+    }
+
     func canvasTouchBegan(_ touch: UITouch, event: UIEvent?) {
         guard current == nil else { return }
+        setCameraFlash(true)
         // Живая ячейка скриптовой сессии начинается с первого касания: до него отсчёт не идёт,
         // иначе в замер попадёт время, пока человек искал перо.
         if let waitingPath = pendingLivePath {
@@ -697,6 +733,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
 
     func canvasTouchEnded(_ touch: UITouch, event: UIEvent?) {
         guard let active = currentTouch, active == ObjectIdentifier(touch) else { return }
+        setCameraFlash(false)
         appendSamples(from: touch, event: event)
         current = nil
         currentTouch = nil
@@ -829,7 +866,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             return vertices.withUnsafeMutableBufferPointer { output -> Int in
                 guard let out = output.baseAddress else { return 0 }
                 return Geometry.vertices(path: path, samples: base, count: n,
-                                         width: Self.strokeWidth, out: out, cap: output.count)
+                                         width: cameraMode ? Self.cameraStrokeWidth
+                                                           : Self.strokeWidth,
+                                         out: out, cap: output.count)
             }
         }
         Self.signposter.endInterval("geometry", interval)
@@ -975,6 +1014,12 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             encoder.setVertexBuffer(buffer, offset: 0, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0,
                                    vertexCount: strokeVertexCounts[index])
+        }
+        // R6: вспышка живёт ровно столько, сколько длится касание, и едет в том же командном
+        // буфере: аппарат замера — «в каком кадре приложение выпустило реакцию на касание».
+        if cameraMode, cameraFlash, let quad = flashQuad {
+            encoder.setVertexBuffer(quad, offset: 0, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
         encoder.endEncoding()
 
