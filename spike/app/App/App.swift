@@ -96,6 +96,32 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     /// с паузами между штрихами, как у живой руки.
     private var replayRhythm: ReplaySource.Rhythm = .steady
 
+    // R6: проверка пути до экрана камерой. Прибор — не `presentedTime` (в транзакционном режиме он
+    // слеп, R5), а съёмка: зазор между кончиком пера и концом чернил. Ячеек R5 в этом режиме нет,
+    // CSV не пишется — экран превращается в мишень, а режим презентации задаётся аргументом.
+    private var cameraMode = false
+    /// `presentsWithTransaction` — текущий режим презентации.
+    private var txMode = false
+    /// Чего просили аргументом: `-r6-tx on|off`.
+    private var txWanted = false
+    /// Счётчик и статистика транзакционных кадров: `waitUntilScheduled` — единственная наша цена
+    /// этого режима, её видно только в журнале.
+    private var txFrames = 0
+    private var txWaitSum: Double = 0
+    private var txWaitMax: Double = 0
+    private var txPresentSum: Double = 0
+    private let cameraTitle = UILabel()
+    private let cameraHint = UILabel()
+    private let cameraRail = UIView()
+    private let cameraDot = UIView()
+    /// Всё, что показывается только в режиме съёмки.
+    private var cameraViews: [UIView] = []
+    /// Цвет чернил. Для камеры — бирюзовый: его нет ни у белого пера, ни у серого рельса, ни у
+    /// пурпурной рамки, поэтому маска по цвету отделяет чернила однозначно.
+    private static let defaultTint = SIMD4<Float>(0.92, 0.92, 0.98, 1)
+    private static let cameraTint = SIMD4<Float>(0.0, 0.85, 1.0, 1)
+    private static let cameraMagenta = UIColor(red: 0.85, green: 0.15, blue: 0.85, alpha: 1)
+
     // Ячейки R5
     private enum Target { case live, replay, warmup }
     private var target: Target?
@@ -165,8 +191,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         canvas.touchDelegate = self
         setUpMetal()
         setUpPanel()
+        setUpCameraScreen()
         parseLaunchArguments()
         loadReplaySource()
+        if cameraMode { enterCameraMode() }
 
         R5Log.write("R5: запуск, %.0f мс до первого кадра", (CACurrentMediaTime() - launchAt) * 1000)
         if let error = Geometry.loadWasmModule() {
@@ -297,6 +325,98 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         ])
     }
 
+    // MARK: - R6: экран-мишень для камеры
+
+    /// Раскладка мишени: пурпурная рамка по краю экрана (по ней инструмент находит экран в кадре),
+    /// серый рельс на 60 % высоты, зелёная точка «отсюда», подпись режима сверху. Всё это — обычные
+    /// UIView поверх канвы, нажатий не перехватывают (иначе перо не дойдёт до холста).
+    private func setUpCameraScreen() {
+        let border = UIView()
+        border.isUserInteractionEnabled = false
+        border.layer.borderWidth = 8
+        border.layer.borderColor = Self.cameraMagenta.cgColor
+        border.translatesAutoresizingMaskIntoConstraints = false
+
+        cameraRail.isUserInteractionEnabled = false
+        cameraRail.backgroundColor = UIColor(white: 0.35, alpha: 1)
+        cameraRail.translatesAutoresizingMaskIntoConstraints = false
+
+        cameraDot.isUserInteractionEnabled = false
+        cameraDot.backgroundColor = UIColor(red: 0.2, green: 0.9, blue: 0.3, alpha: 1)
+        cameraDot.layer.cornerRadius = 14
+        cameraDot.translatesAutoresizingMaskIntoConstraints = false
+
+        cameraTitle.isUserInteractionEnabled = false
+        cameraTitle.textColor = .white
+        cameraTitle.font = .monospacedSystemFont(ofSize: 34, weight: .bold)
+        cameraTitle.textAlignment = .center
+        cameraTitle.translatesAutoresizingMaskIntoConstraints = false
+
+        cameraHint.isUserInteractionEnabled = false
+        cameraHint.textColor = UIColor(white: 0.85, alpha: 1)
+        cameraHint.font = .systemFont(ofSize: 24, weight: .regular)
+        cameraHint.textAlignment = .center
+        cameraHint.numberOfLines = 0
+        cameraHint.translatesAutoresizingMaskIntoConstraints = false
+
+        cameraViews = [border, cameraRail, cameraDot, cameraTitle, cameraHint]
+        for subview in cameraViews {
+            canvas.addSubview(subview)
+            subview.isHidden = true
+        }
+        NSLayoutConstraint.activate([
+            border.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
+            border.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
+            border.topAnchor.constraint(equalTo: canvas.topAnchor),
+            border.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
+            // Рельс — 60 % высоты: ниже центра, но выше панели. Инструмент берёт полосу вокруг него.
+            cameraRail.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 96),
+            cameraRail.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -96),
+            cameraRail.heightAnchor.constraint(equalToConstant: 3),
+            NSLayoutConstraint(item: cameraRail, attribute: .centerY, relatedBy: .equal,
+                               toItem: canvas, attribute: .bottom, multiplier: 0.60, constant: 0),
+            cameraDot.centerXAnchor.constraint(equalTo: cameraRail.leadingAnchor, constant: 40),
+            cameraDot.centerYAnchor.constraint(equalTo: cameraRail.centerYAnchor),
+            cameraDot.widthAnchor.constraint(equalToConstant: 28),
+            cameraDot.heightAnchor.constraint(equalToConstant: 28),
+            cameraTitle.centerXAnchor.constraint(equalTo: canvas.centerXAnchor),
+            NSLayoutConstraint(item: cameraTitle, attribute: .centerY, relatedBy: .equal,
+                               toItem: canvas, attribute: .bottom, multiplier: 0.16, constant: 0),
+            cameraHint.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 80),
+            cameraHint.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -80),
+            NSLayoutConstraint(item: cameraHint, attribute: .centerY, relatedBy: .equal,
+                               toItem: canvas, attribute: .bottom, multiplier: 0.30, constant: 0),
+        ])
+    }
+
+    /// Вход в режим съёмки: панель и подсказки R5 убираются, включается мишень, схема кадра —
+    /// `demand` (кадр по вводу, без учёта кадров в полёте: в транзакционном режиме `presentedTime`
+    /// не приходит, и счётчик в полёте не вернулся бы к нулю). Ячеек и CSV здесь нет.
+    private func enterCameraMode() {
+        panel?.isHidden = true
+        hintLabel.isHidden = true
+        frameMode = .demand
+        for subview in cameraViews { subview.isHidden = false }
+        applyTransaction(txWanted)
+        R5Log.write("R6: режим камеры, чернила (%.2f %.2f %.2f), рамка пурпурная, рельс 60 %%",
+                    Double(Self.cameraTint.x), Double(Self.cameraTint.y), Double(Self.cameraTint.z))
+        R5Log.write("R6: presentedTime в этом режиме не используется (%@), прибор — камера",
+                    txMode ? "транзакция" : "обычная презентация")
+    }
+
+    /// Включает или выключает транзакционную презентацию. Вызывается только до первого кадра:
+    /// свойство рассчитано на установку перед работой слоя, и переключение на живом слое само
+    /// внесло бы в замер неизвестную цену.
+    private func applyTransaction(_ enabled: Bool) {
+        txMode = enabled
+        canvas.metalLayer.presentsWithTransaction = enabled
+        let name = enabled ? "транзакция" : "обычная презентация"
+        cameraTitle.text = "R6 · \(name)"
+        cameraHint.text = "Рисуйте быстрые палочки слева направо вдоль серой линии\n"
+            + "перо поднимайте и уводите вверх между палочками"
+        R5Log.write("R6: presentsWithTransaction = %@", enabled ? "да" : "нет")
+    }
+
     /// Аргументы запуска — только для автоматических частей и для самопроверок агента.
     /// Человек в сессии ничего не передаёт: он нажимает кнопки.
     private func parseLaunchArguments() {
@@ -338,6 +458,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // R5c: ритм реплея.
         if let raw = value(after: "-r5-rhythm"), let rhythm = ReplaySource.Rhythm(rawValue: raw) {
             replayRhythm = rhythm
+        }
+        // R6: экран-мишень для съёмки и режим презентации.
+        if args.contains("-r6-camera") {
+            cameraMode = true
+        }
+        if let raw = value(after: "-r6-tx") {
+            txWanted = raw == "on"
         }
         if args.contains("-r5-replay-suite") {
             autoSteps = [
@@ -809,6 +936,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // Простой после блокировки: кадр не отдаётся, события копятся до следующего.
         guard CACurrentMediaTime() >= blackoutUntil else { return false }
         let layer = canvas.metalLayer
+        // R6: в транзакционном режиме содержимое слоя уходит на экран вместе с `CATransaction`,
+        // а не следующим тиком компоновщика (CAMetalLayer.h). Транзакция обязана закрыться на
+        // каждом выходе, иначе слой останется без изменений.
+        var transactionOpen = txMode
+        if txMode {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+        }
+        defer { if transactionOpen { CATransaction.commit() } }
         // Два времени стадии: до `nextDrawable` и сразу после. Разница — ожидание свободного
         // буфера презентации; она зависит от глубины конвейера системы, а не от нашего кода.
         let tFrame = CACurrentMediaTime()
@@ -816,7 +952,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
               let commandBuffer = queue.makeCommandBuffer() else { return false }
         let tDrawable = CACurrentMediaTime()
         lastWait = (tDrawable - tFrame) * 1000
-        if frameMode != .tick, lastWait > 8 {
+        if !cameraMode, frameMode != .tick, lastWait > 8 {
             blackoutUntil = tDrawable + 2.5 / 60.0
             R5Log.write("R5: кадр %d ждал буфер %.1f мс — простой 2,5 интервала", frameIndex, lastWait)
         }
@@ -832,6 +968,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
 
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         encoder.setRenderPipelineState(pipeline)
+        var tint = cameraMode ? Self.cameraTint : Self.defaultTint
+        encoder.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         for (index, buffer) in strokeBuffers.enumerated() {
             guard let buffer = buffer else { continue }
             encoder.setVertexBuffer(buffer, offset: 0, index: 0)
@@ -863,8 +1001,31 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
 
         Self.signposter.endInterval("encode", encodeInterval)
-        commandBuffer.present(drawable)
-        commandBuffer.commit()
+        if txMode {
+            // Порядок из документации: буфер отдаётся слою внутри транзакции, а `present()` —
+            // только после того, как буфер запланирован. Цена режима — ожидание здесь, на главной
+            // очереди; она видна в журнале и в задержке доставки следующего события.
+            commandBuffer.commit()
+            commandBuffer.waitUntilScheduled()
+            let scheduled = CACurrentMediaTime()
+            drawable.present()
+            let presented = CACurrentMediaTime()
+            CATransaction.commit()
+            transactionOpen = false
+            txFrames += 1
+            txWaitSum += (scheduled - tDrawable) * 1000
+            txWaitMax = max(txWaitMax, (scheduled - tDrawable) * 1000)
+            txPresentSum += (presented - scheduled) * 1000
+            if txFrames % 120 == 0 {
+                R5Log.write("R6: транзакционных кадров %d, ждали scheduled в среднем %.2f мс "
+                            + "(худший %.2f), present() в среднем %.2f мс",
+                            txFrames, txWaitSum / Double(txFrames), txWaitMax,
+                            txPresentSum / Double(txFrames))
+            }
+        } else {
+            commandBuffer.present(drawable)
+            commandBuffer.commit()
+        }
         Self.signposter.emitEvent("submitted", id: signpostID)
         record?.submitted(at: CACurrentMediaTime())
         return true

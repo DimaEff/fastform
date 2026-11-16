@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 ink-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -98,6 +98,18 @@ frames: ## R5b: гистограмма ожидания буфера по кад
 pauses: ## R5c: задержка после паузы ввода против остальных, CSV=<файл>
 	@test -n "$(CSV)" || { echo "нужен CSV: reports/latency-rhythm-recorded.csv"; exit 1; }
 	python3 -I tools/pause_latency.py $(CSV)
+
+r6: ## R6: запустить приложение в режиме съёмки, TX=off|on (нужен DEVICE)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@xcrun devicectl device capture screenshot --device $(DEVICE) \
+		--destination /tmp/r6-wake.png >/dev/null 2>&1 || true
+	xcrun devicectl device process launch --device $(DEVICE) --terminate-existing $(BUNDLE) \
+		-- -r6-camera -r6-tx $(or $(TX),off)
+	@echo "R6: на экране «R6 · $(if $(filter on,$(or $(TX),off)),транзакция,обычная презентация)»"
+
+ink-lag: ## R6: задержка чернил по видео, VIDEOS="media/r6/a.MOV media/r6/b.MOV"
+	@test -n "$(VIDEOS)" || { echo "нужен VIDEOS: media/r6/guard.MOV media/r6/tx.MOV"; exit 1; }
+	python3 -I tools/ink_lag.py $(VIDEOS) --csv reports/r6-ink-lag.csv
 
 dump: ## R2: забрать дамп ввода с устройства и напечатать сводку
 	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }

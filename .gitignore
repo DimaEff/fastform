@@ -13,9 +13,15 @@ xcuserdata/
 
 # Артефакты сессий и выгрузки с устройства
 spike/logs/
+# R6: видео с телефона — сотни мегабайт, в git не кладём
+spike/media/
 spike/dumps/*
 # ...кроме одного эталонного дампа на жест: на него ссылается отчёт R2 (plan/51 §7)
 !spike/dumps/s02.f32dump
 
 # macOS
 .DS_Store
+
+# Python
+__pycache__/
+*.pyc

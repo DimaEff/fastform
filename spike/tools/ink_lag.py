@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""R6: задержка чернил по видео с телефона — зазор между кончиком пера и концом линии.
+
+Прибор вне приложения: `presentedTime` в транзакционном режиме не приходит (R5), а значит путь
+`commit → пиксель` изнутри не виден. Метод, которым меряют задержку чернил снаружи: на съёмке
+240 к/с перо идёт впереди, чернила отстают на `задержка × скорость`, поэтому
+
+    задержка = зазор между кончиком пера и концом линии / скорость пера
+
+Скорость берётся из того же видео по движению кончика — абсолютного времени не нужно. Сравниваются
+два клипа (обычная презентация и транзакция); систематическая ошибка распознавания кончика в разнице
+сокращается, абсолютное число — нет (см. `runs/R6-camera.md`).
+
+Что нужно в кадре (это рисует приложение в режиме `-r6-camera`):
+  * пурпурная рамка по краю экрана — по ней находится экран и полоса, в которой ищем перо;
+  * бирюзовые чернила (0, 0.85, 1) — их нет ни у белого пера, ни у серого рельса;
+  * белое перо и серый рельс на 60 % высоты экрана.
+
+Штрихи находятся по приросту чернил, а не по перу: перо видно и когда оно над экраном, а новые
+чернила появляются только при касании.
+
+Запуск:
+    python3 -I tools/ink_lag.py media/r6/guard.MOV media/r6/tx.MOV
+    python3 -I tools/ink_lag.py clip.MOV --fps 120 --csv reports/r6-ink-lag.csv
+
+Код возврата: 0 — по каждому клипу не меньше `--min-strokes` пригодных штрихов, 1 — меньше (метод
+на этом видео не сработал), 2 — видео не прочитано.
+"""
+
+import argparse
+import io
+import subprocess
+import sys
+
+# Пороги по каналам, 0…255. Чернила (0, 0.85, 1) — красный почти нулевой, зелёный и синий высокие;
+# перо белое — все три высокие; рельс (0.35) и фон (0.07) ниже порога пера; рамка пурпурная.
+INK_R_MAX = 95
+INK_GB_MIN = 145
+PEN_MIN = 165
+MAGENTA_R_MIN, MAGENTA_G_MAX, MAGENTA_B_MIN = 110, 95, 110
+
+ONE = b"\x01"
+
+
+def _table(lo, hi):
+    """Таблица для bytes.translate: 1 там, где значение в диапазоне, иначе 0."""
+    return bytes(1 if lo <= v <= hi else 0 for v in range(256))
+
+
+T_INK_R = _table(0, INK_R_MAX)
+T_INK_GB = _table(INK_GB_MIN, 255)
+T_PEN = _table(PEN_MIN, 255)
+
+
+# ---------------------------------------------------------------- ввод кадров
+
+def ffprobe_size(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", path],
+        capture_output=True, text=True, check=False)
+    if out.returncode != 0 or "x" not in out.stdout:
+        raise SystemExit(f"R6: ffprobe не прочитал {path}: {out.stderr.strip()}")
+    width, height = out.stdout.strip().split("\n")[0].split("x")[:2]
+    return int(width), int(height)
+
+
+def ppm_header(stream):
+    """Размер кадра из заголовка PPM. Заголовок есть у каждого кадра, и его надо съедать перед
+    каждым чтением: иначе кадр сдвинется на его длину и цветовые каналы поедут."""
+    magic = stream.read(2)
+    if not magic:
+        return None
+    if magic != b"P6":
+        raise SystemExit(f"R6: ждали PPM, пришло {magic!r}")
+    numbers = []
+    while len(numbers) < 3:
+        ch = stream.read(1)
+        if not ch:
+            raise SystemExit("R6: обрыв потока в заголовке PPM")
+        if ch.isdigit():
+            digits = ch
+            while True:
+                nxt = stream.read(1)
+                if not nxt:
+                    raise SystemExit("R6: обрыв потока в заголовке PPM")
+                if nxt.isdigit():
+                    digits += nxt
+                else:
+                    numbers.append(int(digits))
+                    break
+    return numbers[0], numbers[1]
+
+
+def ppm_frames(stream):
+    """Кадры из потока PPM: у каждого свой заголовок, за ним ровно w·h·3 байт."""
+    while True:
+        header = ppm_header(stream)
+        if header is None:
+            return
+        width, height = header
+        data = stream.read(width * height * 3)
+        if not data or len(data) < width * height * 3:
+            return
+        yield width, height, data
+
+
+def probe_frame(path, at_seconds=1.0):
+    """Один маленький кадр — чтобы найти пурпурную рамку и посчитать полосу."""
+    cmd = ["ffmpeg", "-v", "error", "-ss", str(at_seconds), "-i", path,
+           "-frames:v", "1", "-vf", "scale=480:-2", "-f", "image2pipe",
+           "-pix_fmt", "rgb24", "-vcodec", "ppm", "-"]
+    proc = subprocess.run(cmd, capture_output=True, check=False)
+    if proc.returncode != 0 or not proc.stdout:
+        raise SystemExit(f"R6: ffmpeg не отдал кадр из {path}: {proc.stderr.decode()[:300]}")
+    stream = io.BytesIO(proc.stdout)
+    width, height = ppm_header(stream)
+    data = stream.read(width * height * 3)
+    return width, height, data
+
+
+def find_screen(data, width, height):
+    """Прямоугольник пурпурной рамки: min/max по пикселям, у которых красный и синий высокие,
+    а зелёный низкий. Возвращает (x0, y0, x1, y1) или None."""
+    x0, y0, x1, y1 = width, height, -1, -1
+    for y in range(height):
+        base = y * width * 3
+        for x in range(width):
+            i = base + x * 3
+            r, g, b = data[i], data[i + 1], data[i + 2]
+            if r >= MAGENTA_R_MIN and g <= MAGENTA_G_MAX and b >= MAGENTA_B_MIN:
+                if x < x0: x0 = x
+                if x > x1: x1 = x
+                if y < y0: y0 = y
+                if y > y1: y1 = y
+    if x1 < 0 or x1 - x0 < width // 4 or y1 - y0 < height // 4:
+        return None
+    return x0, y0, x1, y1
+
+
+# ---------------------------------------------------------------- разбор кадра
+
+def row_extents(mask, width, height):
+    """(первый, последний) столбец с маской в каждой строке или None."""
+    rows = []
+    for y in range(height):
+        row = mask[y * width:(y + 1) * width]
+        first = row.find(ONE)
+        rows.append(None if first < 0 else (first, row.rfind(ONE)))
+    return rows
+
+
+def longest_run(row, width, minimum):
+    """Самый длинный прогон единиц в строке: (начало, конец) или None."""
+    best = None
+    i = row.find(ONE)
+    while i >= 0:
+        j = row.find(b"\x00", i)
+        if j < 0:
+            j = width
+        if best is None or (j - i) > (best[1] - best[0]):
+            best = (i, j)
+        i = row.find(ONE, j)
+    if best is None or best[1] - best[0] < minimum:
+        return None
+    return best
+
+
+def pen_tip(mask, width, height, min_run=4):
+    """Кончик пера — самая нижняя строка, в которой перо есть. Возвращает (y, x) или None."""
+    for y in range(height - 1, -1, -1):
+        run = longest_run(mask[y * width:(y + 1) * width], width, min_run)
+        if run:
+            return y, (run[0] + run[1] - 1) / 2
+    return None
+
+
+def frame_masks(data):
+    return data[0::3], data[1::3], data[2::3]
+
+
+def ink_mask(data):
+    r, g, b = frame_masks(data)
+    return int.from_bytes(r.translate(T_INK_R), "big") \
+        & int.from_bytes(g.translate(T_INK_GB), "big") \
+        & int.from_bytes(b.translate(T_INK_GB), "big")
+
+
+def pen_mask(data):
+    r, g, b = frame_masks(data)
+    return int.from_bytes(r.translate(T_PEN), "big") \
+        & int.from_bytes(g.translate(T_PEN), "big") \
+        & int.from_bytes(b.translate(T_PEN), "big")
+
+
+# ---------------------------------------------------------------- разбор клипа
+
+def analyse(path, args):
+    width, height = ffprobe_size(path)
+    probe_w, probe_h, probe = probe_frame(path, args.probe_at)
+    screen = find_screen(probe, probe_w, probe_h)
+    scale_x = width / probe_w
+    scale_y = height / probe_h
+    if screen:
+        sx0, sy0, sx1, sy1 = screen
+        top = (sy0 + (sy1 - sy0) * args.band[0]) * scale_y
+        bottom = (sy0 + (sy1 - sy0) * args.band[1]) * scale_y
+        note = f"рамка найдена: экран {sx0 * scale_x:.0f}…{sx1 * scale_x:.0f} по x"
+    else:
+        top = height * args.band[0]
+        bottom = height * args.band[1]
+        note = "рамка НЕ найдена — полоса взята от кадра целиком"
+    y0 = int(max(0, top)) & ~1
+    y1 = int(min(height, bottom)) & ~1
+    if y1 - y0 < 40:
+        y1 = min(height, y0 + 41) & ~1
+    crop_h = y1 - y0
+    out_w = min(args.scale, width) & ~1
+    vf = f"crop={width - (width % 2)}:{crop_h}:0:{y0}"
+    if out_w < width:
+        vf += f",scale={out_w}:-2"
+
+    cmd = ["ffmpeg", "-v", "error", "-i", path, "-vf", vf, "-fps_mode", "passthrough",
+           "-f", "image2pipe", "-pix_fmt", "rgb24", "-vcodec", "ppm", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    print(f"R6: {path}", file=sys.stderr)
+    print(f"R6: кадр {width}×{height}, полоса y={y0}…{y1} ({crop_h} px), рабочий размер "
+          f"{out_w}×{crop_h}, {note}", file=sys.stderr)
+
+    frames = []
+    base = 0            # накопленные чернила до текущего штриха
+    last_ink = 0        # маска чернил предыдущего кадра
+    stroke = None       # текущий штрих: список кадров
+    strokes = []
+    last_active = -10 ** 9
+    merge = int(args.merge * args.fps)
+    duplicates = 0
+    prev_hash = None
+    index = 0
+    fw = fh = n = 0
+    full = 0
+    for fw, fh, data in ppm_frames(proc.stdout):
+        if fw * fh != n:
+            n = fw * fh
+            full = int.from_bytes(ONE * n, "big")
+            if n and (fw, fh) != (out_w, crop_h):
+                print(f"R6: рабочий кадр {fw}×{fh}", file=sys.stderr)
+        digest = hash(data[::997])
+        if digest == prev_hash:
+            duplicates += 1
+        prev_hash = digest
+
+        ink = ink_mask(data)
+        pen = pen_mask(data).to_bytes(n, "big")
+        tip = pen_tip(pen, fw, fh, args.min_run)
+        # Прирост относительно предыдущего кадра — это и есть признак «перо ведёт»: на паузе
+        # чернила не меняются. Конец линии штриха — накопленный прирост от начала штриха.
+        grown = (ink & (full ^ last_ink)).to_bytes(n, "big").count(ONE)
+        active = grown >= args.min_new
+        new_lo = new_hi = None
+        if active:
+            rows = row_extents((ink & (full ^ base)).to_bytes(n, "big"), fw, fh)
+            if any(rows):
+                new_lo = min(r[0] for r in rows if r)
+                new_hi = max(r[1] for r in rows if r)
+
+        record = {"i": index, "added": grown, "new_lo": new_lo, "new_hi": new_hi,
+                  "tip": tip}
+        if active:
+            if stroke is None:
+                stroke = []
+            stroke.append(record)
+            last_active = index
+        elif stroke is not None and index - last_active > merge:
+            strokes.append(stroke)
+            stroke = None
+            base = last_ink
+        if not active and stroke is None:
+            base = last_ink
+        last_ink = ink
+        frames.append(record)
+        index += 1
+        if index % 500 == 0:
+            print(f"R6:   кадров {index}, штрихов {len(strokes)}", file=sys.stderr)
+    if stroke:
+        strokes.append(stroke)
+    proc.stdout.close()
+    err = proc.stderr.read().decode()[:300]
+    proc.wait()
+
+    total = index
+    step = []
+    prev = None
+    for record in frames:
+        if record["added"] > 0:
+            if prev is not None:
+                step.append(record["i"] - prev)
+            prev = record["i"]
+
+    results = []
+    for number, frames_in_stroke in enumerate(strokes, 1):
+        samples = [f for f in frames_in_stroke if f["tip"] is not None]
+        if len(samples) < args.min_samples:
+            continue
+        xs = [f["tip"][1] for f in samples]
+        direction = 1 if xs[-1] >= xs[0] else -1
+        lags = []
+        speeds = []
+        window = args.window
+        positions = {f["i"]: f["tip"][1] for f in samples}
+        for f in samples:
+            before = positions.get(f["i"] - window)
+            after = positions.get(f["i"] + window)
+            if before is None or after is None:
+                continue
+            speed = (after - before) / (2 * window / args.fps)
+            end = f["new_hi"] if direction > 0 else f["new_lo"]
+            if end is None:
+                continue
+            speeds.append(speed)
+            if abs(speed) < args.min_speed:
+                continue
+            gap = (f["tip"][1] - end) * direction
+            lags.append(gap / abs(speed) * 1000)
+        if args.debug:
+            print(f"R6:   штрих {number}: кадров {len(frames_in_stroke)}, с пером "
+                  f"{len(samples)}, замеров {len(lags)}", file=sys.stderr)
+        if len(lags) < args.min_samples:
+            continue
+        lags.sort()
+        speeds.sort()
+        results.append({
+            "stroke": number,
+            "samples": len(lags),
+            "speed": speeds[len(speeds) // 2] if speeds else 0.0,
+            "lag": lags[len(lags) // 2],
+            "direction": direction,
+        })
+
+    if total:
+        share = 100.0 * duplicates / total
+        print(f"R6: кадров {total}, дублей {duplicates} ({share:.1f} %)", file=sys.stderr)
+        if share > 50.0:
+            print("R6: больше половины кадров повторяются — скорее всего видео экспортировано "
+                  "не как исходное замедление", file=sys.stderr)
+    else:
+        print("R6: кадров нет", file=sys.stderr)
+    if err:
+        print(f"R6: ffmpeg: {err}", file=sys.stderr)
+    if step:
+        step.sort()
+        print(f"R6: чернила растут каждые {step[len(step) // 2]} кадров — это "
+              f"{args.fps / max(1, step[len(step) // 2]):.0f} Гц экрана", file=sys.stderr)
+    return {"path": path, "frames": total, "duplicates": duplicates,
+            "strokes": len(strokes), "results": results}
+
+
+# ---------------------------------------------------------------- вывод
+
+def summarise(info):
+    results = info["results"]
+    if not results:
+        print(f"R6: {info['path']}: пригодных штрихов 0 из {info['strokes']} — метод не сработал")
+        return None
+    lags = sorted(r["lag"] for r in results)
+    speeds = sorted(r["speed"] for r in results)
+    median = lags[len(lags) // 2]
+    spread = (lags[-1] - lags[0]) / 2.0
+    print(f"R6: {info['path']}")
+    print(f"R6:   кадров {info['frames']}, дублей {info['duplicates']}, штрихов найдено "
+          f"{info['strokes']}, пригодных {len(results)}")
+    print(f"R6:   задержка по штрихам: медиана {median:.1f} мс, половина разброса ±{spread:.1f}, "
+          f"крайние {lags[0]:.1f}…{lags[-1]:.1f}")
+    print(f"R6:   скорость пера: медиана {speeds[len(speeds) // 2]:.0f} px/s, "
+          f"крайние {speeds[0]:.0f}…{speeds[-1]:.0f}")
+    return median
+
+
+def main():
+    parser = argparse.ArgumentParser(description="R6: задержка чернил по видео (зазор перо—линия)")
+    parser.add_argument("videos", nargs="+", help="клипы: обычная презентация, транзакция, …")
+    parser.add_argument("--fps", type=float, default=240.0,
+                        help="частота съёмки (240 — «замедленное видео» iPhone), не частота файла")
+    parser.add_argument("--band", type=float, nargs=2, default=(0.40, 0.72),
+                        help="полоса поиска в долях высоты экрана")
+    parser.add_argument("--scale", type=int, default=1280, help="рабочая ширина кадра, px")
+    parser.add_argument("--min-new", type=int, default=12, help="пикселей новых чернил на кадр")
+    parser.add_argument("--min-run", type=int, default=4, help="минимальная ширина пера, px")
+    parser.add_argument("--min-samples", type=int, default=8, help="кадров на штрих")
+    parser.add_argument("--min-speed", type=float, default=60.0, help="порог скорости, px/s")
+    parser.add_argument("--window", type=int, default=6, help="полуокно скорости, кадров")
+    parser.add_argument("--merge", type=float, default=0.08,
+                        help="склейка пауз внутри штриха, с")
+    parser.add_argument("--min-strokes", type=int, default=10, help="приёмка: штрихов на клип")
+    parser.add_argument("--probe-at", type=float, default=1.0, help="секунда для поиска рамки")
+    parser.add_argument("--csv", help="куда выписать строки по штрихам")
+    parser.add_argument("--debug", action="store_true", help="печатать разбор по штрихам")
+    args = parser.parse_args()
+
+    infos = []
+    medians = []
+    for path in args.videos:
+        try:
+            info = analyse(path, args)
+        except SystemExit:
+            raise
+        except Exception as error:  # noqa: BLE001 — отчёт важнее трассы
+            print(f"R6: {path}: разбор не удался: {error}", file=sys.stderr)
+            return 2
+        infos.append(info)
+        median = summarise(info)
+        medians.append(median)
+
+    if args.csv:
+        with open(args.csv, "w", encoding="utf-8") as handle:
+            handle.write("clip,stroke,direction,samples,speed_px_s,lag_ms\n")
+            for info in infos:
+                for row in info["results"]:
+                    handle.write(f"{info['path']},{row['stroke']},{row['direction']},"
+                                 f"{row['samples']},{row['speed']:.1f},{row['lag']:.2f}\n")
+        print(f"R6: строки по штрихам: {args.csv}")
+
+    ok = all(len(info["results"]) >= args.min_strokes for info in infos)
+    if len(medians) >= 2 and all(m is not None for m in medians):
+        print()
+        print(f"R6: {args.videos[0]} → {medians[0]:.1f} мс, "
+              f"{args.videos[1]} → {medians[1]:.1f} мс")
+        delta = medians[1] - medians[0]
+        print(f"R6: РАЗНИЦА (второй − первый): {delta:+.1f} мс")
+        if abs(delta) < 4.0:
+            print("R6: меньше кадра 240 к/с — путь до экрана не изменился")
+        elif delta <= -12.0:
+            print("R6: около минус интервала 60 Гц — транзакция убирает кадр компоновщика")
+        elif delta > 4.0:
+            print("R6: второй режим ХУЖЕ первого")
+        else:
+            print("R6: разница меньше интервала — режим меняет путь частично")
+    if not ok:
+        for info in infos:
+            if len(info["results"]) < args.min_strokes:
+                print(f"R6: ПРИЁМКА НЕ ПРОЙДЕНА: {info['path']} — пригодных штрихов "
+                      f"{len(info['results'])} при пороге {args.min_strokes}")
+        return 1
+    print("R6: ПРИЁМКА ПРОЙДЕНА")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
