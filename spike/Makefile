@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 ink-lag flash-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 ink-lag flash-lag side-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -114,6 +114,10 @@ ink-lag: ## R6: задержка чернил по видео, VIDEOS="media/r6/
 flash-lag: ## R6: задержка по стимулу-вспышке, VIDEOS="media/r6/a.MOV media/r6/b.MOV"
 	@test -n "$(VIDEOS)" || { echo "нужен VIDEOS: media/r6/a.MOV media/r6/b.MOV"; exit 1; }
 	python3 -I tools/ink_lag.py --flash $(VIDEOS) --csv reports/r6-flash-lag.csv
+
+side-lag: ## R6: задержка по съёмке сбоку, VIDEOS="media/r6/a.MOV media/r6/b.MOV"
+	@test -n "$(VIDEOS)" || { echo "нужен VIDEOS: media/r6/a.MOV media/r6/b.MOV"; exit 1; }
+	python3 -I tools/ink_lag.py --side $(VIDEOS) --csv reports/r6-side-lag.csv
 
 dump: ## R2: забрать дамп ввода с устройства и напечатать сводку
 	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }

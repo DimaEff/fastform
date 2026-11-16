@@ -19,9 +19,14 @@
 Штрихи находятся по приросту чернил, а не по перу: перо видно и когда оно над экраном, а новые
 чернила появляются только при касании.
 
+Режимы: зазор (по умолчанию), стимул-вспышка (`--flash` — съёмка сверху, касание по появлению пера
+в круге точки) и съёмка сбоку (`--side` — касание по остановке пера на стекле). Почему два
+последних: см. «Отступления» в `runs/R6-camera.md`.
+
 Запуск:
     python3 -I tools/ink_lag.py media/r6/guard.MOV media/r6/tx.MOV
     python3 -I tools/ink_lag.py clip.MOV --fps 120 --csv reports/r6-ink-lag.csv
+    python3 -I tools/ink_lag.py --side media/r6/guard.MOV media/r6/tx.MOV
 
 Код возврата: 0 — по каждому клипу не меньше `--min-strokes` пригодных штрихов, 1 — меньше (метод
 на этом видео не сработал), 2 — видео не прочитано.
@@ -151,9 +156,13 @@ def probe_frame(path, at_seconds=1.0):
     return width, height, data
 
 
-def find_screen(data, width, height):
+def find_screen(data, width, height, min_share=0.25):
     """Прямоугольник пурпурной рамки: min/max по пикселям, у которых красный и синий высокие,
-    а зелёный низкий. Возвращает (x0, y0, x1, y1) или None."""
+    а зелёный низкий. Возвращает (x0, y0, x1, y1) или None.
+
+    `min_share` — какую долю кадра рамка должна занимать по высоте: в съёмке сбоку экран виден
+    узкой полосой (десятки процентов кадра), и общий порог в четверть кадра там тесен.
+    """
     x0, y0, x1, y1 = width, height, -1, -1
     for y in range(height):
         base = y * width * 3
@@ -165,7 +174,7 @@ def find_screen(data, width, height):
                 if x > x1: x1 = x
                 if y < y0: y0 = y
                 if y > y1: y1 = y
-    if x1 < 0 or x1 - x0 < width // 4 or y1 - y0 < height // 4:
+    if x1 < 0 or x1 - x0 < width * min_share or y1 - y0 < height * min_share:
         return None
     return x0, y0, x1, y1
 
@@ -310,7 +319,7 @@ def analyse(path, args):
             full = int.from_bytes(ONE * n, "big")
             if n and (fw, fh) != (out_w, crop_h):
                 print(f"R6: рабочий кадр {fw}×{fh}", file=sys.stderr)
-        digest = hash(data[::997])
+        digest = hash(data[::97])
         if digest == prev_hash:
             duplicates += 1
         prev_hash = digest
@@ -587,7 +596,7 @@ def analyse_flash(path, args):
                 pen += mask[y * fw + x0:y * fw + x1].count(ONE)
         bar_ink = ink_mask(bar_data).to_bytes(len(bar_data) // 3, "big").count(ONE)
         records.append({"i": index, "pen": pen, "bar": bar_ink})
-        digest = hash(data[::997])
+        digest = hash(data[::97])
         if digest == prev_hash:
             duplicates += 1
         prev_hash = digest
@@ -662,6 +671,152 @@ def analyse_flash(path, args):
         print(f"R6: ffmpeg: {err}", file=sys.stderr)
     return {"path": path, "frames": index, "taps": len(contacts), "found": len(found),
             "results": good, "all": results, "dot": (dot_y, dot_x), "fps": args.fps}
+
+
+def lowest_bright_row(mask, width, height, min_run=2):
+    """Самая нижняя строка, где пера не меньше min_run пикселей: в профиль это и есть кончик.
+
+    Сверху так нельзя: оттуда кончик проецируется внутрь тела пера, и «нижняя точка» оказывается
+    кистью, а не кончиком. Сбоку перо видно с ребра, и его нижняя точка — место касания стекла.
+    """
+    for y in range(height - 1, -1, -1):
+        if mask[y * width:(y + 1) * width].count(ONE) >= min_run:
+            return y
+    return None
+
+
+def analyse_side(path, args):
+    """Съёмка сбоку: касание — это момент, когда перо перестаёт опускаться.
+
+    Сверху касание находится по появлению пера в круге точки, то есть на десятки миллисекунд
+    раньше, чем перо коснулось стекла, и тем раньше, чем быстрее человек опускает руку. Для разницы
+    в 4 кадра (16,7 мс) такая ошибка слишком велика. Сбоку виден сам момент: перо упёрлось в стекло
+    и дальше не идёт. Уровень стекла заранее не задаётся — это самый низкий ряд, до которого перо
+    доходит в этом клипе, а по каждому касанию берётся его собственная площадка (перо может
+    опускаться не в одну и ту же точку).
+
+    Фон вычитается: первый кадр клипа — пустой экран (протокол это гарантирует), всё бледное в нём
+    постоянно (подписи, блики лампы), а перо — то, что меняется.
+    """
+    width, height = ffprobe_size(path)
+    probe_w, probe_h, probe = probe_frame(path, args.probe_at)
+    screen = find_screen(probe, probe_w, probe_h, min_share=0.10)
+    k = width / probe_w
+    if screen:
+        sx0, sy0, sx1, sy1 = (int(v * k) for v in screen)
+        pad = max(8, int((sy1 - sy0) * args.side_pad))
+        x0, x1 = max(0, sx0 - 8), min(width, sx1 + 9)
+        y0, y1 = max(0, sy0 - pad), min(height, sy1 + pad)
+        note = "рамка найдена"
+    else:
+        x0, y0, x1, y1 = 0, 0, width, height
+        note = "рамка НЕ найдена — взят кадр целиком"
+    crop_w, crop_h = x1 - x0, y1 - y0
+    if crop_w < 80 or crop_h < 40:
+        raise SystemExit(f"R6: рамка {x0}…{x1} × {y0}…{y1} слишком мала для {path}")
+
+    cmd = ["ffmpeg", "-v", "error", "-i", path,
+           "-vf", f"crop={crop_w}:{crop_h}:{x0}:{y0},scale={args.side_width}:-2",
+           "-fps_mode", "passthrough", "-f", "image2pipe", "-pix_fmt", "rgb24",
+           "-vcodec", "ppm", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    print(f"R6: {path}", file=sys.stderr)
+    print(f"R6: кадр {width}×{height}, экран y={y0}…{y1}, x={x0}…{x1}, рабочая ширина "
+          f"{args.side_width} px, {note}", file=sys.stderr)
+
+    records = []
+    index = 0
+    duplicates = 0
+    prev_hash = None
+    bg = None
+    bg_frames = []
+    for fw, fh, data in ppm_frames(proc.stdout):
+        mask = pen_low_mask(data)
+        if len(bg_frames) < 3:
+            # Первые кадры — пустой экран: постоянное вычитаем, перо в них отсутствует.
+            bg_frames.append(mask)
+            bg = bg_frames[0]
+            for other in bg_frames[1:]:
+                bg &= other
+            mask = 0
+        else:
+            mask &= ~bg
+        reach = lowest_bright_row(mask.to_bytes(fw * fh, "big"), fw, fh, args.side_min_run)
+        bar = ink_mask(data).to_bytes(len(data) // 3, "big").count(ONE)
+        records.append({"i": index, "reach": reach, "bar": bar})
+        digest = hash(data[::97])
+        if digest == prev_hash:
+            duplicates += 1
+        prev_hash = digest
+        index += 1
+        if index % 500 == 0:
+            print(f"R6:   кадров {index}", file=sys.stderr)
+    proc.stdout.close()
+    err = proc.stderr.read().decode()[:300]
+    proc.wait()
+    if not records:
+        print(f"R6: {path}: кадров нет", file=sys.stderr)
+        return {"path": path, "taps": 0, "results": [], "frames": 0}
+
+    if duplicates and index:
+        print(f"R6: кадров {index}, дублей {duplicates} ({100.0 * duplicates / index:.1f} %); "
+              f"дубли сглаживают площадку, но не сдвигают её начало", file=sys.stderr)
+    if err:
+        print(f"R6: ffmpeg: {err}", file=sys.stderr)
+
+    reaches = [r["reach"] for r in records if r["reach"] is not None]
+    if not reaches:
+        print(f"R6: {path}: перо в кадре не найдено — это не клип съёмки сбоку", file=sys.stderr)
+        return {"path": path, "taps": 0, "results": [], "frames": index}
+    floor = max(reaches)
+    tol = args.side_tol
+    for record in records:
+        record["over"] = record["reach"] is not None and record["reach"] >= floor - tol
+        record["flash"] = record["bar"] >= args.flash_px
+
+    # Нажатия — прогоны «перо опущено». Держат перо ~0,5 с (120 кадров), поэтому короткий прогон —
+    # это проход пера мимо, а не касание.
+    runs = []
+    start = 0
+    state = records[0]["over"]
+    for record in records[1:]:
+        if record["over"] != state:
+            runs.append((state, start, record["i"] - 1))
+            state = record["over"]
+            start = record["i"]
+    runs.append((state, start, records[-1]["i"]))
+    found = [r for r in runs if r[0] and r[2] - r[1] + 1 >= args.min_tap_frames]
+    presses = [r for r in found if r[2] - r[1] + 1 >= args.side_hold]
+
+    flashes = []
+    previous = records[0]["flash"]
+    for record in records[1:]:
+        if record["flash"] != previous:
+            flashes.append((record["i"], record["flash"]))
+            previous = record["flash"]
+
+    results = []
+    for _, begin, end in presses:
+        # Своя площадка касания: стекло одно, но человек может опускать перо не в тот же пиксель,
+        # и тогда общий уровень клипа смазал бы начало касания на несколько кадров.
+        tapmax = max(records[i]["reach"] for i in range(begin, end + 1))
+        over = [i for i in range(begin, end + 1) if records[i]["reach"] >= tapmax - tol]
+        contact, lift = over[0], over[-1]
+        on = next((f for f, state in flashes if state and f >= contact), None)
+        off = next((f for f, state in flashes if not state and f >= lift), None)
+        row = {"contact": contact, "lift": lift,
+               "latency": None if on is None else (on - contact) / args.fps * 1000.0,
+               "lift_latency": None if off is None else (off - lift) / args.fps * 1000.0}
+        results.append(row)
+        if args.debug:
+            latency = "—" if row["latency"] is None else f"{row['latency']:.1f}"
+            print(f"R6:   касание {contact}…{lift} (площадка {tapmax}), вспышка {on}, "
+                  f"задержка {latency} мс", file=sys.stderr)
+
+    good = [r for r in results if r["latency"] is not None]
+    print(f"R6: уровень стекла — ряд {floor} (в рабочем масштабе)", file=sys.stderr)
+    return {"path": path, "frames": index, "taps": len(presses), "found": len(found),
+            "results": good, "all": results, "fps": args.fps}
 
 
 def summarise_flash(info):
@@ -747,25 +902,43 @@ def main():
                         help="приёмка: кадров, на которых перо должно уйти из круга перед касанием")
     parser.add_argument("--probe-frames", type=int, default=60,
                         help="сколько первых кадров искать точку-цель")
+    # Съёмка сбоку: касание — момент остановки пера на стекле (см. `runs/R6-camera.md`).
+    parser.add_argument("--side", action="store_true",
+                        help="режим съёмки сбоку: касание по остановке пера на стекле")
+    parser.add_argument("--side-width", type=int, default=640,
+                        help="рабочая ширина кадра в режиме сбоку, px")
+    parser.add_argument("--side-tol", type=int, default=4,
+                        help="допуск площадки касания в рабочем масштабе, рядов")
+    parser.add_argument("--side-min-run", type=int, default=2,
+                        help="пикселей пера в строке, чтобы считать её пером")
+    parser.add_argument("--side-hold", type=int, default=48,
+                        help="кадров, чтобы прогон «перо опущено» считался нажатием")
+    parser.add_argument("--side-pad", type=float, default=0.25,
+                        help="поля вокруг рамки по вертикали, доля её высоты")
     args = parser.parse_args()
 
     infos = []
     medians = []
     for path in args.videos:
         try:
-            info = analyse_flash(path, args) if args.flash else analyse(path, args)
+            if args.side:
+                info = analyse_side(path, args)
+            elif args.flash:
+                info = analyse_flash(path, args)
+            else:
+                info = analyse(path, args)
         except SystemExit:
             raise
         except Exception as error:  # noqa: BLE001 — отчёт важнее трассы
             print(f"R6: {path}: разбор не удался: {error}", file=sys.stderr)
             return 2
         infos.append(info)
-        median = summarise_flash(info) if args.flash else summarise(info)
+        median = summarise_flash(info) if (args.flash or args.side) else summarise(info)
         medians.append(median)
 
     if args.csv:
         with open(args.csv, "w", encoding="utf-8") as handle:
-            if args.flash:
+            if args.flash or args.side:
                 handle.write("clip,contact_frame,lift_frame,flash_frame,latency_ms,lift_ms\n")
                 for info in infos:
                     for row in info["all"]:
@@ -802,7 +975,7 @@ def main():
         else:
             print("R6: разница меньше интервала — режим меняет путь частично")
     if not ok:
-        what = "касаний" if args.flash else "штрихов"
+        what = "касаний" if (args.flash or args.side) else "штрихов"
         for info in infos:
             if len(info["results"]) < args.min_strokes:
                 print(f"R6: ПРИЁМКА НЕ ПРОЙДЕНА: {info['path']} — пригодных {what} "
