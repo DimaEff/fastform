@@ -125,6 +125,58 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private var flashQuad: MTLBuffer?
     /// `-r6-flash-demo`: мигать полосой без человека (самопроверка агента).
     private var cameraFlashDemo = false
+    /// R6, второй метод — двойной кадр (`-r6-order`). Приложение само, по таймеру, выпускает
+    /// пару кадров одной и той же полосы разными путями: обычным и транзакционным. Если второй
+    /// кадр быстрее на интервал панели, он попадает в тот же тик компоновщика и съедает первый —
+    /// на экране виден один цвет вместо двух. Камера различает только «оба цвета или один» и
+    /// ширину белого заголовка, в котором приложение пишет настоящую Δ пары. Касание пера
+    /// и манера человека в замере не участвуют вовсе: прибору не нужен момент касания.
+    private var orderMode = false
+    private var orderCycle = 0
+    /// Цвет полосы очередного кадра пары и её ширина (доля от полной) — заголовок кодирует Δ.
+    private var orderTintOverride: SIMD4<Float>?
+    private var orderBarWidth: Float = 1.0
+    /// Полоса заголовка занимает не всю высоту полосы пары, а её половину — верхнюю или нижнюю.
+    /// Так заголовок сам сообщает, какой путь шёл первым: без этой отметки пропущенный в видео
+    /// цикл сдвинул бы чередование, и ошибка порядка попала бы в разницу путей.
+    private var orderBarLo: Float = 0.60
+    private var orderBarHi: Float = 0.98
+    /// Сколько длится выпуск кадра от старта `render()` до `commit`: вычитается из задержки
+    /// перед вторым кадром пары, иначе настоящая Δ начинается не с нуля, а с этой цены.
+    private var orderRenderCost: Double = 0
+    /// Путь очередного кадра пары: `false` — обычный, `true` — транзакционный.
+    private var orderTransactional = false
+    /// `-r6-order-path normal|tx`: держать слой на одном пути весь клип. Переключение
+    /// `presentsWithTransaction` на живом слое — свойство, а не кадр (см. `applyTransaction`),
+    /// и чередование путей внутри одной пары этот флаг обходит: один путь на клип, разница
+    /// путей считается между клипами.
+    private var orderFixedPath: String? = nil
+    /// `-r6-order-nobusy`: ждать Δ таймером, а не занятым циклом на главной очереди.
+    /// Проверка причины «экран замер, журнал идёт»: занятое ожидание не пускает цикл событий.
+    private var orderNoBusy = false
+    /// `-r6-pair`: две полосы на двух слоях, у каждого путь фиксирован на весь клип.
+    /// Чередование путей внутри одного слоя остановило показ (R6b: экран замерзал на заголовке),
+    /// а сравнить пути внутри одного клипа всё равно надо. Поэтому слоёв два: верхняя половина
+    /// полосы — транзакционный слой, нижняя — обычный. Прибору не нужна Δ вовсе: он смотрит,
+    /// в каком кадре камеры сменилась каждая половина, и считает, как часто смена верхней
+    /// опережает нижнюю. δ = интервал панели × эта доля.
+    private var pairMode = false
+    private var pairTxLayer: CAMetalLayer?
+    private var pairCycle = 0
+    private var pairRed = false
+    /// Контрольный клип: обе половины на обычном пути. Тогда опережения быть не должно,
+    /// и всё, что прибор покажет, — его собственная систематика.
+    private var pairBothNormal = false
+    private var pairLateMs: Double = 0
+    private var pairJitter = true
+    /// Что это за кадр пары — для журнала: `a`, `b` или `h` (заголовок).
+    private var orderFrameTag = "?"
+    /// Моменты `commit` двух последних кадров: из них берётся настоящая Δ пары.
+    private var orderPreviousCommit: Double = 0
+    private var orderLastCommit: Double = 0
+    /// В этом цикле первым идёт транзакционный кадр: порядок чередуется, чтобы ошибка детектора
+    /// цвета не превращалась в разницу путей.
+    private var orderTxFirst = false
     /// Самая верхняя полоса экрана в NDC (Metal: +1 сверху). Инструмент ищет вспышку здесь.
     private static let flashQuadCorners: [SIMD4<Float>] = [
         SIMD4<Float>(-0.95, 0.60, 1, 1), SIMD4<Float>(-0.95, 0.98, 1, 1),
@@ -136,6 +188,19 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     /// пурпурной рамки, поэтому маска по цвету отделяет чернила однозначно.
     private static let defaultTint = SIMD4<Float>(0.92, 0.92, 0.98, 1)
     private static let cameraTint = SIMD4<Float>(0.0, 0.85, 1.0, 1)
+    /// Двойной кадр: обычный путь — бирюза, транзакционный — красный, заголовок с Δ — белый.
+    /// Цвета насыщенные и не пересекаются ни с зелёной точкой, ни с пурпурной рамкой (у красного
+    /// зелёный канал почти нулевой, у пурпурной — 0,15), ни с белым пером, если оно попадёт в полосу.
+    private static let orderNormal = SIMD4<Float>(0.0, 0.85, 1.0, 1)
+    private static let orderTx = SIMD4<Float>(1.0, 0.05, 0.05, 1)
+    private static let orderHeader = SIMD4<Float>(1.0, 1.0, 1.0, 1)
+    /// Заголовок уже полного кадра: ширина кодирует Δ пары (0,2…0,8 полной).
+    private static let orderHeaderMin: Float = 0.20
+    private static let orderHeaderMax: Float = 0.80
+    /// Потолок Δ в двойном кадре, мс: от нуля до интервала панели и чуть больше.
+    private static let orderMaxDeltaMs: Double = 30.0
+    /// Середина полосы пары: граница верхней и нижней половин заголовка.
+    private static let orderBarMid: Float = 0.79
     private static let cameraMagenta = UIColor(red: 0.85, green: 0.15, blue: 0.85, alpha: 1)
 
     // Ячейки R5
@@ -224,6 +289,14 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                 self.requestFrame()
             }
         }
+        // R6: двойной кадр запускается сам — человеку остаётся только снимать.
+        if pairMode { setUpPairLayer() }
+        if orderMode {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self else { return }
+                if self.pairMode { self.pairStep() } else { self.startOrderCycles() }
+            }
+        }
 
         R5Log.write("R5: запуск, %.0f мс до первого кадра", (CACurrentMediaTime() - launchAt) * 1000)
         if let error = Geometry.loadWasmModule() {
@@ -257,6 +330,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             width: view.bounds.width * scale,
             height: view.bounds.height * scale
         )
+        layoutPairLayer()
     }
 
     deinit {
@@ -443,6 +517,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                     Double(Self.cameraTint.x), Double(Self.cameraTint.y), Double(Self.cameraTint.z))
         R5Log.write("R6: presentedTime в этом режиме не используется (%@), прибор — камера",
                     txMode ? "транзакция" : "обычная презентация")
+        if orderMode {
+            // Двойной кадр: человеку нажимать нечего, порядок цветов и ширина заголовка несут
+            // весь замер. Подсказка про точку осталась бы ложной инструкцией. Экран не должен
+            // гаснуть посреди минуты съёмки: тап по нему и был бы «человеческим» вмешательством.
+            UIApplication.shared.isIdleTimerDisabled = true
+            cameraTitle.text = "R6 · двойной кадр"
+            cameraHint.text = "Ничего нажимать не нужно: приложение само выпускает пары кадров.\n"
+                + "Снимай полосу у верхнего края экрана ~60 с, телефон лучше положить."
+        }
     }
 
     /// Включает или выключает транзакционную презентацию. Вызывается только до первого кадра:
@@ -511,6 +594,35 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         if args.contains("-r6-camera") {
             cameraMode = true
         }
+        // R6, второй метод: двойной кадр. Мишень та же, человек не нужен.
+        if args.contains("-r6-order") {
+            orderMode = true
+            cameraMode = true
+        }
+        // R6b, второй заход: один путь на весь клип. Так слой не переключается на живой работе,
+        // а пара кадров и заголовок с Δ остаются те же.
+        if let raw = value(after: "-r6-order-path"), raw == "normal" || raw == "tx" {
+            orderFixedPath = raw
+        }
+        if args.contains("-r6-order-nobusy") {
+            orderNoBusy = true
+        }
+        // R6b, третий заход: две половины полосы на двух слоях с разными путями.
+        if args.contains("-r6-pair") {
+            pairMode = true
+            orderMode = true
+            cameraMode = true
+            orderFixedPath = "normal"
+        }
+        if args.contains("-r6-pair-both") {
+            pairBothNormal = true
+        }
+        // Положительный контроль прибора: верхняя половина уходит заведомо позже нижней.
+        // Если время показа от этого не сдвигается, прибор слеп и нулю в опыте верить нельзя.
+        if let raw = value(after: "-r6-pair-late"), let ms = Double(raw), ms > 0 {
+            pairLateMs = ms
+        }
+        if args.contains("-r6-pair-nojitter") { pairJitter = false }
         if let raw = value(after: "-r6-tx") {
             txWanted = raw == "on"
         }
@@ -990,6 +1102,224 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         requestFrame(fromPresentation: true)
     }
 
+    /// Второй слой двойного замера: та же панель, но путь фиксирован на весь клип.
+    private func setUpPairLayer() {
+        let layer = CAMetalLayer()
+        layer.device = device
+        layer.pixelFormat = .bgra8Unorm
+        layer.framebufferOnly = true
+        layer.isOpaque = true
+        layer.contentsScale = UIScreen.main.scale
+        layer.maximumDrawableCount = 3
+        layer.allowsNextDrawableTimeout = true
+        // Путь ставится один раз и больше не меняется: переключение этого свойства на живом
+        // слое останавливает показ, и экран замирает на последнем кадре (R6b, первый заход).
+        layer.presentsWithTransaction = !pairBothNormal
+        canvas.layer.addSublayer(layer)
+        pairTxLayer = layer
+        layoutPairLayer()
+        R5Log.write("R6pair: верхняя половина — %@, нижняя — обычный путь; цвет меняется раз "
+                    + "в 0,4 с; дрожь %@, опоздание верха %.1f мс",
+                    pairBothNormal ? "обычный (контроль)" : "транзакционный",
+                    pairJitter ? "вкл" : "выкл", pairLateMs)
+    }
+
+    private func layoutPairLayer() {
+        guard let layer = pairTxLayer else { return }
+        let bounds = view.bounds
+        let top = (1 - 0.98) / 2 * bounds.height
+        let bottom = (1 - 0.79) / 2 * bounds.height
+        let scale = UIScreen.main.scale
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.frame = CGRect(x: bounds.width * 0.025, y: top,
+                             width: bounds.width * 0.95, height: bottom - top)
+        layer.drawableSize = CGSize(width: layer.frame.width * scale,
+                                    height: layer.frame.height * scale)
+        CATransaction.commit()
+    }
+
+    /// Шаг двойного замера: обе половины получают новый цвет почти одновременно.
+    private func pairStep() {
+        guard pairMode else { return }
+        pairCycle += 1
+        pairRed.toggle()
+        let colour = pairRed ? Self.orderTx : Self.orderNormal
+        // Нижняя половина — обычный путь на главном слое.
+        orderBarLo = 0.60
+        orderBarHi = Self.orderBarMid
+        orderBarWidth = 1
+        orderTintOverride = colour
+        orderTransactional = false
+        orderFrameTag = "n"
+        orderCycle = pairCycle
+        // Без флага вспышки полоса не рисуется вовсе: в режиме съёмки она включается касанием,
+        // а здесь касания нет — нижнюю половину зажигаем явно.
+        cameraFlash = true
+        _ = render()
+        let normalCommit = orderLastCommit
+        let cycle = pairCycle
+        let colourName = pairRed ? "red" : "cyan"
+        let emitTx = { [weak self] in
+            guard let self else { return }
+            let txCommit = self.pairTxFrame(colour: colour)
+            R5Log.write("R6pair: цикл %d цвет %@ commit normal=%.6f tx=%.6f разница=%.0f мкс",
+                        cycle, colourName, normalCommit, txCommit,
+                        (txCommit - normalCommit) * 1e6)
+        }
+        if pairLateMs > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + pairLateMs / 1000, execute: emitTx)
+        } else {
+            emitTx()
+        }
+        // Период дёргается на случайную долю тика: 0,4 с — ровно 24 тика, и без дрожи кадр
+        // каждый раз попадает в одну и ту же точку тика. Тогда разницу путей в один тик нельзя
+        // ни увидеть, ни отвергнуть: обе половины всегда внутри одного окна.
+        let delay = 0.40 + (pairJitter ? Double.random(in: 0...(1.0 / 60.0)) : 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.pairStep()
+        }
+    }
+
+    /// Кадр верхней половины: свой слой, путь задан при создании.
+    @discardableResult
+    private func pairTxFrame(colour: SIMD4<Float>) -> Double {
+        guard let layer = pairTxLayer else { return 0 }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        var transactionOpen = true
+        defer { if transactionOpen { CATransaction.commit() } }
+        guard let drawable = layer.nextDrawable(), let buffer = queue.makeCommandBuffer() else {
+            R5Log.write("R6pair: верхний слой не дал буфер (цикл %d) — половина пропущена", pairCycle)
+            return CACurrentMediaTime()
+        }
+        let cycle = pairCycle
+        drawable.addPresentedHandler { presented in
+            R5Log.write("R6pair: presented цикл %d %@ t=%.6f",
+                        cycle, layer.presentsWithTransaction ? "tx" : "normal",
+                        presented.presentedTime)
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(colour.x),
+                                                           green: Double(colour.y),
+                                                           blue: Double(colour.z), alpha: 1)
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else {
+            return CACurrentMediaTime()
+        }
+        encoder.endEncoding()
+        if layer.presentsWithTransaction {
+            buffer.commit()
+            buffer.waitUntilScheduled()
+            drawable.present()
+            let committed = CACurrentMediaTime()
+            CATransaction.commit()
+            transactionOpen = false
+            return committed
+        }
+        buffer.present(drawable)
+        buffer.commit()
+        return CACurrentMediaTime()
+    }
+
+    /// Двойной кадр: пары уходят непрерывно, пока приложение не закроют. Цикл:
+    /// A (один путь) → через Δ B (другой путь) → через 0,2 с белый заголовок, ширина которого
+    /// кодирует настоящую Δ этой пары, а половина высоты — какой путь шёл первым → через 0,1 с
+    /// следующая пара. Заголовок идёт ПОСЛЕ пары: тогда в нём лежит измеренная по `commit` Δ,
+    /// а не заказанная таймеру — таймер врёт на миллисекунды, и эта ошибка иначе попала бы
+    /// прямо в ответ.
+    private func startOrderCycles() {
+        guard orderMode else { return }
+        R5Log.write("R6order: старт. Обычный путь — бирюза, транзакционный — красный, заголовок "
+                    + "белый; ширина %.2f…%.2f = Δ 0…%.0f мс, верхняя половина полосы — первым "
+                    + "шёл транзакционный; путь на клип: %@",
+                    Double(Self.orderHeaderMin), Double(Self.orderHeaderMax),
+                    Self.orderMaxDeltaMs, orderFixedPath ?? "чередуется")
+        orderStep()
+    }
+
+    private func orderStep() {
+        guard orderMode else { return }
+        orderCycle += 1
+        orderTxFirst = orderCycle % 2 == 0
+        orderBarLo = 0.60
+        orderBarHi = 0.98
+        orderFrame(colour: orderTxFirst ? Self.orderTx : Self.orderNormal,
+                   transactional: orderTxFirst, tag: "a", width: 1)
+        let firstCommit = orderLastCommit
+        // Δ пары гуляет по всему диапазону 0…30 мс шагом 3,3 мс и повторяется: так на каждое
+        // значение приходится одинаковое число пар, а фаза относительно тика компоновщика
+        // смещается сама (30 с лишним интервалов панели на цикл). Номер значения идёт шагом 3
+        // по кругу из 10, а не подряд: при шаге 1 чётные циклы (транзакционный первым) получали
+        // только чётные Δ, нечётные — только нечётные, и два порядка путей никогда не мерялись
+        // при одной и той же Δ. Шаг 3 взаимно прост с 10 — за 10 циклов каждая чётность видит
+        // все десять значений.
+        //
+        // Ожидание — занятое, а не `asyncAfter`: таймер главной очереди приходил с опозданием
+        // 5–8 мс, и нижняя часть диапазона (0…10 мс) была недоступна вовсе. Цена ожидания —
+        // время самого `commit` предыдущего кадра: оно вычитается из заказанной Δ, потому что
+        // компоновщик видит кадр в момент `commit`, а не в момент старта `render()`.
+        let delta = Self.orderMaxDeltaMs / 1000.0 * Double((orderCycle * 3) % 10) / 9.0
+        if orderNoBusy {
+            // Проверка причины остановки экрана: занятое ожидание на главной очереди не даёт
+            // пройти циклу событий, а смена `presentsWithTransaction` применяется только на
+            // коммите транзакции. Таймер врёт на 5–8 мс, но Δ для прибора — измеренная.
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delta - orderRenderCost)) {
+                [weak self] in self?.orderSecondFrame(firstCommit: firstCommit)
+            }
+            return
+        }
+        let target = firstCommit + max(0, delta - orderRenderCost)
+        while CACurrentMediaTime() < target {}
+        orderSecondFrame(firstCommit: firstCommit)
+    }
+
+    /// Второй кадр пары и заголовок: общая часть обоих способов ожидания Δ.
+    private func orderSecondFrame(firstCommit: Double) {
+        guard orderMode else { return }
+        let started = CACurrentMediaTime()
+        orderFrame(colour: orderTxFirst ? Self.orderNormal : Self.orderTx,
+                   transactional: !orderTxFirst, tag: "b", width: 1)
+        orderRenderCost = orderLastCommit - started
+        let seenMs = (orderLastCommit - firstCommit) * 1000
+        let span = Double(Self.orderHeaderMax - Self.orderHeaderMin)
+        let clipped = min(1.0, max(0.0, seenMs / Self.orderMaxDeltaMs))
+        let fraction = Double(Self.orderHeaderMin) + span * clipped
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
+            guard let self else { return }
+            // Верхняя половина полосы — первым шёл транзакционный кадр, нижняя — обычный.
+            if self.orderTxFirst {
+                self.orderBarLo = Self.orderBarMid
+                self.orderBarHi = 0.98
+            } else {
+                self.orderBarLo = 0.60
+                self.orderBarHi = Self.orderBarMid
+            }
+            self.orderFrame(colour: Self.orderHeader, transactional: false,
+                            tag: "h", width: Float(fraction))
+            R5Log.write("R6order: цикл %d заголовок Δ_us_seen=%.0f ширина=%.3f порядок=%@",
+                        self.orderCycle, seenMs * 1000, fraction,
+                        self.orderTxFirst ? "tx-first" : "tx-second")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) { [weak self] in
+                self?.orderStep()
+            }
+        }
+    }
+
+    /// Один кадр двойного замера: цвет, путь и ширина полосы. Между кадрами пары не рисуется
+    /// ничего другого — экран не должен мигать лишним, иначе детектор цвета в видео ошибётся.
+    private func orderFrame(colour: SIMD4<Float>, transactional: Bool, tag: String, width: Float) {
+        guard orderMode else { return }
+        orderTintOverride = colour
+        orderTransactional = transactional
+        orderFrameTag = tag
+        orderBarWidth = width
+        cameraFlash = true
+        _ = render()
+    }
+
     @discardableResult
     private func render() -> Bool {
         // Простой после блокировки: кадр не отдаётся, события копятся до следующего.
@@ -998,8 +1328,19 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // R6: в транзакционном режиме содержимое слоя уходит на экран вместе с `CATransaction`,
         // а не следующим тиком компоновщика (CAMetalLayer.h). Транзакция обязана закрыться на
         // каждом выходе, иначе слой останется без изменений.
-        var transactionOpen = txMode
-        if txMode {
+        //
+        // В двойном кадре путь выбирается на каждый кадр пары, а не на всю сессию: оба пути
+        // меряются в одном клипе и на одинаковых условиях, поэтому различие клипов и манера
+        // человека из замера выпадают. Слой узнаёт о пути до `nextDrawable`.
+        let transactional = orderMode ? (orderFixedPath.map { $0 == "tx" } ?? orderTransactional)
+                                     : txMode
+        if orderMode { layer.presentsWithTransaction = transactional }
+        // Каждый кадр двойного замера живёт внутри своей транзакции, даже обычный: смена
+        // `presentsWithTransaction` — это изменение свойства слоя, и без явного коммита оно
+        // висит в неявной транзакции до конца прохода цикла. В прошлом клипе слой вставал
+        // намертво: кадры рисовались и коммитились, а экран не менялся.
+        var transactionOpen = transactional || orderMode
+        if transactionOpen {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
         }
@@ -1007,10 +1348,36 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // Два времени стадии: до `nextDrawable` и сразу после. Разница — ожидание свободного
         // буфера презентации; она зависит от глубины конвейера системы, а не от нашего кода.
         let tFrame = CACurrentMediaTime()
-        guard let drawable = layer.nextDrawable(),
-              let commandBuffer = queue.makeCommandBuffer() else { return false }
+        guard let drawable = layer.nextDrawable() else {
+            // Пустой буфер в двойном кадре — сигнал, что компоновщик перестал забирать кадры:
+            // без этой строки экран «замирает», а журнал молчит.
+            if orderMode {
+                R5Log.write("R6order: буфера нет (цикл %d кадр %@ путь %@) — кадр пропущен",
+                            orderCycle, orderFrameTag, transactional ? "tx" : "normal")
+            }
+            return false
+        }
+        guard let commandBuffer = queue.makeCommandBuffer() else { return false }
         let tDrawable = CACurrentMediaTime()
+        if orderMode {
+            // Проверка самого переключения: в обычном пути `presentedTime` приходит, в
+            // транзакционном — нет (R5). Если в журнале у кадров `normal` время есть, а у `tx`
+            // нет, значит флаг меняется на каждый кадр и оба пути действительно разные.
+            let tag = orderFrameTag
+            let mode = transactional ? "tx" : "normal"
+            let cycle = orderCycle
+            drawable.addPresentedHandler { presented in
+                R5Log.write("R6order: presented цикл %d %@ %@ t=%.6f",
+                            cycle, tag, mode, presented.presentedTime)
+            }
+        }
         lastWait = (tDrawable - tFrame) * 1000
+        // Долгое ожидание буфера — отдельной строкой: по Δ между кадрами не видно, где именно
+        // встал цикл, а «экран замер, журнал идёт» надо отличать от «встала главная очередь».
+        if orderMode, lastWait > 30 {
+            R5Log.write("R6order: nextDrawable ждал %.0f мс (цикл %d кадр %@ путь %@)",
+                        lastWait, orderCycle, orderFrameTag, transactional ? "tx" : "normal")
+        }
         if !cameraMode, frameMode != .tick, lastWait > 8 {
             blackoutUntil = tDrawable + 2.5 / 60.0
             R5Log.write("R5: кадр %d ждал буфер %.1f мс — простой 2,5 интервала", frameIndex, lastWait)
@@ -1027,7 +1394,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
 
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         encoder.setRenderPipelineState(pipeline)
-        var tint = cameraMode ? Self.cameraTint : Self.defaultTint
+        var tint = orderTintOverride ?? (cameraMode ? Self.cameraTint : Self.defaultTint)
         encoder.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         for (index, buffer) in strokeBuffers.enumerated() {
             guard let buffer = buffer else { continue }
@@ -1037,7 +1404,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
         // R6: вспышка живёт ровно столько, сколько длится касание, и едет в том же командном
         // буфере: аппарат замера — «в каком кадре приложение выпустило реакцию на касание».
-        if cameraMode, cameraFlash, let quad = flashQuad {
+        if cameraMode, cameraFlash, let quad = barQuad() {
             encoder.setVertexBuffer(quad, offset: 0, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
@@ -1066,7 +1433,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
 
         Self.signposter.endInterval("encode", encodeInterval)
-        if txMode {
+        if transactional {
             // Порядок из документации: буфер отдаётся слою внутри транзакции, а `present()` —
             // только после того, как буфер запланирован. Цена режима — ожидание здесь, на главной
             // очереди; она видна в журнале и в задержке доставки следующего события.
@@ -1091,9 +1458,33 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             commandBuffer.present(drawable)
             commandBuffer.commit()
         }
+        let committedAt = CACurrentMediaTime()
+        if orderMode {
+            let seen = (committedAt - orderPreviousCommit) * 1e6
+            orderPreviousCommit = committedAt
+            orderLastCommit = committedAt
+            if !pairMode {
+                R5Log.write("R6order: цикл %d кадр %@ путь %@ Δ_us_seen=%.0f",
+                            orderCycle, orderFrameTag, transactional ? "tx" : "normal", seen)
+            }
+        }
         Self.signposter.emitEvent("submitted", id: signpostID)
-        record?.submitted(at: CACurrentMediaTime())
+        record?.submitted(at: committedAt)
         return true
+    }
+
+    /// Полоса-вспышка нужной ширины: полная — общий буфер, заголовок двойного кадра — свой,
+    /// потому что шириной кодируется Δ пары (см. `startOrderCycles`).
+    private func barQuad() -> MTLBuffer? {
+        guard orderMode, orderBarWidth < 0.999 || orderBarLo != 0.60 || orderBarHi != 0.98
+        else { return flashQuad }
+        let s = 0.95 * orderBarWidth
+        let corners: [SIMD4<Float>] = [
+            SIMD4<Float>(-s, orderBarLo, 1, 1), SIMD4<Float>(-s, orderBarHi, 1, 1),
+            SIMD4<Float>( s, orderBarLo, 1, 1), SIMD4<Float>( s, orderBarHi, 1, 1),
+        ]
+        return device.makeBuffer(bytes: corners, length: MemoryLayout<SIMD4<Float>>.stride * 4,
+                                 options: .storageModeShared)
     }
 }
 

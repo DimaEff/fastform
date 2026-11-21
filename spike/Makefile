@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 ink-lag flash-lag side-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r6-order r6-pair pair-stats ink-lag flash-lag side-lag order-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -107,6 +107,12 @@ r6: ## R6: запустить приложение в режиме съёмки,
 		-- -r6-camera -r6-tx $(or $(TX),off)
 	@echo "R6: на экране «R6 · $(if $(filter on,$(or $(TX),off)),транзакция,обычная презентация)»"
 
+r6-order: ## R6b: двойной кадр — пары кадров без человека (DEVICE, ROUTE=alternate|normal|tx)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	xcrun devicectl device process launch --device $(DEVICE) --terminate-existing $(BUNDLE) \
+		-- -r6-order $(if $(filter normal tx,$(ROUTE)),-r6-order-path $(ROUTE),)
+	@echo "R6b: на экране «R6 · двойной кадр», путь: $(or $(ROUTE),чередуется)"
+
 ink-lag: ## R6: задержка чернил по видео, VIDEOS="media/r6/a.MOV media/r6/b.MOV"
 	@test -n "$(VIDEOS)" || { echo "нужен VIDEOS: media/r6/guard.MOV media/r6/tx.MOV"; exit 1; }
 	python3 -I tools/ink_lag.py $(VIDEOS) --csv reports/r6-ink-lag.csv
@@ -118,6 +124,21 @@ flash-lag: ## R6: задержка по стимулу-вспышке, VIDEOS="m
 side-lag: ## R6: задержка по съёмке сбоку, VIDEOS="media/r6/a.MOV media/r6/b.MOV"
 	@test -n "$(VIDEOS)" || { echo "нужен VIDEOS: media/r6/a.MOV media/r6/b.MOV"; exit 1; }
 	python3 -I tools/ink_lag.py --side $(VIDEOS) --csv reports/r6-side-lag.csv
+
+r6-pair: ## R6b: две половины полосы, верх — транзакционный слой, низ — обычный (DEVICE, BOTH=1 — контроль)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	xcrun devicectl device process launch --device $(DEVICE) --terminate-existing $(BUNDLE) \
+		-- -r6-pair $(if $(BOTH),-r6-pair-both,) $(ARGS)
+	@echo "R6b: на экране две половины полосы, путь верха: $(if $(BOTH),обычный (контроль),транзакционный)"
+
+pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
+	@test -n "$(LOG)" || { echo "нужен LOG: logs/r6b/session.log"; exit 1; }
+	python3 -I tools/pair_stats.py $(LOG) --csv reports/r6b-pair.csv
+
+order-lag: ## R6b: двойной кадр — разница путей без человека, VIDEOS=media/r6b/order.MOV
+	@test -n "$(VIDEOS)" || { echo "нужен VIDEOS: media/r6b/order.MOV"; exit 1; }
+	@mkdir -p reports
+	python3 -I tools/order_lag.py $(VIDEOS) --csv reports/r6b-order.csv
 
 dump: ## R2: забрать дамп ввода с устройства и напечатать сводку
 	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }

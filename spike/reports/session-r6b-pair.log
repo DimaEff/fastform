@@ -1,0 +1,2852 @@
+R6pair: верхняя половина — транзакционный, нижняя — обычный путь; цвет меняется раз в 0,4 с
+R6order: presented ? normal t=0.000000
+R6pair: presented tx t=0.000000
+R6pair: цикл 1 цвет red commit normal=0.000000 tx=49735.393218 разница=49735393218 мкс
+R6order: presented n normal t=0.000000
+R6pair: цикл 2 цвет cyan commit normal=0.000000 tx=49735.815543 разница=49735815543 мкс
+R6order: presented n normal t=49735.834798
+R6pair: presented tx t=49735.834798
+R6pair: цикл 3 цвет red commit normal=0.000000 tx=49736.232113 разница=49736232113 мкс
+R6order: presented n normal t=49736.251446
+R6pair: presented tx t=49736.268112
+R6pair: цикл 4 цвет cyan commit normal=0.000000 tx=49736.652489 разница=49736652489 мкс
+R6order: presented n normal t=49736.684761
+R6pair: presented tx t=49736.684761
+R6pair: цикл 5 цвет red commit normal=0.000000 tx=49737.068945 разница=49737068945 мкс
+R6order: presented n normal t=49737.101410
+R6pair: presented tx t=49737.101410
+R6pair: цикл 6 цвет cyan commit normal=0.000000 tx=49737.485594 разница=49737485594 мкс
+R6order: presented n normal t=49737.518059
+R6pair: presented tx t=49737.518059
+R6pair: цикл 7 цвет red commit normal=0.000000 tx=49737.903929 разница=49737903929 мкс
+R6order: presented n normal t=49737.934708
+R6pair: presented tx t=49737.934708
+R6pair: цикл 8 цвет cyan commit normal=0.000000 tx=49738.323570 разница=49738323570 мкс
+R6order: presented n normal t=49738.351357
+R6pair: presented tx t=49738.351357
+R6pair: цикл 9 цвет red commit normal=0.000000 tx=49738.735514 разница=49738735514 мкс
+R6order: presented n normal t=49738.768006
+R6pair: presented tx t=49738.768006
+R6pair: цикл 10 цвет cyan commit normal=0.000000 tx=49739.158077 разница=49739158077 мкс
+R6order: presented n normal t=49739.184655
+R6pair: presented tx t=49739.184655
+R6pair: цикл 11 цвет red commit normal=0.000000 tx=49739.579263 разница=49739579263 мкс
+R6order: presented n normal t=49739.601304
+R6pair: presented tx t=49739.601304
+R6pair: цикл 12 цвет cyan commit normal=0.000000 tx=49739.998478 разница=49739998478 мкс
+R6order: presented n normal t=49740.017953
+R6pair: presented tx t=49740.034619
+R6pair: цикл 13 цвет red commit normal=0.000000 tx=49740.422898 разница=49740422898 мкс
+R6order: presented n normal t=49740.451268
+R6pair: presented tx t=49740.451268
+R6pair: цикл 14 цвет cyan commit normal=0.000000 tx=49740.838177 разница=49740838177 мкс
+R6order: presented n normal t=49740.867917
+R6pair: presented tx t=49740.867917
+R6pair: цикл 15 цвет red commit normal=0.000000 tx=49741.252089 разница=49741252089 мкс
+R6order: presented n normal t=49741.284567
+R6pair: presented tx t=49741.284567
+R6pair: цикл 16 цвет cyan commit normal=0.000000 tx=49741.673150 разница=49741673150 мкс
+R6order: presented n normal t=49741.701215
+R6pair: presented tx t=49741.701215
+R6pair: цикл 17 цвет red commit normal=0.000000 tx=49742.085434 разница=49742085434 мкс
+R6order: presented n normal t=49742.117865
+R6pair: presented tx t=49742.117865
+R6pair: цикл 18 цвет cyan commit normal=0.000000 tx=49742.502139 разница=49742502139 мкс
+R6order: presented n normal t=49742.534513
+R6pair: presented tx t=49742.534513
+R6pair: цикл 19 цвет red commit normal=0.000000 tx=49742.918852 разница=49742918852 мкс
+R6order: presented n normal t=49742.951162
+R6pair: presented tx t=49742.951162
+R6pair: цикл 20 цвет cyan commit normal=0.000000 tx=49743.335410 разница=49743335410 мкс
+R6order: presented n normal t=49743.367812
+R6pair: presented tx t=49743.367812
+R6pair: цикл 21 цвет red commit normal=0.000000 tx=49743.752033 разница=49743752033 мкс
+R6order: presented n normal t=49743.784461
+R6pair: presented tx t=49743.784461
+R6pair: цикл 22 цвет cyan commit normal=0.000000 tx=49744.168742 разница=49744168742 мкс
+R6order: presented n normal t=49744.201109
+R6pair: presented tx t=49744.201109
+R6pair: цикл 23 цвет red commit normal=0.000000 tx=49744.585221 разница=49744585221 мкс
+R6order: presented n normal t=49744.617759
+R6pair: presented tx t=49744.617759
+R6pair: цикл 24 цвет cyan commit normal=0.000000 tx=49745.001751 разница=49745001751 мкс
+R6order: presented n normal t=49745.034408
+R6pair: presented tx t=49745.034408
+R6pair: цикл 25 цвет red commit normal=0.000000 tx=49745.418749 разница=49745418749 мкс
+R6order: presented n normal t=49745.451057
+R6pair: presented tx t=49745.451057
+R6pair: цикл 26 цвет cyan commit normal=0.000000 tx=49745.835287 разница=49745835287 мкс
+R6order: presented n normal t=49745.867706
+R6pair: presented tx t=49745.867706
+R6pair: цикл 27 цвет red commit normal=0.000000 tx=49746.251916 разница=49746251916 мкс
+R6order: presented n normal t=49746.284355
+R6pair: presented tx t=49746.284355
+R6pair: цикл 28 цвет cyan commit normal=0.000000 tx=49746.668563 разница=49746668563 мкс
+R6order: presented n normal t=49746.701004
+R6pair: presented tx t=49746.701004
+R6pair: цикл 29 цвет red commit normal=0.000000 tx=49747.085114 разница=49747085114 мкс
+R6order: presented n normal t=49747.117653
+R6pair: presented tx t=49747.117653
+R6pair: цикл 30 цвет cyan commit normal=0.000000 tx=49747.501729 разница=49747501729 мкс
+R6order: presented n normal t=49747.534302
+R6pair: presented tx t=49747.534302
+R6pair: цикл 31 цвет red commit normal=0.000000 tx=49747.918377 разница=49747918377 мкс
+R6order: presented n normal t=49747.950951
+R6pair: presented tx t=49747.950951
+R6pair: цикл 32 цвет cyan commit normal=0.000000 tx=49748.335031 разница=49748335031 мкс
+R6order: presented n normal t=49748.367600
+R6pair: presented tx t=49748.367600
+R6pair: цикл 33 цвет red commit normal=0.000000 tx=49748.751626 разница=49748751626 мкс
+R6order: presented n normal t=49748.784249
+R6pair: presented tx t=49748.784249
+R6pair: цикл 34 цвет cyan commit normal=0.000000 tx=49749.168555 разница=49749168555 мкс
+R6order: presented n normal t=49749.200898
+R6pair: presented tx t=49749.200898
+R6pair: цикл 35 цвет red commit normal=0.000000 tx=49749.585240 разница=49749585240 мкс
+R6order: presented n normal t=49749.617547
+R6pair: presented tx t=49749.617547
+R6pair: цикл 36 цвет cyan commit normal=0.000000 tx=49750.001760 разница=49750001760 мкс
+R6order: presented n normal t=49750.034196
+R6pair: presented tx t=49750.034196
+R6pair: цикл 37 цвет red commit normal=0.000000 tx=49750.418388 разница=49750418388 мкс
+R6order: presented n normal t=49750.450845
+R6pair: presented tx t=49750.450845
+R6pair: цикл 38 цвет cyan commit normal=0.000000 tx=49750.834972 разница=49750834972 мкс
+R6order: presented n normal t=49750.867494
+R6pair: presented tx t=49750.867494
+R6pair: цикл 39 цвет red commit normal=0.000000 tx=49751.251750 разница=49751251750 мкс
+R6order: presented n normal t=49751.284143
+R6pair: presented tx t=49751.284143
+R6pair: цикл 40 цвет cyan commit normal=0.000000 tx=49751.668392 разница=49751668392 мкс
+R6order: presented n normal t=49751.700793
+R6pair: presented tx t=49751.700793
+R6pair: цикл 41 цвет red commit normal=0.000000 tx=49752.085149 разница=49752085149 мкс
+R6order: presented n normal t=49752.117442
+R6pair: presented tx t=49752.117442
+R6pair: цикл 42 цвет cyan commit normal=0.000000 tx=49752.501652 разница=49752501652 мкс
+R6order: presented n normal t=49752.534091
+R6pair: presented tx t=49752.534091
+R6pair: цикл 43 цвет red commit normal=0.000000 tx=49752.918426 разница=49752918426 мкс
+R6order: presented n normal t=49752.950740
+R6pair: presented tx t=49752.950740
+R6pair: цикл 44 цвет cyan commit normal=0.000000 tx=49753.335015 разница=49753335015 мкс
+R6order: presented n normal t=49753.367389
+R6pair: presented tx t=49753.367389
+R6pair: цикл 45 цвет red commit normal=0.000000 tx=49753.751546 разница=49753751546 мкс
+R6order: presented n normal t=49753.784038
+R6pair: presented tx t=49753.784038
+R6pair: цикл 46 цвет cyan commit normal=0.000000 tx=49754.168243 разница=49754168243 мкс
+R6order: presented n normal t=49754.200687
+R6pair: presented tx t=49754.200687
+R6pair: цикл 47 цвет red commit normal=0.000000 tx=49754.584821 разница=49754584821 мкс
+R6order: presented n normal t=49754.617336
+R6pair: presented tx t=49754.617336
+R6pair: цикл 48 цвет cyan commit normal=0.000000 tx=49755.001611 разница=49755001611 мкс
+R6order: presented n normal t=49755.033985
+R6pair: presented tx t=49755.033985
+R6pair: цикл 49 цвет red commit normal=0.000000 tx=49755.418096 разница=49755418096 мкс
+R6order: presented n normal t=49755.450634
+R6pair: presented tx t=49755.450634
+R6pair: цикл 50 цвет cyan commit normal=0.000000 tx=49755.834718 разница=49755834718 мкс
+R6order: presented n normal t=49755.867284
+R6pair: presented tx t=49755.867284
+R6pair: цикл 51 цвет red commit normal=0.000000 tx=49756.251425 разница=49756251425 мкс
+R6order: presented n normal t=49756.283933
+R6pair: presented tx t=49756.283933
+R6pair: цикл 52 цвет cyan commit normal=0.000000 tx=49756.668087 разница=49756668087 мкс
+R6order: presented n normal t=49756.700582
+R6pair: presented tx t=49756.700582
+R6pair: цикл 53 цвет red commit normal=0.000000 tx=49757.084719 разница=49757084719 мкс
+R6order: presented n normal t=49757.117231
+R6pair: presented tx t=49757.117231
+R6pair: цикл 54 цвет cyan commit normal=0.000000 tx=49757.492387 разница=49757492387 мкс
+R6order: presented n normal t=49757.517214
+R6pair: presented tx t=49757.517214
+R6pair: цикл 55 цвет red commit normal=0.000000 tx=49757.914437 разница=49757914437 мкс
+R6order: presented n normal t=49757.933863
+R6pair: presented tx t=49757.950529
+R6pair: цикл 56 цвет cyan commit normal=0.000000 tx=49758.334645 разница=49758334645 мкс
+R6order: presented n normal t=49758.367178
+R6pair: presented tx t=49758.367178
+R6pair: цикл 57 цвет red commit normal=0.000000 tx=49758.751247 разница=49758751247 мкс
+R6order: presented n normal t=49758.783827
+R6pair: presented tx t=49758.783827
+R6pair: цикл 58 цвет cyan commit normal=0.000000 tx=49759.167926 разница=49759167926 мкс
+R6order: presented n normal t=49759.200477
+R6pair: presented tx t=49759.200477
+R6pair: цикл 59 цвет red commit normal=0.000000 tx=49759.584575 разница=49759584575 мкс
+R6order: presented n normal t=49759.617126
+R6pair: presented tx t=49759.617126
+R6pair: цикл 60 цвет cyan commit normal=0.000000 tx=49760.001232 разница=49760001232 мкс
+R6order: presented n normal t=49760.033775
+R6pair: presented tx t=49760.033775
+R6pair: цикл 61 цвет red commit normal=0.000000 tx=49760.418034 разница=49760418034 мкс
+R6order: presented n normal t=49760.450424
+R6pair: presented tx t=49760.450424
+R6pair: цикл 62 цвет cyan commit normal=0.000000 tx=49760.834537 разница=49760834537 мкс
+R6order: presented n normal t=49760.867073
+R6pair: presented tx t=49760.867073
+R6pair: цикл 63 цвет red commit normal=0.000000 tx=49761.251213 разница=49761251213 мкс
+R6order: presented n normal t=49761.283722
+R6pair: presented tx t=49761.283722
+R6pair: цикл 64 цвет cyan commit normal=0.000000 tx=49761.667848 разница=49761667848 мкс
+R6order: presented n normal t=49761.700371
+R6pair: presented tx t=49761.700371
+R6pair: цикл 65 цвет red commit normal=0.000000 tx=49762.084522 разница=49762084522 мкс
+R6order: presented n normal t=49762.117021
+R6pair: presented tx t=49762.117021
+R6pair: цикл 66 цвет cyan commit normal=0.000000 tx=49762.501165 разница=49762501165 мкс
+R6order: presented n normal t=49762.533670
+R6pair: presented tx t=49762.533670
+R6pair: цикл 67 цвет red commit normal=0.000000 tx=49762.917800 разница=49762917800 мкс
+R6order: presented n normal t=49762.950319
+R6pair: presented tx t=49762.950319
+R6pair: цикл 68 цвет cyan commit normal=0.000000 tx=49763.334473 разница=49763334473 мкс
+R6order: presented n normal t=49763.366968
+R6pair: presented tx t=49763.366968
+R6pair: цикл 69 цвет red commit normal=0.000000 tx=49763.751084 разница=49763751084 мкс
+R6order: presented n normal t=49763.783617
+R6pair: presented tx t=49763.783617
+R6pair: цикл 70 цвет cyan commit normal=0.000000 tx=49764.167760 разница=49764167760 мкс
+R6order: presented n normal t=49764.200266
+R6pair: presented tx t=49764.200266
+R6pair: цикл 71 цвет red commit normal=0.000000 tx=49764.584615 разница=49764584615 мкс
+R6order: presented n normal t=49764.616916
+R6pair: presented tx t=49764.616916
+R6pair: цикл 72 цвет cyan commit normal=0.000000 tx=49765.001173 разница=49765001173 мкс
+R6order: presented n normal t=49765.033565
+R6pair: presented tx t=49765.033565
+R6pair: цикл 73 цвет red commit normal=0.000000 tx=49765.417735 разница=49765417735 мкс
+R6order: presented n normal t=49765.450214
+R6pair: presented tx t=49765.450214
+R6pair: цикл 74 цвет cyan commit normal=0.000000 tx=49765.834346 разница=49765834346 мкс
+R6order: presented n normal t=49765.866863
+R6pair: presented tx t=49765.866863
+R6pair: цикл 75 цвет red commit normal=0.000000 tx=49766.250412 разница=49766250412 мкс
+R6order: presented n normal t=49766.283512
+R6pair: presented tx t=49766.283512
+R6pair: верхняя половина — транзакционный, нижняя — обычный путь; цвет меняется раз в 0,4 с
+R6order: presented цикл 0 ? normal t=49812.248249
+R6pair: presented цикл 1 tx t=0.000000
+R6pair: цикл 1 цвет red commit normal=49813.777069 tx=49813.782379 разница=5310 мкс
+R6order: presented цикл 1 n normal t=0.000000
+R6pair: цикл 2 цвет cyan commit normal=49814.202531 tx=49814.204318 разница=1786 мкс
+R6pair: presented цикл 2 tx t=49814.231499
+R6order: presented цикл 2 n normal t=49814.231499
+R6pair: цикл 3 цвет red commit normal=49814.615035 tx=49814.615762 разница=727 мкс
+R6pair: presented цикл 3 tx t=49814.648148
+R6order: presented цикл 3 n normal t=49814.648148
+R6pair: цикл 4 цвет cyan commit normal=49815.031634 tx=49815.032346 разница=713 мкс
+R6pair: presented цикл 4 tx t=49815.064797
+R6order: presented цикл 4 n normal t=49815.064797
+R6pair: цикл 5 цвет red commit normal=49815.451106 tx=49815.451851 разница=745 мкс
+R6pair: presented цикл 5 tx t=49815.481446
+R6order: presented цикл 5 n normal t=49815.481446
+R6pair: цикл 6 цвет cyan commit normal=49815.864927 tx=49815.865626 разница=699 мкс
+R6pair: presented цикл 6 tx t=49815.898095
+R6order: presented цикл 6 n normal t=49815.898095
+R6pair: цикл 7 цвет red commit normal=49816.281525 tx=49816.282184 разница=659 мкс
+R6pair: presented цикл 7 tx t=49816.314744
+R6order: presented цикл 7 n normal t=49816.314744
+R6pair: цикл 8 цвет cyan commit normal=49816.698187 tx=49816.698908 разница=722 мкс
+R6pair: presented цикл 8 tx t=49816.731393
+R6order: presented цикл 8 n normal t=49816.731393
+R6pair: цикл 9 цвет red commit normal=49817.114896 tx=49817.115620 разница=724 мкс
+R6pair: presented цикл 9 tx t=49817.148042
+R6order: presented цикл 9 n normal t=49817.148042
+R6pair: цикл 10 цвет cyan commit normal=49817.531504 tx=49817.532213 разница=709 мкс
+R6pair: presented цикл 10 tx t=49817.564691
+R6order: presented цикл 10 n normal t=49817.564691
+R6pair: цикл 11 цвет red commit normal=49817.948221 tx=49817.948809 разница=588 мкс
+R6pair: presented цикл 11 tx t=49817.981340
+R6order: presented цикл 11 n normal t=49817.981340
+R6pair: цикл 12 цвет cyan commit normal=49818.364783 tx=49818.365401 разница=618 мкс
+R6pair: presented цикл 12 tx t=49818.397989
+R6order: presented цикл 12 n normal t=49818.397989
+R6pair: цикл 13 цвет red commit normal=49818.781457 tx=49818.782163 разница=706 мкс
+R6pair: presented цикл 13 tx t=49818.814638
+R6order: presented цикл 13 n normal t=49818.814638
+R6pair: цикл 14 цвет cyan commit normal=49819.198038 tx=49819.198699 разница=661 мкс
+R6pair: presented цикл 14 tx t=49819.231287
+R6order: presented цикл 14 n normal t=49819.231287
+R6pair: цикл 15 цвет red commit normal=49819.614742 tx=49819.615411 разница=669 мкс
+R6pair: presented цикл 15 tx t=49819.647936
+R6order: presented цикл 15 n normal t=49819.647936
+R6pair: цикл 16 цвет cyan commit normal=49820.031325 tx=49820.031976 разница=652 мкс
+R6pair: presented цикл 16 tx t=49820.064585
+R6order: presented цикл 16 n normal t=49820.064585
+R6pair: цикл 17 цвет red commit normal=49820.447977 tx=49820.448643 разница=666 мкс
+R6pair: presented цикл 17 tx t=49820.481234
+R6order: presented цикл 17 n normal t=49820.481234
+R6pair: цикл 18 цвет cyan commit normal=49820.864631 tx=49820.865295 разница=664 мкс
+R6pair: presented цикл 18 tx t=49820.897883
+R6order: presented цикл 18 n normal t=49820.897883
+R6pair: цикл 19 цвет red commit normal=49821.281394 tx=49821.282126 разница=732 мкс
+R6pair: presented цикл 19 tx t=49821.314532
+R6order: presented цикл 19 n normal t=49821.314532
+R6pair: цикл 20 цвет cyan commit normal=49821.697989 tx=49821.698670 разница=681 мкс
+R6pair: presented цикл 20 tx t=49821.731181
+R6order: presented цикл 20 n normal t=49821.731181
+R6pair: цикл 21 цвет red commit normal=49822.114696 tx=49822.115408 разница=712 мкс
+R6pair: presented цикл 21 tx t=49822.147830
+R6order: presented цикл 21 n normal t=49822.147830
+R6pair: цикл 22 цвет cyan commit normal=49822.531256 tx=49822.531938 разница=682 мкс
+R6pair: presented цикл 22 tx t=49822.564479
+R6order: presented цикл 22 n normal t=49822.564479
+R6pair: цикл 23 цвет red commit normal=49822.947936 tx=49822.948632 разница=696 мкс
+R6pair: presented цикл 23 tx t=49822.981129
+R6order: presented цикл 23 n normal t=49822.981129
+R6pair: цикл 24 цвет cyan commit normal=49823.368097 tx=49823.368840 разница=743 мкс
+R6pair: presented цикл 24 tx t=49823.397778
+R6order: presented цикл 24 n normal t=49823.397778
+R6pair: цикл 25 цвет red commit normal=49823.783302 tx=49823.784027 разница=725 мкс
+R6pair: presented цикл 25 tx t=49823.814427
+R6order: presented цикл 25 n normal t=49823.814427
+R6pair: цикл 26 цвет cyan commit normal=49824.197915 tx=49824.198619 разница=705 мкс
+R6pair: presented цикл 26 tx t=49824.231076
+R6order: presented цикл 26 n normal t=49824.231076
+R6pair: цикл 27 цвет red commit normal=49824.614459 tx=49824.614924 разница=466 мкс
+R6pair: верхняя половина — транзакционный, нижняя — обычный путь; цвет меняется раз в 0,4 с
+R6order: presented цикл 0 ? normal t=0.000000
+R6pair: presented цикл 1 tx t=0.000000
+R6pair: цикл 1 цвет red commit normal=49918.231239 tx=49918.236216 разница=4977 мкс
+R6order: presented цикл 1 n normal t=0.000000
+R6pair: цикл 2 цвет cyan commit normal=49918.661321 tx=49918.663560 разница=2239 мкс
+R6order: presented цикл 2 n normal t=49918.693781
+R6pair: presented цикл 2 tx t=49918.693781
+R6pair: цикл 3 цвет red commit normal=49919.090332 tx=49919.091094 разница=763 мкс
+R6order: presented цикл 3 n normal t=49919.110430
+R6pair: presented цикл 3 tx t=49919.127096
+R6pair: цикл 4 цвет cyan commit normal=49919.510546 tx=49919.511239 разница=694 мкс
+R6order: presented цикл 4 n normal t=49919.543745
+R6pair: presented цикл 4 tx t=49919.543745
+R6pair: цикл 5 цвет red commit normal=49919.927215 tx=49919.927874 разница=659 мкс
+R6order: presented цикл 5 n normal t=49919.960394
+R6pair: presented цикл 5 tx t=49919.960394
+R6pair: цикл 6 цвет cyan commit normal=49920.360452 tx=49920.361115 разница=663 мкс
+R6order: presented цикл 6 n normal t=49920.393709
+R6pair: presented цикл 6 tx t=49920.393709
+R6pair: цикл 7 цвет red commit normal=49920.777160 tx=49920.777851 разница=691 мкс
+R6order: presented цикл 7 n normal t=49920.810358
+R6pair: presented цикл 7 tx t=49920.810358
+R6pair: цикл 8 цвет cyan commit normal=49921.193774 tx=49921.194430 разница=655 мкс
+R6order: presented цикл 8 n normal t=49921.227007
+R6pair: presented цикл 8 tx t=49921.227007
+R6pair: цикл 9 цвет red commit normal=49921.610430 tx=49921.611082 разница=652 мкс
+R6order: presented цикл 9 n normal t=49921.643656
+R6pair: presented цикл 9 tx t=49921.643656
+R6pair: цикл 10 цвет cyan commit normal=49922.027090 tx=49922.027769 разница=679 мкс
+R6order: presented цикл 10 n normal t=49922.060305
+R6pair: presented цикл 10 tx t=49922.060305
+R6pair: цикл 11 цвет red commit normal=49922.443894 tx=49922.444655 разница=761 мкс
+R6order: presented цикл 11 n normal t=49922.476954
+R6pair: presented цикл 11 tx t=49922.476954
+R6pair: цикл 12 цвет cyan commit normal=49922.877165 tx=49922.877880 разница=715 мкс
+R6order: presented цикл 12 n normal t=49922.910270
+R6pair: presented цикл 12 tx t=49922.910270
+R6pair: цикл 13 цвет red commit normal=49923.306772 tx=49923.307453 разница=681 мкс
+R6order: presented цикл 13 n normal t=49923.326919
+R6pair: presented цикл 13 tx t=49923.343585
+R6pair: цикл 14 цвет cyan commit normal=49923.727144 tx=49923.727904 разница=760 мкс
+R6order: presented цикл 14 n normal t=49923.760234
+R6pair: presented цикл 14 tx t=49923.760234
+R6pair: цикл 15 цвет red commit normal=49924.156791 tx=49924.157397 разница=607 мкс
+R6order: presented цикл 15 n normal t=49924.176883
+R6pair: presented цикл 15 tx t=49924.193549
+R6pair: цикл 16 цвет cyan commit normal=49924.594744 tx=49924.595375 разница=631 мкс
+R6order: presented цикл 16 n normal t=49924.626864
+R6pair: presented цикл 16 tx t=49924.626864
+R6pair: цикл 17 цвет red commit normal=49925.010374 tx=49925.011067 разница=693 мкс
+R6order: presented цикл 17 n normal t=49925.043513
+R6pair: presented цикл 17 tx t=49925.043513
+R6pair: цикл 18 цвет cyan commit normal=49925.439958 tx=49925.440580 разница=622 мкс
+R6order: presented цикл 18 n normal t=49925.460162
+R6pair: presented цикл 18 tx t=49925.476828
+R6pair: цикл 19 цвет red commit normal=49925.860355 tx=49925.861060 разница=705 мкс
+R6order: presented цикл 19 n normal t=49925.893477
+R6pair: presented цикл 19 tx t=49925.893477
+R6pair: цикл 20 цвет cyan commit normal=49926.276954 tx=49926.277612 разница=658 мкс
+R6order: presented цикл 20 n normal t=49926.310126
+R6pair: presented цикл 20 tx t=49926.310126
+R6pair: цикл 21 цвет red commit normal=49926.706599 tx=49926.707240 разница=641 мкс
+R6order: presented цикл 21 n normal t=49926.726775
+R6pair: presented цикл 21 tx t=49926.743441
+R6pair: цикл 22 цвет cyan commit normal=49927.126894 tx=49927.127577 разница=682 мкс
+R6order: presented цикл 22 n normal t=49927.160090
+R6pair: presented цикл 22 tx t=49927.160090
+R6pair: цикл 23 цвет red commit normal=49927.560267 tx=49927.560938 разница=670 мкс
+R6order: presented цикл 23 n normal t=49927.593406
+R6pair: presented цикл 23 tx t=49927.593406
+R6pair: цикл 24 цвет cyan commit normal=49927.989956 tx=49927.990687 разница=732 мкс
+R6order: presented цикл 24 n normal t=49928.010055
+R6pair: presented цикл 24 tx t=49928.026721
+R6pair: цикл 25 цвет red commit normal=49928.423259 tx=49928.423991 разница=732 мкс
+R6order: presented цикл 25 n normal t=49928.443370
+R6pair: presented цикл 25 tx t=49928.460036
+R6pair: цикл 26 цвет cyan commit normal=49928.843570 tx=49928.844306 разница=737 мкс
+R6order: presented цикл 26 n normal t=49928.876685
+R6pair: presented цикл 26 tx t=49928.876685
+R6pair: цикл 27 цвет red commit normal=49929.273181 tx=49929.273893 разница=712 мкс
+R6order: presented цикл 27 n normal t=49929.293334
+R6pair: presented цикл 27 tx t=49929.310000
+R6pair: цикл 28 цвет cyan commit normal=49929.706470 tx=49929.707140 разница=671 мкс
+R6order: presented цикл 28 n normal t=49929.726649
+R6pair: presented цикл 28 tx t=49929.743315
+R6pair: цикл 29 цвет red commit normal=49930.126757 tx=49930.127422 разница=665 мкс
+R6order: presented цикл 29 n normal t=49930.159964
+R6pair: presented цикл 29 tx t=49930.159964
+R6pair: цикл 30 цвет cyan commit normal=49930.543381 tx=49930.544110 разница=730 мкс
+R6order: presented цикл 30 n normal t=49930.576613
+R6pair: presented цикл 30 tx t=49930.576613
+R6pair: цикл 31 цвет red commit normal=49930.960116 tx=49930.960778 разница=662 мкс
+R6order: presented цикл 31 n normal t=49930.993262
+R6pair: presented цикл 31 tx t=49930.993262
+R6pair: цикл 32 цвет cyan commit normal=49931.376682 tx=49931.377343 разница=661 мкс
+R6order: presented цикл 32 n normal t=49931.409912
+R6pair: presented цикл 32 tx t=49931.409912
+R6pair: цикл 33 цвет red commit normal=49931.806487 tx=49931.807207 разница=720 мкс
+R6order: presented цикл 33 n normal t=49931.826561
+R6pair: presented цикл 33 tx t=49931.843227
+R6pair: цикл 34 цвет cyan commit normal=49932.226661 tx=49932.227350 разница=689 мкс
+R6order: presented цикл 34 n normal t=49932.259876
+R6pair: presented цикл 34 tx t=49932.259876
+R6pair: цикл 35 цвет red commit normal=49932.656341 tx=49932.657029 разница=688 мкс
+R6order: presented цикл 35 n normal t=49932.676525
+R6pair: presented цикл 35 tx t=49932.693191
+R6pair: цикл 36 цвет cyan commit normal=49933.076715 tx=49933.077449 разница=734 мкс
+R6order: presented цикл 36 n normal t=49933.109840
+R6pair: presented цикл 36 tx t=49933.109840
+R6pair: цикл 37 цвет red commit normal=49933.510009 tx=49933.510689 разница=680 мкс
+R6order: presented цикл 37 n normal t=49933.543155
+R6pair: presented цикл 37 tx t=49933.543155
+R6pair: цикл 38 цвет cyan commit normal=49933.926628 tx=49933.927342 разница=714 мкс
+R6order: presented цикл 38 n normal t=49933.959805
+R6pair: presented цикл 38 tx t=49933.959805
+R6pair: цикл 39 цвет red commit normal=49934.356247 tx=49934.356915 разница=668 мкс
+R6order: presented цикл 39 n normal t=49934.376454
+R6pair: presented цикл 39 tx t=49934.393120
+R6pair: цикл 40 цвет cyan commit normal=49934.786551 tx=49934.787298 разница=747 мкс
+R6order: presented цикл 40 n normal t=49934.809769
+R6pair: presented цикл 40 tx t=49934.809769
+R6pair: цикл 41 цвет red commit normal=49935.209892 tx=49935.210587 разница=695 мкс
+R6order: presented цикл 41 n normal t=49935.243084
+R6pair: presented цикл 41 tx t=49935.243084
+R6pair: цикл 42 цвет cyan commit normal=49935.626546 tx=49935.627229 разница=683 мкс
+R6order: presented цикл 42 n normal t=49935.659733
+R6pair: presented цикл 42 tx t=49935.659733
+R6order: nextDrawable ждал 30 мс (цикл 42 кадр n путь normal)
+R6order: presented цикл 42 n normal t=49935.743063
+R6order: presented цикл 42 n normal t=49935.759729
+R6order: presented цикл 42 n normal t=49935.776395
+R6order: presented цикл 42 n normal t=49935.793061
+R6order: presented цикл 42 n normal t=49935.809727
+R6pair: цикл 43 цвет red commit normal=49936.056281 tx=49936.056835 разница=555 мкс
+R6order: presented цикл 43 n normal t=49936.076382
+R6pair: presented цикл 43 tx t=49936.093048
+R6pair: цикл 44 цвет cyan commit normal=49936.493473 tx=49936.493885 разница=412 мкс
+R6order: presented цикл 44 n normal t=49936.526364
+R6pair: presented цикл 44 tx t=49936.526364
+R6pair: цикл 45 цвет red commit normal=49936.910091 tx=49936.910415 разница=324 мкс
+R6order: presented цикл 45 n normal t=49936.943013
+R6pair: presented цикл 45 tx t=49936.943013
+R6pair: цикл 46 цвет cyan commit normal=49937.331769 tx=49937.332410 разница=641 мкс
+R6order: presented цикл 46 n normal t=49937.359662
+R6pair: presented цикл 46 tx t=49937.359662
+R6pair: цикл 47 цвет red commit normal=49937.764482 tx=49937.765020 разница=538 мкс
+R6order: presented цикл 47 n normal t=49937.792977
+R6pair: presented цикл 47 tx t=49937.792977
+R6pair: цикл 48 цвет cyan commit normal=49938.189468 tx=49938.190176 разница=708 мкс
+R6order: presented цикл 48 n normal t=49938.226292
+R6pair: presented цикл 48 tx t=49938.242958
+R6pair: цикл 49 цвет red commit normal=49938.622759 tx=49938.623452 разница=692 мкс
+R6order: presented цикл 49 n normal t=49938.659607
+R6pair: presented цикл 49 tx t=49938.676273
+R6pair: цикл 50 цвет cyan commit normal=49939.056042 tx=49939.056729 разница=686 мкс
+R6order: presented цикл 50 n normal t=49939.092922
+R6pair: presented цикл 50 tx t=49939.109588
+R6pair: цикл 51 цвет red commit normal=49939.493046 tx=49939.493698 разница=652 мкс
+R6order: presented цикл 51 n normal t=49939.542903
+R6pair: presented цикл 51 tx t=49939.542903
+R6pair: цикл 52 цвет cyan commit normal=49939.909772 tx=49939.910490 разница=719 мкс
+R6order: presented цикл 52 n normal t=49939.959552
+R6pair: presented цикл 52 tx t=49939.959552
+R6pair: цикл 53 цвет red commit normal=49940.326431 tx=49940.327050 разница=619 мкс
+R6order: presented цикл 53 n normal t=49940.376201
+R6pair: presented цикл 53 tx t=49940.376201
+R6pair: цикл 54 цвет cyan commit normal=49940.743008 tx=49940.743614 разница=606 мкс
+R6order: presented цикл 54 n normal t=49940.792850
+R6pair: presented цикл 54 tx t=49940.792850
+R6pair: цикл 55 цвет red commit normal=49941.159638 tx=49941.160266 разница=628 мкс
+R6order: presented цикл 55 n normal t=49941.209499
+R6pair: presented цикл 55 tx t=49941.209499
+R6pair: цикл 56 цвет cyan commit normal=49941.576451 tx=49941.577226 разница=775 мкс
+R6order: presented цикл 56 n normal t=49941.626148
+R6pair: presented цикл 56 tx t=49941.626148
+R6pair: цикл 57 цвет red commit normal=49942.006088 tx=49942.006912 разница=823 мкс
+R6order: presented цикл 57 n normal t=49942.042798
+R6pair: presented цикл 57 tx t=49942.059464
+R6pair: цикл 58 цвет cyan commit normal=49942.439397 tx=49942.440181 разница=784 мкс
+R6order: presented цикл 58 n normal t=49942.476113
+R6pair: presented цикл 58 tx t=49942.492779
+R6pair: цикл 59 цвет red commit normal=49942.872744 tx=49942.873579 разница=835 мкс
+R6order: presented цикл 59 n normal t=49942.909428
+R6pair: presented цикл 59 tx t=49942.926094
+R6pair: цикл 60 цвет cyan commit normal=49943.307578 tx=49943.308388 разница=810 мкс
+R6order: presented цикл 60 n normal t=49943.342743
+R6pair: presented цикл 60 tx t=49943.359409
+R6pair: цикл 61 цвет red commit normal=49943.726311 tx=49943.727004 разница=693 мкс
+R6order: presented цикл 61 n normal t=49943.776059
+R6pair: presented цикл 61 tx t=49943.776059
+R6pair: цикл 62 цвет cyan commit normal=49944.142841 tx=49944.143501 разница=660 мкс
+R6order: presented цикл 62 n normal t=49944.192708
+R6pair: presented цикл 62 tx t=49944.192708
+R6pair: цикл 63 цвет red commit normal=49944.559568 tx=49944.560278 разница=709 мкс
+R6order: presented цикл 63 n normal t=49944.609357
+R6pair: presented цикл 63 tx t=49944.609357
+R6pair: цикл 64 цвет cyan commit normal=49944.989143 tx=49944.989821 разница=678 мкс
+R6order: presented цикл 64 n normal t=49945.026007
+R6pair: presented цикл 64 tx t=49945.042673
+R6pair: цикл 65 цвет red commit normal=49945.422456 tx=49945.423092 разница=636 мкс
+R6order: presented цикл 65 n normal t=49945.459322
+R6pair: presented цикл 65 tx t=49945.475988
+R6pair: цикл 66 цвет cyan commit normal=49945.859468 tx=49945.860137 разница=668 мкс
+R6order: presented цикл 66 n normal t=49945.909304
+R6pair: presented цикл 66 tx t=49945.909304
+R6pair: цикл 67 цвет red commit normal=49946.292833 tx=49946.293551 разница=719 мкс
+R6order: presented цикл 67 n normal t=49946.342619
+R6pair: presented цикл 67 tx t=49946.342619
+R6pair: цикл 68 цвет cyan commit normal=49946.722457 tx=49946.723163 разница=705 мкс
+R6order: presented цикл 68 n normal t=49946.759269
+R6pair: presented цикл 68 tx t=49946.775935
+R6pair: цикл 69 цвет red commit normal=49947.155725 tx=49947.156418 разница=692 мкс
+R6order: presented цикл 69 n normal t=49947.192584
+R6pair: presented цикл 69 tx t=49947.209250
+R6pair: цикл 70 цвет cyan commit normal=49947.589057 tx=49947.589846 разница=789 мкс
+R6order: presented цикл 70 n normal t=49947.625900
+R6pair: presented цикл 70 tx t=49947.642566
+R6pair: цикл 71 цвет red commit normal=49948.025974 tx=49948.026626 разница=651 мкс
+R6order: presented цикл 71 n normal t=49948.075881
+R6pair: presented цикл 71 tx t=49948.075881
+R6pair: цикл 72 цвет cyan commit normal=49948.442652 tx=49948.443273 разница=621 мкс
+R6order: presented цикл 72 n normal t=49948.492531
+R6pair: presented цикл 72 tx t=49948.492531
+R6pair: цикл 73 цвет red commit normal=49948.875975 tx=49948.876609 разница=634 мкс
+R6order: presented цикл 73 n normal t=49948.925846
+R6pair: presented цикл 73 tx t=49948.925846
+R6pair: цикл 74 цвет cyan commit normal=49949.292584 tx=49949.293224 разница=639 мкс
+R6order: presented цикл 74 n normal t=49949.342496
+R6pair: presented цикл 74 tx t=49949.342496
+R6pair: цикл 75 цвет red commit normal=49949.709251 tx=49949.709852 разница=602 мкс
+R6order: presented цикл 75 n normal t=49949.759145
+R6pair: presented цикл 75 tx t=49949.759145
+R6pair: цикл 76 цвет cyan commit normal=49950.138944 tx=49950.139310 разница=366 мкс
+R6order: presented цикл 76 n normal t=49950.159129
+R6pair: presented цикл 76 tx t=49950.175795
+R6pair: цикл 77 цвет red commit normal=49950.559634 tx=49950.560125 разница=490 мкс
+R6order: presented цикл 77 n normal t=49950.592445
+R6pair: presented цикл 77 tx t=49950.592445
+R6pair: цикл 78 цвет cyan commit normal=49950.977675 tx=49950.978029 разница=353 мкс
+R6order: presented цикл 78 n normal t=49951.009094
+R6pair: presented цикл 78 tx t=49951.009094
+R6pair: цикл 79 цвет red commit normal=49951.412383 tx=49951.413182 разница=799 мкс
+R6order: presented цикл 79 n normal t=49951.442410
+R6pair: presented цикл 79 tx t=49951.442410
+R6pair: цикл 80 цвет cyan commit normal=49951.838866 tx=49951.839614 разница=748 мкс
+R6order: presented цикл 80 n normal t=49951.859060
+R6pair: presented цикл 80 tx t=49951.875726
+R6pair: цикл 81 цвет red commit normal=49952.275904 tx=49952.276572 разница=668 мкс
+R6order: presented цикл 81 n normal t=49952.309041
+R6pair: presented цикл 81 tx t=49952.309041
+R6pair: цикл 82 цвет cyan commit normal=49952.709298 tx=49952.710037 разница=738 мкс
+R6order: presented цикл 82 n normal t=49952.742357
+R6pair: presented цикл 82 tx t=49952.742357
+R6pair: цикл 83 цвет red commit normal=49953.138836 tx=49953.139569 разница=734 мкс
+R6order: presented цикл 83 n normal t=49953.159007
+R6pair: presented цикл 83 tx t=49953.175673
+R6pair: цикл 84 цвет cyan commit normal=49953.575826 tx=49953.576552 разница=726 мкс
+R6order: presented цикл 84 n normal t=49953.608988
+R6pair: presented цикл 84 tx t=49953.608988
+R6pair: цикл 85 цвет red commit normal=49954.005395 tx=49954.006054 разница=659 мкс
+R6order: presented цикл 85 n normal t=49954.025638
+R6pair: presented цикл 85 tx t=49954.042304
+R6pair: цикл 86 цвет cyan commit normal=49954.438669 tx=49954.439331 разница=662 мкс
+R6order: presented цикл 86 n normal t=49954.458954
+R6pair: presented цикл 86 tx t=49954.475620
+R6pair: цикл 87 цвет red commit normal=49954.871986 tx=49954.872657 разница=671 мкс
+R6order: presented цикл 87 n normal t=49954.892269
+R6pair: presented цикл 87 tx t=49954.908935
+R6pair: цикл 88 цвет cyan commit normal=49955.292394 tx=49955.293069 разница=675 мкс
+R6order: presented цикл 88 n normal t=49955.325585
+R6pair: presented цикл 88 tx t=49955.325585
+R6pair: цикл 89 цвет red commit normal=49955.722040 tx=49955.722744 разница=704 мкс
+R6order: presented цикл 89 n normal t=49955.742235
+R6pair: presented цикл 89 tx t=49955.758901
+R6pair: цикл 90 цвет cyan commit normal=49956.142368 tx=49956.143046 разница=678 мкс
+R6order: presented цикл 90 n normal t=49956.175551
+R6pair: presented цикл 90 tx t=49956.175551
+R6pair: цикл 91 цвет red commit normal=49956.575726 tx=49956.576479 разница=753 мкс
+R6order: presented цикл 91 n normal t=49956.608866
+R6pair: presented цикл 91 tx t=49956.608866
+R6pair: цикл 92 цвет cyan commit normal=49957.005419 tx=49957.006123 разница=704 мкс
+R6order: presented цикл 92 n normal t=49957.025516
+R6pair: presented цикл 92 tx t=49957.042182
+R6pair: цикл 93 цвет red commit normal=49957.442329 tx=49957.443027 разница=698 мкс
+R6order: presented цикл 93 n normal t=49957.475498
+R6pair: presented цикл 93 tx t=49957.475498
+R6pair: цикл 94 цвет cyan commit normal=49957.872051 tx=49957.872726 разница=675 мкс
+R6order: presented цикл 94 n normal t=49957.892148
+R6pair: presented цикл 94 tx t=49957.908814
+R6pair: цикл 95 цвет red commit normal=49958.301968 tx=49958.302799 разница=831 мкс
+R6order: presented цикл 95 n normal t=49958.325463
+R6pair: presented цикл 95 tx t=49958.325463
+R6pair: цикл 96 цвет cyan commit normal=49958.725570 tx=49958.726206 разница=636 мкс
+R6order: presented цикл 96 n normal t=49958.758779
+R6pair: presented цикл 96 tx t=49958.758779
+R6pair: цикл 97 цвет red commit normal=49959.155277 tx=49959.155938 разница=661 мкс
+R6order: presented цикл 97 n normal t=49959.175429
+R6pair: presented цикл 97 tx t=49959.192095
+R6pair: цикл 98 цвет cyan commit normal=49959.588617 tx=49959.589275 разница=657 мкс
+R6order: presented цикл 98 n normal t=49959.608745
+R6pair: presented цикл 98 tx t=49959.625411
+R6pair: цикл 99 цвет red commit normal=49960.025470 tx=49960.026113 разница=644 мкс
+R6order: presented цикл 99 n normal t=49960.058727
+R6pair: presented цикл 99 tx t=49960.058727
+R6pair: цикл 100 цвет cyan commit normal=49960.442247 tx=49960.442972 разница=726 мкс
+R6order: presented цикл 100 n normal t=49960.475376
+R6pair: presented цикл 100 tx t=49960.475376
+R6pair: цикл 101 цвет red commit normal=49960.871844 tx=49960.872499 разница=655 мкс
+R6order: presented цикл 101 n normal t=49960.892026
+R6pair: presented цикл 101 tx t=49960.908692
+R6pair: цикл 102 цвет cyan commit normal=49961.305189 tx=49961.305899 разница=710 мкс
+R6order: presented цикл 102 n normal t=49961.325342
+R6pair: presented цикл 102 tx t=49961.342008
+R6pair: цикл 103 цвет red commit normal=49961.725450 tx=49961.726097 разница=647 мкс
+R6order: presented цикл 103 n normal t=49961.758658
+R6pair: presented цикл 103 tx t=49961.758658
+R6pair: цикл 104 цвет cyan commit normal=49962.142063 tx=49962.142724 разница=661 мкс
+R6order: presented цикл 104 n normal t=49962.175308
+R6pair: presented цикл 104 tx t=49962.175308
+R6pair: цикл 105 цвет red commit normal=49962.558770 tx=49962.559485 разница=715 мкс
+R6order: presented цикл 105 n normal t=49962.591958
+R6pair: presented цикл 105 tx t=49962.591958
+R6pair: цикл 106 цвет cyan commit normal=49962.988498 tx=49962.989191 разница=693 мкс
+R6order: presented цикл 106 n normal t=49963.008608
+R6pair: presented цикл 106 tx t=49963.025274
+R6pair: цикл 107 цвет red commit normal=49963.408687 tx=49963.409344 разница=658 мкс
+R6order: presented цикл 107 n normal t=49963.441924
+R6pair: presented цикл 107 tx t=49963.441924
+R6pair: цикл 108 цвет cyan commit normal=49963.825439 tx=49963.826117 разница=678 мкс
+R6order: presented цикл 108 n normal t=49963.858574
+R6pair: presented цикл 108 tx t=49963.858574
+R6pair: цикл 109 цвет red commit normal=49964.241970 tx=49964.242642 разница=673 мкс
+R6order: presented цикл 109 n normal t=49964.275223
+R6pair: presented цикл 109 tx t=49964.275223
+R6pair: цикл 110 цвет cyan commit normal=49964.658634 tx=49964.659287 разница=653 мкс
+R6order: presented цикл 110 n normal t=49964.691873
+R6pair: presented цикл 110 tx t=49964.691873
+R6pair: цикл 111 цвет red commit normal=49965.088331 tx=49965.088986 разница=655 мкс
+R6order: presented цикл 111 n normal t=49965.108523
+R6pair: presented цикл 111 tx t=49965.125189
+R6pair: цикл 112 цвет cyan commit normal=49965.521629 tx=49965.522280 разница=651 мкс
+R6order: presented цикл 112 n normal t=49965.541839
+R6pair: presented цикл 112 tx t=49965.558505
+R6pair: цикл 113 цвет red commit normal=49965.954968 tx=49965.955632 разница=663 мкс
+R6order: presented цикл 113 n normal t=49965.975155
+R6pair: presented цикл 113 tx t=49965.991821
+R6pair: цикл 114 цвет cyan commit normal=49966.392013 tx=49966.392730 разница=717 мкс
+R6order: presented цикл 114 n normal t=49966.425137
+R6pair: presented цикл 114 tx t=49966.425137
+R6pair: цикл 115 цвет red commit normal=49966.821629 tx=49966.822289 разница=660 мкс
+R6order: presented цикл 115 n normal t=49966.841787
+R6pair: presented цикл 115 tx t=49966.858453
+R6pair: цикл 116 цвет cyan commit normal=49967.254913 tx=49967.255572 разница=659 мкс
+R6order: presented цикл 116 n normal t=49967.275103
+R6pair: presented цикл 116 tx t=49967.291769
+R6pair: цикл 117 цвет red commit normal=49967.691994 tx=49967.692719 разница=724 мкс
+R6order: presented цикл 117 n normal t=49967.725085
+R6pair: presented цикл 117 tx t=49967.725085
+R6pair: цикл 118 цвет cyan commit normal=49968.108574 tx=49968.109270 разница=696 мкс
+R6order: presented цикл 118 n normal t=49968.141735
+R6pair: presented цикл 118 tx t=49968.141735
+R6pair: цикл 119 цвет red commit normal=49968.538209 tx=49968.538882 разница=673 мкс
+R6order: presented цикл 119 n normal t=49968.558385
+R6pair: presented цикл 119 tx t=49968.575051
+R6pair: цикл 120 цвет cyan commit normal=49968.975165 tx=49968.975947 разница=783 мкс
+R6order: presented цикл 120 n normal t=49969.008367
+R6pair: presented цикл 120 tx t=49969.008367
+R6pair: цикл 121 цвет red commit normal=49969.404833 tx=49969.405546 разница=713 мкс
+R6order: presented цикл 121 n normal t=49969.425017
+R6pair: presented цикл 121 tx t=49969.441683
+R6pair: цикл 122 цвет cyan commit normal=49969.838135 tx=49969.838794 разница=659 мкс
+R6order: presented цикл 122 n normal t=49969.858333
+R6pair: presented цикл 122 tx t=49969.874999
+R6pair: цикл 123 цвет red commit normal=49970.271458 tx=49970.272125 разница=667 мкс
+R6order: presented цикл 123 n normal t=49970.291649
+R6pair: presented цикл 123 tx t=49970.308314
+R6pair: цикл 124 цвет cyan commit normal=49970.704786 tx=49970.705442 разница=656 мкс
+R6order: presented цикл 124 n normal t=49970.724964
+R6pair: presented цикл 124 tx t=49970.741631
+R6pair: цикл 125 цвет red commit normal=49971.125211 tx=49971.125984 разница=773 мкс
+R6order: presented цикл 125 n normal t=49971.158281
+R6pair: presented цикл 125 tx t=49971.158281
+R6pair: цикл 126 цвет cyan commit normal=49971.554845 tx=49971.555573 разница=729 мкс
+R6order: presented цикл 126 n normal t=49971.574930
+R6pair: presented цикл 126 tx t=49971.591597
+R6pair: цикл 127 цвет red commit normal=49971.991732 tx=49971.992426 разница=694 мкс
+R6order: presented цикл 127 n normal t=49972.024912
+R6pair: presented цикл 127 tx t=49972.024912
+R6pair: цикл 128 цвет cyan commit normal=49972.408493 tx=49972.409266 разница=773 мкс
+R6order: presented цикл 128 n normal t=49972.441562
+R6pair: presented цикл 128 tx t=49972.441562
+R6pair: цикл 129 цвет red commit normal=49972.838109 tx=49972.838852 разница=743 мкс
+R6order: presented цикл 129 n normal t=49972.858212
+R6pair: presented цикл 129 tx t=49972.874878
+R6pair: цикл 130 цвет cyan commit normal=49973.258438 tx=49973.259181 разница=742 мкс
+R6order: presented цикл 130 n normal t=49973.291528
+R6pair: presented цикл 130 tx t=49973.291528
+R6pair: цикл 131 цвет red commit normal=49973.688078 tx=49973.688794 разница=716 мкс
+R6order: presented цикл 131 n normal t=49973.708178
+R6pair: presented цикл 131 tx t=49973.724844
+R6pair: цикл 132 цвет cyan commit normal=49974.124980 tx=49974.125671 разница=691 мкс
+R6order: presented цикл 132 n normal t=49974.158161
+R6pair: presented цикл 132 tx t=49974.158161
+R6pair: цикл 133 цвет red commit normal=49974.541636 tx=49974.542352 разница=716 мкс
+R6order: presented цикл 133 n normal t=49974.574810
+R6pair: presented цикл 133 tx t=49974.574810
+R6pair: цикл 134 цвет cyan commit normal=49974.958255 tx=49974.958930 разница=674 мкс
+R6order: presented цикл 134 n normal t=49974.991461
+R6pair: presented цикл 134 tx t=49974.991461
+R6pair: цикл 135 цвет red commit normal=49975.374896 tx=49975.375571 разница=675 мкс
+R6order: presented цикл 135 n normal t=49975.408110
+R6pair: presented цикл 135 tx t=49975.408110
+R6pair: цикл 136 цвет cyan commit normal=49975.808213 tx=49975.808883 разница=670 мкс
+R6order: presented цикл 136 n normal t=49975.841427
+R6pair: presented цикл 136 tx t=49975.841427
+R6pair: цикл 137 цвет red commit normal=49976.224852 tx=49976.225521 разница=670 мкс
+R6order: presented цикл 137 n normal t=49976.258077
+R6pair: presented цикл 137 tx t=49976.258077
+R6pair: цикл 138 цвет cyan commit normal=49976.650396 tx=49976.651063 разница=667 мкс
+R6order: presented цикл 138 n normal t=49976.674727
+R6pair: presented цикл 138 tx t=49976.674727
+R6pair: цикл 139 цвет red commit normal=49977.074942 tx=49977.075568 разница=626 мкс
+R6order: presented цикл 139 n normal t=49977.108043
+R6pair: presented цикл 139 tx t=49977.108043
+R6pair: верхняя половина — транзакционный, нижняя — обычный путь; цвет меняется раз в 0,4 с
+R6order: presented цикл 0 ? normal t=49979.974595
+R6order: presented цикл 1 n normal t=0.000000
+R6pair: presented цикл 1 tx t=0.000000
+R6pair: цикл 1 цвет red commit normal=49981.492588 tx=49981.516170 разница=23581 мкс
+R6pair: цикл 2 цвет cyan commit normal=49981.925325 tx=49981.949208 разница=23883 мкс
+R6order: presented цикл 2 n normal t=49981.957849
+R6pair: presented цикл 2 tx t=49981.974515
+R6pair: цикл 3 цвет red commit normal=49982.358025 tx=49982.379913 разница=21889 мкс
+R6order: presented цикл 3 n normal t=49982.391165
+R6pair: presented цикл 3 tx t=49982.407831
+R6pair: цикл 4 цвет cyan commit normal=49982.774687 tx=49982.796743 разница=22056 мкс
+R6order: presented цикл 4 n normal t=49982.807815
+R6pair: presented цикл 4 tx t=49982.824481
+R6order: presented цикл 5 n normal t=49983.224465
+R6pair: цикл 5 цвет red commit normal=49983.204379 tx=49983.225418 разница=21039 мкс
+R6pair: presented цикл 5 tx t=49983.257797
+R6pair: цикл 6 цвет cyan commit normal=49983.624585 tx=49983.646407 разница=21822 мкс
+R6order: presented цикл 6 n normal t=49983.657780
+R6pair: presented цикл 6 tx t=49983.674446
+R6pair: цикл 7 цвет red commit normal=49984.041242 tx=49984.063051 разница=21809 мкс
+R6order: presented цикл 7 n normal t=49984.074430
+R6pair: presented цикл 7 tx t=49984.091096
+R6pair: цикл 8 цвет cyan commit normal=49984.474555 tx=49984.496455 разница=21901 мкс
+R6order: presented цикл 8 n normal t=49984.507746
+R6pair: presented цикл 8 tx t=49984.524412
+R6pair: цикл 9 цвет red commit normal=49984.891184 tx=49984.913011 разница=21827 мкс
+R6order: presented цикл 9 n normal t=49984.924396
+R6pair: presented цикл 9 tx t=49984.941062
+R6pair: цикл 10 цвет cyan commit normal=49985.307871 tx=49985.329749 разница=21878 мкс
+R6order: presented цикл 10 n normal t=49985.341046
+R6pair: presented цикл 10 tx t=49985.357712
+R6pair: цикл 11 цвет red commit normal=49985.724573 tx=49985.746512 разница=21938 мкс
+R6order: presented цикл 11 n normal t=49985.757696
+R6pair: presented цикл 11 tx t=49985.774362
+R6pair: цикл 12 цвет cyan commit normal=49986.141213 tx=49986.163019 разница=21806 мкс
+R6order: presented цикл 12 n normal t=49986.174346
+R6pair: presented цикл 12 tx t=49986.191012
+R6pair: цикл 13 цвет red commit normal=49986.574489 tx=49986.596301 разница=21812 мкс
+R6order: presented цикл 13 n normal t=49986.607662
+R6pair: presented цикл 13 tx t=49986.624328
+R6pair: цикл 14 цвет cyan commit normal=49986.991099 tx=49987.012937 разница=21838 мкс
+R6order: presented цикл 14 n normal t=49987.024312
+R6pair: presented цикл 14 tx t=49987.040978
+R6pair: цикл 15 цвет red commit normal=49987.414901 tx=49987.436742 разница=21841 мкс
+R6order: presented цикл 15 n normal t=49987.440962
+R6pair: presented цикл 15 tx t=49987.457628
+R6order: presented цикл 16 n normal t=49987.857612
+R6pair: цикл 16 цвет cyan commit normal=49987.837568 tx=49987.858627 разница=21059 мкс
+R6pair: presented цикл 16 tx t=49987.890944
+R6pair: цикл 17 цвет red commit normal=49988.257734 tx=49988.279632 разница=21898 мкс
+R6order: presented цикл 17 n normal t=49988.290928
+R6pair: presented цикл 17 tx t=49988.307594
+R6pair: цикл 18 цвет cyan commit normal=49988.674392 tx=49988.696224 разница=21833 мкс
+R6order: presented цикл 18 n normal t=49988.707578
+R6pair: presented цикл 18 tx t=49988.724244
+R6order: presented цикл 19 n normal t=49989.124228
+R6pair: цикл 19 цвет red commit normal=49989.104133 tx=49989.125228 разница=21096 мкс
+R6pair: presented цикл 19 tx t=49989.157560
+R6order: presented цикл 20 n normal t=49989.540878
+R6pair: цикл 20 цвет cyan commit normal=49989.520748 tx=49989.541826 разница=21078 мкс
+R6pair: presented цикл 20 tx t=49989.574210
+R6pair: цикл 21 цвет red commit normal=49989.941055 tx=49989.962952 разница=21897 мкс
+R6order: presented цикл 21 n normal t=49989.974194
+R6pair: presented цикл 21 tx t=49989.990860
+R6order: presented цикл 22 n normal t=49990.390844
+R6pair: цикл 22 цвет cyan commit normal=49990.370799 tx=49990.392912 разница=22112 мкс
+R6pair: presented цикл 22 tx t=49990.424176
+R6pair: цикл 23 цвет red commit normal=49990.791060 tx=49990.813029 разница=21969 мкс
+R6order: presented цикл 23 n normal t=49990.824160
+R6pair: presented цикл 23 tx t=49990.840826
+R6order: presented цикл 24 n normal t=49991.240810
+R6pair: цикл 24 цвет cyan commit normal=49991.220755 tx=49991.241843 разница=21088 мкс
+R6pair: presented цикл 24 tx t=49991.274142
+R6order: presented цикл 25 n normal t=49991.674126
+R6pair: цикл 25 цвет red commit normal=49991.650463 tx=49991.672365 разница=21902 мкс
+R6pair: presented цикл 25 tx t=49991.707458
+R6order: presented цикл 26 n normal t=49992.090776
+R6pair: цикл 26 цвет cyan commit normal=49992.070672 tx=49992.091717 разница=21045 мкс
+R6pair: presented цикл 26 tx t=49992.124108
+R6order: presented цикл 27 n normal t=49992.524092
+R6pair: цикл 27 цвет red commit normal=49992.504028 tx=49992.525112 разница=21083 мкс
+R6pair: presented цикл 27 tx t=49992.557424
+R6pair: цикл 28 цвет cyan commit normal=49992.924269 tx=49992.946186 разница=21917 мкс
+R6order: presented цикл 28 n normal t=49992.957408
+R6pair: presented цикл 28 tx t=49992.974074
+R6pair: цикл 29 цвет red commit normal=49993.340899 tx=49993.362819 разница=21920 мкс
+R6order: presented цикл 29 n normal t=49993.374058
+R6pair: presented цикл 29 tx t=49993.390724
+R6pair: цикл 30 цвет cyan commit normal=49993.774191 tx=49993.796086 разница=21895 мкс
+R6order: presented цикл 30 n normal t=49993.807374
+R6pair: presented цикл 30 tx t=49993.824040
+R6order: presented цикл 31 n normal t=49994.224024
+R6pair: цикл 31 цвет red commit normal=49994.203920 tx=49994.224967 разница=21047 мкс
+R6pair: presented цикл 31 tx t=49994.257356
+R6pair: цикл 32 цвет cyan commit normal=49994.624120 tx=49994.646013 разница=21893 мкс
+R6order: presented цикл 32 n normal t=49994.657340
+R6pair: presented цикл 32 tx t=49994.674006
+R6order: presented цикл 33 n normal t=49995.073990
+R6pair: цикл 33 цвет red commit normal=49995.053916 tx=49995.074899 разница=20982 мкс
+R6pair: presented цикл 33 tx t=49995.107322
+R6pair: цикл 34 цвет cyan commit normal=49995.474131 tx=49995.496045 разница=21914 мкс
+R6order: presented цикл 34 n normal t=49995.507306
+R6pair: presented цикл 34 tx t=49995.523972
+R6pair: цикл 35 цвет red commit normal=49995.890720 tx=49995.912529 разница=21810 мкс
+R6order: presented цикл 35 n normal t=49995.923956
+R6pair: presented цикл 35 tx t=49995.940622
+R6order: presented цикл 36 n normal t=49996.340606
+R6pair: цикл 36 цвет cyan commit normal=49996.320422 tx=49996.341471 разница=21050 мкс
+R6pair: presented цикл 36 tx t=49996.373938
+R6pair: цикл 37 цвет red commit normal=49996.740679 tx=49996.762512 разница=21833 мкс
+R6order: presented цикл 37 n normal t=49996.773922
+R6pair: presented цикл 37 tx t=49996.790588
+R6pair: цикл 38 цвет cyan commit normal=49997.160585 tx=49997.182450 разница=21865 мкс
+R6order: presented цикл 38 n normal t=49997.190572
+R6pair: presented цикл 38 tx t=49997.207238
+R6order: presented цикл 39 n normal t=49997.607222
+R6pair: цикл 39 цвет red commit normal=49997.587094 tx=49997.608315 разница=21221 мкс
+R6pair: presented цикл 39 tx t=49997.640554
+R6pair: цикл 40 цвет cyan commit normal=49998.007337 tx=49998.029212 разница=21875 мкс
+R6order: presented цикл 40 n normal t=49998.040538
+R6pair: presented цикл 40 tx t=49998.057204
+R6pair: цикл 41 цвет red commit normal=49998.424015 tx=49998.445918 разница=21903 мкс
+R6order: presented цикл 41 n normal t=49998.457188
+R6pair: presented цикл 41 tx t=49998.473854
+R6pair: цикл 42 цвет cyan commit normal=49998.840620 tx=49998.862478 разница=21858 мкс
+R6order: presented цикл 42 n normal t=49998.873838
+R6pair: presented цикл 42 tx t=49998.890504
+R6order: presented цикл 43 n normal t=49999.290488
+R6pair: цикл 43 цвет red commit normal=49999.270332 tx=49999.291691 разница=21358 мкс
+R6pair: presented цикл 43 tx t=49999.323820
+R6order: presented цикл 44 n normal t=49999.707138
+R6pair: цикл 44 цвет cyan commit normal=49999.686964 tx=49999.708275 разница=21311 мкс
+R6pair: presented цикл 44 tx t=49999.740470
+R6pair: цикл 45 цвет red commit normal=50000.107200 tx=50000.129040 разница=21840 мкс
+R6order: presented цикл 45 n normal t=50000.140454
+R6pair: presented цикл 45 tx t=50000.157121
+R6order: presented цикл 46 n normal t=50000.557105
+R6pair: цикл 46 цвет cyan commit normal=50000.536948 tx=50000.558134 разница=21186 мкс
+R6pair: presented цикл 46 tx t=50000.590437
+R6pair: цикл 47 цвет red commit normal=50000.957247 tx=50000.979129 разница=21882 мкс
+R6order: presented цикл 47 n normal t=50000.990421
+R6pair: presented цикл 47 tx t=50001.007087
+R6pair: цикл 48 цвет cyan commit normal=50001.373850 tx=50001.395724 разница=21874 мкс
+R6order: presented цикл 48 n normal t=50001.407071
+R6pair: presented цикл 48 tx t=50001.423737
+R6pair: цикл 49 цвет red commit normal=50001.790496 tx=50001.812335 разница=21839 мкс
+R6order: presented цикл 49 n normal t=50001.823721
+R6pair: presented цикл 49 tx t=50001.840387
+R6order: presented цикл 50 n normal t=50002.240371
+R6pair: цикл 50 цвет cyan commit normal=50002.220193 tx=50002.242068 разница=21875 мкс
+R6pair: presented цикл 50 tx t=50002.273703
+R6pair: цикл 51 цвет red commit normal=50002.640466 tx=50002.662342 разница=21876 мкс
+R6order: presented цикл 51 n normal t=50002.673687
+R6pair: presented цикл 51 tx t=50002.690353
+R6pair: цикл 52 цвет cyan commit normal=50003.073792 tx=50003.095640 разница=21848 мкс
+R6order: presented цикл 52 n normal t=50003.107003
+R6pair: presented цикл 52 tx t=50003.123669
+R6order: presented цикл 53 n normal t=50003.523653
+R6pair: цикл 53 цвет red commit normal=50003.503571 tx=50003.524681 разница=21110 мкс
+R6pair: presented цикл 53 tx t=50003.556985
+R6order: presented цикл 54 n normal t=50003.956969
+R6pair: цикл 54 цвет cyan commit normal=50003.936813 tx=50003.958706 разница=21893 мкс
+R6pair: presented цикл 54 tx t=50003.990301
+R6pair: цикл 55 цвет red commit normal=50004.357076 tx=50004.378917 разница=21842 мкс
+R6order: presented цикл 55 n normal t=50004.390286
+R6pair: presented цикл 55 tx t=50004.406952
+R6pair: цикл 56 цвет cyan commit normal=50004.790480 tx=50004.812362 разница=21883 мкс
+R6order: presented цикл 56 n normal t=50004.823602
+R6pair: presented цикл 56 tx t=50004.840268
+R6pair: цикл 57 цвет red commit normal=50005.207027 tx=50005.228855 разница=21828 мкс
+R6order: presented цикл 57 n normal t=50005.240252
+R6pair: presented цикл 57 tx t=50005.256918
+R6order: presented цикл 58 n normal t=50005.656902
+R6pair: цикл 58 цвет cyan commit normal=50005.636745 tx=50005.657954 разница=21209 мкс
+R6pair: presented цикл 58 tx t=50005.690234
+R6order: presented цикл 59 n normal t=50006.090218
+R6pair: цикл 59 цвет red commit normal=50006.070030 tx=50006.091251 разница=21221 мкс
+R6pair: presented цикл 59 tx t=50006.123550
+R6pair: цикл 60 цвет cyan commit normal=50006.490397 tx=50006.512308 разница=21911 мкс
+R6order: presented цикл 60 n normal t=50006.523534
+R6pair: presented цикл 60 tx t=50006.540200
+R6order: presented цикл 61 n normal t=50006.940184
+R6pair: цикл 61 цвет red commit normal=50006.920040 tx=50006.941289 разница=21249 мкс
+R6pair: presented цикл 61 tx t=50006.973516
+R6pair: цикл 62 цвет cyan commit normal=50007.340281 tx=50007.362188 разница=21907 мкс
+R6order: presented цикл 62 n normal t=50007.373500
+R6pair: presented цикл 62 tx t=50007.390166
+R6pair: цикл 63 цвет red commit normal=50007.756974 tx=50007.778896 разница=21922 мкс
+R6order: presented цикл 63 n normal t=50007.790151
+R6pair: presented цикл 63 tx t=50007.806817
+R6pair: цикл 64 цвет cyan commit normal=50008.173624 tx=50008.195442 разница=21818 мкс
+R6order: presented цикл 64 n normal t=50008.206801
+R6pair: presented цикл 64 tx t=50008.223467
+R6pair: цикл 65 цвет red commit normal=50008.590228 tx=50008.612056 разница=21829 мкс
+R6order: presented цикл 65 n normal t=50008.623451
+R6pair: presented цикл 65 tx t=50008.640117
+R6pair: цикл 66 цвет cyan commit normal=50009.006853 tx=50009.028683 разница=21829 мкс
+R6order: presented цикл 66 n normal t=50009.040101
+R6pair: presented цикл 66 tx t=50009.056767
+R6pair: цикл 67 цвет red commit normal=50009.423509 tx=50009.445316 разница=21808 мкс
+R6order: presented цикл 67 n normal t=50009.456751
+R6pair: presented цикл 67 tx t=50009.473417
+R6order: presented цикл 68 n normal t=50009.873401
+R6pair: цикл 68 цвет cyan commit normal=50009.853240 tx=50009.874445 разница=21205 мкс
+R6pair: presented цикл 68 tx t=50009.906733
+R6pair: цикл 69 цвет red commit normal=50010.273520 tx=50010.295333 разница=21812 мкс
+R6order: presented цикл 69 n normal t=50010.306717
+R6pair: presented цикл 69 tx t=50010.323383
+R6pair: цикл 70 цвет cyan commit normal=50010.690121 tx=50010.711930 разница=21809 мкс
+R6order: presented цикл 70 n normal t=50010.723368
+R6pair: presented цикл 70 tx t=50010.740034
+R6order: presented цикл 71 n normal t=50011.140018
+R6pair: цикл 71 цвет red commit normal=50011.119819 tx=50011.141040 разница=21221 мкс
+R6pair: presented цикл 71 tx t=50011.173350
+R6order: presented цикл 72 n normal t=50011.556668
+R6pair: цикл 72 цвет cyan commit normal=50011.536483 tx=50011.557804 разница=21321 мкс
+R6pair: presented цикл 72 tx t=50011.590000
+R6order: presented цикл 73 n normal t=50011.989984
+R6pair: цикл 73 цвет red commit normal=50011.969910 tx=50011.991159 разница=21249 мкс
+R6pair: presented цикл 73 tx t=50012.023316
+R6pair: цикл 74 цвет cyan commit normal=50012.391139 tx=50012.413093 разница=21955 мкс
+R6order: presented цикл 74 n normal t=50012.423300
+R6pair: presented цикл 74 tx t=50012.439966
+R6pair: цикл 75 цвет red commit normal=50012.806787 tx=50012.828804 разница=22017 мкс
+R6order: presented цикл 75 n normal t=50012.839950
+R6pair: presented цикл 75 tx t=50012.856616
+R6pair: цикл 76 цвет cyan commit normal=50013.223525 tx=50013.244894 разница=21369 мкс
+R6order: presented цикл 76 n normal t=50013.256600
+R6pair: presented цикл 76 tx t=50013.273267
+R6pair: цикл 77 цвет red commit normal=50013.640051 tx=50013.661894 разница=21843 мкс
+R6order: presented цикл 77 n normal t=50013.673251
+R6pair: presented цикл 77 tx t=50013.689917
+R6pair: цикл 78 цвет cyan commit normal=50014.056691 tx=50014.078588 разница=21897 мкс
+R6order: presented цикл 78 n normal t=50014.089901
+R6pair: presented цикл 78 tx t=50014.106567
+R6pair: цикл 79 цвет red commit normal=50014.473351 tx=50014.495195 разница=21844 мкс
+R6order: presented цикл 79 n normal t=50014.506551
+R6pair: presented цикл 79 tx t=50014.523217
+R6order: presented цикл 80 n normal t=50014.923201
+R6pair: цикл 80 цвет cyan commit normal=50014.903063 tx=50014.924942 разница=21879 мкс
+R6pair: presented цикл 80 tx t=50014.956533
+R6order: presented цикл 81 n normal t=50015.339851
+R6pair: цикл 81 цвет red commit normal=50015.319674 tx=50015.340935 разница=21261 мкс
+R6pair: presented цикл 81 tx t=50015.373183
+R6pair: цикл 82 цвет cyan commit normal=50015.739906 tx=50015.761733 разница=21828 мкс
+R6order: presented цикл 82 n normal t=50015.773168
+R6pair: presented цикл 82 tx t=50015.789834
+R6pair: цикл 83 цвет red commit normal=50016.156603 tx=50016.178373 разница=21770 мкс
+R6order: presented цикл 83 n normal t=50016.189818
+R6pair: presented цикл 83 tx t=50016.206484
+R6pair: цикл 84 цвет cyan commit normal=50016.589885 tx=50016.611681 разница=21795 мкс
+R6order: presented цикл 84 n normal t=50016.623134
+R6pair: presented цикл 84 tx t=50016.639800
+R6pair: цикл 85 цвет red commit normal=50017.006529 tx=50017.028366 разница=21837 мкс
+R6order: presented цикл 85 n normal t=50017.039784
+R6pair: presented цикл 85 tx t=50017.056450
+R6order: presented цикл 86 n normal t=50017.456434
+R6pair: цикл 86 цвет cyan commit normal=50017.436231 tx=50017.457434 разница=21203 мкс
+R6pair: presented цикл 86 tx t=50017.489766
+R6pair: цикл 87 цвет red commit normal=50017.856559 tx=50017.878423 разница=21863 мкс
+R6order: presented цикл 87 n normal t=50017.889750
+R6pair: presented цикл 87 tx t=50017.906417
+R6pair: цикл 88 цвет cyan commit normal=50018.273159 tx=50018.295003 разница=21844 мкс
+R6order: presented цикл 88 n normal t=50018.306401
+R6pair: presented цикл 88 tx t=50018.323067
+R6pair: цикл 89 цвет red commit normal=50018.689792 tx=50018.711618 разница=21826 мкс
+R6order: presented цикл 89 n normal t=50018.723051
+R6pair: presented цикл 89 tx t=50018.739717
+R6pair: цикл 90 цвет cyan commit normal=50019.106506 tx=50019.128404 разница=21898 мкс
+R6order: presented цикл 90 n normal t=50019.139701
+R6pair: presented цикл 90 tx t=50019.156367
+R6order: presented цикл 91 n normal t=50019.556351
+R6pair: цикл 91 цвет red commit normal=50019.536227 tx=50019.557427 разница=21200 мкс
+R6pair: presented цикл 91 tx t=50019.589683
+R6pair: цикл 92 цвет cyan commit normal=50019.956422 tx=50019.978210 разница=21788 мкс
+R6order: presented цикл 92 n normal t=50019.989668
+R6pair: presented цикл 92 tx t=50020.006333
+R6order: presented цикл 93 n normal t=50020.406318
+R6pair: цикл 93 цвет red commit normal=50020.386117 tx=50020.407332 разница=21215 мкс
+R6pair: presented цикл 93 tx t=50020.439650
+R6pair: цикл 94 цвет cyan commit normal=50020.806380 tx=50020.828188 разница=21808 мкс
+R6order: presented цикл 94 n normal t=50020.839634
+R6pair: presented цикл 94 tx t=50020.856300
+R6pair: цикл 95 цвет red commit normal=50021.223137 tx=50021.245060 разница=21922 мкс
+R6order: presented цикл 95 n normal t=50021.256284
+R6pair: presented цикл 95 tx t=50021.272950
+R6order: presented цикл 96 n normal t=50021.672934
+R6pair: цикл 96 цвет cyan commit normal=50021.652761 tx=50021.673976 разница=21215 мкс
+R6pair: presented цикл 96 tx t=50021.706266
+R6order: presented цикл 97 n normal t=50022.106250
+R6pair: цикл 97 цвет red commit normal=50022.086082 tx=50022.107290 разница=21208 мкс
+R6pair: presented цикл 97 tx t=50022.139582
+R6pair: цикл 98 цвет cyan commit normal=50022.509674 tx=50022.531486 разница=21811 мкс
+R6order: presented цикл 98 n normal t=50022.539567
+R6pair: presented цикл 98 tx t=50022.556233
+R6order: presented цикл 99 n normal t=50022.956217
+R6pair: цикл 99 цвет red commit normal=50022.936172 tx=50022.957336 разница=21164 мкс
+R6pair: presented цикл 99 tx t=50022.989549
+R6order: presented цикл 100 n normal t=50023.372867
+R6pair: цикл 100 цвет cyan commit normal=50023.352776 tx=50023.373925 разница=21150 мкс
+R6pair: presented цикл 100 tx t=50023.406199
+R6pair: цикл 101 цвет red commit normal=50023.773010 tx=50023.794910 разница=21900 мкс
+R6order: presented цикл 101 n normal t=50023.806183
+R6pair: presented цикл 101 tx t=50023.822849
+R6order: presented цикл 102 n normal t=50024.222834
+R6pair: цикл 102 цвет cyan commit normal=50024.202740 tx=50024.224669 разница=21929 мкс
+R6pair: presented цикл 102 tx t=50024.256166
+R6pair: цикл 103 цвет red commit normal=50024.622915 tx=50024.644771 разница=21856 мкс
+R6order: presented цикл 103 n normal t=50024.656150
+R6pair: presented цикл 103 tx t=50024.672816
+R6pair: цикл 104 цвет cyan commit normal=50025.039643 tx=50025.061498 разница=21855 мкс
+R6order: presented цикл 104 n normal t=50025.072800
+R6pair: presented цикл 104 tx t=50025.089466
+R6pair: цикл 105 цвет red commit normal=50025.456214 tx=50025.478068 разница=21854 мкс
+R6order: presented цикл 105 n normal t=50025.489450
+R6pair: presented цикл 105 tx t=50025.506116
+R6pair: цикл 106 цвет cyan commit normal=50025.872866 tx=50025.894646 разница=21780 мкс
+R6order: presented цикл 106 n normal t=50025.906100
+R6pair: presented цикл 106 tx t=50025.922766
+R6pair: цикл 107 цвет red commit normal=50026.289599 tx=50026.311489 разница=21889 мкс
+R6order: presented цикл 107 n normal t=50026.322751
+R6pair: presented цикл 107 tx t=50026.339417
+R6pair: цикл 108 цвет cyan commit normal=50026.706202 tx=50026.728018 разница=21815 мкс
+R6order: presented цикл 108 n normal t=50026.739401
+R6pair: presented цикл 108 tx t=50026.756067
+R6pair: цикл 109 цвет red commit normal=50027.122872 tx=50027.144728 разница=21856 мкс
+R6order: presented цикл 109 n normal t=50027.156051
+R6pair: presented цикл 109 tx t=50027.172717
+R6pair: цикл 110 цвет cyan commit normal=50027.539508 tx=50027.561436 разница=21928 мкс
+R6order: presented цикл 110 n normal t=50027.572701
+R6pair: presented цикл 110 tx t=50027.589367
+R6pair: цикл 111 цвет red commit normal=50027.956148 tx=50027.978004 разница=21856 мкс
+R6order: presented цикл 111 n normal t=50027.989352
+R6pair: presented цикл 111 tx t=50028.006018
+R6order: presented цикл 112 n normal t=50028.406002
+R6pair: цикл 112 цвет cyan commit normal=50028.385854 tx=50028.407010 разница=21156 мкс
+R6pair: presented цикл 112 tx t=50028.439334
+R6order: presented цикл 113 n normal t=50028.839318
+R6pair: цикл 113 цвет red commit normal=50028.819115 tx=50028.840290 разница=21175 мкс
+R6pair: presented цикл 113 tx t=50028.872650
+R6pair: цикл 114 цвет cyan commit normal=50029.239430 tx=50029.261295 разница=21865 мкс
+R6order: presented цикл 114 n normal t=50029.272634
+R6pair: presented цикл 114 tx t=50029.289300
+R6pair: цикл 115 цвет red commit normal=50029.661261 tx=50029.683120 разница=21859 мкс
+R6order: presented цикл 115 n normal t=50029.689285
+R6pair: presented цикл 115 tx t=50029.705951
+R6pair: цикл 116 цвет cyan commit normal=50030.089393 tx=50030.111216 разница=21823 мкс
+R6order: presented цикл 116 n normal t=50030.122601
+R6pair: presented цикл 116 tx t=50030.139267
+R6pair: цикл 117 цвет red commit normal=50030.513438 tx=50030.535311 разница=21873 мкс
+R6order: presented цикл 117 n normal t=50030.539251
+R6pair: presented цикл 117 tx t=50030.555917
+R6pair: цикл 118 цвет cyan commit normal=50030.939329 tx=50030.961170 разница=21841 мкс
+R6order: presented цикл 118 n normal t=50030.972567
+R6pair: presented цикл 118 tx t=50030.989233
+R6order: presented цикл 119 n normal t=50031.389217
+R6pair: цикл 119 цвет red commit normal=50031.369048 tx=50031.390191 разница=21143 мкс
+R6pair: presented цикл 119 tx t=50031.422550
+R6pair: цикл 120 цвет cyan commit normal=50031.789350 tx=50031.811111 разница=21761 мкс
+R6order: presented цикл 120 n normal t=50031.822534
+R6pair: presented цикл 120 tx t=50031.839200
+R6order: presented цикл 121 n normal t=50032.239184
+R6pair: цикл 121 цвет red commit normal=50032.219009 tx=50032.240160 разница=21151 мкс
+R6pair: presented цикл 121 tx t=50032.272516
+R6order: presented цикл 122 n normal t=50032.655834
+R6pair: цикл 122 цвет cyan commit normal=50032.635696 tx=50032.656865 разница=21169 мкс
+R6pair: presented цикл 122 tx t=50032.689166
+R6order: presented цикл 123 n normal t=50033.089151
+R6pair: цикл 123 цвет red commit normal=50033.069083 tx=50033.091043 разница=21959 мкс
+R6pair: presented цикл 123 tx t=50033.122483
+R6order: presented цикл 124 n normal t=50033.522467
+R6pair: цикл 124 цвет cyan commit normal=50033.502342 tx=50033.523587 разница=21245 мкс
+R6pair: presented цикл 124 tx t=50033.555799
+R6order: presented цикл 125 n normal t=50033.955783
+R6pair: цикл 125 цвет red commit normal=50033.935730 tx=50033.956880 разница=21149 мкс
+R6pair: presented цикл 125 tx t=50033.989115
+R6pair: цикл 126 цвет cyan commit normal=50034.355924 tx=50034.377815 разница=21891 мкс
+R6order: presented цикл 126 n normal t=50034.389099
+R6pair: presented цикл 126 tx t=50034.405765
+R6pair: цикл 127 цвет red commit normal=50034.772564 tx=50034.794404 разница=21841 мкс
+R6order: presented цикл 127 n normal t=50034.805750
+R6pair: presented цикл 127 tx t=50034.822416
+R6order: presented цикл 128 n normal t=50035.222400
+R6pair: цикл 128 цвет cyan commit normal=50035.202218 tx=50035.224099 разница=21881 мкс
+R6pair: presented цикл 128 tx t=50035.255732
+R6order: presented цикл 129 n normal t=50035.655716
+R6pair: цикл 129 цвет red commit normal=50035.635547 tx=50035.656736 разница=21189 мкс
+R6pair: presented цикл 129 tx t=50035.689048
+R6order: presented цикл 130 n normal t=50036.089032
+R6pair: цикл 130 цвет cyan commit normal=50036.068883 tx=50036.090101 разница=21218 мкс
+R6pair: presented цикл 130 tx t=50036.122364
+R6pair: цикл 131 цвет red commit normal=50036.489110 tx=50036.510982 разница=21872 мкс
+R6order: presented цикл 131 n normal t=50036.522349
+R6pair: presented цикл 131 tx t=50036.539015
+R6pair: цикл 132 цвет cyan commit normal=50036.905786 tx=50036.927639 разница=21853 мкс
+R6order: presented цикл 132 n normal t=50036.938999
+R6pair: presented цикл 132 tx t=50036.955665
+R6pair: цикл 133 цвет red commit normal=50037.322396 tx=50037.344248 разница=21852 мкс
+R6order: presented цикл 133 n normal t=50037.355649
+R6pair: presented цикл 133 tx t=50037.372315
+R6order: presented цикл 134 n normal t=50037.772299
+R6pair: цикл 134 цвет cyan commit normal=50037.752160 tx=50037.773979 разница=21819 мкс
+R6pair: presented цикл 134 tx t=50037.805631
+R6pair: цикл 135 цвет red commit normal=50038.176882 tx=50038.198835 разница=21953 мкс
+R6order: presented цикл 135 n normal t=50038.205616
+R6pair: presented цикл 135 tx t=50038.222282
+R6pair: цикл 136 цвет cyan commit normal=50038.605800 tx=50038.627797 разница=21997 мкс
+R6order: presented цикл 136 n normal t=50038.638932
+R6pair: presented цикл 136 tx t=50038.655598
+R6pair: цикл 137 цвет red commit normal=50039.022454 tx=50039.044330 разница=21876 мкс
+R6order: presented цикл 137 n normal t=50039.055582
+R6pair: presented цикл 137 tx t=50039.072248
+R6pair: цикл 138 цвет cyan commit normal=50039.439147 tx=50039.460862 разница=21715 мкс
+R6order: presented цикл 138 n normal t=50039.472233
+R6pair: presented цикл 138 tx t=50039.488899
+R6order: presented цикл 139 n normal t=50039.888883
+R6pair: цикл 139 цвет red commit normal=50039.868578 tx=50039.889702 разница=21124 мкс
+R6pair: presented цикл 139 tx t=50039.922215
+R6order: presented цикл 140 n normal t=50040.305533
+R6pair: цикл 140 цвет cyan commit normal=50040.285481 tx=50040.307398 разница=21917 мкс
+R6pair: presented цикл 140 tx t=50040.338865
+R6pair: верхняя половина — обычный (контроль), нижняя — обычный путь; цвет меняется раз в 0,4 с
+R6order: presented цикл 0 ? normal t=50043.272083
+R6pair: цикл 1 цвет red commit normal=50044.790117 tx=50044.792611 разница=2494 мкс
+R6pair: presented цикл 1 normal t=0.000000
+R6order: presented цикл 1 n normal t=0.000000
+R6pair: цикл 2 цвет cyan commit normal=50045.212205 tx=50045.213524 разница=1319 мкс
+R6order: presented цикл 2 n normal t=50045.238672
+R6pair: presented цикл 2 normal t=50045.238672
+R6pair: цикл 3 цвет red commit normal=50045.635212 tx=50045.640151 разница=4939 мкс
+R6order: presented цикл 3 n normal t=50045.655322
+R6pair: presented цикл 3 normal t=50045.671988
+R6pair: цикл 4 цвет cyan commit normal=50046.068550 tx=50046.068846 разница=296 мкс
+R6order: presented цикл 4 n normal t=50046.088638
+R6pair: presented цикл 4 normal t=50046.088638
+R6pair: цикл 5 цвет red commit normal=50046.501947 tx=50046.502254 разница=306 мкс
+R6order: presented цикл 5 n normal t=50046.521954
+R6pair: presented цикл 5 normal t=50046.521954
+R6pair: цикл 6 цвет cyan commit normal=50046.918471 tx=50046.918762 разница=291 мкс
+R6order: presented цикл 6 n normal t=50046.938604
+R6pair: presented цикл 6 normal t=50046.938604
+R6pair: цикл 7 цвет red commit normal=50047.338687 tx=50047.338932 разница=245 мкс
+R6order: presented цикл 7 n normal t=50047.371920
+R6pair: presented цикл 7 normal t=50047.371920
+R6pair: цикл 8 цвет cyan commit normal=50047.772101 tx=50047.772414 разница=314 мкс
+R6order: presented цикл 8 n normal t=50047.805236
+R6pair: presented цикл 8 normal t=50047.805236
+R6pair: цикл 9 цвет red commit normal=50048.188670 tx=50048.188950 разница=280 мкс
+R6order: presented цикл 9 n normal t=50048.221886
+R6pair: presented цикл 9 normal t=50048.221886
+R6pair: цикл 10 цвет cyan commit normal=50048.618414 tx=50048.618706 разница=292 мкс
+R6order: presented цикл 10 n normal t=50048.638536
+R6pair: presented цикл 10 normal t=50048.638536
+R6pair: цикл 11 цвет red commit normal=50049.038698 tx=50049.038993 разница=296 мкс
+R6order: presented цикл 11 n normal t=50049.071852
+R6pair: presented цикл 11 normal t=50049.071852
+R6pair: цикл 12 цвет cyan commit normal=50049.468410 tx=50049.468690 разница=280 мкс
+R6order: presented цикл 12 n normal t=50049.488503
+R6pair: presented цикл 12 normal t=50049.488503
+R6pair: цикл 13 цвет red commit normal=50049.888607 tx=50049.888892 разница=285 мкс
+R6order: presented цикл 13 n normal t=50049.921819
+R6pair: presented цикл 13 normal t=50049.921819
+R6pair: цикл 14 цвет cyan commit normal=50050.323751 tx=50050.324016 разница=264 мкс
+R6order: presented цикл 14 n normal t=50050.355135
+R6pair: presented цикл 14 normal t=50050.355135
+R6pair: цикл 15 цвет red commit normal=50050.738623 tx=50050.738894 разница=271 мкс
+R6order: presented цикл 15 n normal t=50050.771785
+R6pair: presented цикл 15 normal t=50050.771785
+R6pair: цикл 16 цвет cyan commit normal=50051.155209 tx=50051.155484 разница=274 мкс
+R6order: presented цикл 16 n normal t=50051.188435
+R6pair: presented цикл 16 normal t=50051.188435
+R6pair: цикл 17 цвет red commit normal=50051.584927 tx=50051.585202 разница=275 мкс
+R6order: presented цикл 17 n normal t=50051.605085
+R6pair: presented цикл 17 normal t=50051.605085
+R6pair: цикл 18 цвет cyan commit normal=50052.001575 tx=50052.001848 разница=274 мкс
+R6order: presented цикл 18 n normal t=50052.021735
+R6pair: presented цикл 18 normal t=50052.021735
+R6pair: цикл 19 цвет red commit normal=50052.434889 tx=50052.435153 разница=264 мкс
+R6order: presented цикл 19 n normal t=50052.455051
+R6pair: presented цикл 19 normal t=50052.455051
+R6pair: цикл 20 цвет cyan commit normal=50052.855194 tx=50052.855491 разница=297 мкс
+R6order: presented цикл 20 n normal t=50052.888367
+R6pair: presented цикл 20 normal t=50052.888367
+R6pair: цикл 21 цвет red commit normal=50053.271915 tx=50053.272201 разница=285 мкс
+R6order: presented цикл 21 n normal t=50053.305018
+R6pair: presented цикл 21 normal t=50053.305018
+R6pair: цикл 22 цвет cyan commit normal=50053.707675 tx=50053.707959 разница=283 мкс
+R6order: presented цикл 22 n normal t=50053.738334
+R6pair: presented цикл 22 normal t=50053.738334
+R6pair: цикл 23 цвет red commit normal=50054.139263 tx=50054.139575 разница=312 мкс
+R6order: presented цикл 23 n normal t=50054.171650
+R6pair: presented цикл 23 normal t=50054.171650
+R6pair: цикл 24 цвет cyan commit normal=50054.555086 tx=50054.555365 разница=279 мкс
+R6order: presented цикл 24 n normal t=50054.588300
+R6pair: presented цикл 24 normal t=50054.588300
+R6pair: цикл 25 цвет red commit normal=50054.988442 tx=50054.988753 разница=311 мкс
+R6order: presented цикл 25 n normal t=50055.021616
+R6pair: presented цикл 25 normal t=50055.021616
+R6pair: цикл 26 цвет cyan commit normal=50055.405126 tx=50055.405417 разница=292 мкс
+R6order: presented цикл 26 n normal t=50055.438267
+R6pair: presented цикл 26 normal t=50055.438267
+R6pair: цикл 27 цвет red commit normal=50055.834821 tx=50055.835128 разница=308 мкс
+R6order: presented цикл 27 n normal t=50055.854917
+R6pair: presented цикл 27 normal t=50055.854917
+R6pair: цикл 28 цвет cyan commit normal=50056.268105 tx=50056.268386 разница=281 мкс
+R6order: presented цикл 28 n normal t=50056.288233
+R6pair: presented цикл 28 normal t=50056.288233
+R6pair: цикл 29 цвет red commit normal=50056.688331 tx=50056.688616 разница=284 мкс
+R6order: presented цикл 29 n normal t=50056.721549
+R6pair: presented цикл 29 normal t=50056.721549
+R6pair: цикл 30 цвет cyan commit normal=50057.121643 tx=50057.121912 разница=269 мкс
+R6order: presented цикл 30 n normal t=50057.154865
+R6pair: presented цикл 30 normal t=50057.154865
+R6pair: цикл 31 цвет red commit normal=50057.538281 tx=50057.538545 разница=263 мкс
+R6order: presented цикл 31 n normal t=50057.571515
+R6pair: presented цикл 31 normal t=50057.571515
+R6pair: цикл 32 цвет cyan commit normal=50057.968074 tx=50057.968377 разница=303 мкс
+R6order: presented цикл 32 n normal t=50057.988166
+R6pair: presented цикл 32 normal t=50057.988166
+R6pair: цикл 33 цвет red commit normal=50058.388302 tx=50058.388591 разница=288 мкс
+R6order: presented цикл 33 n normal t=50058.421482
+R6pair: presented цикл 33 normal t=50058.421482
+R6pair: цикл 34 цвет cyan commit normal=50058.818055 tx=50058.818345 разница=290 мкс
+R6order: presented цикл 34 n normal t=50058.838132
+R6pair: presented цикл 34 normal t=50058.838132
+R6pair: цикл 35 цвет red commit normal=50059.238319 tx=50059.238644 разница=325 мкс
+R6order: presented цикл 35 n normal t=50059.271448
+R6pair: presented цикл 35 normal t=50059.271448
+R6pair: цикл 36 цвет cyan commit normal=50059.668005 tx=50059.668315 разница=310 мкс
+R6order: presented цикл 36 n normal t=50059.688098
+R6pair: presented цикл 36 normal t=50059.688098
+R6pair: цикл 37 цвет red commit normal=50060.101269 tx=50060.101573 разница=304 мкс
+R6order: presented цикл 37 n normal t=50060.121415
+R6pair: presented цикл 37 normal t=50060.121415
+R6pair: цикл 38 цвет cyan commit normal=50060.521512 tx=50060.521800 разница=288 мкс
+R6order: presented цикл 38 n normal t=50060.554731
+R6pair: presented цикл 38 normal t=50060.554731
+R6pair: цикл 39 цвет red commit normal=50060.938164 tx=50060.938437 разница=273 мкс
+R6order: presented цикл 39 n normal t=50060.971381
+R6pair: presented цикл 39 normal t=50060.971381
+R6pair: цикл 40 цвет cyan commit normal=50061.354841 tx=50061.355167 разница=326 мкс
+R6order: presented цикл 40 n normal t=50061.388031
+R6pair: presented цикл 40 normal t=50061.388031
+R6pair: цикл 41 цвет red commit normal=50061.784542 tx=50061.784815 разница=272 мкс
+R6order: presented цикл 41 n normal t=50061.804681
+R6pair: presented цикл 41 normal t=50061.804681
+R6pair: цикл 42 цвет cyan commit normal=50062.204742 tx=50062.205005 разница=263 мкс
+R6order: presented цикл 42 n normal t=50062.237998
+R6pair: presented цикл 42 normal t=50062.237998
+R6pair: цикл 43 цвет red commit normal=50062.621407 tx=50062.621677 разница=271 мкс
+R6order: presented цикл 43 n normal t=50062.654648
+R6pair: presented цикл 43 normal t=50062.654648
+R6pair: цикл 44 цвет cyan commit normal=50063.051158 tx=50063.051461 разница=303 мкс
+R6order: presented цикл 44 n normal t=50063.071298
+R6pair: presented цикл 44 normal t=50063.071298
+R6pair: цикл 45 цвет red commit normal=50063.484524 tx=50063.484820 разница=296 мкс
+R6order: presented цикл 45 n normal t=50063.504614
+R6pair: presented цикл 45 normal t=50063.504614
+R6pair: цикл 46 цвет cyan commit normal=50063.888065 tx=50063.888345 разница=280 мкс
+R6order: presented цикл 46 n normal t=50063.921265
+R6pair: presented цикл 46 normal t=50063.921265
+R6pair: цикл 47 цвет red commit normal=50064.317794 tx=50064.318065 разница=271 мкс
+R6order: presented цикл 47 n normal t=50064.337915
+R6pair: presented цикл 47 normal t=50064.337915
+R6pair: цикл 48 цвет cyan commit normal=50064.737983 tx=50064.738245 разница=262 мкс
+R6order: presented цикл 48 n normal t=50064.771231
+R6pair: presented цикл 48 normal t=50064.771231
+R6pair: цикл 49 цвет red commit normal=50065.154675 tx=50065.154931 разница=255 мкс
+R6order: presented цикл 49 n normal t=50065.187882
+R6pair: presented цикл 49 normal t=50065.187882
+R6pair: цикл 50 цвет cyan commit normal=50065.584331 tx=50065.584597 разница=266 мкс
+R6order: presented цикл 50 n normal t=50065.604532
+R6pair: presented цикл 50 normal t=50065.604532
+R6pair: цикл 51 цвет red commit normal=50066.012360 tx=50066.012616 разница=257 мкс
+R6order: presented цикл 51 n normal t=50066.037848
+R6pair: presented цикл 51 normal t=50066.037848
+R6pair: цикл 52 цвет cyan commit normal=50066.434433 tx=50066.434755 разница=322 мкс
+R6order: presented цикл 52 n normal t=50066.454498
+R6pair: presented цикл 52 normal t=50066.454498
+R6pair: цикл 53 цвет red commit normal=50066.854636 tx=50066.854938 разница=302 мкс
+R6order: presented цикл 53 n normal t=50066.887814
+R6pair: presented цикл 53 normal t=50066.887814
+R6pair: цикл 54 цвет cyan commit normal=50067.274003 tx=50067.274301 разница=298 мкс
+R6order: presented цикл 54 n normal t=50067.304465
+R6pair: presented цикл 54 normal t=50067.304465
+R6pair: цикл 55 цвет red commit normal=50067.687959 tx=50067.688267 разница=308 мкс
+R6order: presented цикл 55 n normal t=50067.721115
+R6pair: presented цикл 55 normal t=50067.721115
+R6pair: цикл 56 цвет cyan commit normal=50068.121268 tx=50068.121563 разница=295 мкс
+R6order: presented цикл 56 n normal t=50068.154431
+R6pair: presented цикл 56 normal t=50068.154431
+R6pair: цикл 57 цвет red commit normal=50068.554536 tx=50068.554815 разница=280 мкс
+R6order: presented цикл 57 n normal t=50068.587748
+R6pair: presented цикл 57 normal t=50068.587748
+R6pair: цикл 58 цвет cyan commit normal=50068.984223 tx=50068.984523 разница=300 мкс
+R6order: presented цикл 58 n normal t=50069.004398
+R6pair: presented цикл 58 normal t=50069.004398
+R6pair: цикл 59 цвет red commit normal=50069.404496 tx=50069.404774 разница=278 мкс
+R6order: presented цикл 59 n normal t=50069.437714
+R6pair: presented цикл 59 normal t=50069.437714
+R6pair: цикл 60 цвет cyan commit normal=50069.834181 tx=50069.834464 разница=284 мкс
+R6order: presented цикл 60 n normal t=50069.854364
+R6pair: presented цикл 60 normal t=50069.854364
+R6pair: цикл 61 цвет red commit normal=50070.254539 tx=50070.254849 разница=310 мкс
+R6order: presented цикл 61 n normal t=50070.287681
+R6pair: presented цикл 61 normal t=50070.287681
+R6pair: цикл 62 цвет cyan commit normal=50070.684194 tx=50070.684486 разница=293 мкс
+R6order: presented цикл 62 n normal t=50070.704331
+R6pair: presented цикл 62 normal t=50070.704331
+R6pair: цикл 63 цвет red commit normal=50071.117470 tx=50071.117752 разница=282 мкс
+R6order: presented цикл 63 n normal t=50071.137647
+R6pair: presented цикл 63 normal t=50071.137647
+R6pair: цикл 64 цвет cyan commit normal=50071.550806 tx=50071.551092 разница=285 мкс
+R6order: presented цикл 64 n normal t=50071.570964
+R6pair: presented цикл 64 normal t=50071.570964
+R6pair: цикл 65 цвет red commit normal=50071.984142 tx=50071.984418 разница=276 мкс
+R6order: presented цикл 65 n normal t=50072.004280
+R6pair: presented цикл 65 normal t=50072.004280
+R6pair: цикл 66 цвет cyan commit normal=50072.404387 tx=50072.404736 разница=349 мкс
+R6order: presented цикл 66 n normal t=50072.437596
+R6pair: presented цикл 66 normal t=50072.437596
+R6pair: цикл 67 цвет red commit normal=50072.834117 tx=50072.834408 разница=292 мкс
+R6order: presented цикл 67 n normal t=50072.854247
+R6pair: presented цикл 67 normal t=50072.854247
+R6pair: цикл 68 цвет cyan commit normal=50073.250793 tx=50073.251097 разница=304 мкс
+R6order: presented цикл 68 n normal t=50073.270897
+R6pair: presented цикл 68 normal t=50073.270897
+R6pair: цикл 69 цвет red commit normal=50073.684091 tx=50073.684389 разница=298 мкс
+R6order: presented цикл 69 n normal t=50073.704213
+R6pair: presented цикл 69 normal t=50073.704213
+R6pair: цикл 70 цвет cyan commit normal=50074.104356 tx=50074.104642 разница=285 мкс
+R6order: presented цикл 70 n normal t=50074.137529
+R6pair: presented цикл 70 normal t=50074.137529
+R6pair: цикл 71 цвет red commit normal=50074.537633 tx=50074.537916 разница=283 мкс
+R6order: presented цикл 71 n normal t=50074.570846
+R6pair: presented цикл 71 normal t=50074.570846
+R6pair: цикл 72 цвет cyan commit normal=50074.967296 tx=50074.967576 разница=280 мкс
+R6order: presented цикл 72 n normal t=50074.987496
+R6pair: presented цикл 72 normal t=50074.987496
+R6pair: цикл 73 цвет red commit normal=50075.400618 tx=50075.400886 разница=268 мкс
+R6order: presented цикл 73 n normal t=50075.420812
+R6pair: presented цикл 73 normal t=50075.420812
+R6pair: цикл 74 цвет cyan commit normal=50075.834052 tx=50075.834341 разница=289 мкс
+R6order: presented цикл 74 n normal t=50075.854129
+R6pair: presented цикл 74 normal t=50075.854129
+R6pair: цикл 75 цвет red commit normal=50076.254308 tx=50076.254589 разница=281 мкс
+R6order: presented цикл 75 n normal t=50076.287445
+R6pair: presented цикл 75 normal t=50076.287445
+R6pair: цикл 76 цвет cyan commit normal=50076.670925 tx=50076.671201 разница=276 мкс
+R6order: presented цикл 76 n normal t=50076.704095
+R6pair: presented цикл 76 normal t=50076.704095
+R6pair: цикл 77 цвет red commit normal=50077.104187 tx=50077.104460 разница=273 мкс
+R6order: presented цикл 77 n normal t=50077.137412
+R6pair: presented цикл 77 normal t=50077.137412
+R6pair: цикл 78 цвет cyan commit normal=50077.533890 tx=50077.534159 разница=269 мкс
+R6order: presented цикл 78 n normal t=50077.554062
+R6pair: presented цикл 78 normal t=50077.554062
+R6pair: цикл 79 цвет red commit normal=50077.954197 tx=50077.954501 разница=305 мкс
+R6order: presented цикл 79 n normal t=50077.987378
+R6pair: presented цикл 79 normal t=50077.987378
+R6pair: цикл 80 цвет cyan commit normal=50078.383848 tx=50078.384109 разница=261 мкс
+R6order: presented цикл 80 n normal t=50078.404029
+R6pair: presented цикл 80 normal t=50078.404029
+R6pair: цикл 81 цвет red commit normal=50078.817176 tx=50078.817478 разница=302 мкс
+R6order: presented цикл 81 n normal t=50078.837345
+R6pair: presented цикл 81 normal t=50078.837345
+R6pair: цикл 82 цвет cyan commit normal=50079.237390 tx=50079.237644 разница=255 мкс
+R6order: presented цикл 82 n normal t=50079.270661
+R6pair: presented цикл 82 normal t=50079.270661
+R6pair: цикл 83 цвет red commit normal=50079.667109 tx=50079.667385 разница=276 мкс
+R6order: presented цикл 83 n normal t=50079.687312
+R6pair: presented цикл 83 normal t=50079.687312
+R6pair: цикл 84 цвет cyan commit normal=50080.083738 tx=50080.083975 разница=237 мкс
+R6order: presented цикл 84 n normal t=50080.103962
+R6pair: presented цикл 84 normal t=50080.103962
+R6pair: цикл 85 цвет red commit normal=50080.504034 tx=50080.504288 разница=254 мкс
+R6order: presented цикл 85 n normal t=50080.537278
+R6pair: presented цикл 85 normal t=50080.537278
+R6pair: цикл 86 цвет cyan commit normal=50080.933736 tx=50080.933995 разница=259 мкс
+R6order: presented цикл 86 n normal t=50080.953929
+R6pair: presented цикл 86 normal t=50080.953929
+R6pair: цикл 87 цвет red commit normal=50081.354098 tx=50081.354402 разница=304 мкс
+R6order: presented цикл 87 n normal t=50081.387245
+R6pair: presented цикл 87 normal t=50081.387245
+R6pair: цикл 88 цвет cyan commit normal=50081.770775 tx=50081.771073 разница=298 мкс
+R6order: presented цикл 88 n normal t=50081.803895
+R6pair: presented цикл 88 normal t=50081.803895
+R6pair: цикл 89 цвет red commit normal=50082.209176 tx=50082.209464 разница=289 мкс
+R6order: presented цикл 89 n normal t=50082.237212
+R6pair: presented цикл 89 normal t=50082.237212
+R6pair: цикл 90 цвет cyan commit normal=50082.620657 tx=50082.620928 разница=271 мкс
+R6order: presented цикл 90 n normal t=50082.653862
+R6pair: presented цикл 90 normal t=50082.653862
+R6pair: цикл 91 цвет red commit normal=50083.037328 tx=50083.037637 разница=309 мкс
+R6order: presented цикл 91 n normal t=50083.070512
+R6pair: presented цикл 91 normal t=50083.070512
+R6pair: цикл 92 цвет cyan commit normal=50083.453978 tx=50083.454259 разница=281 мкс
+R6order: presented цикл 92 n normal t=50083.487163
+R6pair: presented цикл 92 normal t=50083.487163
+R6pair: цикл 93 цвет red commit normal=50083.870620 tx=50083.870907 разница=287 мкс
+R6order: presented цикл 93 n normal t=50083.903813
+R6pair: presented цикл 93 normal t=50083.903813
+R6pair: цикл 94 цвет cyan commit normal=50084.287340 tx=50084.287670 разница=330 мкс
+R6order: presented цикл 94 n normal t=50084.320463
+R6pair: presented цикл 94 normal t=50084.320463
+R6pair: цикл 95 цвет red commit normal=50084.703899 tx=50084.704256 разница=357 мкс
+R6order: presented цикл 95 n normal t=50084.737114
+R6pair: presented цикл 95 normal t=50084.737114
+R6pair: цикл 96 цвет cyan commit normal=50085.133569 tx=50085.133846 разница=277 мкс
+R6order: presented цикл 96 n normal t=50085.153764
+R6pair: presented цикл 96 normal t=50085.153764
+R6pair: цикл 97 цвет red commit normal=50085.566909 tx=50085.567179 разница=270 мкс
+R6order: presented цикл 97 n normal t=50085.587081
+R6pair: presented цикл 97 normal t=50085.587081
+R6pair: цикл 98 цвет cyan commit normal=50085.987106 tx=50085.987320 разница=213 мкс
+R6order: presented цикл 98 n normal t=50086.020397
+R6pair: presented цикл 98 normal t=50086.020397
+R6pair: цикл 99 цвет red commit normal=50086.403838 tx=50086.404113 разница=275 мкс
+R6order: presented цикл 99 n normal t=50086.437047
+R6pair: presented цикл 99 normal t=50086.437047
+R6pair: цикл 100 цвет cyan commit normal=50086.833492 tx=50086.833764 разница=272 мкс
+R6order: presented цикл 100 n normal t=50086.853698
+R6pair: presented цикл 100 normal t=50086.853698
+R6pair: цикл 101 цвет red commit normal=50087.266830 tx=50087.267113 разница=283 мкс
+R6order: presented цикл 101 n normal t=50087.287014
+R6pair: presented цикл 101 normal t=50087.287014
+R6pair: цикл 102 цвет cyan commit normal=50087.687078 tx=50087.687322 разница=244 мкс
+R6order: presented цикл 102 n normal t=50087.720330
+R6pair: presented цикл 102 normal t=50087.720330
+R6pair: цикл 103 цвет red commit normal=50088.105891 tx=50088.106187 разница=297 мкс
+R6order: presented цикл 103 n normal t=50088.136981
+R6pair: presented цикл 103 normal t=50088.136981
+R6pair: цикл 104 цвет cyan commit normal=50088.520460 tx=50088.520728 разница=268 мкс
+R6order: presented цикл 104 n normal t=50088.553631
+R6pair: presented цикл 104 normal t=50088.553631
+R6pair: цикл 105 цвет red commit normal=50088.937036 tx=50088.937313 разница=277 мкс
+R6order: presented цикл 105 n normal t=50088.970281
+R6pair: presented цикл 105 normal t=50088.970281
+R6pair: цикл 106 цвет cyan commit normal=50089.366735 tx=50089.367008 разница=273 мкс
+R6order: presented цикл 106 n normal t=50089.386932
+R6pair: presented цикл 106 normal t=50089.386932
+R6pair: цикл 107 цвет red commit normal=50089.783389 tx=50089.783668 разница=280 мкс
+R6order: presented цикл 107 n normal t=50089.803582
+R6pair: presented цикл 107 normal t=50089.803582
+R6pair: цикл 108 цвет cyan commit normal=50090.203655 tx=50090.203927 разница=272 мкс
+R6order: presented цикл 108 n normal t=50090.236899
+R6pair: presented цикл 108 normal t=50090.236899
+R6pair: цикл 109 цвет red commit normal=50090.633334 tx=50090.633607 разница=273 мкс
+R6order: presented цикл 109 n normal t=50090.653549
+R6pair: presented цикл 109 normal t=50090.653549
+R6pair: цикл 110 цвет cyan commit normal=50091.053601 tx=50091.053867 разница=267 мкс
+R6order: presented цикл 110 n normal t=50091.086865
+R6pair: presented цикл 110 normal t=50091.086865
+R6pair: цикл 111 цвет red commit normal=50091.470286 tx=50091.470553 разница=267 мкс
+R6order: presented цикл 111 n normal t=50091.503516
+R6pair: presented цикл 111 normal t=50091.503516
+R6pair: цикл 112 цвет cyan commit normal=50091.886955 tx=50091.887224 разница=269 мкс
+R6order: presented цикл 112 n normal t=50091.920166
+R6pair: presented цикл 112 normal t=50091.920166
+R6pair: цикл 113 цвет red commit normal=50092.320411 tx=50092.320727 разница=316 мкс
+R6order: presented цикл 113 n normal t=50092.353483
+R6pair: presented цикл 113 normal t=50092.353483
+R6pair: цикл 114 цвет cyan commit normal=50092.753639 tx=50092.753948 разница=309 мкс
+R6order: presented цикл 114 n normal t=50092.786799
+R6pair: presented цикл 114 normal t=50092.786799
+R6pair: цикл 115 цвет red commit normal=50093.170317 tx=50093.170630 разница=313 мкс
+R6order: presented цикл 115 n normal t=50093.203449
+R6pair: presented цикл 115 normal t=50093.203449
+R6pair: цикл 116 цвет cyan commit normal=50093.603660 tx=50093.603958 разница=298 мкс
+R6order: presented цикл 116 n normal t=50093.636766
+R6pair: presented цикл 116 normal t=50093.636766
+R6pair: цикл 117 цвет red commit normal=50094.033277 tx=50094.033582 разница=305 мкс
+R6order: presented цикл 117 n normal t=50094.053416
+R6pair: presented цикл 117 normal t=50094.053416
+R6pair: цикл 118 цвет cyan commit normal=50094.453563 tx=50094.453853 разница=289 мкс
+R6order: presented цикл 118 n normal t=50094.486732
+R6pair: presented цикл 118 normal t=50094.486732
+R6pair: цикл 119 цвет red commit normal=50094.883191 tx=50094.883471 разница=281 мкс
+R6order: presented цикл 119 n normal t=50094.903383
+R6pair: presented цикл 119 normal t=50094.903383
+R6pair: цикл 120 цвет cyan commit normal=50095.299837 tx=50095.300124 разница=288 мкс
+R6order: presented цикл 120 n normal t=50095.320033
+R6pair: presented цикл 120 normal t=50095.320033
+R6pair: цикл 121 цвет red commit normal=50095.733160 tx=50095.733448 разница=288 мкс
+R6order: presented цикл 121 n normal t=50095.753350
+R6pair: presented цикл 121 normal t=50095.753350
+R6pair: цикл 122 цвет cyan commit normal=50096.149785 tx=50096.150051 разница=266 мкс
+R6order: presented цикл 122 n normal t=50096.170000
+R6pair: presented цикл 122 normal t=50096.170000
+R6pair: цикл 123 цвет red commit normal=50096.570054 tx=50096.570321 разница=268 мкс
+R6order: presented цикл 123 n normal t=50096.603316
+R6pair: presented цикл 123 normal t=50096.603316
+R6pair: цикл 124 цвет cyan commit normal=50096.986714 tx=50096.986973 разница=258 мкс
+R6order: presented цикл 124 n normal t=50097.019967
+R6pair: presented цикл 124 normal t=50097.019967
+R6pair: цикл 125 цвет red commit normal=50097.403412 tx=50097.403697 разница=285 мкс
+R6order: presented цикл 125 n normal t=50097.436617
+R6pair: presented цикл 125 normal t=50097.436617
+R6pair: цикл 126 цвет cyan commit normal=50097.836815 tx=50097.837111 разница=296 мкс
+R6order: presented цикл 126 n normal t=50097.869934
+R6pair: presented цикл 126 normal t=50097.869934
+R6pair: цикл 127 цвет red commit normal=50098.261039 tx=50098.261332 разница=293 мкс
+R6order: presented цикл 127 n normal t=50098.286584
+R6pair: presented цикл 127 normal t=50098.286584
+R6pair: цикл 128 цвет cyan commit normal=50098.686704 tx=50098.687024 разница=320 мкс
+R6order: presented цикл 128 n normal t=50098.719900
+R6pair: presented цикл 128 normal t=50098.719900
+R6pair: цикл 129 цвет red commit normal=50099.119985 tx=50099.120259 разница=275 мкс
+R6order: presented цикл 129 n normal t=50099.153217
+R6pair: presented цикл 129 normal t=50099.153217
+R6pair: цикл 130 цвет cyan commit normal=50099.536612 tx=50099.536879 разница=267 мкс
+R6order: presented цикл 130 n normal t=50099.569867
+R6pair: presented цикл 130 normal t=50099.569867
+R6pair: цикл 131 цвет red commit normal=50099.966320 tx=50099.966596 разница=276 мкс
+R6order: presented цикл 131 n normal t=50099.986518
+R6pair: presented цикл 131 normal t=50099.986518
+R6pair: цикл 132 цвет cyan commit normal=50100.399608 tx=50100.399875 разница=267 мкс
+R6order: presented цикл 132 n normal t=50100.419834
+R6pair: presented цикл 132 normal t=50100.419834
+R6pair: цикл 133 цвет red commit normal=50100.819916 tx=50100.820183 разница=267 мкс
+R6order: presented цикл 133 n normal t=50100.853150
+R6pair: presented цикл 133 normal t=50100.853150
+R6pair: цикл 134 цвет cyan commit normal=50101.249651 tx=50101.249952 разница=301 мкс
+R6order: presented цикл 134 n normal t=50101.269801
+R6pair: presented цикл 134 normal t=50101.269801
+R6pair: цикл 135 цвет red commit normal=50101.682937 tx=50101.683218 разница=281 мкс
+R6order: presented цикл 135 n normal t=50101.703117
+R6pair: presented цикл 135 normal t=50101.703117
+R6pair: цикл 136 цвет cyan commit normal=50102.103274 tx=50102.103554 разница=281 мкс
+R6order: presented цикл 136 n normal t=50102.136434
+R6pair: presented цикл 136 normal t=50102.136434
+R6pair: цикл 137 цвет red commit normal=50102.519855 tx=50102.520142 разница=287 мкс
+R6order: presented цикл 137 n normal t=50102.553084
+R6pair: presented цикл 137 normal t=50102.553084
+R6pair: цикл 138 цвет cyan commit normal=50102.949609 tx=50102.949919 разница=311 мкс
+R6order: presented цикл 138 n normal t=50102.969734
+R6pair: presented цикл 138 normal t=50102.969734
+R6pair: цикл 139 цвет red commit normal=50103.369876 tx=50103.370180 разница=304 мкс
+R6order: presented цикл 139 n normal t=50103.403051
+R6pair: presented цикл 139 normal t=50103.403051
+R6pair: цикл 140 цвет cyan commit normal=50103.799397 tx=50103.799561 разница=165 мкс
+R6order: presented цикл 140 n normal t=50103.819701
+R6pair: presented цикл 140 normal t=50103.819701
+R6pair: верхняя половина — транзакционный, нижняя — обычный путь; цвет меняется раз в 0,4 с; дрожь вкл, опоздание верха 0.0 мс
+R6order: presented цикл 0 ? normal t=0.000000
+R6pair: presented цикл 1 tx t=0.000000
+R6pair: цикл 1 цвет red commit normal=50201.316776 tx=50201.322308 разница=5532 мкс
+R6order: presented цикл 1 n normal t=0.000000
+R6pair: цикл 2 цвет cyan commit normal=50201.753276 tx=50201.755023 разница=1747 мкс
+R6order: presented цикл 2 n normal t=50201.782565
+R6pair: presented цикл 2 tx t=50201.782565
+R6pair: цикл 3 цвет red commit normal=50202.179109 tx=50202.179826 разница=717 мкс
+R6order: presented цикл 3 n normal t=50202.199216
+R6pair: presented цикл 3 tx t=50202.215882
+R6pair: цикл 4 цвет cyan commit normal=50202.616218 tx=50202.616925 разница=707 мкс
+R6order: presented цикл 4 n normal t=50202.649198
+R6pair: presented цикл 4 tx t=50202.649198
+R6pair: цикл 5 цвет red commit normal=50203.045759 tx=50203.046455 разница=696 мкс
+R6order: presented цикл 5 n normal t=50203.065849
+R6pair: presented цикл 5 tx t=50203.082515
+R6pair: цикл 6 цвет cyan commit normal=50203.482644 tx=50203.483321 разница=678 мкс
+R6order: presented цикл 6 n normal t=50203.515831
+R6pair: presented цикл 6 tx t=50203.515831
+R6pair: цикл 7 цвет red commit normal=50203.912370 tx=50203.913085 разница=715 мкс
+R6order: presented цикл 7 n normal t=50203.932482
+R6pair: presented цикл 7 tx t=50203.949148
+R6pair: цикл 8 цвет cyan commit normal=50204.332579 tx=50204.333252 разница=674 мкс
+R6order: presented цикл 8 n normal t=50204.365798
+R6pair: presented цикл 8 tx t=50204.365798
+R6pair: цикл 9 цвет red commit normal=50204.762329 tx=50204.763017 разница=688 мкс
+R6order: presented цикл 9 n normal t=50204.782449
+R6pair: presented цикл 9 tx t=50204.799115
+R6pair: цикл 10 цвет cyan commit normal=50205.199268 tx=50205.199940 разница=672 мкс
+R6order: presented цикл 10 n normal t=50205.232431
+R6pair: presented цикл 10 tx t=50205.232431
+R6pair: цикл 11 цвет red commit normal=50205.615902 tx=50205.616619 разница=717 мкс
+R6order: presented цикл 11 n normal t=50205.649082
+R6pair: presented цикл 11 tx t=50205.649082
+R6pair: цикл 12 цвет cyan commit normal=50206.049237 tx=50206.049901 разница=664 мкс
+R6order: presented цикл 12 n normal t=50206.082398
+R6pair: presented цикл 12 tx t=50206.082398
+R6pair: цикл 13 цвет red commit normal=50206.465829 tx=50206.466503 разница=674 мкс
+R6order: presented цикл 13 n normal t=50206.499049
+R6pair: presented цикл 13 tx t=50206.499049
+R6pair: цикл 14 цвет cyan commit normal=50206.895566 tx=50206.896271 разница=706 мкс
+R6order: presented цикл 14 n normal t=50206.915699
+R6pair: presented цикл 14 tx t=50206.932365
+R6pair: цикл 15 цвет red commit normal=50207.328917 tx=50207.329522 разница=605 мкс
+R6order: presented цикл 15 n normal t=50207.349016
+R6pair: presented цикл 15 tx t=50207.365682
+R6pair: цикл 16 цвет cyan commit normal=50207.749222 tx=50207.749937 разница=715 мкс
+R6order: presented цикл 16 n normal t=50207.782332
+R6pair: presented цикл 16 tx t=50207.782332
+R6pair: цикл 17 цвет red commit normal=50208.178923 tx=50208.179627 разница=704 мкс
+R6order: presented цикл 17 n normal t=50208.198983
+R6pair: presented цикл 17 tx t=50208.215649
+R6pair: цикл 18 цвет cyan commit normal=50208.599074 tx=50208.599726 разница=651 мкс
+R6order: presented цикл 18 n normal t=50208.632299
+R6pair: presented цикл 18 tx t=50208.632299
+R6pair: цикл 19 цвет red commit normal=50209.020938 tx=50209.021635 разница=697 мкс
+R6order: presented цикл 19 n normal t=50209.048950
+R6pair: presented цикл 19 tx t=50209.048950
+R6pair: цикл 20 цвет cyan commit normal=50209.449022 tx=50209.449663 разница=641 мкс
+R6order: presented цикл 20 n normal t=50209.482267
+R6pair: presented цикл 20 tx t=50209.482267
+R6pair: цикл 21 цвет red commit normal=50209.878757 tx=50209.879471 разница=714 мкс
+R6order: presented цикл 21 n normal t=50209.898917
+R6pair: presented цикл 21 tx t=50209.915583
+R6pair: цикл 22 цвет cyan commit normal=50210.299010 tx=50210.299689 разница=679 мкс
+R6order: presented цикл 22 n normal t=50210.332234
+R6pair: presented цикл 22 tx t=50210.332234
+R6pair: цикл 23 цвет red commit normal=50210.728884 tx=50210.729653 разница=769 мкс
+R6order: presented цикл 23 n normal t=50210.748884
+R6pair: presented цикл 23 tx t=50210.765550
+R6pair: цикл 24 цвет cyan commit normal=50211.162098 tx=50211.162828 разница=730 мкс
+R6order: presented цикл 24 n normal t=50211.182201
+R6pair: presented цикл 24 tx t=50211.198867
+R6pair: цикл 25 цвет red commit normal=50211.582337 tx=50211.583023 разница=686 мкс
+R6order: presented цикл 25 n normal t=50211.615517
+R6pair: presented цикл 25 tx t=50211.615517
+R6pair: цикл 26 цвет cyan commit normal=50212.015691 tx=50212.016416 разница=725 мкс
+R6order: presented цикл 26 n normal t=50212.048834
+R6pair: presented цикл 26 tx t=50212.048834
+R6pair: цикл 27 цвет red commit normal=50212.432278 tx=50212.432976 разница=698 мкс
+R6order: presented цикл 27 n normal t=50212.465484
+R6pair: presented цикл 27 tx t=50212.465484
+R6pair: цикл 28 цвет cyan commit normal=50212.849000 tx=50212.849734 разница=734 мкс
+R6order: presented цикл 28 n normal t=50212.882135
+R6pair: presented цикл 28 tx t=50212.882135
+R6pair: цикл 29 цвет red commit normal=50213.265649 tx=50213.266365 разница=716 мкс
+R6order: presented цикл 29 n normal t=50213.298785
+R6pair: presented цикл 29 tx t=50213.298785
+R6pair: цикл 30 цвет cyan commit normal=50213.695327 tx=50213.696059 разница=733 мкс
+R6order: presented цикл 30 n normal t=50213.715436
+R6pair: presented цикл 30 tx t=50213.732102
+R6pair: цикл 31 цвет red commit normal=50214.132270 tx=50214.132998 разница=728 мкс
+R6order: presented цикл 31 n normal t=50214.165419
+R6pair: presented цикл 31 tx t=50214.165419
+R6pair: цикл 32 цвет cyan commit normal=50214.548858 tx=50214.549562 разница=704 мкс
+R6order: presented цикл 32 n normal t=50214.582069
+R6pair: presented цикл 32 tx t=50214.582069
+R6pair: цикл 33 цвет red commit normal=50214.965499 tx=50214.966183 разница=684 мкс
+R6order: presented цикл 33 n normal t=50214.998720
+R6pair: presented цикл 33 tx t=50214.998720
+R6pair: цикл 34 цвет cyan commit normal=50215.382152 tx=50215.382840 разница=688 мкс
+R6order: presented цикл 34 n normal t=50215.415370
+R6pair: presented цикл 34 tx t=50215.415370
+R6pair: цикл 35 цвет red commit normal=50215.811873 tx=50215.812555 разница=682 мкс
+R6order: presented цикл 35 n normal t=50215.832021
+R6pair: presented цикл 35 tx t=50215.848687
+R6pair: цикл 36 цвет cyan commit normal=50216.245151 tx=50216.245824 разница=673 мкс
+R6order: presented цикл 36 n normal t=50216.265338
+R6pair: presented цикл 36 tx t=50216.282004
+R6pair: цикл 37 цвет red commit normal=50216.682064 tx=50216.682731 разница=667 мкс
+R6order: presented цикл 37 n normal t=50216.715320
+R6pair: presented цикл 37 tx t=50216.715320
+R6pair: цикл 38 цвет cyan commit normal=50217.111783 tx=50217.112441 разница=657 мкс
+R6order: presented цикл 38 n normal t=50217.131971
+R6pair: presented цикл 38 tx t=50217.148637
+R6pair: цикл 39 цвет red commit normal=50217.532036 tx=50217.532699 разница=663 мкс
+R6order: presented цикл 39 n normal t=50217.565287
+R6pair: presented цикл 39 tx t=50217.565287
+R6pair: цикл 40 цвет cyan commit normal=50217.965449 tx=50217.966096 разница=647 мкс
+R6order: presented цикл 40 n normal t=50217.998604
+R6pair: presented цикл 40 tx t=50217.998604
+R6pair: цикл 41 цвет red commit normal=50218.382064 tx=50218.382775 разница=711 мкс
+R6order: presented цикл 41 n normal t=50218.415254
+R6pair: presented цикл 41 tx t=50218.415254
+R6pair: цикл 42 цвет cyan commit normal=50218.811741 tx=50218.812422 разница=680 мкс
+R6order: presented цикл 42 n normal t=50218.831905
+R6pair: presented цикл 42 tx t=50218.848571
+R6pair: цикл 43 цвет red commit normal=50219.231993 tx=50219.232663 разница=670 мкс
+R6order: presented цикл 43 n normal t=50219.265222
+R6pair: presented цикл 43 tx t=50219.265222
+R6pair: цикл 44 цвет cyan commit normal=50219.661664 tx=50219.662346 разница=681 мкс
+R6order: presented цикл 44 n normal t=50219.681872
+R6pair: presented цикл 44 tx t=50219.698538
+R6pair: цикл 45 цвет red commit normal=50220.094997 tx=50220.095664 разница=667 мкс
+R6order: presented цикл 45 n normal t=50220.115189
+R6pair: presented цикл 45 tx t=50220.131855
+R6pair: цикл 46 цвет cyan commit normal=50220.528330 tx=50220.529016 разница=687 мкс
+R6order: presented цикл 46 n normal t=50220.548505
+R6pair: presented цикл 46 tx t=50220.565172
+R6pair: цикл 47 цвет red commit normal=50220.965365 tx=50220.966118 разница=753 мкс
+R6order: presented цикл 47 n normal t=50220.998488
+R6pair: presented цикл 47 tx t=50220.998488
+R6pair: цикл 48 цвет cyan commit normal=50221.398626 tx=50221.399308 разница=681 мкс
+R6order: presented цикл 48 n normal t=50221.431805
+R6pair: presented цикл 48 tx t=50221.431805
+R6pair: цикл 49 цвет red commit normal=50221.831898 tx=50221.832565 разница=666 мкс
+R6order: presented цикл 49 n normal t=50221.865121
+R6pair: presented цикл 49 tx t=50221.865121
+R6pair: цикл 50 цвет cyan commit normal=50222.265337 tx=50222.266065 разница=728 мкс
+R6order: presented цикл 50 n normal t=50222.298438
+R6pair: presented цикл 50 tx t=50222.298438
+R6pair: цикл 51 цвет red commit normal=50222.694967 tx=50222.695715 разница=748 мкс
+R6order: presented цикл 51 n normal t=50222.715089
+R6pair: presented цикл 51 tx t=50222.731755
+R6pair: цикл 52 цвет cyan commit normal=50223.115295 tx=50223.116036 разница=741 мкс
+R6order: presented цикл 52 n normal t=50223.148405
+R6pair: presented цикл 52 tx t=50223.148405
+R6pair: цикл 53 цвет red commit normal=50223.548595 tx=50223.549384 разница=789 мкс
+R6order: presented цикл 53 n normal t=50223.581722
+R6pair: presented цикл 53 tx t=50223.581722
+R6pair: цикл 54 цвет cyan commit normal=50223.978347 tx=50223.979064 разница=717 мкс
+R6order: presented цикл 54 n normal t=50223.998372
+R6pair: presented цикл 54 tx t=50224.015038
+R6pair: цикл 55 цвет red commit normal=50224.398500 tx=50224.399204 разница=704 мкс
+R6order: presented цикл 55 n normal t=50224.431689
+R6pair: presented цикл 55 tx t=50224.431689
+R6pair: цикл 56 цвет cyan commit normal=50224.815139 tx=50224.815821 разница=682 мкс
+R6order: presented цикл 56 n normal t=50224.848340
+R6pair: presented цикл 56 tx t=50224.848340
+R6pair: цикл 57 цвет red commit normal=50225.231806 tx=50225.232540 разница=734 мкс
+R6order: presented цикл 57 n normal t=50225.264990
+R6pair: presented цикл 57 tx t=50225.264990
+R6pair: цикл 58 цвет cyan commit normal=50225.665116 tx=50225.665799 разница=683 мкс
+R6order: presented цикл 58 n normal t=50225.698307
+R6pair: presented цикл 58 tx t=50225.698307
+R6pair: цикл 59 цвет red commit normal=50226.081767 tx=50226.082394 разница=627 мкс
+R6order: presented цикл 59 n normal t=50226.114957
+R6pair: presented цикл 59 tx t=50226.114957
+R6pair: цикл 60 цвет cyan commit normal=50226.498370 tx=50226.499008 разница=637 мкс
+R6order: presented цикл 60 n normal t=50226.531608
+R6pair: presented цикл 60 tx t=50226.531608
+R6pair: цикл 61 цвет red commit normal=50226.915085 tx=50226.915744 разница=659 мкс
+R6order: presented цикл 61 n normal t=50226.948259
+R6pair: presented цикл 61 tx t=50226.948259
+R6pair: цикл 62 цвет cyan commit normal=50227.331661 tx=50227.332278 разница=616 мкс
+R6order: presented цикл 62 n normal t=50227.364909
+R6pair: presented цикл 62 tx t=50227.364909
+R6pair: цикл 63 цвет red commit normal=50227.748313 tx=50227.748965 разница=652 мкс
+R6order: presented цикл 63 n normal t=50227.781560
+R6pair: presented цикл 63 tx t=50227.781560
+R6pair: цикл 64 цвет cyan commit normal=50228.181655 tx=50228.182290 разница=635 мкс
+R6order: presented цикл 64 n normal t=50228.214877
+R6pair: presented цикл 64 tx t=50228.214877
+R6pair: цикл 65 цвет red commit normal=50228.598310 tx=50228.598994 разница=684 мкс
+R6order: presented цикл 65 n normal t=50228.631527
+R6pair: presented цикл 65 tx t=50228.631527
+R6pair: цикл 66 цвет cyan commit normal=50229.015061 tx=50229.015802 разница=741 мкс
+R6order: presented цикл 66 n normal t=50229.048178
+R6pair: presented цикл 66 tx t=50229.048178
+R6pair: цикл 67 цвет red commit normal=50229.431606 tx=50229.432268 разница=662 мкс
+R6order: presented цикл 67 n normal t=50229.464828
+R6pair: presented цикл 67 tx t=50229.464828
+R6pair: цикл 68 цвет cyan commit normal=50229.848259 tx=50229.848955 разница=696 мкс
+R6order: presented цикл 68 n normal t=50229.881479
+R6pair: presented цикл 68 tx t=50229.881479
+R6pair: цикл 69 цвет red commit normal=50230.264876 tx=50230.265495 разница=619 мкс
+R6order: presented цикл 69 n normal t=50230.298130
+R6pair: presented цикл 69 tx t=50230.298130
+R6pair: цикл 70 цвет cyan commit normal=50230.698223 tx=50230.698896 разница=673 мкс
+R6order: presented цикл 70 n normal t=50230.731446
+R6pair: presented цикл 70 tx t=50230.731446
+R6pair: цикл 71 цвет red commit normal=50231.114908 tx=50231.115616 разница=708 мкс
+R6order: presented цикл 71 n normal t=50231.148097
+R6pair: presented цикл 71 tx t=50231.148097
+R6pair: цикл 72 цвет cyan commit normal=50231.544541 tx=50231.545213 разница=672 мкс
+R6order: presented цикл 72 n normal t=50231.564748
+R6pair: presented цикл 72 tx t=50231.581414
+R6pair: цикл 73 цвет red commit normal=50231.964890 tx=50231.965593 разница=703 мкс
+R6order: presented цикл 73 n normal t=50231.998064
+R6pair: presented цикл 73 tx t=50231.998064
+R6pair: цикл 74 цвет cyan commit normal=50232.394501 tx=50232.395162 разница=660 мкс
+R6order: presented цикл 74 n normal t=50232.414715
+R6pair: presented цикл 74 tx t=50232.431381
+R6pair: цикл 75 цвет red commit normal=50232.831492 tx=50232.832153 разница=661 мкс
+R6order: presented цикл 75 n normal t=50232.864698
+R6pair: presented цикл 75 tx t=50232.864698
+R6pair: цикл 76 цвет cyan commit normal=50233.248280 tx=50233.249026 разница=746 мкс
+R6order: presented цикл 76 n normal t=50233.281348
+R6pair: presented цикл 76 tx t=50233.281348
+R6pair: цикл 77 цвет red commit normal=50233.681498 tx=50233.682207 разница=709 мкс
+R6order: presented цикл 77 n normal t=50233.714665
+R6pair: presented цикл 77 tx t=50233.714665
+R6pair: цикл 78 цвет cyan commit normal=50234.111167 tx=50234.111872 разница=705 мкс
+R6order: presented цикл 78 n normal t=50234.131315
+R6pair: presented цикл 78 tx t=50234.147982
+R6pair: цикл 79 цвет red commit normal=50234.544417 tx=50234.545080 разница=662 мкс
+R6order: presented цикл 79 n normal t=50234.564632
+R6pair: presented цикл 79 tx t=50234.581298
+R6pair: цикл 80 цвет cyan commit normal=50234.964840 tx=50234.965577 разница=737 мкс
+R6order: presented цикл 80 n normal t=50234.997949
+R6pair: presented цикл 80 tx t=50234.997949
+R6pair: цикл 81 цвет red commit normal=50235.398088 tx=50235.398805 разница=717 мкс
+R6order: presented цикл 81 n normal t=50235.431265
+R6pair: presented цикл 81 tx t=50235.431265
+R6pair: цикл 82 цвет cyan commit normal=50235.827757 tx=50235.828419 разница=661 мкс
+R6order: presented цикл 82 n normal t=50235.847916
+R6pair: presented цикл 82 tx t=50235.864582
+R6pair: цикл 83 цвет red commit normal=50236.248021 tx=50236.248812 разница=791 мкс
+R6order: presented цикл 83 n normal t=50236.281233
+R6pair: presented цикл 83 tx t=50236.281233
+R6pair: цикл 84 цвет cyan commit normal=50236.668869 tx=50236.669535 разница=666 мкс
+R6order: presented цикл 84 n normal t=50236.697883
+R6pair: presented цикл 84 tx t=50236.697883
+R6pair: цикл 85 цвет red commit normal=50237.094334 tx=50237.095002 разница=668 мкс
+R6order: presented цикл 85 n normal t=50237.114534
+R6pair: presented цикл 85 tx t=50237.131200
+R6pair: цикл 86 цвет cyan commit normal=50237.531276 tx=50237.531964 разница=688 мкс
+R6order: presented цикл 86 n normal t=50237.564517
+R6pair: presented цикл 86 tx t=50237.564517
+R6pair: цикл 87 цвет red commit normal=50237.960947 tx=50237.961606 разница=660 мкс
+R6order: presented цикл 87 n normal t=50237.981167
+R6pair: presented цикл 87 tx t=50237.997833
+R6pair: цикл 88 цвет cyan commit normal=50238.394318 tx=50238.395128 разница=810 мкс
+R6order: presented цикл 88 n normal t=50238.414484
+R6pair: presented цикл 88 tx t=50238.431150
+R6pair: цикл 89 цвет red commit normal=50238.814661 tx=50238.815363 разница=702 мкс
+R6order: presented цикл 89 n normal t=50238.847801
+R6pair: presented цикл 89 tx t=50238.847801
+R6pair: цикл 90 цвет cyan commit normal=50239.231265 tx=50239.231982 разница=717 мкс
+R6order: presented цикл 90 n normal t=50239.264451
+R6pair: presented цикл 90 tx t=50239.264451
+R6pair: цикл 91 цвет red commit normal=50239.647886 tx=50239.648632 разница=746 мкс
+R6order: presented цикл 91 n normal t=50239.681102
+R6pair: presented цикл 91 tx t=50239.681102
+R6pair: цикл 92 цвет cyan commit normal=50240.064512 tx=50240.065171 разница=659 мкс
+R6order: presented цикл 92 n normal t=50240.097753
+R6pair: presented цикл 92 tx t=50240.097753
+R6pair: цикл 93 цвет red commit normal=50240.494172 tx=50240.494830 разница=658 мкс
+R6order: presented цикл 93 n normal t=50240.514403
+R6pair: presented цикл 93 tx t=50240.531069
+R6pair: цикл 94 цвет cyan commit normal=50240.927517 tx=50240.928201 разница=684 мкс
+R6order: presented цикл 94 n normal t=50240.947720
+R6pair: presented цикл 94 tx t=50240.964386
+R6pair: цикл 95 цвет red commit normal=50241.360864 tx=50241.361582 разница=718 мкс
+R6order: presented цикл 95 n normal t=50241.381037
+R6pair: presented цикл 95 tx t=50241.397703
+R6pair: цикл 96 цвет cyan commit normal=50241.782736 tx=50241.783392 разница=656 мкс
+R6order: presented цикл 96 n normal t=50241.814353
+R6pair: presented цикл 96 tx t=50241.814353
+R6pair: цикл 97 цвет red commit normal=50242.214502 tx=50242.215237 разница=734 мкс
+R6order: presented цикл 97 n normal t=50242.247670
+R6pair: presented цикл 97 tx t=50242.247670
+R6pair: цикл 98 цвет cyan commit normal=50242.631154 tx=50242.631860 разница=706 мкс
+R6order: presented цикл 98 n normal t=50242.664321
+R6pair: presented цикл 98 tx t=50242.664321
+R6pair: цикл 99 цвет red commit normal=50243.047795 tx=50243.048493 разница=697 мкс
+R6order: presented цикл 99 n normal t=50243.080971
+R6pair: presented цикл 99 tx t=50243.080971
+R6pair: цикл 100 цвет cyan commit normal=50243.477454 tx=50243.478158 разница=704 мкс
+R6order: presented цикл 100 n normal t=50243.497622
+R6pair: presented цикл 100 tx t=50243.514288
+R6pair: цикл 101 цвет red commit normal=50243.897758 tx=50243.898496 разница=738 мкс
+R6order: presented цикл 101 n normal t=50243.930939
+R6pair: presented цикл 101 tx t=50243.930939
+R6pair: цикл 102 цвет cyan commit normal=50244.314377 tx=50244.315042 разница=665 мкс
+R6order: presented цикл 102 n normal t=50244.347589
+R6pair: presented цикл 102 tx t=50244.347589
+R6pair: цикл 103 цвет red commit normal=50244.730982 tx=50244.731654 разница=672 мкс
+R6order: presented цикл 103 n normal t=50244.764240
+R6pair: presented цикл 103 tx t=50244.764240
+R6pair: цикл 104 цвет cyan commit normal=50245.147777 tx=50245.148505 разница=728 мкс
+R6order: presented цикл 104 n normal t=50245.180891
+R6pair: presented цикл 104 tx t=50245.180891
+R6pair: цикл 105 цвет red commit normal=50245.577341 tx=50245.578069 разница=729 мкс
+R6order: presented цикл 105 n normal t=50245.597541
+R6pair: presented цикл 105 tx t=50245.614207
+R6pair: цикл 106 цвет cyan commit normal=50245.997684 tx=50245.998366 разница=683 мкс
+R6order: presented цикл 106 n normal t=50246.030858
+R6pair: presented цикл 106 tx t=50246.030858
+R6pair: цикл 107 цвет red commit normal=50246.414265 tx=50246.414923 разница=658 мкс
+R6order: presented цикл 107 n normal t=50246.447509
+R6pair: presented цикл 107 tx t=50246.447509
+R6pair: цикл 108 цвет cyan commit normal=50246.847582 tx=50246.848310 разница=728 мкс
+R6order: presented цикл 108 n normal t=50246.880826
+R6pair: presented цикл 108 tx t=50246.880826
+R6pair: цикл 109 цвет red commit normal=50247.264253 tx=50247.264912 разница=659 мкс
+R6order: presented цикл 109 n normal t=50247.297476
+R6pair: presented цикл 109 tx t=50247.297476
+R6pair: цикл 110 цвет cyan commit normal=50247.693840 tx=50247.694495 разница=655 мкс
+R6order: presented цикл 110 n normal t=50247.714127
+R6pair: presented цикл 110 tx t=50247.730793
+R6pair: цикл 111 цвет red commit normal=50248.127374 tx=50248.128147 разница=773 мкс
+R6order: presented цикл 111 n normal t=50248.147443
+R6pair: presented цикл 111 tx t=50248.164110
+R6pair: цикл 112 цвет cyan commit normal=50248.547590 tx=50248.548333 разница=743 мкс
+R6order: presented цикл 112 n normal t=50248.580760
+R6pair: presented цикл 112 tx t=50248.580760
+R6pair: цикл 113 цвет red commit normal=50248.964240 tx=50248.964886 разница=646 мкс
+R6order: presented цикл 113 n normal t=50248.997411
+R6pair: presented цикл 113 tx t=50248.997411
+R6pair: цикл 114 цвет cyan commit normal=50249.397502 tx=50249.398206 разница=704 мкс
+R6order: presented цикл 114 n normal t=50249.430728
+R6pair: presented цикл 114 tx t=50249.430728
+R6pair: цикл 115 цвет red commit normal=50249.814207 tx=50249.814865 разница=658 мкс
+R6order: presented цикл 115 n normal t=50249.847378
+R6pair: presented цикл 115 tx t=50249.847378
+R6pair: цикл 116 цвет cyan commit normal=50250.243785 tx=50250.244463 разница=678 мкс
+R6order: presented цикл 116 n normal t=50250.264029
+R6pair: presented цикл 116 tx t=50250.280695
+R6pair: цикл 117 цвет red commit normal=50250.664185 tx=50250.664916 разница=730 мкс
+R6order: presented цикл 117 n normal t=50250.697346
+R6pair: presented цикл 117 tx t=50250.697346
+R6pair: цикл 118 цвет cyan commit normal=50251.080826 tx=50251.081518 разница=692 мкс
+R6order: presented цикл 118 n normal t=50251.113996
+R6pair: presented цикл 118 tx t=50251.113996
+R6pair: цикл 119 цвет red commit normal=50251.510413 tx=50251.511126 разница=712 мкс
+R6order: presented цикл 119 n normal t=50251.530647
+R6pair: presented цикл 119 tx t=50251.547313
+R6pair: цикл 120 цвет cyan commit normal=50251.947406 tx=50251.948077 разница=671 мкс
+R6order: presented цикл 120 n normal t=50251.980630
+R6pair: presented цикл 120 tx t=50251.980630
+R6pair: цикл 121 цвет red commit normal=50252.364055 tx=50252.364746 разница=692 мкс
+R6order: presented цикл 121 n normal t=50252.397280
+R6pair: presented цикл 121 tx t=50252.397280
+R6pair: цикл 122 цвет cyan commit normal=50252.780753 tx=50252.781470 разница=716 мкс
+R6order: presented цикл 122 n normal t=50252.813931
+R6pair: presented цикл 122 tx t=50252.813931
+R6pair: цикл 123 цвет red commit normal=50253.200648 tx=50253.201382 разница=734 мкс
+R6order: presented цикл 123 n normal t=50253.230582
+R6pair: presented цикл 123 tx t=50253.230582
+R6pair: цикл 124 цвет cyan commit normal=50253.627139 tx=50253.627810 разница=671 мкс
+R6order: presented цикл 124 n normal t=50253.647232
+R6pair: presented цикл 124 tx t=50253.663898
+R6pair: цикл 125 цвет red commit normal=50254.060354 tx=50254.061056 разница=702 мкс
+R6order: presented цикл 125 n normal t=50254.080549
+R6pair: presented цикл 125 tx t=50254.097215
+R6pair: цикл 126 цвет cyan commit normal=50254.497317 tx=50254.498111 разница=794 мкс
+R6order: presented цикл 126 n normal t=50254.530532
+R6pair: presented цикл 126 tx t=50254.530532
+R6pair: цикл 127 цвет red commit normal=50254.926968 tx=50254.927618 разница=650 мкс
+R6order: presented цикл 127 n normal t=50254.947183
+R6pair: presented цикл 127 tx t=50254.963849
+R6pair: цикл 128 цвет cyan commit normal=50255.363975 tx=50255.364686 разница=711 мкс
+R6order: presented цикл 128 n normal t=50255.397165
+R6pair: presented цикл 128 tx t=50255.397165
+R6pair: цикл 129 цвет red commit normal=50255.793607 tx=50255.794322 разница=716 мкс
+R6order: presented цикл 129 n normal t=50255.813816
+R6pair: presented цикл 129 tx t=50255.830482
+R6pair: цикл 130 цвет cyan commit normal=50256.230713 tx=50256.231435 разница=723 мкс
+R6order: presented цикл 130 n normal t=50256.263799
+R6pair: presented цикл 130 tx t=50256.263799
+R6pair: цикл 131 цвет red commit normal=50256.663989 tx=50256.664719 разница=729 мкс
+R6order: presented цикл 131 n normal t=50256.697115
+R6pair: presented цикл 131 tx t=50256.697115
+R6pair: цикл 132 цвет cyan commit normal=50257.093578 tx=50257.094274 разница=696 мкс
+R6order: presented цикл 132 n normal t=50257.113766
+R6pair: presented цикл 132 tx t=50257.130432
+R6pair: цикл 133 цвет red commit normal=50257.513860 tx=50257.514508 разница=649 мкс
+R6order: presented цикл 133 n normal t=50257.547083
+R6pair: presented цикл 133 tx t=50257.547083
+R6pair: цикл 134 цвет cyan commit normal=50257.930536 tx=50257.931203 разница=667 мкс
+R6order: presented цикл 134 n normal t=50257.963734
+R6pair: presented цикл 134 tx t=50257.963734
+R6pair: цикл 135 цвет red commit normal=50258.354872 tx=50258.355579 разница=708 мкс
+R6order: presented цикл 135 n normal t=50258.380384
+R6pair: presented цикл 135 tx t=50258.380384
+R6pair: цикл 136 цвет cyan commit normal=50258.776840 tx=50258.777491 разница=650 мкс
+R6order: presented цикл 136 n normal t=50258.797035
+R6pair: presented цикл 136 tx t=50258.813701
+R6pair: цикл 137 цвет red commit normal=50259.197111 tx=50259.197757 разница=646 мкс
+R6order: presented цикл 137 n normal t=50259.230352
+R6pair: presented цикл 137 tx t=50259.230352
+R6pair: цикл 138 цвет cyan commit normal=50259.626725 tx=50259.627388 разница=663 мкс
+R6order: presented цикл 138 n normal t=50259.647002
+R6pair: presented цикл 138 tx t=50259.663668
+R6pair: цикл 139 цвет red commit normal=50260.060057 tx=50260.060439 разница=382 мкс
+R6order: presented цикл 139 n normal t=50260.080319
+R6pair: presented цикл 139 tx t=50260.096985
+R6pair: цикл 140 цвет cyan commit normal=50260.483669 tx=50260.484677 разница=1008 мкс
+R6order: presented цикл 140 n normal t=50260.513636
+R6pair: presented цикл 140 tx t=50260.513636
+R6pair: цикл 141 цвет red commit normal=50260.910122 tx=50260.910768 разница=645 мкс
+R6order: presented цикл 141 n normal t=50260.930287
+R6pair: presented цикл 141 tx t=50260.946953
+R6pair: цикл 142 цвет cyan commit normal=50261.347359 tx=50261.348472 разница=1113 мкс
+R6order: presented цикл 142 n normal t=50261.380269
+R6pair: presented цикл 142 tx t=50261.380269
+R6pair: цикл 143 цвет red commit normal=50261.779241 tx=50261.780159 разница=918 мкс
+R6order: presented цикл 143 n normal t=50261.813586
+R6pair: presented цикл 143 tx t=50261.813586
+R6pair: верхняя половина — транзакционный, нижняя — обычный путь; цвет меняется раз в 0,4 с; дрожь вкл, опоздание верха 20.0 мс
+R6order: presented цикл 0 ? normal t=0.000000
+R6order: presented цикл 1 n normal t=0.000000
+R6pair: presented цикл 1 tx t=0.000000
+R6pair: цикл 1 цвет red commit normal=50263.768520 tx=50263.792823 разница=24304 мкс
+R6order: presented цикл 2 n normal t=50264.213494
+R6pair: цикл 2 цвет cyan commit normal=50264.189718 tx=50264.213630 разница=23912 мкс
+R6pair: presented цикл 2 tx t=50264.246826
+R6pair: цикл 3 цвет red commit normal=50264.613694 tx=50264.635577 разница=21883 мкс
+R6order: presented цикл 3 n normal t=50264.646811
+R6pair: presented цикл 3 tx t=50264.663477
+R6order: presented цикл 4 n normal t=50265.063461
+R6pair: цикл 4 цвет cyan commit normal=50265.043341 tx=50265.064458 разница=21117 мкс
+R6pair: presented цикл 4 tx t=50265.096794
+R6order: presented цикл 5 n normal t=50265.480112
+R6pair: цикл 5 цвет red commit normal=50265.460254 tx=50265.482145 разница=21890 мкс
+R6pair: presented цикл 5 tx t=50265.513444
+R6pair: цикл 6 цвет cyan commit normal=50265.880206 tx=50265.902085 разница=21879 мкс
+R6order: presented цикл 6 n normal t=50265.913429
+R6pair: presented цикл 6 tx t=50265.930095
+R6pair: цикл 7 цвет red commit normal=50266.296895 tx=50266.318764 разница=21869 мкс
+R6order: presented цикл 7 n normal t=50266.330079
+R6pair: presented цикл 7 tx t=50266.346745
+R6pair: цикл 8 цвет cyan commit normal=50266.713532 tx=50266.735363 разница=21831 мкс
+R6order: presented цикл 8 n normal t=50266.746730
+R6pair: presented цикл 8 tx t=50266.763396
+R6pair: цикл 9 цвет red commit normal=50267.130169 tx=50267.152040 разница=21872 мкс
+R6order: presented цикл 9 n normal t=50267.163380
+R6pair: presented цикл 9 tx t=50267.180047
+R6pair: цикл 10 цвет cyan commit normal=50267.546895 tx=50267.568816 разница=21921 мкс
+R6order: presented цикл 10 n normal t=50267.580031
+R6pair: presented цикл 10 tx t=50267.596697
+R6pair: цикл 11 цвет red commit normal=50267.963540 tx=50267.985334 разница=21793 мкс
+R6order: presented цикл 11 n normal t=50267.996682
+R6pair: presented цикл 11 tx t=50268.013348
+R6pair: цикл 12 цвет cyan commit normal=50268.396875 tx=50268.418784 разница=21909 мкс
+R6order: presented цикл 12 n normal t=50268.429998
+R6pair: presented цикл 12 tx t=50268.446664
+R6pair: цикл 13 цвет red commit normal=50268.819184 tx=50268.840518 разница=21334 мкс
+R6order: presented цикл 13 n normal t=50268.846649
+R6pair: presented цикл 13 tx t=50268.863315
+R6pair: цикл 14 цвет cyan commit normal=50269.246770 tx=50269.268564 разница=21794 мкс
+R6order: presented цикл 14 n normal t=50269.279966
+R6pair: presented цикл 14 tx t=50269.296632
+R6order: presented цикл 15 n normal t=50269.696616
+R6pair: цикл 15 цвет red commit normal=50269.676505 tx=50269.698370 разница=21865 мкс
+R6pair: presented цикл 15 tx t=50269.729948
+R6order: presented цикл 16 n normal t=50270.113267
+R6pair: цикл 16 цвет cyan commit normal=50270.093130 tx=50270.114144 разница=21014 мкс
+R6pair: presented цикл 16 tx t=50270.146599
+R6order: presented цикл 17 n normal t=50270.546583
+R6pair: цикл 17 цвет red commit normal=50270.526477 tx=50270.547516 разница=21039 мкс
+R6pair: presented цикл 17 tx t=50270.579916
+R6order: presented цикл 18 n normal t=50270.979900
+R6pair: цикл 18 цвет cyan commit normal=50270.959749 tx=50270.981481 разница=21732 мкс
+R6pair: presented цикл 18 tx t=50271.013232
+R6pair: цикл 19 цвет red commit normal=50271.380052 tx=50271.401910 разница=21858 мкс
+R6order: presented цикл 19 n normal t=50271.413217
+R6pair: presented цикл 19 tx t=50271.429883
+R6pair: цикл 20 цвет cyan commit normal=50271.796648 tx=50271.818472 разница=21824 мкс
+R6order: presented цикл 20 n normal t=50271.829867
+R6pair: presented цикл 20 tx t=50271.846534
+R6pair: цикл 21 цвет red commit normal=50272.214738 tx=50272.236641 разница=21902 мкс
+R6order: presented цикл 21 n normal t=50272.246518
+R6pair: presented цикл 21 tx t=50272.263184
+R6order: presented цикл 22 n normal t=50272.663169
+R6pair: цикл 22 цвет cyan commit normal=50272.643032 tx=50272.664041 разница=21009 мкс
+R6pair: presented цикл 22 tx t=50272.696501
+R6order: presented цикл 23 n normal t=50273.079819
+R6pair: цикл 23 цвет red commit normal=50273.059747 tx=50273.080655 разница=20908 мкс
+R6pair: presented цикл 23 tx t=50273.113151
+R6pair: цикл 24 цвет cyan commit normal=50273.479976 tx=50273.501856 разница=21880 мкс
+R6order: presented цикл 24 n normal t=50273.513136
+R6pair: presented цикл 24 tx t=50273.529802
+R6pair: цикл 25 цвет red commit normal=50273.896645 tx=50273.918486 разница=21841 мкс
+R6order: presented цикл 25 n normal t=50273.929787
+R6pair: presented цикл 25 tx t=50273.946453
+R6pair: цикл 26 цвет cyan commit normal=50274.313245 tx=50274.335069 разница=21823 мкс
+R6order: presented цикл 26 n normal t=50274.346437
+R6pair: presented цикл 26 tx t=50274.363103
+R6pair: цикл 27 цвет red commit normal=50274.732833 tx=50274.754800 разница=21968 мкс
+R6order: presented цикл 27 n normal t=50274.763088
+R6pair: presented цикл 27 tx t=50274.779754
+R6pair: цикл 28 цвет cyan commit normal=50275.163223 tx=50275.185104 разница=21881 мкс
+R6order: presented цикл 28 n normal t=50275.196405
+R6pair: presented цикл 28 tx t=50275.213071
+R6order: presented цикл 29 n normal t=50275.613055
+R6pair: цикл 29 цвет red commit normal=50275.592939 tx=50275.614129 разница=21191 мкс
+R6pair: presented цикл 29 tx t=50275.646387
+R6pair: цикл 30 цвет cyan commit normal=50276.013130 tx=50276.034965 разница=21835 мкс
+R6order: presented цикл 30 n normal t=50276.046372
+R6pair: presented цикл 30 tx t=50276.063038
+R6pair: цикл 31 цвет red commit normal=50276.446475 tx=50276.468315 разница=21840 мкс
+R6order: presented цикл 31 n normal t=50276.479689
+R6pair: presented цикл 31 tx t=50276.496355
+R6pair: цикл 32 цвет cyan commit normal=50276.863175 tx=50276.885056 разница=21881 мкс
+R6order: presented цикл 32 n normal t=50276.896339
+R6pair: presented цикл 32 tx t=50276.913005
+R6pair: цикл 33 цвет red commit normal=50277.279767 tx=50277.301574 разница=21807 мкс
+R6order: presented цикл 33 n normal t=50277.312990
+R6pair: presented цикл 33 tx t=50277.329656
+R6pair: цикл 34 цвет cyan commit normal=50277.713049 tx=50277.734869 разница=21820 мкс
+R6order: presented цикл 34 n normal t=50277.746307
+R6pair: presented цикл 34 tx t=50277.762973
+R6order: presented цикл 35 n normal t=50278.162957
+R6pair: цикл 35 цвет red commit normal=50278.142815 tx=50278.164271 разница=21455 мкс
+R6pair: presented цикл 35 tx t=50278.196289
+R6order: presented цикл 36 n normal t=50278.596274
+R6pair: цикл 36 цвет cyan commit normal=50278.576208 tx=50278.598114 разница=21906 мкс
+R6pair: presented цикл 36 tx t=50278.629606
+R6pair: цикл 37 цвет red commit normal=50278.996372 tx=50279.018238 разница=21866 мкс
+R6order: presented цикл 37 n normal t=50279.029591
+R6pair: presented цикл 37 tx t=50279.046257
+R6pair: цикл 38 цвет cyan commit normal=50279.413029 tx=50279.434878 разница=21849 мкс
+R6order: presented цикл 38 n normal t=50279.446242
+R6pair: presented цикл 38 tx t=50279.462908
+R6pair: цикл 39 цвет red commit normal=50279.829700 tx=50279.851506 разница=21806 мкс
+R6order: presented цикл 39 n normal t=50279.862892
+R6pair: presented цикл 39 tx t=50279.879558
+R6order: presented цикл 40 n normal t=50280.279543
+R6pair: цикл 40 цвет cyan commit normal=50280.259410 tx=50280.280580 разница=21170 мкс
+R6pair: presented цикл 40 tx t=50280.312875
+R6pair: цикл 41 цвет red commit normal=50280.679708 tx=50280.701653 разница=21945 мкс
+R6order: presented цикл 41 n normal t=50280.712860
+R6pair: presented цикл 41 tx t=50280.729526
+R6pair: цикл 42 цвет cyan commit normal=50281.096287 tx=50281.118151 разница=21864 мкс
+R6order: presented цикл 42 n normal t=50281.129510
+R6pair: presented цикл 42 tx t=50281.146176
+R6pair: цикл 43 цвет red commit normal=50281.529593 tx=50281.551419 разница=21826 мкс
+R6order: presented цикл 43 n normal t=50281.562827
+R6pair: presented цикл 43 tx t=50281.579493
+R6pair: цикл 44 цвет cyan commit normal=50281.962961 tx=50281.984598 разница=21637 мкс
+R6order: presented цикл 44 n normal t=50281.996144
+R6pair: presented цикл 44 tx t=50282.012810
+R6pair: цикл 45 цвет red commit normal=50282.379661 tx=50282.401566 разница=21905 мкс
+R6order: presented цикл 45 n normal t=50282.412794
+R6pair: presented цикл 45 tx t=50282.429460
+R6pair: цикл 46 цвет cyan commit normal=50282.796286 tx=50282.818163 разница=21877 мкс
+R6order: presented цикл 46 n normal t=50282.829445
+R6pair: presented цикл 46 tx t=50282.846111
+R6order: presented цикл 47 n normal t=50283.246096
+R6pair: цикл 47 цвет red commit normal=50283.225994 tx=50283.247138 разница=21144 мкс
+R6pair: presented цикл 47 tx t=50283.279428
+R6pair: цикл 48 цвет cyan commit normal=50283.646272 tx=50283.668171 разница=21898 мкс
+R6order: presented цикл 48 n normal t=50283.679412
+R6pair: presented цикл 48 tx t=50283.696079
+R6order: presented цикл 49 n normal t=50284.096063
+R6pair: цикл 49 цвет red commit normal=50284.075992 tx=50284.097892 разница=21900 мкс
+R6pair: presented цикл 49 tx t=50284.129395
+R6order: presented цикл 50 n normal t=50284.529380
+R6pair: цикл 50 цвет cyan commit normal=50284.509272 tx=50284.530377 разница=21105 мкс
+R6pair: presented цикл 50 tx t=50284.562712
+R6order: presented цикл 51 n normal t=50284.962697
+R6pair: цикл 51 цвет red commit normal=50284.942570 tx=50284.963706 разница=21137 мкс
+R6pair: presented цикл 51 tx t=50284.996029
+R6pair: цикл 52 цвет cyan commit normal=50285.362809 tx=50285.384680 разница=21872 мкс
+R6order: presented цикл 52 n normal t=50285.396013
+R6pair: presented цикл 52 tx t=50285.412679
+R6pair: цикл 53 цвет red commit normal=50285.781594 tx=50285.803425 разница=21830 мкс
+R6order: presented цикл 53 n normal t=50285.812664
+R6pair: presented цикл 53 tx t=50285.829330
+R6pair: цикл 54 цвет cyan commit normal=50286.196109 tx=50286.217967 разница=21859 мкс
+R6order: presented цикл 54 n normal t=50286.229315
+R6pair: presented цикл 54 tx t=50286.245981
+R6pair: цикл 55 цвет red commit normal=50286.612753 tx=50286.634594 разница=21841 мкс
+R6order: presented цикл 55 n normal t=50286.645965
+R6pair: presented цикл 55 tx t=50286.662632
+R6pair: цикл 56 цвет cyan commit normal=50287.046118 tx=50287.067909 разница=21790 мкс
+R6order: presented цикл 56 n normal t=50287.079282
+R6pair: presented цикл 56 tx t=50287.095948
+R6pair: цикл 57 цвет red commit normal=50287.462675 tx=50287.484483 разница=21808 мкс
+R6order: presented цикл 57 n normal t=50287.495933
+R6pair: presented цикл 57 tx t=50287.512599
+R6pair: цикл 58 цвет cyan commit normal=50287.879334 tx=50287.901151 разница=21816 мкс
+R6order: presented цикл 58 n normal t=50287.912584
+R6pair: presented цикл 58 tx t=50287.929250
+R6order: presented цикл 59 n normal t=50288.329234
+R6pair: цикл 59 цвет red commit normal=50288.309201 tx=50288.330266 разница=21065 мкс
+R6pair: presented цикл 59 tx t=50288.362566
+R6order: presented цикл 60 n normal t=50288.745885
+R6pair: цикл 60 цвет cyan commit normal=50288.725777 tx=50288.746951 разница=21175 мкс
+R6pair: presented цикл 60 tx t=50288.779217
+R6pair: цикл 61 цвет red commit normal=50289.146060 tx=50289.168013 разница=21954 мкс
+R6order: presented цикл 61 n normal t=50289.179202
+R6pair: presented цикл 61 tx t=50289.195868
+R6pair: цикл 62 цвет cyan commit normal=50289.567297 tx=50289.589276 разница=21979 мкс
+R6order: presented цикл 62 n normal t=50289.595852
+R6pair: presented цикл 62 tx t=50289.612519
+R6pair: цикл 63 цвет red commit normal=50289.979272 tx=50290.001157 разница=21885 мкс
+R6order: presented цикл 63 n normal t=50290.012503
+R6pair: presented цикл 63 tx t=50290.029169
+R6pair: цикл 64 цвет cyan commit normal=50290.395942 tx=50290.417806 разница=21864 мкс
+R6order: presented цикл 64 n normal t=50290.429154
+R6pair: presented цикл 64 tx t=50290.445820
+R6order: presented цикл 65 n normal t=50290.845805
+R6pair: цикл 65 цвет red commit normal=50290.825680 tx=50290.846776 разница=21095 мкс
+R6pair: presented цикл 65 tx t=50290.879137
+R6order: presented цикл 66 n normal t=50291.279121
+R6pair: цикл 66 цвет cyan commit normal=50291.258947 tx=50291.280095 разница=21147 мкс
+R6pair: presented цикл 66 tx t=50291.312453
+R6order: presented цикл 67 n normal t=50291.712438
+R6pair: цикл 67 цвет red commit normal=50291.692298 tx=50291.713419 разница=21121 мкс
+R6pair: presented цикл 67 tx t=50291.745770
+R6pair: цикл 68 цвет cyan commit normal=50292.112506 tx=50292.134329 разница=21822 мкс
+R6order: presented цикл 68 n normal t=50292.145755
+R6pair: presented цикл 68 tx t=50292.162421
+R6order: presented цикл 69 n normal t=50292.562406
+R6pair: цикл 69 цвет red commit normal=50292.542246 tx=50292.563388 разница=21142 мкс
+R6pair: presented цикл 69 tx t=50292.595738
+R6pair: цикл 70 цвет cyan commit normal=50292.962579 tx=50292.984482 разница=21904 мкс
+R6order: presented цикл 70 n normal t=50292.995722
+R6pair: presented цикл 70 tx t=50293.012388
+R6order: presented цикл 71 n normal t=50293.412373
+R6pair: цикл 71 цвет red commit normal=50293.392281 tx=50293.413518 разница=21238 мкс
+R6pair: presented цикл 71 tx t=50293.445705
+R6pair: цикл 72 цвет cyan commit normal=50293.812493 tx=50293.834420 разница=21927 мкс
+R6order: presented цикл 72 n normal t=50293.845690
+R6pair: presented цикл 72 tx t=50293.862356
+R6order: presented цикл 73 n normal t=50294.262341
+R6pair: цикл 73 цвет red commit normal=50294.242208 tx=50294.263288 разница=21080 мкс
+R6pair: presented цикл 73 tx t=50294.295673
+R6order: presented цикл 74 n normal t=50294.695657
+R6pair: цикл 74 цвет cyan commit normal=50294.675648 tx=50294.696759 разница=21111 мкс
+R6pair: presented цикл 74 tx t=50294.728989
+R6pair: цикл 75 цвет red commit normal=50295.095785 tx=50295.117676 разница=21891 мкс
+R6order: presented цикл 75 n normal t=50295.128974
+R6pair: presented цикл 75 tx t=50295.145640
+R6order: presented цикл 76 n normal t=50295.545625
+R6pair: цикл 76 цвет cyan commit normal=50295.525518 tx=50295.546696 разница=21178 мкс
+R6pair: presented цикл 76 tx t=50295.578957
+R6order: presented цикл 77 n normal t=50295.978942
+R6pair: цикл 77 цвет red commit normal=50295.958811 tx=50295.980666 разница=21855 мкс
+R6pair: presented цикл 77 tx t=50296.012274
+R6pair: цикл 78 цвет cyan commit normal=50296.379018 tx=50296.400872 разница=21854 мкс
+R6order: presented цикл 78 n normal t=50296.412258
+R6pair: presented цикл 78 tx t=50296.428924
+R6order: presented цикл 79 n normal t=50296.828909
+R6pair: цикл 79 цвет red commit normal=50296.808772 tx=50296.829877 разница=21105 мкс
+R6pair: presented цикл 79 tx t=50296.862241
+R6order: presented цикл 80 n normal t=50297.262226
+R6pair: цикл 80 цвет cyan commit normal=50297.242079 tx=50297.263208 разница=21129 мкс
+R6pair: presented цикл 80 tx t=50297.295558
+R6pair: цикл 81 цвет red commit normal=50297.662289 tx=50297.684103 разница=21814 мкс
+R6order: presented цикл 81 n normal t=50297.695543
+R6pair: presented цикл 81 tx t=50297.712209
+R6pair: цикл 82 цвет cyan commit normal=50298.078937 tx=50298.100787 разница=21850 мкс
+R6order: presented цикл 82 n normal t=50298.112193
+R6pair: presented цикл 82 tx t=50298.128859
+R6pair: цикл 83 цвет red commit normal=50298.502232 tx=50298.524111 разница=21879 мкс
+R6order: presented цикл 83 n normal t=50298.528844
+R6pair: presented цикл 83 tx t=50298.545510
+R6order: presented цикл 84 n normal t=50298.945495
+R6pair: цикл 84 цвет cyan commit normal=50298.925350 tx=50298.946493 разница=21143 мкс
+R6pair: presented цикл 84 tx t=50298.978827
+R6order: presented цикл 85 n normal t=50299.378812
+R6pair: цикл 85 цвет red commit normal=50299.358665 tx=50299.379811 разница=21146 мкс
+R6pair: presented цикл 85 tx t=50299.412144
+R6pair: цикл 86 цвет cyan commit normal=50299.778928 tx=50299.800786 разница=21858 мкс
+R6order: presented цикл 86 n normal t=50299.812128
+R6pair: presented цикл 86 tx t=50299.828794
+R6pair: цикл 87 цвет red commit normal=50300.195612 tx=50300.217566 разница=21954 мкс
+R6order: presented цикл 87 n normal t=50300.228779
+R6pair: presented цикл 87 tx t=50300.245445
+R6pair: цикл 88 цвет cyan commit normal=50300.612264 tx=50300.634136 разница=21873 мкс
+R6order: presented цикл 88 n normal t=50300.645430
+R6pair: presented цикл 88 tx t=50300.662096
+R6pair: цикл 89 цвет red commit normal=50301.028872 tx=50301.050717 разница=21844 мкс
+R6order: presented цикл 89 n normal t=50301.062081
+R6pair: presented цикл 89 tx t=50301.078747
+R6pair: цикл 90 цвет cyan commit normal=50301.445530 tx=50301.467348 разница=21818 мкс
+R6order: presented цикл 90 n normal t=50301.478731
+R6pair: presented цикл 90 tx t=50301.495397
+R6pair: цикл 91 цвет red commit normal=50301.862135 tx=50301.883988 разница=21852 мкс
+R6order: presented цикл 91 n normal t=50301.895382
+R6pair: presented цикл 91 tx t=50301.912048
+R6pair: цикл 92 цвет cyan commit normal=50302.278822 tx=50302.300673 разница=21851 мкс
+R6order: presented цикл 92 n normal t=50302.312033
+R6pair: presented цикл 92 tx t=50302.328699
+R6pair: цикл 93 цвет red commit normal=50302.695445 tx=50302.717275 разница=21830 мкс
+R6order: presented цикл 93 n normal t=50302.728684
+R6pair: presented цикл 93 tx t=50302.745350
+R6order: presented цикл 94 n normal t=50303.145334
+R6pair: цикл 94 цвет cyan commit normal=50303.125263 tx=50303.146316 разница=21053 мкс
+R6pair: presented цикл 94 tx t=50303.178666
+R6pair: цикл 95 цвет red commit normal=50303.545467 tx=50303.567334 разница=21867 мкс
+R6order: presented цикл 95 n normal t=50303.578651
+R6pair: presented цикл 95 tx t=50303.595317
+R6pair: цикл 96 цвет cyan commit normal=50303.962078 tx=50303.983903 разница=21825 мкс
+R6order: presented цикл 96 n normal t=50303.995302
+R6pair: presented цикл 96 tx t=50304.011968
+R6pair: цикл 97 цвет red commit normal=50304.378765 tx=50304.400589 разница=21824 мкс
+R6order: presented цикл 97 n normal t=50304.411953
+R6pair: presented цикл 97 tx t=50304.428619
+R6order: presented цикл 98 n normal t=50304.828603
+R6pair: цикл 98 цвет cyan commit normal=50304.808483 tx=50304.829588 разница=21105 мкс
+R6pair: presented цикл 98 tx t=50304.861935
+R6pair: цикл 99 цвет red commit normal=50305.228676 tx=50305.250531 разница=21855 мкс
+R6order: presented цикл 99 n normal t=50305.261920
+R6pair: presented цикл 99 tx t=50305.278586
+R6pair: цикл 100 цвет cyan commit normal=50305.645322 tx=50305.667194 разница=21871 мкс
+R6order: presented цикл 100 n normal t=50305.678571
+R6pair: presented цикл 100 tx t=50305.695237
+R6order: presented цикл 101 n normal t=50306.095222
+R6pair: цикл 101 цвет red commit normal=50306.075099 tx=50306.096206 разница=21107 мкс
+R6pair: presented цикл 101 tx t=50306.128554
+R6pair: цикл 102 цвет cyan commit normal=50306.502116 tx=50306.523945 разница=21829 мкс
+R6order: presented цикл 102 n normal t=50306.528538
+R6pair: presented цикл 102 tx t=50306.545204
+R6pair: цикл 103 цвет red commit normal=50306.911947 tx=50306.933757 разница=21811 мкс
+R6order: presented цикл 103 n normal t=50306.945189
+R6pair: presented цикл 103 tx t=50306.961855
+R6order: presented цикл 104 n normal t=50307.361840
+R6pair: цикл 104 цвет cyan commit normal=50307.341727 tx=50307.362787 разница=21060 мкс
+R6pair: presented цикл 104 tx t=50307.395172
+R6pair: цикл 105 цвет red commit normal=50307.761888 tx=50307.783727 разница=21839 мкс
+R6order: presented цикл 105 n normal t=50307.795157
+R6pair: presented цикл 105 tx t=50307.811823
+R6pair: цикл 106 цвет cyan commit normal=50308.178629 tx=50308.200058 разница=21428 мкс
+R6order: presented цикл 106 n normal t=50308.211807
+R6pair: presented цикл 106 tx t=50308.228474
+R6pair: цикл 107 цвет red commit normal=50308.595403 tx=50308.617329 разница=21926 мкс
+R6order: presented цикл 107 n normal t=50308.628458
+R6pair: presented цикл 107 tx t=50308.645124
+R6order: presented цикл 108 n normal t=50309.045109
+R6pair: цикл 108 цвет cyan commit normal=50309.025085 tx=50309.046193 разница=21108 мкс
+R6pair: presented цикл 108 tx t=50309.078441
+R6order: presented цикл 109 n normal t=50309.478426
+R6pair: цикл 109 цвет red commit normal=50309.458337 tx=50309.479436 разница=21099 мкс
+R6pair: presented цикл 109 tx t=50309.511758
+R6pair: цикл 110 цвет cyan commit normal=50309.861873 tx=50309.883732 разница=21859 мкс
+R6order: presented цикл 110 n normal t=50309.895077
+R6pair: presented цикл 110 tx t=50309.911743
+R6order: presented цикл 111 n normal t=50310.311727
+R6pair: цикл 111 цвет red commit normal=50310.291618 tx=50310.312700 разница=21082 мкс
+R6pair: presented цикл 111 tx t=50310.345059
+R6pair: цикл 112 цвет cyan commit normal=50310.711854 tx=50310.733679 разница=21824 мкс
+R6order: presented цикл 112 n normal t=50310.745044
+R6pair: presented цикл 112 tx t=50310.761710
+R6order: presented цикл 113 n normal t=50311.161695
+R6pair: цикл 113 цвет red commit normal=50311.141603 tx=50311.162886 разница=21283 мкс
+R6pair: presented цикл 113 tx t=50311.195027
+R6order: presented цикл 114 n normal t=50311.578346
+R6pair: цикл 114 цвет cyan commit normal=50311.558248 tx=50311.579331 разница=21083 мкс
+R6pair: presented цикл 114 tx t=50311.611678
+R6order: presented цикл 115 n normal t=50311.994996
+R6pair: цикл 115 цвет red commit normal=50311.974887 tx=50311.996043 разница=21156 мкс
+R6pair: presented цикл 115 tx t=50312.028328
+R6pair: цикл 116 цвет cyan commit normal=50312.395114 tx=50312.417000 разница=21885 мкс
+R6order: presented цикл 116 n normal t=50312.428313
+R6pair: presented цикл 116 tx t=50312.444979
+R6pair: цикл 117 цвет red commit normal=50312.828422 tx=50312.850244 разница=21821 мкс
+R6order: presented цикл 117 n normal t=50312.861630
+R6pair: presented цикл 117 tx t=50312.878296
+R6pair: цикл 118 цвет cyan commit normal=50313.245165 tx=50313.267111 разница=21946 мкс
+R6order: presented цикл 118 n normal t=50313.278281
+R6pair: presented цикл 118 tx t=50313.294947
+R6pair: цикл 119 цвет red commit normal=50313.661768 tx=50313.683685 разница=21916 мкс
+R6order: presented цикл 119 n normal t=50313.694932
+R6pair: presented цикл 119 tx t=50313.711598
+R6order: presented цикл 120 n normal t=50314.111582
+R6pair: цикл 120 цвет cyan commit normal=50314.091494 tx=50314.112647 разница=21153 мкс
+R6pair: presented цикл 120 tx t=50314.144914
+R6order: presented цикл 121 n normal t=50314.528233
+R6pair: цикл 121 цвет red commit normal=50314.508141 tx=50314.529235 разница=21094 мкс
+R6pair: presented цикл 121 tx t=50314.561565
+R6pair: цикл 122 цвет cyan commit normal=50314.928371 tx=50314.950235 разница=21863 мкс
+R6order: presented цикл 122 n normal t=50314.961550
+R6pair: presented цикл 122 tx t=50314.978216
+R6order: presented цикл 123 n normal t=50315.378201
+R6pair: цикл 123 цвет red commit normal=50315.358150 tx=50315.379241 разница=21091 мкс
+R6pair: presented цикл 123 tx t=50315.411533
+R6pair: цикл 124 цвет cyan commit normal=50315.778331 tx=50315.799796 разница=21466 мкс
+R6order: presented цикл 124 n normal t=50315.811517
+R6pair: presented цикл 124 tx t=50315.828183
+R6order: presented цикл 125 n normal t=50316.228168
+R6pair: цикл 125 цвет red commit normal=50316.208078 tx=50316.229127 разница=21049 мкс
+R6pair: presented цикл 125 tx t=50316.261500
+R6order: presented цикл 126 n normal t=50316.661485
+R6pair: цикл 126 цвет cyan commit normal=50316.641381 tx=50316.662473 разница=21092 мкс
+R6pair: presented цикл 126 tx t=50316.694817
+R6pair: цикл 127 цвет red commit normal=50317.061586 tx=50317.083407 разница=21821 мкс
+R6order: presented цикл 127 n normal t=50317.094802
+R6pair: presented цикл 127 tx t=50317.111468
+R6order: presented цикл 128 n normal t=50317.511453
+R6pair: цикл 128 цвет cyan commit normal=50317.491328 tx=50317.512387 разница=21059 мкс
+R6pair: presented цикл 128 tx t=50317.544785
+R6pair: цикл 129 цвет red commit normal=50317.911541 tx=50317.933344 разница=21803 мкс
+R6order: presented цикл 129 n normal t=50317.944769
+R6pair: presented цикл 129 tx t=50317.961435
+R6pair: цикл 130 цвет cyan commit normal=50318.328220 tx=50318.350059 разница=21840 мкс
+R6order: presented цикл 130 n normal t=50318.361420
+R6pair: presented цикл 130 tx t=50318.378086
+R6pair: цикл 131 цвет red commit normal=50318.744877 tx=50318.766768 разница=21891 мкс
+R6order: presented цикл 131 n normal t=50318.778071
+R6pair: presented цикл 131 tx t=50318.794737
+R6pair: цикл 132 цвет cyan commit normal=50319.161480 tx=50319.183324 разница=21844 мкс
+R6order: presented цикл 132 n normal t=50319.194722
+R6pair: presented цикл 132 tx t=50319.211388
+R6pair: цикл 133 цвет red commit normal=50319.578192 tx=50319.600028 разница=21836 мкс
+R6order: presented цикл 133 n normal t=50319.611372
+R6pair: presented цикл 133 tx t=50319.628038
+R6pair: цикл 134 цвет cyan commit normal=50319.994768 tx=50320.016571 разница=21803 мкс
+R6order: presented цикл 134 n normal t=50320.028023
+R6pair: presented цикл 134 tx t=50320.044689
+R6pair: цикл 135 цвет red commit normal=50320.411463 tx=50320.433316 разница=21854 мкс
+R6order: presented цикл 135 n normal t=50320.444674
+R6pair: presented цикл 135 tx t=50320.461340
+R6order: presented цикл 136 n normal t=50320.861325
+R6pair: цикл 136 цвет cyan commit normal=50320.841203 tx=50320.862283 разница=21080 мкс
+R6pair: presented цикл 136 tx t=50320.894657
+R6pair: цикл 137 цвет red commit normal=50321.261538 tx=50321.283506 разница=21968 мкс
+R6order: presented цикл 137 n normal t=50321.294642
+R6pair: presented цикл 137 tx t=50321.311308
+R6pair: цикл 138 цвет cyan commit normal=50321.678091 tx=50321.699988 разница=21897 мкс
+R6order: presented цикл 138 n normal t=50321.711292
+R6pair: presented цикл 138 tx t=50321.727958
+R6order: presented цикл 139 n normal t=50322.127943
+R6pair: цикл 139 цвет red commit normal=50322.107892 tx=50322.128965 разница=21073 мкс
+R6pair: presented цикл 139 tx t=50322.161275
+R6pair: цикл 140 цвет cyan commit normal=50322.528097 tx=50322.549764 разница=21668 мкс
+R6order: presented цикл 140 n normal t=50322.561260
+R6pair: presented цикл 140 tx t=50322.577926
+R6pair: верхняя половина — обычный (контроль), нижняя — обычный путь; цвет меняется раз в 0,4 с; дрожь вкл, опоздание верха 0.0 мс
+R6order: presented цикл 0 ? normal t=0.000000
+R6pair: цикл 1 цвет red commit normal=50324.449440 tx=50324.452364 разница=2924 мкс
+R6pair: presented цикл 1 normal t=0.000000
+R6order: presented цикл 1 n normal t=0.000000
+R6pair: цикл 2 цвет cyan commit normal=50324.882078 tx=50324.883517 разница=1438 мкс
+R6order: presented цикл 2 n normal t=50324.911171
+R6pair: presented цикл 2 normal t=50324.911171
+R6pair: цикл 3 цвет red commit normal=50325.294776 tx=50325.295098 разница=322 мкс
+R6order: presented цикл 3 n normal t=50325.327822
+R6pair: presented цикл 3 normal t=50325.327822
+R6pair: цикл 4 цвет cyan commit normal=50325.728068 tx=50325.728450 разница=382 мкс
+R6order: presented цикл 4 n normal t=50325.761139
+R6pair: presented цикл 4 normal t=50325.761139
+R6pair: цикл 5 цвет red commit normal=50326.144697 tx=50326.145019 разница=323 мкс
+R6order: presented цикл 5 n normal t=50326.177789
+R6pair: presented цикл 5 normal t=50326.177789
+R6pair: цикл 6 цвет cyan commit normal=50326.553621 tx=50326.553903 разница=282 мкс
+R6order: presented цикл 6 n normal t=50326.577774
+R6pair: presented цикл 6 normal t=50326.577774
+R6pair: цикл 7 цвет red commit normal=50326.977938 tx=50326.978241 разница=304 мкс
+R6order: presented цикл 7 n normal t=50327.011090
+R6pair: presented цикл 7 normal t=50327.011090
+R6pair: цикл 8 цвет cyan commit normal=50327.394562 tx=50327.394862 разница=299 мкс
+R6order: presented цикл 8 n normal t=50327.427741
+R6pair: presented цикл 8 normal t=50327.427741
+R6pair: цикл 9 цвет red commit normal=50327.824284 tx=50327.824580 разница=297 мкс
+R6order: presented цикл 9 n normal t=50327.844391
+R6pair: presented цикл 9 normal t=50327.844391
+R6pair: цикл 10 цвет cyan commit normal=50328.240943 tx=50328.241246 разница=303 мкс
+R6order: presented цикл 10 n normal t=50328.261042
+R6pair: presented цикл 10 normal t=50328.261042
+R6pair: цикл 11 цвет red commit normal=50328.661250 tx=50328.661580 разница=330 мкс
+R6order: presented цикл 11 n normal t=50328.694359
+R6pair: presented цикл 11 normal t=50328.694359
+R6pair: цикл 12 цвет cyan commit normal=50329.077895 tx=50329.078209 разница=314 мкс
+R6order: presented цикл 12 n normal t=50329.111009
+R6pair: presented цикл 12 normal t=50329.111009
+R6pair: цикл 13 цвет red commit normal=50329.502242 tx=50329.502578 разница=336 мкс
+R6order: presented цикл 13 n normal t=50329.527660
+R6pair: presented цикл 13 normal t=50329.527660
+R6pair: цикл 14 цвет cyan commit normal=50329.927793 tx=50329.928102 разница=309 мкс
+R6order: presented цикл 14 n normal t=50329.960977
+R6pair: presented цикл 14 normal t=50329.960977
+R6pair: цикл 15 цвет red commit normal=50330.357506 tx=50330.357801 разница=295 мкс
+R6order: presented цикл 15 n normal t=50330.377627
+R6pair: presented цикл 15 normal t=50330.377627
+R6pair: цикл 16 цвет cyan commit normal=50330.777825 tx=50330.778130 разница=305 мкс
+R6order: presented цикл 16 n normal t=50330.810944
+R6pair: presented цикл 16 normal t=50330.810944
+R6pair: цикл 17 цвет red commit normal=50331.194456 tx=50331.194765 разница=309 мкс
+R6order: presented цикл 17 n normal t=50331.227594
+R6pair: presented цикл 17 normal t=50331.227594
+R6pair: цикл 18 цвет cyan commit normal=50331.610998 tx=50331.611271 разница=273 мкс
+R6order: presented цикл 18 n normal t=50331.644245
+R6pair: presented цикл 18 normal t=50331.644245
+R6pair: цикл 19 цвет red commit normal=50332.027750 tx=50332.028061 разница=311 мкс
+R6order: presented цикл 19 n normal t=50332.060896
+R6pair: presented цикл 19 normal t=50332.060896
+R6pair: цикл 20 цвет cyan commit normal=50332.444310 tx=50332.444586 разница=275 мкс
+R6order: presented цикл 20 n normal t=50332.477546
+R6pair: presented цикл 20 normal t=50332.477546
+R6pair: цикл 21 цвет red commit normal=50332.874119 tx=50332.874429 разница=310 мкс
+R6order: presented цикл 21 n normal t=50332.894197
+R6pair: presented цикл 21 normal t=50332.894197
+R6pair: цикл 22 цвет cyan commit normal=50333.294390 tx=50333.294706 разница=315 мкс
+R6order: presented цикл 22 n normal t=50333.327514
+R6pair: presented цикл 22 normal t=50333.327514
+R6pair: цикл 23 цвет red commit normal=50333.724159 tx=50333.724465 разница=306 мкс
+R6order: presented цикл 23 n normal t=50333.744164
+R6pair: presented цикл 23 normal t=50333.744164
+R6pair: цикл 24 цвет cyan commit normal=50334.140743 tx=50334.141054 разница=311 мкс
+R6order: presented цикл 24 n normal t=50334.160815
+R6pair: presented цикл 24 normal t=50334.160815
+R6pair: цикл 25 цвет red commit normal=50334.574053 tx=50334.574414 разница=361 мкс
+R6order: presented цикл 25 n normal t=50334.594132
+R6pair: presented цикл 25 normal t=50334.594132
+R6pair: цикл 26 цвет cyan commit normal=50334.994307 tx=50334.994599 разница=291 мкс
+R6order: presented цикл 26 n normal t=50335.027448
+R6pair: presented цикл 26 normal t=50335.027448
+R6pair: цикл 27 цвет red commit normal=50335.410896 tx=50335.411191 разница=295 мкс
+R6order: presented цикл 27 n normal t=50335.444099
+R6pair: presented цикл 27 normal t=50335.444099
+R6pair: цикл 28 цвет cyan commit normal=50335.840646 tx=50335.840935 разница=289 мкс
+R6order: presented цикл 28 n normal t=50335.860750
+R6pair: presented цикл 28 normal t=50335.860750
+R6pair: цикл 29 цвет red commit normal=50336.260864 tx=50336.261153 разница=289 мкс
+R6order: presented цикл 29 n normal t=50336.294066
+R6pair: presented цикл 29 normal t=50336.294066
+R6pair: цикл 30 цвет cyan commit normal=50336.677493 tx=50336.677781 разница=289 мкс
+R6order: presented цикл 30 n normal t=50336.710717
+R6pair: presented цикл 30 normal t=50336.710717
+R6pair: цикл 31 цвет red commit normal=50337.110954 tx=50337.111279 разница=325 мкс
+R6order: presented цикл 31 n normal t=50337.144034
+R6pair: presented цикл 31 normal t=50337.144034
+R6pair: цикл 32 цвет cyan commit normal=50337.544234 tx=50337.544566 разница=332 мкс
+R6order: presented цикл 32 n normal t=50337.577351
+R6pair: presented цикл 32 normal t=50337.577351
+R6pair: цикл 33 цвет red commit normal=50337.973931 tx=50337.974235 разница=304 мкс
+R6order: presented цикл 33 n normal t=50337.994001
+R6pair: presented цикл 33 normal t=50337.994001
+R6pair: цикл 34 цвет cyan commit normal=50338.394185 tx=50338.394485 разница=300 мкс
+R6order: presented цикл 34 n normal t=50338.427318
+R6pair: presented цикл 34 normal t=50338.427318
+R6pair: цикл 35 цвет red commit normal=50338.823898 tx=50338.824208 разница=310 мкс
+R6order: presented цикл 35 n normal t=50338.843969
+R6pair: presented цикл 35 normal t=50338.843969
+R6pair: цикл 36 цвет cyan commit normal=50339.244082 tx=50339.244380 разница=298 мкс
+R6order: presented цикл 36 n normal t=50339.277285
+R6pair: presented цикл 36 normal t=50339.277285
+R6pair: цикл 37 цвет red commit normal=50339.677396 tx=50339.677672 разница=276 мкс
+R6order: presented цикл 37 n normal t=50339.710602
+R6pair: presented цикл 37 normal t=50339.710602
+R6pair: цикл 38 цвет cyan commit normal=50340.107113 tx=50340.107407 разница=294 мкс
+R6order: presented цикл 38 n normal t=50340.127253
+R6pair: presented цикл 38 normal t=50340.127253
+R6pair: цикл 39 цвет red commit normal=50340.527339 tx=50340.527622 разница=283 мкс
+R6order: presented цикл 39 n normal t=50340.560570
+R6pair: presented цикл 39 normal t=50340.560570
+R6pair: цикл 40 цвет cyan commit normal=50340.944037 tx=50340.944319 разница=282 мкс
+R6order: presented цикл 40 n normal t=50340.977220
+R6pair: presented цикл 40 normal t=50340.977220
+R6pair: цикл 41 цвет red commit normal=50341.360625 tx=50341.360900 разница=275 мкс
+R6order: presented цикл 41 n normal t=50341.393871
+R6pair: presented цикл 41 normal t=50341.393871
+R6pair: цикл 42 цвет cyan commit normal=50341.782728 tx=50341.783055 разница=327 мкс
+R6order: presented цикл 42 n normal t=50341.810522
+R6pair: presented цикл 42 normal t=50341.810522
+R6pair: цикл 43 цвет red commit normal=50342.207035 tx=50342.207318 разница=283 мкс
+R6order: presented цикл 43 n normal t=50342.227173
+R6pair: presented цикл 43 normal t=50342.227173
+R6pair: цикл 44 цвет cyan commit normal=50342.640354 tx=50342.640631 разница=277 мкс
+R6order: presented цикл 44 n normal t=50342.660489
+R6pair: presented цикл 44 normal t=50342.660489
+R6pair: цикл 45 цвет red commit normal=50343.073670 tx=50343.073947 разница=278 мкс
+R6order: presented цикл 45 n normal t=50343.093806
+R6pair: presented цикл 45 normal t=50343.093806
+R6pair: цикл 46 цвет cyan commit normal=50343.493974 tx=50343.494283 разница=310 мкс
+R6order: presented цикл 46 n normal t=50343.527123
+R6pair: presented цикл 46 normal t=50343.527123
+R6pair: цикл 47 цвет red commit normal=50343.910694 tx=50343.911019 разница=325 мкс
+R6order: presented цикл 47 n normal t=50343.943773
+R6pair: presented цикл 47 normal t=50343.943773
+R6pair: цикл 48 цвет cyan commit normal=50344.343918 tx=50344.344224 разница=305 мкс
+R6order: presented цикл 48 n normal t=50344.377090
+R6pair: presented цикл 48 normal t=50344.377090
+R6pair: цикл 49 цвет red commit normal=50344.777280 tx=50344.777580 разница=300 мкс
+R6order: presented цикл 49 n normal t=50344.810407
+R6pair: presented цикл 49 normal t=50344.810407
+R6pair: цикл 50 цвет cyan commit normal=50345.193867 tx=50345.194166 разница=299 мкс
+R6order: presented цикл 50 n normal t=50345.227058
+R6pair: presented цикл 50 normal t=50345.227058
+R6pair: цикл 51 цвет red commit normal=50345.610505 tx=50345.610793 разница=287 мкс
+R6order: presented цикл 51 n normal t=50345.643709
+R6pair: presented цикл 51 normal t=50345.643709
+R6pair: цикл 52 цвет cyan commit normal=50346.040252 tx=50346.040560 разница=308 мкс
+R6order: presented цикл 52 n normal t=50346.060359
+R6pair: presented цикл 52 normal t=50346.060359
+R6pair: цикл 53 цвет red commit normal=50346.460448 tx=50346.460777 разница=329 мкс
+R6order: presented цикл 53 n normal t=50346.493676
+R6pair: presented цикл 53 normal t=50346.493676
+R6pair: цикл 54 цвет cyan commit normal=50346.877170 tx=50346.877455 разница=286 мкс
+R6order: presented цикл 54 n normal t=50346.910327
+R6pair: presented цикл 54 normal t=50346.910327
+R6pair: цикл 55 цвет red commit normal=50347.293789 tx=50347.294082 разница=293 мкс
+R6order: presented цикл 55 n normal t=50347.326978
+R6pair: presented цикл 55 normal t=50347.326978
+R6pair: цикл 56 цвет cyan commit normal=50347.723481 tx=50347.723749 разница=268 мкс
+R6order: presented цикл 56 n normal t=50347.743628
+R6pair: presented цикл 56 normal t=50347.743628
+R6pair: цикл 57 цвет red commit normal=50348.143726 tx=50348.144005 разница=279 мкс
+R6order: presented цикл 57 n normal t=50348.176945
+R6pair: presented цикл 57 normal t=50348.176945
+R6pair: цикл 58 цвет cyan commit normal=50348.573492 tx=50348.573797 разница=306 мкс
+R6order: presented цикл 58 n normal t=50348.593596
+R6pair: presented цикл 58 normal t=50348.593596
+R6pair: цикл 59 цвет red commit normal=50348.993722 tx=50348.994012 разница=290 мкс
+R6order: presented цикл 59 n normal t=50349.026913
+R6pair: presented цикл 59 normal t=50349.026913
+R6pair: цикл 60 цвет cyan commit normal=50349.410338 tx=50349.410627 разница=289 мкс
+R6order: presented цикл 60 n normal t=50349.443563
+R6pair: presented цикл 60 normal t=50349.443563
+R6pair: цикл 61 цвет red commit normal=50349.840111 tx=50349.840384 разница=273 мкс
+R6order: presented цикл 61 n normal t=50349.860214
+R6pair: presented цикл 61 normal t=50349.860214
+R6pair: цикл 62 цвет cyan commit normal=50350.260324 tx=50350.260600 разница=275 мкс
+R6order: presented цикл 62 n normal t=50350.293531
+R6pair: presented цикл 62 normal t=50350.293531
+R6pair: цикл 63 цвет red commit normal=50350.690036 tx=50350.690308 разница=272 мкс
+R6order: presented цикл 63 n normal t=50350.710182
+R6pair: presented цикл 63 normal t=50350.710182
+R6pair: цикл 64 цвет cyan commit normal=50351.110246 tx=50351.110533 разница=287 мкс
+R6order: presented цикл 64 n normal t=50351.143499
+R6pair: presented цикл 64 normal t=50351.143499
+R6pair: цикл 65 цвет red commit normal=50351.543550 tx=50351.543815 разница=265 мкс
+R6order: presented цикл 65 n normal t=50351.576815
+R6pair: presented цикл 65 normal t=50351.576815
+R6pair: цикл 66 цвет cyan commit normal=50351.960207 tx=50351.960478 разница=271 мкс
+R6order: presented цикл 66 n normal t=50351.993466
+R6pair: presented цикл 66 normal t=50351.993466
+R6pair: цикл 67 цвет red commit normal=50352.376854 tx=50352.377139 разница=286 мкс
+R6order: presented цикл 67 n normal t=50352.410117
+R6pair: presented цикл 67 normal t=50352.410117
+R6pair: цикл 68 цвет cyan commit normal=50352.806612 tx=50352.806890 разница=278 мкс
+R6order: presented цикл 68 n normal t=50352.826768
+R6pair: presented цикл 68 normal t=50352.826768
+R6pair: цикл 69 цвет red commit normal=50353.226976 tx=50353.227287 разница=310 мкс
+R6order: presented цикл 69 n normal t=50353.260085
+R6pair: presented цикл 69 normal t=50353.260085
+R6pair: цикл 70 цвет cyan commit normal=50353.660260 tx=50353.660561 разница=301 мкс
+R6order: presented цикл 70 n normal t=50353.693401
+R6pair: presented цикл 70 normal t=50353.693401
+R6pair: цикл 71 цвет red commit normal=50354.089957 tx=50354.090250 разница=293 мкс
+R6order: presented цикл 71 n normal t=50354.110052
+R6pair: presented цикл 71 normal t=50354.110052
+R6pair: цикл 72 цвет cyan commit normal=50354.510137 tx=50354.510420 разница=283 мкс
+R6order: presented цикл 72 n normal t=50354.543369
+R6pair: presented цикл 72 normal t=50354.543369
+R6pair: цикл 73 цвет red commit normal=50354.926949 tx=50354.927289 разница=340 мкс
+R6order: presented цикл 73 n normal t=50354.960020
+R6pair: presented цикл 73 normal t=50354.960020
+R6pair: цикл 74 цвет cyan commit normal=50355.356610 tx=50355.356926 разница=316 мкс
+R6order: presented цикл 74 n normal t=50355.376670
+R6pair: presented цикл 74 normal t=50355.376670
+R6pair: цикл 75 цвет red commit normal=50355.789903 tx=50355.790208 разница=305 мкс
+R6order: presented цикл 75 n normal t=50355.809987
+R6pair: presented цикл 75 normal t=50355.809987
+R6pair: цикл 76 цвет cyan commit normal=50356.206561 tx=50356.206858 разница=297 мкс
+R6order: presented цикл 76 n normal t=50356.226638
+R6pair: presented цикл 76 normal t=50356.226638
+R6pair: цикл 77 цвет red commit normal=50356.639830 tx=50356.640124 разница=295 мкс
+R6order: presented цикл 77 n normal t=50356.659955
+R6pair: presented цикл 77 normal t=50356.659955
+R6pair: цикл 78 цвет cyan commit normal=50357.067754 tx=50357.068036 разница=282 мкс
+R6order: presented цикл 78 n normal t=50357.093272
+R6pair: presented цикл 78 normal t=50357.093272
+R6pair: цикл 79 цвет red commit normal=50357.502094 tx=50357.502351 разница=257 мкс
+R6order: presented цикл 79 n normal t=50357.526589
+R6pair: presented цикл 79 normal t=50357.526589
+R6pair: цикл 80 цвет cyan commit normal=50357.926690 tx=50357.926967 разница=277 мкс
+R6order: presented цикл 80 n normal t=50357.959905
+R6pair: presented цикл 80 normal t=50357.959905
+R6pair: цикл 81 цвет red commit normal=50358.343340 tx=50358.343607 разница=268 мкс
+R6order: presented цикл 81 n normal t=50358.376556
+R6pair: presented цикл 81 normal t=50358.376556
+R6pair: цикл 82 цвет cyan commit normal=50358.773153 tx=50358.773451 разница=298 мкс
+R6order: presented цикл 82 n normal t=50358.793207
+R6pair: presented цикл 82 normal t=50358.793207
+R6pair: цикл 83 цвет red commit normal=50359.193289 tx=50359.193556 разница=267 мкс
+R6order: presented цикл 83 n normal t=50359.226524
+R6pair: presented цикл 83 normal t=50359.226524
+R6pair: цикл 84 цвет cyan commit normal=50359.622990 tx=50359.623245 разница=256 мкс
+R6order: presented цикл 84 n normal t=50359.643175
+R6pair: presented цикл 84 normal t=50359.643175
+R6pair: цикл 85 цвет red commit normal=50360.056562 tx=50360.056893 разница=331 мкс
+R6order: presented цикл 85 n normal t=50360.076492
+R6pair: presented цикл 85 normal t=50360.076492
+R6pair: цикл 86 цвет cyan commit normal=50360.476693 tx=50360.477022 разница=329 мкс
+R6order: presented цикл 86 n normal t=50360.509808
+R6pair: presented цикл 86 normal t=50360.509808
+R6pair: цикл 87 цвет red commit normal=50360.909970 tx=50360.910270 разница=300 мкс
+R6order: presented цикл 87 n normal t=50360.943125
+R6pair: presented цикл 87 normal t=50360.943125
+R6pair: цикл 88 цвет cyan commit normal=50361.339700 tx=50361.339999 разница=298 мкс
+R6order: presented цикл 88 n normal t=50361.359776
+R6pair: presented цикл 88 normal t=50361.359776
+R6pair: цикл 89 цвет red commit normal=50361.759873 tx=50361.760182 разница=309 мкс
+R6order: presented цикл 89 n normal t=50361.793093
+R6pair: presented цикл 89 normal t=50361.793093
+R6pair: цикл 90 цвет cyan commit normal=50362.176562 tx=50362.176862 разница=300 мкс
+R6order: presented цикл 90 n normal t=50362.209744
+R6pair: presented цикл 90 normal t=50362.209744
+R6pair: цикл 91 цвет red commit normal=50362.593228 tx=50362.593514 разница=286 мкс
+R6order: presented цикл 91 n normal t=50362.626395
+R6pair: presented цикл 91 normal t=50362.626395
+R6pair: цикл 92 цвет cyan commit normal=50363.010717 tx=50363.011038 разница=321 мкс
+R6order: presented цикл 92 n normal t=50363.043045
+R6pair: presented цикл 92 normal t=50363.043045
+R6pair: цикл 93 цвет red commit normal=50363.443161 tx=50363.443447 разница=286 мкс
+R6order: presented цикл 93 n normal t=50363.476362
+R6pair: presented цикл 93 normal t=50363.476362
+R6pair: цикл 94 цвет cyan commit normal=50363.872956 tx=50363.873231 разница=275 мкс
+R6order: presented цикл 94 n normal t=50363.893013
+R6pair: presented цикл 94 normal t=50363.893013
+R6pair: цикл 95 цвет red commit normal=50364.293113 tx=50364.293400 разница=287 мкс
+R6order: presented цикл 95 n normal t=50364.326330
+R6pair: presented цикл 95 normal t=50364.326330
+R6pair: цикл 96 цвет cyan commit normal=50364.722861 tx=50364.723155 разница=294 мкс
+R6order: presented цикл 96 n normal t=50364.742981
+R6pair: presented цикл 96 normal t=50364.742981
+R6pair: цикл 97 цвет red commit normal=50365.143200 tx=50365.143501 разница=302 мкс
+R6order: presented цикл 97 n normal t=50365.176297
+R6pair: presented цикл 97 normal t=50365.176297
+R6pair: цикл 98 цвет cyan commit normal=50365.559764 tx=50365.560063 разница=299 мкс
+R6order: presented цикл 98 n normal t=50365.592948
+R6pair: presented цикл 98 normal t=50365.592948
+R6pair: цикл 99 цвет red commit normal=50365.989504 tx=50365.989787 разница=284 мкс
+R6order: presented цикл 99 n normal t=50366.009599
+R6pair: presented цикл 99 normal t=50366.009599
+R6pair: цикл 100 цвет cyan commit normal=50366.422794 tx=50366.423080 разница=286 мкс
+R6order: presented цикл 100 n normal t=50366.442916
+R6pair: presented цикл 100 normal t=50366.442916
+R6pair: цикл 101 цвет red commit normal=50366.839453 tx=50366.839739 разница=286 мкс
+R6order: presented цикл 101 n normal t=50366.859567
+R6pair: presented цикл 101 normal t=50366.859567
+R6pair: цикл 102 цвет cyan commit normal=50367.272764 tx=50367.273045 разница=281 мкс
+R6order: presented цикл 102 n normal t=50367.292884
+R6pair: presented цикл 102 normal t=50367.292884
+R6pair: цикл 103 цвет red commit normal=50367.692961 tx=50367.693236 разница=275 мкс
+R6order: presented цикл 103 n normal t=50367.726201
+R6pair: presented цикл 103 normal t=50367.726201
+R6pair: цикл 104 цвет cyan commit normal=50368.109661 tx=50368.109950 разница=289 мкс
+R6order: presented цикл 104 n normal t=50368.142851
+R6pair: presented цикл 104 normal t=50368.142851
+R6pair: цикл 105 цвет red commit normal=50368.539347 tx=50368.539618 разница=272 мкс
+R6order: presented цикл 105 n normal t=50368.559502
+R6pair: presented цикл 105 normal t=50368.559502
+R6pair: цикл 106 цвет cyan commit normal=50368.959686 tx=50368.959988 разница=301 мкс
+R6order: presented цикл 106 n normal t=50368.992819
+R6pair: presented цикл 106 normal t=50368.992819
+R6pair: цикл 107 цвет red commit normal=50369.389397 tx=50369.389669 разница=273 мкс
+R6order: presented цикл 107 n normal t=50369.409470
+R6pair: presented цикл 107 normal t=50369.409470
+R6pair: цикл 108 цвет cyan commit normal=50369.809589 tx=50369.809883 разница=294 мкс
+R6order: presented цикл 108 n normal t=50369.842787
+R6pair: presented цикл 108 normal t=50369.842787
+R6pair: цикл 109 цвет red commit normal=50370.242898 tx=50370.243185 разница=287 мкс
+R6order: presented цикл 109 n normal t=50370.276104
+R6pair: presented цикл 109 normal t=50370.276104
+R6pair: цикл 110 цвет cyan commit normal=50370.659540 tx=50370.659815 разница=275 мкс
+R6order: presented цикл 110 n normal t=50370.692754
+R6pair: presented цикл 110 normal t=50370.692754
+R6pair: цикл 111 цвет red commit normal=50371.089284 tx=50371.089558 разница=274 мкс
+R6order: presented цикл 111 n normal t=50371.109405
+R6pair: presented цикл 111 normal t=50371.109405
+R6pair: цикл 112 цвет cyan commit normal=50371.509471 tx=50371.509747 разница=276 мкс
+R6order: presented цикл 112 n normal t=50371.542722
+R6pair: presented цикл 112 normal t=50371.542722
+R6pair: цикл 113 цвет red commit normal=50371.927710 tx=50371.927987 разница=277 мкс
+R6order: presented цикл 113 n normal t=50371.959373
+R6pair: presented цикл 113 normal t=50371.959373
+R6pair: цикл 114 цвет cyan commit normal=50372.359496 tx=50372.359803 разница=307 мкс
+R6order: presented цикл 114 n normal t=50372.392690
+R6pair: presented цикл 114 normal t=50372.392690
+R6pair: цикл 115 цвет red commit normal=50372.789226 tx=50372.789508 разница=282 мкс
+R6order: presented цикл 115 n normal t=50372.809341
+R6pair: presented цикл 115 normal t=50372.809341
+R6pair: цикл 116 цвет cyan commit normal=50373.209600 tx=50373.209928 разница=328 мкс
+R6order: presented цикл 116 n normal t=50373.242658
+R6pair: presented цикл 116 normal t=50373.242658
+R6pair: цикл 117 цвет red commit normal=50373.626307 tx=50373.626605 разница=298 мкс
+R6order: presented цикл 117 n normal t=50373.659308
+R6pair: presented цикл 117 normal t=50373.659308
+R6pair: цикл 118 цвет cyan commit normal=50374.056019 tx=50374.056322 разница=303 мкс
+R6order: presented цикл 118 n normal t=50374.075959
+R6pair: presented цикл 118 normal t=50374.075959
+R6pair: цикл 119 цвет red commit normal=50374.489266 tx=50374.489578 разница=311 мкс
+R6order: presented цикл 119 n normal t=50374.509276
+R6pair: presented цикл 119 normal t=50374.509276
+R6pair: цикл 120 цвет cyan commit normal=50374.909520 tx=50374.909912 разница=392 мкс
+R6order: presented цикл 120 n normal t=50374.942593
+R6pair: presented цикл 120 normal t=50374.942593
+R6pair: цикл 121 цвет red commit normal=50375.326145 tx=50375.326441 разница=296 мкс
+R6order: presented цикл 121 n normal t=50375.359244
+R6pair: presented цикл 121 normal t=50375.359244
+R6pair: цикл 122 цвет cyan commit normal=50375.755819 tx=50375.756145 разница=326 мкс
+R6order: presented цикл 122 n normal t=50375.775895
+R6pair: presented цикл 122 normal t=50375.775895
+R6pair: цикл 123 цвет red commit normal=50376.189172 tx=50376.189489 разница=317 мкс
+R6order: presented цикл 123 n normal t=50376.209212
+R6pair: presented цикл 123 normal t=50376.209212
+R6pair: цикл 124 цвет cyan commit normal=50376.626044 tx=50376.626353 разница=309 мкс
+R6order: presented цикл 124 n normal t=50376.659194
+R6pair: presented цикл 124 normal t=50376.659194
+R6pair: цикл 125 цвет red commit normal=50377.055775 tx=50377.056051 разница=276 мкс
+R6order: presented цикл 125 n normal t=50377.075845
+R6pair: presented цикл 125 normal t=50377.075845
+R6pair: цикл 126 цвет cyan commit normal=50377.476001 tx=50377.476329 разница=328 мкс
+R6order: presented цикл 126 n normal t=50377.509162
+R6pair: presented цикл 126 normal t=50377.509162
+R6pair: цикл 127 цвет red commit normal=50377.905743 tx=50377.906047 разница=304 мкс
+R6order: presented цикл 127 n normal t=50377.925813
+R6pair: presented цикл 127 normal t=50377.925813
+R6pair: цикл 128 цвет cyan commit normal=50378.339013 tx=50378.339274 разница=261 мкс
+R6order: presented цикл 128 n normal t=50378.359130
+R6pair: presented цикл 128 normal t=50378.359130
+R6pair: цикл 129 цвет red commit normal=50378.759296 tx=50378.759605 разница=309 мкс
+R6order: presented цикл 129 n normal t=50378.792447
+R6pair: presented цикл 129 normal t=50378.792447
+R6pair: цикл 130 цвет cyan commit normal=50379.192564 tx=50379.192857 разница=293 мкс
+R6order: presented цикл 130 n normal t=50379.225764
+R6pair: presented цикл 130 normal t=50379.225764
+R6pair: цикл 131 цвет red commit normal=50379.625864 tx=50379.626153 разница=289 мкс
+R6order: presented цикл 131 n normal t=50379.659080
+R6pair: presented цикл 131 normal t=50379.659080
+R6pair: цикл 132 цвет cyan commit normal=50380.055610 tx=50380.055893 разница=283 мкс
+R6order: presented цикл 132 n normal t=50380.075731
+R6pair: presented цикл 132 normal t=50380.075731
+R6pair: цикл 133 цвет red commit normal=50380.475825 tx=50380.476097 разница=272 мкс
+R6order: presented цикл 133 n normal t=50380.509048
+R6pair: presented цикл 133 normal t=50380.509048
+R6pair: цикл 134 цвет cyan commit normal=50380.892450 tx=50380.892731 разница=281 мкс
+R6order: presented цикл 134 n normal t=50380.925699
+R6pair: presented цикл 134 normal t=50380.925699
+R6pair: цикл 135 цвет red commit normal=50381.322211 tx=50381.322481 разница=270 мкс
+R6order: presented цикл 135 n normal t=50381.342350
+R6pair: presented цикл 135 normal t=50381.342350
+R6pair: цикл 136 цвет cyan commit normal=50381.742416 tx=50381.742688 разница=273 мкс
+R6order: presented цикл 136 n normal t=50381.775667
+R6pair: presented цикл 136 normal t=50381.775667
+R6pair: цикл 137 цвет red commit normal=50382.172169 tx=50382.172438 разница=269 мкс
+R6order: presented цикл 137 n normal t=50382.192318
+R6pair: presented цикл 137 normal t=50382.192318
+R6pair: цикл 138 цвет cyan commit normal=50382.592383 tx=50382.592660 разница=276 мкс
+R6order: presented цикл 138 n normal t=50382.625634
+R6pair: presented цикл 138 normal t=50382.625634
+R6pair: цикл 139 цвет red commit normal=50383.009076 tx=50383.009354 разница=277 мкс
+R6order: presented цикл 139 n normal t=50383.042285
+R6pair: presented цикл 139 normal t=50383.042285
+R6pair: цикл 140 цвет cyan commit normal=50383.434429 tx=50383.434590 разница=161 мкс
+R6order: presented цикл 140 n normal t=50383.458936
+R6pair: presented цикл 140 normal t=50383.458936
