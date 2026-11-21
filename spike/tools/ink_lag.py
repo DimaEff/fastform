@@ -50,8 +50,17 @@ PEN_LOW = 120
 MAGENTA_R_MIN, MAGENTA_G_MAX, MAGENTA_B_MIN = 110, 95, 110
 # Точка-цель (0.2, 0.9, 0.3): зелёный высокий, остальные каналы низкие. Отдельные пороги, чтобы
 # бирюзовые чернила (синий высокий) и белое перо (все каналы высокие) в точку не попадали.
+# Верхняя граница «остальных» каналов была 150 и оказалась слишком мягкой: лампа, стоящая сбоку
+# по протоколу, красит в зеленоватое всю бледную поверхность стола, и центр масс маски уезжал
+# с точки на подсвеченный край кадра — потолок поиска пера ставился по чужому пятну. Сама точка
+# (0.2, 0.9, 0.3) — насыщенно-зелёная: в живом клипе её пиксели (63, 220, 67), то есть красный
+# и синий вдвое ниже зелёного. 110 отсекает зелёную дымку и оставляет только точку.
 GREEN_G_MIN = 150
-GREEN_OTHER_MAX = 150
+GREEN_OTHER_MAX = 110
+
+# Резкий тап в съёмке сбоку: перо проходит последние ряды быстрее этого (ряда на кадр при
+# 240 к/с). Медленнее — перо последний миллиметр ползёт, «остановка» видна задолго до стекла.
+FAST_DESCENT = 1.5
 
 ONE = b"\x01"
 
@@ -100,6 +109,18 @@ def ffprobe_size(path):
     if abs(angle) % 180 == 90:
         width, height = height, width
     return width, height
+
+
+def ffprobe_duration(path):
+    """Длительность клипа в секундах: нужна, чтобы разложить пробы фона по всему клипу."""
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=duration", "-of", "csv=p=0", path],
+        capture_output=True, text=True, check=False)
+    try:
+        return float(out.stdout.strip().split("\n")[0])
+    except ValueError:
+        raise SystemExit(f"R6: ffprobe не отдал длительность {path}: {out.stderr.strip()}")
 
 
 def ppm_header(stream):
@@ -253,12 +274,29 @@ def pen_mask(data):
         & int.from_bytes(b.translate(T_PEN), "big")
 
 
-def pen_low_mask(data):
-    """Перо мягким порогом — для стимула-вспышки, где перо под лампой бледное."""
+_LEVEL_TABLES = {}
+
+
+def level_table(threshold):
+    """Таблица «все три канала не ниже порога»; строится один раз на порог."""
+    table = _LEVEL_TABLES.get(threshold)
+    if table is None:
+        table = _LEVEL_TABLES[threshold] = _table(threshold, 255)
+    return table
+
+
+def pen_low_mask(data, threshold=PEN_LOW):
+    """Перо мягким порогом — для стимула-вспышки, где перо под лампой бледное.
+
+    В съёмке сбоку порог 120 цепляет блик у ближнего края стекла (он ярче подписи, но бледнее
+    пера), поэтому там порог задаётся отдельно (`--side-pen-min`; в живых клипах — 200) и обязан
+    быть одинаковым для обоих клипов пары.
+    """
+    table = level_table(threshold)
     r, g, b = frame_masks(data)
-    return int.from_bytes(r.translate(T_PEN_LOW), "big") \
-        & int.from_bytes(g.translate(T_PEN_LOW), "big") \
-        & int.from_bytes(b.translate(T_PEN_LOW), "big")
+    return int.from_bytes(r.translate(table), "big") \
+        & int.from_bytes(g.translate(table), "big") \
+        & int.from_bytes(b.translate(table), "big")
 
 
 # ---------------------------------------------------------------- разбор клипа
@@ -444,6 +482,38 @@ def analyse(path, args):
 
 
 # ---------------------------------------------------------------- стимул-вспышка
+
+def crop_frame_mask(path, vf, at_seconds, threshold):
+    """Маска пера в одном кадре: тот же кроп и масштаб, что у основного прохода по клипу."""
+    cmd = ["ffmpeg", "-v", "error", "-ss", str(at_seconds), "-i", path,
+           "-frames:v", "1", "-vf", vf, "-f", "image2pipe",
+           "-pix_fmt", "rgb24", "-vcodec", "ppm", "-"]
+    proc = subprocess.run(cmd, capture_output=True, check=False)
+    if proc.returncode != 0 or not proc.stdout:
+        raise SystemExit(f"R6: ffmpeg не отдал кадр {at_seconds:.2f} с из {path}: "
+                         f"{proc.stderr.decode()[:300]}")
+    stream = io.BytesIO(proc.stdout)
+    width, height = ppm_header(stream)
+    data = stream.read(width * height * 3)
+    return width, height, pen_low_mask(data, threshold)
+
+
+def static_bright(path, vf, duration, threshold, samples=24):
+    """Пиксели, яркие во всех пробах клипа: подписи, блики лампы, края стола.
+
+    Первые три кадра для этого не годятся: запись часто начинается, когда камера ещё не набрала
+    экспозицию (в дубле 2026-11-21 кадры 0–2 были тёмными), и тогда вычитание не убирает ни
+    подпись, ни блик лампы — белая подсказка на экране держала «нижний ряд пера» на потолке весь
+    клип. Пробы разложены по всему клипу, а перо не стоит на одном пикселе весь клип, поэтому в
+    пересечение всех проб оно не попадает.
+    """
+    bg = None
+    for i in range(samples):
+        at = duration * (i + 0.5) / samples
+        _, _, mask = crop_frame_mask(path, vf, at, threshold)
+        bg = mask if bg is None else (bg & mask)
+    return bg
+
 
 def green_mask(data):
     """Зелёная точка-цель: зелёный высокий, красный и синий низкие. Точка рисуется обычным
@@ -695,8 +765,11 @@ def analyse_side(path, args):
     доходит в этом клипе, а по каждому касанию берётся его собственная площадка (перо может
     опускаться не в одну и ту же точку).
 
-    Фон вычитается: первый кадр клипа — пустой экран (протокол это гарантирует), всё бледное в нём
-    постоянно (подписи, блики лампы), а перо — то, что меняется.
+    Фон — поблочное И по всему клипу, а не по первым кадрам: перо висит над стеклом почти всё
+    время клипа, и в первом кадре его нет только случайно. Постоянное (стол, подписи, блики лампы)
+    при этом остаётся, а перо и мигающий текст уходят. Лампа по протоколу стоит сбоку и красит стол
+    зеленоватым, поэтому зелёную точку-цель ищут по насыщенному зелёному (GREEN_OTHER_MAX), а перо —
+    только в полосе столбцов вокруг этой точки: за полосой лежат предметы со стола.
     """
     width, height = ffprobe_size(path)
     probe_w, probe_h, probe = probe_frame(path, args.probe_at)
@@ -715,33 +788,69 @@ def analyse_side(path, args):
     if crop_w < 80 or crop_h < 40:
         raise SystemExit(f"R6: рамка {x0}…{x1} × {y0}…{y1} слишком мала для {path}")
 
-    cmd = ["ffmpeg", "-v", "error", "-i", path,
-           "-vf", f"crop={crop_w}:{crop_h}:{x0}:{y0},scale={args.side_width}:-2",
+    # Потолок поиска — ряд зелёной точки: на стекло перо опускается в точку и ниже не уходит.
+    # Без потолка самый низкий бледный ряд в кадре — это блик у ближнего края стекла и отражение
+    # пера под ним; «уровень стекла» тогда оказывается на сотни пикселей ниже точки, и касание
+    # в кадре не находится вовсе (так провалился первый живой клип).
+    scale = args.side_width / crop_w
+    ceil = None
+    dot_x = None
+    dot_note = "точка-цель не найдена — поиск пера без потолка"
+    if screen:
+        bx0, by0, bx1, by1 = screen
+        sub_w, sub_h = bx1 - bx0 + 1, by1 - by0 + 1
+        sub = b"".join(
+            probe[((by0 + i) * probe_w + bx0) * 3:((by0 + i) * probe_w + bx1 + 1) * 3]
+            for i in range(sub_h))
+        centre = blob_centre(green_mask(sub), sub_w, sub_h)
+        if centre is not None:
+            dot_y = (by0 + centre[0]) * k
+            dot_x = ((bx0 + centre[1]) * k - x0) * scale
+            margin = args.side_dot_margin * (sy1 - sy0) * scale
+            ceil = max(1, int((dot_y - y0) * scale + margin))
+            dot_note = (f"точка-цель в ряду {(dot_y - y0) * scale:.0f}, ищу перо выше {ceil} "
+                        f"(запас {margin:.0f} px), столбец {dot_x:.0f}")
+
+    # Столбцы — только вокруг точки-цели. В кадр попадает не один экран: слева стоят вещи со
+    # стола, у нижнего края — блик. В дубле 2026-11-21 слева в кадре стояла светлая коробка,
+    # которая мерцает вокруг порога пера, и «нижний ряд пера» весь клип держался на её ряду,
+    # пока перо было высоко, — касаний не находилось. Перо опускается в точку, поэтому ищем его
+    # только в полосе вокруг точки.
+    window_row = None
+    if dot_x is not None:
+        half = int(args.side_dot_window * args.side_width)
+        wx0 = max(0, int(dot_x) - half)
+        wx1 = min(args.side_width, int(dot_x) + half)
+        if wx1 - wx0 >= 8:
+            window_row = b"\x00" * wx0 + ONE * (wx1 - wx0) \
+                + b"\x00" * (args.side_width - wx1)
+
+    vf = f"crop={crop_w}:{crop_h}:{x0}:{y0},scale={args.side_width}:-2"
+    bg = static_bright(path, vf, ffprobe_duration(path), args.side_pen_min)
+    cmd = ["ffmpeg", "-v", "error", "-i", path, "-vf", vf,
            "-fps_mode", "passthrough", "-f", "image2pipe", "-pix_fmt", "rgb24",
            "-vcodec", "ppm", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     print(f"R6: {path}", file=sys.stderr)
     print(f"R6: кадр {width}×{height}, экран y={y0}…{y1}, x={x0}…{x1}, рабочая ширина "
-          f"{args.side_width} px, {note}", file=sys.stderr)
+          f"{args.side_width} px, {note}; {dot_note}", file=sys.stderr)
 
     records = []
     index = 0
     duplicates = 0
     prev_hash = None
-    bg = None
-    bg_frames = []
+    window = None
+    window_h = None
     for fw, fh, data in ppm_frames(proc.stdout):
-        mask = pen_low_mask(data)
-        if len(bg_frames) < 3:
-            # Первые кадры — пустой экран: постоянное вычитаем, перо в них отсутствует.
-            bg_frames.append(mask)
-            bg = bg_frames[0]
-            for other in bg_frames[1:]:
-                bg &= other
-            mask = 0
-        else:
-            mask &= ~bg
-        reach = lowest_bright_row(mask.to_bytes(fw * fh, "big"), fw, fh, args.side_min_run)
+        mask = pen_low_mask(data, args.side_pen_min) & ~bg
+        if window_row is not None and fw == args.side_width:
+            if window_h != fh:
+                window = int.from_bytes(window_row * fh, "big")
+                window_h = fh
+            mask &= window
+        top = fh if ceil is None else min(ceil, fh)
+        reach = lowest_bright_row(mask.to_bytes(fw * fh, "big")[:top * fw], fw, top,
+                                  args.side_min_run)
         bar = ink_mask(data).to_bytes(len(data) // 3, "big").count(ONE)
         records.append({"i": index, "reach": reach, "bar": bar})
         digest = hash(data[::97])
@@ -769,9 +878,23 @@ def analyse_side(path, args):
         print(f"R6: {path}: перо в кадре не найдено — это не клип съёмки сбоку", file=sys.stderr)
         return {"path": path, "taps": 0, "results": [], "frames": index}
     floor = max(reaches)
-    tol = args.side_tol
+    # Уровни нажатия — от собственной тишины клипа, а не от стекла: человек опускает перо в точку
+    # не в один и тот же пиксель, и площадки разных касаний расходятся на несколько рядов.
+    # Десятый процентиль — это перо в воздухе (оно проводит там больше десятой части кадров).
+    idle = sorted(-1 if r["reach"] is None else r["reach"] for r in records)[len(records) // 10]
+    on_level = idle + (floor - idle) * args.side_on_share
+    off_level = idle + (floor - idle) * args.side_off_share
+    # Гистерезис: пока перо на стекле, камера успевает перестроить экспозицию от вспышки, и
+    # «нижний ряд пера» проседает на несколько рядов — без отпускания по низкому уровню нажатие
+    # рвалось бы посередине и подъём считался бы раньше времени.
+    over = False
     for record in records:
-        record["over"] = record["reach"] is not None and record["reach"] >= floor - tol
+        reach = -1 if record["reach"] is None else record["reach"]
+        if over and reach < off_level:
+            over = False
+        elif not over and reach >= on_level:
+            over = True
+        record["over"] = over
         record["flash"] = record["bar"] >= args.flash_px
 
     # Нажатия — прогоны «перо опущено». Держат перо ~0,5 с (120 кадров), поэтому короткий прогон —
@@ -796,15 +919,36 @@ def analyse_side(path, args):
             previous = record["flash"]
 
     results = []
-    for _, begin, end in presses:
+    for pi, (_, begin, end) in enumerate(presses):
         # Своя площадка касания: стекло одно, но человек может опускать перо не в тот же пиксель,
         # и тогда общий уровень клипа смазал бы начало касания на несколько кадров.
         tapmax = max(records[i]["reach"] for i in range(begin, end + 1))
-        over = [i for i in range(begin, end + 1) if records[i]["reach"] >= tapmax - tol]
-        contact, lift = over[0], over[-1]
-        on = next((f for f, state in flashes if state and f >= contact), None)
-        off = next((f for f, state in flashes if not state and f >= lift), None)
-        row = {"contact": contact, "lift": lift,
+        near = [i for i in range(begin, end + 1)
+                if records[i]["reach"] >= tapmax - args.side_refine]
+        contact = near[0]
+        # Подъём — первый кадр после касания, где перо ушло от своей площадки на заданный отступ.
+        # По яркости отрыв не отделить от перестройки экспозиции на вспышку, поэтому это проверка
+        # на согласованность, а не второй замер.
+        lift = next((i for i in range(contact, end + 1)
+                     if records[i]["reach"] <= tapmax - args.side_lift_drop), end)
+        # Скорость спуска в восьми кадрах перед касанием: по ней видно, резкий это тап или
+        # перо последний миллиметр ползло. Группировка по ней не смотрит на вспышку, поэтому
+        # ею можно отбирать замеры, не подгоняя ответ.
+        back = max(begin, contact - 8)
+        span = contact - back
+        descent = ((records[contact]["reach"] - records[back]["reach"]) / span
+                   if span else 0.0)
+        # Вспышка обязана начаться, пока перо ещё на стекле: если перо опустилось и поднялось
+        # без вспышки, это был не тап, а зависание в последнем миллиметре — приложение касания
+        # не получило. Иначе такому «касанию» доставалась вспышка следующего тапа (1600 мс).
+        on = next((f for f, state in flashes if state and contact <= f <= end), None)
+        # Гашение — только до начала следующего нажатия. Если приложение не получило отпускания,
+        # первое «гашение» после подъёма — это отпускание следующего тапа, и замер выходит
+        # в две секунды. Такие подъёмы не замер, а признак потерянного события.
+        until = presses[pi + 1][1] if pi + 1 < len(presses) else None
+        off = next((f for f, state in flashes
+                    if not state and f >= lift and (until is None or f < until)), None)
+        row = {"contact": contact, "lift": lift, "descent": descent,
                "latency": None if on is None else (on - contact) / args.fps * 1000.0,
                "lift_latency": None if off is None else (off - lift) / args.fps * 1000.0}
         results.append(row)
@@ -813,7 +957,10 @@ def analyse_side(path, args):
             print(f"R6:   касание {contact}…{lift} (площадка {tapmax}), вспышка {on}, "
                   f"задержка {latency} мс", file=sys.stderr)
 
-    good = [r for r in results if r["latency"] is not None]
+    # Вспышка раньше касания — это не замер, а склейка соседних касаний: перо ещё ползло
+    # вниз с прошлого тапа, а вспышка уже была от прошлого. Минус допускается только в кадр.
+    good = [r for r in results
+            if r["latency"] is not None and r["latency"] >= -1000.0 / args.fps]
     print(f"R6: уровень стекла — ряд {floor} (в рабочем масштабе)", file=sys.stderr)
     return {"path": path, "frames": index, "taps": len(presses), "found": len(found),
             "results": good, "all": results, "fps": args.fps}
@@ -837,6 +984,14 @@ def summarise_flash(info):
     if lifts:
         print(f"R6:   от подъёма до гашения: медиана {lifts[len(lifts) // 2]:.1f} мс "
               f"({len(lifts)} шт.)")
+    # Резкий тап и медленное подведение — разные замеры: у медленного перо последний
+    # миллиметр ползёт, и «перо остановилось» случается задолго до стекла. Решает не
+    # медиана всех касаний, а совпадение резких: у них касание видно в пределах кадра.
+    fast = sorted(r["latency"] for r in results if r.get("descent", 0.0) >= FAST_DESCENT)
+    if fast:
+        print(f"R6:   резкие тапы (спуск ≥ {FAST_DESCENT:g} ряда/кадр): медиана "
+              f"{fast[len(fast) // 2]:.1f} мс ({len(fast)} шт.), "
+              f"крайние {fast[0]:.1f}…{fast[-1]:.1f}")
     print(f"R6:   шаг съёмки {1000.0 / info.get('fps', 240.0):.2f} мс — предел одного замера, "
           f"медиана точнее")
     return median
@@ -905,13 +1060,30 @@ def main():
     # Съёмка сбоку: касание — момент остановки пера на стекле (см. `runs/R6-camera.md`).
     parser.add_argument("--side", action="store_true",
                         help="режим съёмки сбоку: касание по остановке пера на стекле")
-    parser.add_argument("--side-width", type=int, default=640,
-                        help="рабочая ширина кадра в режиме сбоку, px")
-    parser.add_argument("--side-tol", type=int, default=4,
-                        help="допуск площадки касания в рабочем масштабе, рядов")
+    parser.add_argument("--side-width", type=int, default=1280,
+                        help="рабочая ширина кадра в режиме сбоку, px (1280 — ~0,35 мм на ряд "
+                             "в типичной съёмке; на 640 площадка в 4 ряда шире миллиметра)")
+    parser.add_argument("--side-pen-min", type=int, default=150,
+                        help="порог «это перо» по всем трём каналам: 120 в съёмке сбоку цепляет "
+                             "блик у ближнего края стекла")
+    parser.add_argument("--side-on-share", type=float, default=0.5,
+                        help="доля пути от тишины до стекла, с которой перо считается опущенным")
+    parser.add_argument("--side-off-share", type=float, default=0.25,
+                        help="доля пути, ниже которой нажатие закончилось (гистерезис против "
+                             "перестройки экспозиции)")
+    parser.add_argument("--side-refine", type=int, default=2,
+                        help="допуск своей площадки касания внутри нажатия, рядов")
+    parser.add_argument("--side-lift-drop", type=int, default=10,
+                        help="насколько перо должно уйти от площадки, чтобы это был подъём, рядов")
+    parser.add_argument("--side-dot-margin", type=float, default=0.10,
+                        help="насколько ниже точки-цели ещё искать перо, доля высоты экрана "
+                             "в кадре (перо ниже точки не уходит)")
+    parser.add_argument("--side-dot-window", type=float, default=0.12,
+                        help="полуширина полосы поиска вокруг точки-цели, доля рабочей ширины "
+                             "кадра: за полосой стоят вещи со стола, их нельзя брать за перо")
     parser.add_argument("--side-min-run", type=int, default=2,
                         help="пикселей пера в строке, чтобы считать её пером")
-    parser.add_argument("--side-hold", type=int, default=48,
+    parser.add_argument("--side-hold", type=int, default=6,
                         help="кадров, чтобы прогон «перо опущено» считался нажатием")
     parser.add_argument("--side-pad", type=float, default=0.25,
                         help="поля вокруг рамки по вертикали, доля её высоты")
