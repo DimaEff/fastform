@@ -122,17 +122,23 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     /// смешивалось с «человек не рисовал».
     private var sawLiveTouch = false
     // R5i: предсказание как средство. `off` — поведение прежнее (хвоста нет вовсе);
-    // `on` — кончик по предсказанию во всех штрихах; `alternate` — через штрих, чтобы оба
-    // режима видели одну руку в одной ячейке и сравнивались на одних условиях.
-    private enum PredictMode: String { case off, on, alternate }
+    // `on` — кончик по системному предсказанию во всех штрихах; `alternate` — через штрих.
+    // R5j: `own` — своё предсказание с длинным горизонтом; `cycle3` — три вида по кругу
+    // (`real → sys → own`), чтобы все три видели одну руку в одной ячейке.
+    private enum PredictMode: String { case off, on, alternate, own, cycle3 }
     private var predictMode: PredictMode = .off
     /// Хвост предсказанных точек активного штриха. В `stroke.samples` не попадает никогда:
     /// это догадка о будущем, а не ввод (`plan/52 §4`), и итоговый рисунок от неё не зависит.
     private var predictedTail: [TouchSample] = []
-    /// Решение для текущего штриха: `alternate` чередует штрихи, `on` включает для всех.
-    private var predictForStroke = false
-    /// Кончик, реально попавший в геометрию последнего пересчёта: точка, время её сэмпла и вид.
-    private var drawnTip: (x: Double, y: Double, t: Double, pred: Bool)?
+    /// Вид кончика для текущего штриха (R5j): 0 — по доставленному, 1 — по системной догадке,
+    /// 2 — по своему предсказанию. Решается один раз на штрих: внутри одного движения два разных
+    /// способа показа смешались бы, и «резинка» перехода попала бы в замер.
+    private var tipKind = 0
+    /// Кончик, реально попавший в геометрию последнего пересчёта: точка, время её сэмпла, вид
+    /// штриха и был ли у кончика хвост. Без хвоста кончик построен по доставленному сэмплу, но
+    /// штрих остаётся штрихом своего вида — по паре (вид, хвост) разбор отличает «кончик без
+    /// предсказания» от «штрих с предсказанием, а кадр прошёл без догадки».
+    private var drawnTip: (x: Double, y: Double, t: Double, kind: Int, tail: Bool)?
     /// Номер строки `tip.csv` в ячейке. Отдельный счётчик: кадры без событий не увеличивают
     /// `frameIndex`, и несколько кончиков получили бы один номер кадра.
     private var tipFrame = 0
@@ -1126,21 +1132,24 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // смешались бы два разных способа показа и «резинка» перехода между ними.
         predictedTail.removeAll()
         drawnTip = nil
-        let wantsPrediction: Bool
+        let wantedKind: Int
         switch predictMode {
-        case .off: wantsPrediction = false
-        case .on: wantsPrediction = true
+        case .off: wantedKind = 0
+        case .on: wantedKind = 1
         // Нечётные штрихи ячейки — с предсказанием, чётные — без. `strokes` очищается в начале
         // ячейки, поэтому счёт идёт по штрихам этой ячейки.
-        case .alternate: wantsPrediction = strokes.count % 2 == 1
+        case .alternate: wantedKind = strokes.count % 2 == 1 ? 1 : 0
+        case .own: wantedKind = 2
+        // R5j: три вида по кругу. Штрих 1 — real, 2 — sys, 3 — own, и так далее.
+        case .cycle3: wantedKind = (strokes.count - 1) % 3
         }
         // У пальца `predictedTouches` не бывает: «предсказание» у него было бы нулём под видом
         // режима, и ячейка испортила бы сравнение.
-        predictForStroke = wantsPrediction && touch.type == .pencil
+        tipKind = touch.type == .pencil ? wantedKind : 0
         if predictMode != .off {
             R5Log.write("R5i-pred: штрих %d, тип %@, кончик %@", strokes.count,
                         touch.type == .pencil ? "перо" : "палец",
-                        predictForStroke ? "по предсказанию" : "по доставленному")
+                        ["по доставленному", "по предсказанию системы", "по своему"][tipKind])
         }
         appendSamples(from: touch, event: event)
     }
@@ -1204,7 +1213,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // R5i: хвост кончика. Он обновляется на каждом событии и снимается, когда догадок нет:
         // хвост прошлого события не должен пережить своё событие, иначе кончик «зависнет»
         // в точке, к которой перо уже не относится.
-        if predictForStroke, let guesses = event?.predictedTouches(for: touch) {
+        if tipKind == 1, let guesses = event?.predictedTouches(for: touch) {
             predictedTail = guesses.map { guess -> TouchSample in
                 let point = guess.preciseLocation(in: canvas)
                 let maxForce = guess.maximumPossibleForce
@@ -1304,7 +1313,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // R5i: предсказанный хвост идёт только в кадр, не в документ. На подъёме пера он уже
         // снят, и геометрия пересобирается из одних доставленных: итоговый штрих в обоих
         // режимах один, различается лишь то, что видно во время движения.
-        let tail = current != nil ? predictedTail : []
+        let tail = current != nil ? tipTail(samples: stroke.samples) : []
         guard let entry = geometryBuffer(samples: stroke.samples + tail) else { return }
         strokeBuffers[index] = entry.buffer
         strokeVertexCounts[index] = entry.count
@@ -1313,10 +1322,60 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // от неё: `t_presented − t_content`. Предсказанный кончик относится к более позднему
         // моменту, и именно это (а не только ошибку догадки) надо назвать числом.
         if let last = tail.last {
-            drawnTip = (Double(last.x), Double(last.y), last.t, true)
+            drawnTip = (Double(last.x), Double(last.y), last.t, tipKind, true)
         } else if let last = stroke.samples.last {
-            drawnTip = (Double(last.x), Double(last.y), last.t, false)
+            drawnTip = (Double(last.x), Double(last.y), last.t, tipKind, false)
         }
+    }
+
+    /// Хвост кончика для кадра (R5i/R5j). `sys` — системная догадка события; `own` — своя
+    /// экстраполяция на оценку момента показа. В `stroke.samples` не попадает ни один из них.
+    private func tipTail(samples: [TouchSample]) -> [TouchSample] {
+        switch tipKind {
+        case 1: return predictedTail
+        case 2: return ownTail(samples)
+        default: return []
+        }
+    }
+
+    /// R5j: предсказание с длинным горизонтом — кончик туда, где перо будет в момент показа
+    /// этого кадра. Скорость — МНК по времени по последним сэмплам (не старше 48 мс, не больше
+    /// 12); момент показа оценивается по уже показанным кадрам (`TipLog.presentationDelta`).
+    /// Горизонт ограничен 55 мс: дальше догадка уже не про этот кадр. На старте штриха и при
+    /// остановке пера хвоста нет — кончик остаётся доставленным, как без предсказания.
+    private func ownTail(_ samples: [TouchSample]) -> [TouchSample] {
+        guard let last = samples.last else { return [] }
+        var window: [TouchSample] = []
+        for sample in samples.suffix(12).reversed() {
+            if last.t - sample.t > 0.048 { break }
+            window.append(sample)
+        }
+        guard window.count >= 3 else { return [] }
+        var tMean = 0.0, xMean = 0.0, yMean = 0.0
+        for s in window {
+            tMean += s.t
+            xMean += Double(s.x)
+            yMean += Double(s.y)
+        }
+        let n = Double(window.count)
+        tMean /= n
+        xMean /= n
+        yMean /= n
+        var stt = 0.0, stx = 0.0, sty = 0.0
+        for s in window {
+            let dt = s.t - tMean
+            stt += dt * dt
+            stx += dt * (Double(s.x) - xMean)
+            sty += dt * (Double(s.y) - yMean)
+        }
+        guard stt > 1e-12 else { return [] }
+        let target = CACurrentMediaTime() + TipLog.presentationDelta()
+        let horizon = min(max(target - last.t, 0), 0.055)
+        guard horizon > 0.0005 else { return [] }
+        return [TouchSample(x: Float(Double(last.x) + stx / stt * horizon),
+                            y: Float(Double(last.y) + sty / stt * horizon),
+                            pressure: last.pressure,
+                            t: target)]
     }
 
     private func geometryBuffer(samples source: [TouchSample]) -> (buffer: MTLBuffer, count: Int)? {
@@ -1824,7 +1883,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
            let cell = LatencyLog.shared.currentCell {
             tipFrame += 1
             let shot = TipRecord(cell: cell.name, stroke: strokes.count,
-                                 predict: predictForStroke, mode: tip.pred ? "pred" : "real",
+                                 kind: tip.kind,
+                                 mode: tip.tail ? ["real", "sys", "own"][tip.kind] : "real",
                                  frame: tipFrame, x: tip.x, y: tip.y, tContent: tip.t)
             shot.attach(drawable: drawable)
             tipRecord = shot

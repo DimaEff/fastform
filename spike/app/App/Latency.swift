@@ -385,8 +385,9 @@ final class TipRecord {
     private let lock = NSLock()
     private let cell: String
     private let stroke: Int
-    /// 1 — штрих шёл с предсказанием, 0 — без: по этому полю строки делятся на две выборки.
-    private let predict: Int
+    /// Вид кончика: 0 — по доставленному сэмплу, 1 — по системной догадке, 2 — по своему
+    /// предсказанию. По этому полю строки делятся на выборки (R5i: 0/1, R5j: 0/1/2).
+    private let kind: Int
     private let mode: String
     private let frame: Int
     private let x: Double
@@ -397,11 +398,11 @@ final class TipRecord {
     private var presented: Double?
     private var emitted = false
 
-    init(cell: String, stroke: Int, predict: Bool, mode: String, frame: Int,
+    init(cell: String, stroke: Int, kind: Int, mode: String, frame: Int,
          x: Double, y: Double, tContent: Double) {
         self.cell = cell
         self.stroke = stroke
-        self.predict = predict ? 1 : 0
+        self.kind = kind
         self.mode = mode
         self.frame = frame
         self.x = x
@@ -437,9 +438,12 @@ final class TipRecord {
         }
         emitted = true
         lock.unlock()
+        // R5j: путь до показа для оценки следующего момента — не константа из R5g, а ЭМА по уже
+        // показанным кадрам этой же сессии.
+        TipLog.notePresentationDelta(presented - submit)
         TipLog.append(String(
             format: "%@,%d,%d,%@,%d,%.3f,%.3f,%.0f,%.0f,%.0f\n",
-            cell, stroke, predict, mode, frame, x, y,
+            cell, stroke, kind, mode, frame, x, y,
             tContent * 1e6, submit * 1e6, presented * 1e6
         ))
     }
@@ -453,11 +457,34 @@ enum TipLog {
     static let header =
         "cell,stroke,predict,mode,frame,x,y,t_content_us,t_submit_us,t_presented_us\n"
 
+    /// R5j: сколько кадр живёт от коммита до показа. Своё предсказание целится в момент показа,
+    /// а он в момент коммита неизвестен; оценка — ЭМА по уже показанным кадрам. Начало — 33 мс
+    /// (измерено в R5g/R5i), дальше двигается каждым кадром.
+    private static let deltaLock = NSLock()
+    private static var deltaEMA = 0.033
+
+    static func notePresentationDelta(_ delta: Double) {
+        // Ноль и абсурдные значения не должны попасть в оценку: это кадр без показа.
+        guard delta > 0.002, delta < 0.2 else { return }
+        deltaLock.lock()
+        deltaEMA = 0.75 * deltaEMA + 0.25 * delta
+        deltaLock.unlock()
+    }
+
+    static func presentationDelta() -> Double {
+        deltaLock.lock()
+        defer { deltaLock.unlock() }
+        return deltaEMA
+    }
+
     static var fileURL: URL { LatencyLog.fileURL.deletingLastPathComponent()
         .appendingPathComponent("tip.csv") }
 
     static func reset() {
         queue.sync { try? FileManager.default.removeItem(at: fileURL) }
+        deltaLock.lock()
+        deltaEMA = 0.033
+        deltaLock.unlock()
     }
 
     static func append(_ row: String) {

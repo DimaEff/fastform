@@ -1,9 +1,10 @@
 #!/bin/bash
-# R5i: короткая сессия предсказания кончика — реплей (разогрев и проверка прибора) и одна живая
-# ячейка, в которой предсказание включено через штрих. Человек рисует один раз.
+# R5i/R5j: короткая сессия кончика — реплей (разогрев и проверка прибора) и одна живая ячейка,
+# в которой виды кончика чередуются по штрихам. Человек рисует один раз.
 #
 # usage: tools/r5i_tip.sh <имя-варианта> [доп. аргументы приложения …]
-#   WAIT=300 tools/r5i_tip.sh r5i-tip
+#   WAIT=300 tools/r5i_tip.sh r5i-tip                     # R5i: PREDICT=alternate
+#   WAIT=300 PREDICT=cycle3 tools/r5i_tip.sh r5j-tip      # R5j: real → sys → own
 #
 # Артефакты: logs/<имя-варианта>/{latency.csv,session.log,trace.csv,tip.csv,console.log}.
 set -u
@@ -18,8 +19,9 @@ OUT="$ROOT/logs/$VARIANT"
 # Реплей ~15 с, затем живая ячейка: ожидание касания (человек у экрана), до 60 с рисования,
 # закрытие кадрами, запас. 300 с хватает с двойным запасом.
 WAIT=${WAIT:-300}
+PREDICT=${PREDICT:-alternate}
 
-echo "R5i: вариант $VARIANT, сессия -r5-session-tip -r5-predict alternate, ждём ${WAIT} с"
+echo "R5i: вариант $VARIANT, сессия -r5-session-tip -r5-predict $PREDICT, ждём ${WAIT} с"
 echo "R5i: аргументы: $*"
 
 # Разбудить устройство: с погасшим экраном запуск может не дойти до кадра.
@@ -40,13 +42,13 @@ fi
 mkdir -p "$OUT"
 : > "$OUT/console.log"
 xcrun devicectl device process launch --device "$DEVICE" --terminate-existing --console "$BUNDLE" \
-    -- -r5-reset -r5-session-tip -r5-predict alternate "$@" > "$OUT/console.log" 2>&1 &
+    -- -r5-reset -r5-session-tip -r5-predict "$PREDICT" "$@" > "$OUT/console.log" 2>&1 &
 CONSOLE_PID=$!
 sleep 3
 if ! kill -0 "$CONSOLE_PID" 2>/dev/null && ! grep -q . "$OUT/console.log"; then
     echo "R5h: поток консоли не поднялся, запуск без него"
     xcrun devicectl device process launch --device "$DEVICE" --terminate-existing "$BUNDLE" \
-        -- -r5-reset -r5-session-tip -r5-predict alternate "$@" >/dev/null || {
+        -- -r5-reset -r5-session-tip -r5-predict "$PREDICT" "$@" >/dev/null || {
             echo "R5i: запуск не удался"; exit 1; }
 fi
 
