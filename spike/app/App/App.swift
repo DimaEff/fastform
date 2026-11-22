@@ -114,6 +114,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private var continuousUpdates = false
     /// `-r5-immediate-scene`: звено создаётся на окне-сцене.
     private var sceneLink = false
+    /// `-r5-minimal`: в кадре один маленький прямоугольник — проверка «сложность кадра».
+    private var minimalFrame = false
     /// Живое касание уже было: первый раз пишется в журнал, чтобы молчание журнала не
     /// смешивалось с «человек не рисовал».
     private var sawLiveTouch = false
@@ -619,9 +621,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             canvas.metalLayer.presentsWithTransaction = true
         }
         R5Log.write("R5i: немедленный показ включён, низколатентная доставка событий: %@, "
-                    + "путь: %@, вид в окне: %@", lowLatencyEvents ? "да" : "нет",
+                    + "путь: %@, вид в окне: %@, кадр: %@", lowLatencyEvents ? "да" : "нет",
                     plainPresentation ? "обычная презентация" : "транзакция",
-                    view.window != nil ? "да" : "нет")
+                    view.window != nil ? "да" : "нет",
+                    minimalFrame ? "один прямоугольник, геометрия не пересобирается" : "полный холст")
     }
 
     /// Значения UI-обновления читаются здесь и сразу: вне фазы объект недействителен.
@@ -724,6 +727,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
         if args.contains("-r5-immediate-scene") {
             sceneLink = true
+        }
+        if args.contains("-r5-minimal") {
+            minimalFrame = true
         }
         if let raw = value(after: "-r5-pool"), let n = Int(raw), n >= 1, n <= 3 {
             drawablePool = n
@@ -1058,7 +1064,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                                               samples: coalesced.count, stroke: strokes.count))
             Self.signposter.emitEvent("input")
         }
-        rebuildLastStroke()
+        // R5e: в минимальном режиме геометрия не пересобирается вовсе — меряется кадр, а не штрих.
+        if !minimalFrame { rebuildLastStroke() }
 
         // R5b: кадр по событию — коммит прямо здесь, а не на ближайшем тике дисплея. Так система
         // получает кадр раньше, а пустые кадры не занимают буферы презентации.
@@ -1581,11 +1588,21 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         encoder.setRenderPipelineState(pipeline)
         var tint = orderTintOverride ?? (cameraMode ? Self.cameraTint : Self.defaultTint)
         encoder.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
-        for (index, buffer) in strokeBuffers.enumerated() {
-            guard let buffer = buffer else { continue }
-            encoder.setVertexBuffer(buffer, offset: 0, index: 0)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0,
-                                   vertexCount: strokeVertexCounts[index])
+        if minimalFrame {
+            // R5e: минимальный кадр. Заголовок `UIUpdateLink.h` называет условием немедленного
+            // показа минимальный объём работы в render server, поэтому в этом режиме вместо
+            // холста рисуется один маленький прямоугольник и геометрия штриха не пересобирается.
+            if let quad = minimalQuad() {
+                encoder.setVertexBuffer(quad, offset: 0, index: 0)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            }
+        } else {
+            for (index, buffer) in strokeBuffers.enumerated() {
+                guard let buffer = buffer else { continue }
+                encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0,
+                                       vertexCount: strokeVertexCounts[index])
+            }
         }
         // R6: вспышка живёт ровно столько, сколько длится касание, и едет в том же командном
         // буфере: аппарат замера — «в каком кадре приложение выпустило реакцию на касание».
@@ -1670,6 +1687,16 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
 
     /// Полоса-вспышка нужной ширины: полная — общий буфер, заголовок двойного кадра — свой,
     /// потому что шириной кодируется Δ пары (см. `startOrderCycles`).
+    /// R5e: маленький прямоугольник в центре — весь кадр минимального режима.
+    private func minimalQuad() -> MTLBuffer? {
+        let corners: [SIMD4<Float>] = [
+            SIMD4<Float>(-0.03, -0.03, 1, 1), SIMD4<Float>(-0.03, 0.03, 1, 1),
+            SIMD4<Float>( 0.03, -0.03, 1, 1), SIMD4<Float>( 0.03, 0.03, 1, 1),
+        ]
+        return device.makeBuffer(bytes: corners, length: MemoryLayout<SIMD4<Float>>.stride * 4,
+                                 options: .storageModeShared)
+    }
+
     private func barQuad() -> MTLBuffer? {
         guard orderMode, orderBarWidth < 0.999 || orderBarLo != 0.60 || orderBarHi != 0.98
         else { return flashQuad }
