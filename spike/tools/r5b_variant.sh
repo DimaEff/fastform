@@ -51,18 +51,25 @@ xcrun devicectl device process launch --device "$DEVICE" --terminate-existing "$
 
 sleep "$wait_s"
 
-rm -rf "$OUT"
-mkdir -p "$ROOT/logs"
-xcrun devicectl device copy from --device "$DEVICE" \
-    --domain-type appDataContainer --domain-identifier "$BUNDLE" \
-    --source Documents/spike --destination "$ROOT/logs/tmp-$VARIANT" >/dev/null 2>&1 || {
-        echo "R5b: не удалось забрать файлы"; exit 1; }
-mv "$ROOT/logs/tmp-$VARIANT" "$OUT"
-
+# Приложение останавливается ДО копирования: на живом процессе файловый канал рвётся на файле
+# больше мегабайта («peer closed the file service data channel»), и вариант терялся целиком.
 pid=$(xcrun devicectl device info processes --device "$DEVICE" 2>/dev/null \
     | grep -i FastFormSpike | awk '{print $1; exit}')
 if [ -n "${pid:-}" ]; then
     xcrun devicectl device process terminate --device "$DEVICE" --pid "$pid" >/dev/null 2>&1 || true
+    sleep 3
+fi
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+partial=0
+for name in latency.csv session.log; do
+    xcrun devicectl device copy from --device "$DEVICE" \
+        --domain-type appDataContainer --domain-identifier "$BUNDLE" \
+        --source "Documents/spike/$name" --destination "$OUT/$name" >/dev/null 2>&1 || partial=1
+done
+if [ "$partial" = 1 ]; then
+    echo "R5b: не удалось забрать файлы"; exit 1
 fi
 
 ls -l "$OUT"

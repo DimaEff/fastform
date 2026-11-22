@@ -64,8 +64,11 @@
 
 ## Артефакты
 
-`reports/R5d-immediate.md`, `reports/r5d-immediate.csv`, логи сессий в `reports/`,
-`tools/immediate_stats.py`, `-r5-immediate` в приложении, `make immediate`, `make immediate-stats`.
+`reports/R5d-immediate.md`, `reports/r5d-immediate.csv`, `reports/session-r5d-imm.log`
+(строки `R5i:` после правки фазы) и `reports/session-r5d-imm-first.log` (первый заход),
+`tools/immediate_stats.py`, `-r5-immediate`, `-r5-immediate-lowlat`, `-r5-immediate-plain`,
+`-r5-immediate-continuous`, `-r5-immediate-scene` в приложении, `make immediate`,
+`make immediate-stats`.
 
 ## Стоп-условие
 
@@ -77,3 +80,31 @@
 
 Ввод (R2), геометрия (R1/R8), PencilKit (R4), 120 Гц, стоимость батареи как отдельный замер
 (отмечается качественно).
+
+## Смена метода по ходу (22.11)
+
+Первый заход (кадр только из `beforeCATransactionCommit`, транзакционный путь слоя) дал ответ
+«режим не включился» и одновременно показал, **почему**: коммит приходил на 0,43…1,18 мс ПОЗЖЕ
+`completionDeadlineTime` (98 % кадров), а заголовок `UIUpdateInfo.h` прямо называет условием
+«committing `CATransaction` before the `completionDeadlineTime`». Причина довеска — собственный
+`waitUntilScheduled()` транзакционного пути (0,16 → 1,24 мс между буфером и коммитом).
+
+Отсюда правки, каждая отдельным прогоном:
+
+1. **Фаза кадра.** Кадр уходит в самой ранней фазе, где уже есть ввод, — `afterEventDispatch`
+   (поздние фазы оставлены страховкой); тик дисплея в немедленном режиме кадров больше не рисует,
+   потому что коммит из тика идёт вне фаз обновления.
+2. **Звено ставится в `viewDidAppear`**, а не в `viewDidLoad`: в `viewDidLoad` окна ещё нет.
+3. **`-r5-immediate-plain`** — обычная презентация вместо транзакционной (проверка, не мешает ли
+   собственный `CATransaction`).
+4. **`-r5-immediate-continuous`** — звено само заказывает обновления. Первый запуск упал с SIGTRAP:
+   `UIUpdateLink without associated phase actions can't request continuous updates`; свойство
+   ставится только после добавления действий.
+5. **`-r5-immediate-scene`** — звено на окне-сцене вместо вида.
+6. **`-r5-hz 60`** — просьба 120 Гц на 60-герцовой панели как подозреваемый.
+
+Плюс след по фазам (`R5i: фаза … expected=… lowlat=… confirmed=…`) и строка «первое живое касание»:
+без неё молчание журнала в живой сессии неотличимо от «человек не взял перо».
+
+Приёмка в части живого пера остаётся, но с оговоркой: живая сессия в этот заход не состоялась —
+первого касания в журнале нет, поэтому вывод по перу не сделан.

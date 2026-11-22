@@ -108,6 +108,20 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     // «presented one frame duration sooner» именно для рисования пером.
     private var immediateMode = false
     private var lowLatencyEvents = false
+    /// `-r5-immediate-plain`: не переводить слой на транзакционную презентацию.
+    private var plainPresentation = false
+    /// `-r5-immediate-continuous`: звено само заказывает обновления.
+    private var continuousUpdates = false
+    /// `-r5-immediate-scene`: звено создаётся на окне-сцене.
+    private var sceneLink = false
+    /// Живое касание уже было: первый раз пишется в журнал, чтобы молчание журнала не
+    /// смешивалось с «человек не рисовал».
+    private var sawLiveTouch = false
+    /// Фаза, в которой нарисован текущий кадр: по ней видно, какая из фаз успела.
+    private var renderedInPhase = "—"
+    /// След по фазам: последний записанный набор флагов и число смен.
+    private var lastTraceKey = ""
+    private var traceCrossings = 0
     private var updateLink: UIUpdateLink?
     private var pendingRender = false
     private var hasUpdateInfo = false
@@ -278,6 +292,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         view = canvas
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // R5d: звено ставится, когда вид уже в окне и у сцены есть дисплей. В `viewDidLoad`
+        // окна ещё нет, а `UIUpdateLink(view:)` привязывается к сцене через вид.
+        if immediateMode, updateLink == nil { setUpUpdateLink() }
+    }
+
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
 
@@ -292,7 +313,6 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         parseLaunchArguments()
         loadReplaySource()
         if cameraMode { enterCameraMode() }
-        if immediateMode { setUpUpdateLink() }
         // Самопроверка агента: `-r6-flash-demo` мигает полосой без человека — по стоп-кадру видно,
         // что вспышка вообще рисуется и где она на экране. В протоколе человека не участвует.
         if cameraMode, cameraFlashDemo {
@@ -545,23 +565,63 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     /// содержимое через `CATransaction` (заголовок: показ идёт «after last CATransaction commit»),
     /// поэтому путь транзакционный — но не потому, что он сам по себе что-то ускоряет (R6b: нет).
     private func setUpUpdateLink() {
-        let link = UIUpdateLink(view: view)
+        // `-r5-immediate-scene`: звено на сцене, а не на виде. Дисплей и его конвейер — свойство
+        // сцены; видовое звено могло оказаться просто наблюдателем, которому немедленный показ
+        // не предлагается.
+        let link: UIUpdateLink
+        if sceneLink, let scene = view.window?.windowScene {
+            link = UIUpdateLink(windowScene: scene)
+        } else {
+            link = UIUpdateLink(view: view)
+        }
         link.isEnabled = true
         link.wantsImmediatePresentation = true
         link.wantsLowLatencyEventDispatch = lowLatencyEvents
-        link.addAction(to: .afterLowLatencyEventDispatch) { [weak self] _, info in
+        // Первый заход R5d: кадр рисовался только в `beforeCATransactionCommit`, и коммит
+        // приходил на 0,4–1,2 мс ПОЗЖЕ `completionDeadlineTime` — система отказывала в
+        // немедленном показе (`expected = 0` во всех 5250 кадрах). Поэтому кадр уходит в самой
+        // ранней фазе, где уже есть ввод, — `afterEventDispatch`; поздние фазы остаются
+        // страховкой на случай, когда ввода в этой фазе не было.
+        link.addAction(to: .afterUpdateScheduled) { [weak self] _, info in
+            self?.trace(info, phase: "afterUpdateScheduled")
+        }
+        link.addAction(to: .afterEventDispatch) { [weak self] _, info in
+            self?.trace(info, phase: "afterEventDispatch")
             self?.capture(info)
-            self?.renderFromUpdate()
+            self?.renderFromUpdate(phase: "afterEventDispatch")
+        }
+        link.addAction(to: .afterUpdateComplete) { [weak self] _, info in
+            self?.trace(info, phase: "afterUpdateComplete")
+        }
+        link.addAction(to: .afterLowLatencyEventDispatch) { [weak self] _, info in
+            self?.trace(info, phase: "afterLowLatencyEventDispatch")
+            self?.capture(info)
+            self?.renderFromUpdate(phase: "afterLowLatencyEventDispatch")
         }
         link.addAction(to: .beforeCATransactionCommit) { [weak self] _, info in
+            self?.trace(info, phase: "beforeCATransactionCommit")
             self?.capture(info)
-            self?.renderFromUpdate()
+            self?.renderFromUpdate(phase: "beforeCATransactionCommit")
         }
+        // `-r5-immediate-continuous`: заказывать обновления самому, а не наблюдать чужие.
+        // Пассивное звено не просит обновление, и система, возможно, поэтому не предлагает
+        // немедленный показ: в заказе нет «нашего» обновления. Свойство ставится только после
+        // действий — на звене без фазовых действий UIKit падает с SIGTRAP
+        // («UIUpdateLink without associated phase actions can't request continuous updates»).
+        link.requiresContinuousUpdates = continuousUpdates
         updateLink = link
-        txMode = true
-        canvas.metalLayer.presentsWithTransaction = true
-        R5Log.write("R5i: немедленный показ включён, низколатентная доставка событий: %@",
-                    lowLatencyEvents ? "да" : "нет")
+        R5Log.write("R5i: continuous=%@", continuousUpdates ? "да" : "нет")
+        // `-r5-immediate-plain`: обычная презентация вместо транзакционной. Ожидание
+        // `waitUntilScheduled` в транзакционном пути стоит ~1,1 мс — ровно тот запас, которого
+        // не хватило до отсечки в первом заходе.
+        if !plainPresentation {
+            txMode = true
+            canvas.metalLayer.presentsWithTransaction = true
+        }
+        R5Log.write("R5i: немедленный показ включён, низколатентная доставка событий: %@, "
+                    + "путь: %@, вид в окне: %@", lowLatencyEvents ? "да" : "нет",
+                    plainPresentation ? "обычная презентация" : "транзакция",
+                    view.window != nil ? "да" : "нет")
     }
 
     /// Значения UI-обновления читаются здесь и сразу: вне фазы объект недействителен.
@@ -573,11 +633,32 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         lastLowLatencyPhase = info.isPerformingLowLatencyPhases
     }
 
+    /// След по фазам: журнал пишет строку только когда набор флагов сменился, иначе 60 строк
+    /// в секунду утопили бы замер. По этому следу видно, в какой фазе система готова к
+    /// немедленному показу и меняется ли это значение внутри одного обновления.
+    private func trace(_ info: UIUpdateInfo, phase: String) {
+        // `isLowLatencyEventDispatchConfirmed` читается только когда низколатентная доставка
+        // запрошена: заголовок предупреждает, что само чтение может заставить систему взять на
+        // себя низколатентную доставку — это побочный эффект, которого в обычном режиме не надо.
+        let confirmed = lowLatencyEvents && info.isLowLatencyEventDispatchConfirmed
+        let key = "\(phase) expected=\(info.isImmediatePresentationExpected ? 1 : 0) "
+            + "lowlat=\(info.isPerformingLowLatencyPhases ? 1 : 0) "
+            + "confirmed=\(confirmed ? 1 : 0)"
+        guard key != lastTraceKey else { return }
+        lastTraceKey = key
+        traceCrossings += 1
+        R5Log.write("R5i: фаза %@ expected=%d lowlat=%d confirmed=%d (ключ %d)",
+                    phase, info.isImmediatePresentationExpected ? 1 : 0,
+                    info.isPerformingLowLatencyPhases ? 1 : 0,
+                    confirmed ? 1 : 0, traceCrossings)
+    }
+
     /// Кадр из фазы UI-обновления: последний шанс попасть в это же окно.
-    private func renderFromUpdate() {
+    private func renderFromUpdate(phase: String) {
         guard immediateMode, pendingRender else { return }
         pendingRender = false
-        _ = render()
+        renderedInPhase = phase
+        if render() { needsFrame = false }
     }
 
     /// Включает или выключает транзакционную презентацию. Вызывается только до первого кадра:
@@ -634,6 +715,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         if args.contains("-r5-immediate-lowlat") {
             immediateMode = true
             lowLatencyEvents = true
+        }
+        if args.contains("-r5-immediate-plain") {
+            plainPresentation = true
+        }
+        if args.contains("-r5-immediate-continuous") {
+            continuousUpdates = true
+        }
+        if args.contains("-r5-immediate-scene") {
+            sceneLink = true
         }
         if let raw = value(after: "-r5-pool"), let n = Int(raw), n >= 1, n <= 3 {
             drawablePool = n
@@ -897,6 +987,14 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
 
     func canvasTouchBegan(_ touch: UITouch, event: UIEvent?) {
         guard current == nil else { return }
+        if !sawLiveTouch {
+            // Первое касание живого человека: без этой строки нельзя отличить «режим не
+            // включился» от «человек так и не взял перо» — журнал в обоих случаях молчит.
+            sawLiveTouch = true
+            R5Log.write("R5i: первое живое касание, тип %@, немедленный режим: %@",
+                        touch.type == .pencil ? "перо" : "палец",
+                        immediateMode ? "да" : "нет")
+        }
         setCameraFlash(true)
         // Живая ячейка скриптовой сессии начинается с первого касания: до него отсчёт не идёт,
         // иначе в замер попадёт время, пока человек искал перо.
@@ -1140,7 +1238,14 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
         let wantsFrame = !idle && (wantsOnTick || needsFrame || target == .warmup)
         if wantsFrame {
-            if render() { needsFrame = false }
+            if immediateMode {
+                // R5d: кадр не рисуется здесь. Тик дисплея идёт вне фаз UI-обновления, и коммит
+                // из него система не увидит как «коммит внутри обновления» — немедленный показ
+                // так не включается. Кадр уходит из первой фазы обновления (`afterEventDispatch`).
+                pendingRender = true
+            } else if render() {
+                needsFrame = false
+            }
         }
         // Панель обновляется 4 раза в секунду, а не каждый кадр: иначе обновление текста само
         // попадает в измеряемый путь и портит числа.
@@ -1154,6 +1259,11 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     /// шагами кадры не рисуются — это и есть проверка «отлипает ли конвейер после простоя».
     private func requestFrame(fromPresentation: Bool = false) {
         guard CACurrentMediaTime() >= stepGateUntil else { return }
+        // R5d: в немедленном режиме все кадры идут из фаз UI-обновления, здесь только заявка.
+        if immediateMode {
+            pendingRender = true
+            return
+        }
         if frameMode == .guarded, !fromPresentation, framesInFlight >= maxFramesInFlight { return }
         render()
     }
@@ -1537,10 +1647,12 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         if immediateMode {
             // Отсечка и оценка момента показа — из UI-обновления: по ним видно, попал ли кадр
             // в своё окно или ушёл следующим (R6b: коммит→показ ровно два уровня, 20 и 33 мс).
-            R5Log.write("R5i: кадр %d t0=%.6f commit=%.6f deadline=%.6f est=%.6f expected=%d lowlat=%d",
+            R5Log.write("R5i: кадр %d t0=%.6f commit=%.6f deadline=%.6f est=%.6f expected=%d "
+                        + "lowlat=%d фаза=%@ запас=%.2f",
                         immediateIndex, events.first?.t0 ?? 0, committedAt,
                         lastDeadline, lastEstimate, lastExpected ? 1 : 0,
-                        lastLowLatencyPhase ? 1 : 0)
+                        lastLowLatencyPhase ? 1 : 0, renderedInPhase,
+                        (lastDeadline - committedAt) * 1000)
         }
         if orderMode {
             let seen = (committedAt - orderPreviousCommit) * 1e6
