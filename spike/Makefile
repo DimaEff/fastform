@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r6-order r6-pair pair-stats ink-lag flash-lag side-lag order-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r6-order r6-pair pair-stats immediate immediate-stats ink-lag flash-lag side-lag order-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -130,6 +130,16 @@ r6-pair: ## R6b: две половины полосы, верх — транза
 	xcrun devicectl device process launch --device $(DEVICE) --terminate-existing $(BUNDLE) \
 		-- -r6-pair $(if $(BOTH),-r6-pair-both,) $(ARGS)
 	@echo "R6b: на экране две половины полосы, путь верха: $(if $(BOTH),обычный (контроль),транзакционный)"
+
+immediate: ## R5d: прогон реплеев в заданной схеме, VARIANT=<имя> ARGS="-r5-immediate"
+	@test -n "$(VARIANT)" || { echo "нужен VARIANT: имя папки в logs/"; exit 1; }
+	DEVICE=$(DEVICE) tools/r5b_variant.sh $(VARIANT) $(ARGS)
+
+immediate-stats: ## R5d: базовая схема против немедленного показа, BASE=logs/a IMMEDIATE=logs/b
+	@test -n "$(BASE)" -a -n "$(IMMEDIATE)" || { echo "нужны BASE и IMMEDIATE: папки в logs/"; exit 1; }
+	@mkdir -p reports
+	python3 -I tools/immediate_stats.py --base $(BASE) --immediate $(IMMEDIATE) \
+		--csv reports/r5d-immediate.csv
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 	@test -n "$(LOG)" || { echo "нужен LOG: logs/r6b/session.log"; exit 1; }

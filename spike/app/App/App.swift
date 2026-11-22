@@ -104,6 +104,18 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private var txMode = false
     /// Чего просили аргументом: `-r6-tx on|off`.
     private var txWanted = false
+    // R5d: немедленный показ через UI-обновление (`UIUpdateLink`, iOS 18). Заголовки обещают
+    // «presented one frame duration sooner» именно для рисования пером.
+    private var immediateMode = false
+    private var lowLatencyEvents = false
+    private var updateLink: UIUpdateLink?
+    private var pendingRender = false
+    private var hasUpdateInfo = false
+    private var lastDeadline: Double = 0
+    private var lastEstimate: Double = 0
+    private var lastExpected = false
+    private var lastLowLatencyPhase = false
+    private var immediateFrame = 0
     /// Счётчик и статистика транзакционных кадров: `waitUntilScheduled` — единственная наша цена
     /// этого режима, её видно только в журнале.
     private var txFrames = 0
@@ -280,6 +292,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         parseLaunchArguments()
         loadReplaySource()
         if cameraMode { enterCameraMode() }
+        if immediateMode { setUpUpdateLink() }
         // Самопроверка агента: `-r6-flash-demo` мигает полосой без человека — по стоп-кадру видно,
         // что вспышка вообще рисуется и где она на экране. В протоколе человека не участвует.
         if cameraMode, cameraFlashDemo {
@@ -528,6 +541,45 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
     }
 
+    /// R5d: участие в UI-обновлении с просьбой о немедленном показе. Слой обязан отдавать
+    /// содержимое через `CATransaction` (заголовок: показ идёт «after last CATransaction commit»),
+    /// поэтому путь транзакционный — но не потому, что он сам по себе что-то ускоряет (R6b: нет).
+    private func setUpUpdateLink() {
+        let link = UIUpdateLink(view: view)
+        link.isEnabled = true
+        link.wantsImmediatePresentation = true
+        link.wantsLowLatencyEventDispatch = lowLatencyEvents
+        link.addAction(to: .afterLowLatencyEventDispatch) { [weak self] _, info in
+            self?.capture(info)
+            self?.renderFromUpdate()
+        }
+        link.addAction(to: .beforeCATransactionCommit) { [weak self] _, info in
+            self?.capture(info)
+            self?.renderFromUpdate()
+        }
+        updateLink = link
+        txMode = true
+        canvas.metalLayer.presentsWithTransaction = true
+        R5Log.write("R5i: немедленный показ включён, низколатентная доставка событий: %@",
+                    lowLatencyEvents ? "да" : "нет")
+    }
+
+    /// Значения UI-обновления читаются здесь и сразу: вне фазы объект недействителен.
+    private func capture(_ info: UIUpdateInfo) {
+        hasUpdateInfo = true
+        lastDeadline = info.completionDeadlineTime
+        lastEstimate = info.estimatedPresentationTime
+        lastExpected = info.isImmediatePresentationExpected
+        lastLowLatencyPhase = info.isPerformingLowLatencyPhases
+    }
+
+    /// Кадр из фазы UI-обновления: последний шанс попасть в это же окно.
+    private func renderFromUpdate() {
+        guard immediateMode, pendingRender else { return }
+        pendingRender = false
+        _ = render()
+    }
+
     /// Включает или выключает транзакционную презентацию. Вызывается только до первого кадра:
     /// свойство рассчитано на установку перед работой слоя, и переключение на живом слое само
     /// внесло бы в замер неизвестную цену.
@@ -573,6 +625,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
         if let raw = value(after: "-r5-hz"), let n = Double(raw), n >= 30, n <= 240 {
             requestedHz = n
+        }
+        // R5d: немедленный показ. `-r5-immediate-lowlat` добавляет низколатентную доставку
+        // событий — она существует только для пера, и без него её просто не будет.
+        if args.contains("-r5-immediate") {
+            immediateMode = true
+        }
+        if args.contains("-r5-immediate-lowlat") {
+            immediateMode = true
+            lowLatencyEvents = true
         }
         if let raw = value(after: "-r5-pool"), let n = Int(raw), n >= 1, n <= 3 {
             drawablePool = n
@@ -905,7 +966,11 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // получает кадр раньше, а пустые кадры не занимают буферы презентации.
         // `guarded`: кадр только если буферы свободны — иначе событие подождёт освобождения
         // (его кадр начнётся из `onFramePresented`), а поток не встанет на `nextDrawable`.
-        if frameMode == .guarded {
+        if immediateMode {
+            // Кадр не рисуется прямо в обработчике: он уйдёт из фазы UI-обновления, уже после
+            // низколатентной доставки событий, — тогда у него есть шанс попасть в это же окно.
+            pendingRender = true
+        } else if frameMode == .guarded {
             if framesInFlight < drawableLimit { requestFrame() }
         } else if frameMode != .tick {
             requestFrame()
@@ -1372,6 +1437,16 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             }
         }
         lastWait = (tDrawable - tFrame) * 1000
+        var immediateIndex = 0
+        if immediateMode {
+            // Время показа нужно на каждый кадр: без него нечем проверить, случается ли
+            // «на один интервал раньше». Путь фиксирован, поэтому обработчик не слепнет (R6b).
+            immediateFrame += 1
+            immediateIndex = immediateFrame
+            drawable.addPresentedHandler { presented in
+                R5Log.write("R5i: presented кадр %d t=%.6f", immediateIndex, presented.presentedTime)
+            }
+        }
         // Долгое ожидание буфера — отдельной строкой: по Δ между кадрами не видно, где именно
         // встал цикл, а «экран замер, журнал идёт» надо отличать от «встала главная очередь».
         if orderMode, lastWait > 30 {
@@ -1459,6 +1534,14 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             commandBuffer.commit()
         }
         let committedAt = CACurrentMediaTime()
+        if immediateMode {
+            // Отсечка и оценка момента показа — из UI-обновления: по ним видно, попал ли кадр
+            // в своё окно или ушёл следующим (R6b: коммит→показ ровно два уровня, 20 и 33 мс).
+            R5Log.write("R5i: кадр %d t0=%.6f commit=%.6f deadline=%.6f est=%.6f expected=%d lowlat=%d",
+                        immediateIndex, events.first?.t0 ?? 0, committedAt,
+                        lastDeadline, lastEstimate, lastExpected ? 1 : 0,
+                        lastLowLatencyPhase ? 1 : 0)
+        }
         if orderMode {
             let seen = (committedAt - orderPreviousCommit) * 1e6
             orderPreviousCommit = committedAt
