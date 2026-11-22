@@ -376,3 +376,34 @@ final class LatencyLog {
         try? FileManager.default.removeItem(at: fileURL)
     }
 }
+
+/// Живая трасса для F3 (R5g): доставленные и предсказанные точки с координатами и временем.
+/// Строка: `вид,штрих,событие,номер,время,x,y`; вид `a` — доставлено (coalesced), `p` — догадка
+/// системы (`predictedTouches`). В геометрию предсказанные точки по-прежнему не идут.
+enum LiveTraceLog {
+    private static let queue = DispatchQueue(label: "dev.fastform.livetrace")
+
+    static var fileURL: URL { LatencyLog.fileURL.deletingLastPathComponent()
+        .appendingPathComponent("trace.csv") }
+
+    static func reset() {
+        queue.sync { try? FileManager.default.removeItem(at: fileURL) }
+    }
+
+    /// Пачка строк одного события: файл открывается один раз на событие, а не на строку.
+    static func append(lines: [String]) {
+        guard !lines.isEmpty else { return }
+        let payload = lines.map { $0 + "\n" }.joined()
+        queue.async {
+            let url = fileURL
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try? payload.write(to: url, atomically: true, encoding: .utf8)
+                return
+            }
+            guard let handle = try? FileHandle(forWritingTo: url) else { return }
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(payload.utf8))
+        }
+    }
+}

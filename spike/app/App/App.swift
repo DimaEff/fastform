@@ -247,7 +247,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private var cellEventsTarget = 1000
     /// Живая ячейка закрывается по 1000 событий, а таймаут — только страховка. 20 с не хватало:
     /// перо поднимается, доставка идёт лишь при контакте, и две ячейки закрылись на 940 и 782.
-    private static let liveSeconds = 40.0
+    /// 40 с тоже не всегда: в R5g человек один раз рисовал с паузами и ячейка закрылась на 626.
+    /// Теперь 60 с (и `-r5-live N` для проверок): потолок не должен решать за человека.
+    private var liveSeconds = 60.0
     private var warmSeconds = 180.0
     private static let coldWindow = 180.0
 
@@ -262,6 +264,14 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     }
     private var autoSteps: [AutoStep] = []
     private var autoIndex = 0
+    /// R5g: сторож скриптовой сессии — строка в журнал раз в 10 с.
+    private var heartbeat: Timer?
+    /// R5h: счётчик колбэков `CADisplayLink` — по разнице с прошлой строкой сторожа видно,
+    /// идёт ли тик, когда шаг не двигается.
+    private var tickCount = 0
+    private var reportedTicks = 0
+    /// R5h: предыдущая строка о ходе прогрева — раз в 5 с, не каждый кадр.
+    private var lastWarmLog: Double = 0
     /// `-r5-delay S` — сколько секунд просто рендерить до первой ячейки. Нужно, чтобы отделить
     /// «время в приложении» от «объёма ячейки», когда ищем причину ожидания буфера.
     private var suiteStartAt: Double = 0
@@ -285,6 +295,17 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private let resetButton = UIButton(type: .system)
 
     private static let signposter = OSSignposter(subsystem: "dev.fastform.spike", category: "latency")
+
+    /// Время в строках сторожа: без него не с чем сопоставить снимки экрана, снятые снаружи.
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    private static func stamp() -> String {
+        clock.string(from: Date())
+    }
     private static let placeholderColor = MTLClearColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1.0)
     private static let strokeWidth: Float = 0.06
     /// В режиме съёмки линия была толще (0,10): по её концу мерился зазор. Стимул-вспышка чернила
@@ -301,6 +322,28 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // R5d: звено ставится, когда вид уже в окне и у сцены есть дисплей. В `viewDidLoad`
         // окна ещё нет, а `UIUpdateLink(view:)` привязывается к сцене через вид.
         if immediateMode, updateLink == nil { setUpUpdateLink() }
+        // R5g: сторож скриптовой сессии. Если приложение приостановят посреди шага (автоблокировка,
+        // уход в фон), журнал просто замолчит — как в первой попытке. Сторож пишет строку раз
+        // в 10 с; по ней видно, жив ли процесс и на каком шаге он стоит.
+        if !autoSteps.isEmpty, heartbeat == nil {
+            heartbeat = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                // R5h: сторож разделяет два факта, которые в R5g слились — «жив процесс» и «идёт
+                // тик дисплея». Тик — единственный двигатель сессии: он закрывает ячейки, кончает
+                // прогрев и начинает шаги. Если тиков нет, а строки идут, встал не процесс,
+                // а дисплей (сцена неактивна, экран погас, ссылка на дисплей встала).
+                let ticks = self.tickCount - self.reportedTicks
+                self.reportedTicks = self.tickCount
+                let scene = self.view.window?.windowScene
+                R5Log.write("R5h: %@ жив, шаг %d из %d, цель %@, кадров в полёте %d, "
+                            + "тиков за 10 с %d, сцена %@, окно %@, ссылка %@",
+                            Self.stamp(), self.autoIndex, self.autoSteps.count, self.targetText,
+                            self.framesInFlight, ticks,
+                            scene.map { "\($0.activationState.rawValue)" } ?? "нет",
+                            self.view.window != nil ? "да" : "нет",
+                            self.link.map { $0.isPaused ? "на паузе" : "идёт" } ?? "нет")
+            }
+        }
     }
 
     override var prefersStatusBarHidden: Bool { true }
@@ -698,9 +741,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         if let raw = value(after: "-r5-warm"), let n = Double(raw), n >= 0 {
             warmSeconds = n
         }
+        if let raw = value(after: "-r5-live"), let n = Double(raw), n >= 0 {
+            liveSeconds = n
+        }
         if args.contains("-r5-reset") {
             LatencyLog.resetFile()
             R5Log.reset()
+            LiveTraceLog.reset()
         }
         if let raw = value(after: "-r5-delay"), let n = Double(raw), n >= 0 {
             suiteStartAt = CACurrentMediaTime() + n
@@ -808,10 +855,19 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                 .liveCell(.native), .liveCell(.wasm),
             ]
         }
+        // R5h: только прогрев, без реплеев и живых ячеек. Нужен, чтобы проверить сам прогрев
+        // без человека и без живого ввода: в R5g сессия вставала ровно на нём.
+        if let raw = value(after: "-r5-warm-only"), let n = Double(raw), n >= 0 {
+            autoSteps = [.warm(n)]
+        }
         if !autoSteps.isEmpty {
             // Кнопки в скриптовой сессии не нужны: их нажатие только испортило бы порядок.
             panel?.isHidden = true
-            R5Log.write("R5: автоматическая часть на %d шагов, событий в ячейке %d",
+            // Экран не должен гаснуть посреди сессии: в 180-секундном прогреве касаний нет,
+            // автоблокировка приостановила бы приложение, и сессия умолкла бы без ошибки (R5g,
+            // первая попытка: журнал оборвался на прогреве, краша нет).
+            UIApplication.shared.isIdleTimerDisabled = true
+            R5Log.write("R5: автоматическая часть на %d шагов, событий в ячейке %d, экран держим",
                         autoSteps.count, cellEventsTarget)
         }
     }
@@ -849,9 +905,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                         autoIndex, autoSteps.count, stepPath.rawValue)
         case .warm(let seconds):
             target = .warmup
+            lastWarmLog = 0
             warmUntil = CACurrentMediaTime() + seconds
             showHint("Прогрев \(Int(seconds)) с\n\nперо можно отложить")
-            R5Log.write("R5: автоматический прогрев %.0f с", seconds)
+            R5Log.write("R5: автоматический прогрев %.0f с, до %.3f", seconds, warmUntil)
         }
     }
 
@@ -1058,7 +1115,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
 
         stroke.delivered += 1
         stroke.predicted += UInt32(predicted)
-        for sample in coalesced {
+        // R5g: живая трасса с координатами — по ней считается ошибка предсказания (F3).
+        // Только в живой ячейке: в реплее предсказанных точек нет, а писать трассу незачем.
+        let recordTrace = target == .live
+        var traceLines: [String] = []
+        let strokeNumber = strokes.count
+        let eventNumber = Int(stroke.delivered)
+        for (index, sample) in coalesced.enumerated() {
             let point = sample.preciseLocation(in: canvas)
             let maxForce = sample.maximumPossibleForce
             let pressure = maxForce > 0 ? Float(sample.force / maxForce) : 0
@@ -1066,7 +1129,21 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                                               y: Float(point.y),
                                               pressure: pressure,
                                               t: sample.timestamp))
+            if recordTrace {
+                traceLines.append(String(format: "a,%d,%d,%d,%.6f,%.3f,%.3f",
+                                         strokeNumber, eventNumber, index, sample.timestamp,
+                                         point.x, point.y))
+            }
         }
+        if recordTrace, let guesses = event?.predictedTouches(for: touch) {
+            for (index, guess) in guesses.enumerated() {
+                let point = guess.preciseLocation(in: canvas)
+                traceLines.append(String(format: "p,%d,%d,%d,%.6f,%.3f,%.3f",
+                                         strokeNumber, eventNumber, index, guess.timestamp,
+                                         point.x, point.y))
+            }
+        }
+        if recordTrace { LiveTraceLog.append(lines: traceLines) }
         current = stroke
         strokes[strokes.count - 1] = stroke
 
@@ -1197,6 +1274,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     // MARK: - Кадр
 
     @objc private func onFrame() {
+        tickCount += 1
         let now = CACurrentMediaTime()
 
         if autoIndex < autoSteps.count, target == nil, now >= suiteStartAt, now >= stepGateUntil {
@@ -1206,7 +1284,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         var pumped = false
         switch target {
         case .live:
-            if now - cellStartedAt > Self.liveSeconds || LatencyLog.shared.currentEvents >= cellEventsTarget {
+            if now - cellStartedAt > liveSeconds || LatencyLog.shared.currentEvents >= cellEventsTarget {
                 closingCell = true
             }
         case .replay:
@@ -1220,6 +1298,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                 closingCell = true
             }
         case .warmup:
+            // R5h: прогресс прогрева — числом, а не догадкой. В R5g незакончившийся прогрев
+            // мог означать и «тик встал», и «условие не выполняется»; эта строка их различает.
+            if now - lastWarmLog >= 5 {
+                lastWarmLog = now
+                R5Log.write("R5h: прогрев идёт, осталось %.1f с (warmUntil=%.3f, now=%.3f)",
+                            warmUntil - now, warmUntil, now)
+            }
             if now > warmUntil {
                 target = nil
                 warmReached = true

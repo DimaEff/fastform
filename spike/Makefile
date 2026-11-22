@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r6-order r6-pair pair-stats immediate immediate-stats ink-lag flash-lag side-lag order-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats ink-lag flash-lag side-lag order-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -141,7 +141,21 @@ immediate-stats: ## R5d: базовая схема против немедлен
 	python3 -I tools/immediate_stats.py --base $(BASE) --immediate $(IMMEDIATE) \
 		--csv reports/r5d-immediate.csv
 
+warm-probe: ## R5h: проба «только прогрев» — воспроизвести остановку R5g без человека, VARIANT=… WARM=240
+	@test -n "$(VARIANT)" || { echo "нужен VARIANT: имя папки в logs/"; exit 1; }
+	DEVICE=$(DEVICE) WAIT=$(if $(WAIT),$(WAIT),280) tools/r5h_probe.sh $(VARIANT) $(if $(WARM),$(WARM),240)
+
+live: ## R5g: живая сессия в guarded (человек рисует), VARIANT=<имя папки в logs/>
+	@test -n "$(VARIANT)" || { echo "нужен VARIANT: имя папки в logs/"; exit 1; }
+	DEVICE=$(DEVICE) WAIT=$(if $(WAIT),$(WAIT),600) tools/r5g_live.sh $(VARIANT) $(ARGS)
+
+prediction-stats: ## R5g/F3: ошибка предсказания касаний, TRACE=logs/r5g-live/trace.csv
+	@test -n "$(TRACE)" || { echo "нужен TRACE: путь к trace.csv"; exit 1; }
+	@mkdir -p reports
+	python3 -I tools/prediction_stats.py $(TRACE) --csv reports/f3-prediction.csv
+
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
+
 	@test -n "$(LOG)" || { echo "нужен LOG: logs/r6b/session.log"; exit 1; }
 	python3 -I tools/pair_stats.py $(LOG) --csv reports/r6b-pair.csv
 
