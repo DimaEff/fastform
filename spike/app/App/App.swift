@@ -116,6 +116,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private var sceneLink = false
     /// `-r5-minimal`: в кадре один маленький прямоугольник — проверка «сложность кадра».
     private var minimalFrame = false
+    /// `-r5-no-hud`: подсказка не выводится вовсе — проверка «сложность сцены» (R5f).
+    private var noHUD = false
     /// Живое касание уже было: первый раз пишется в журнал, чтобы молчание журнала не
     /// смешивалось с «человек не рисовал».
     private var sawLiveTouch = false
@@ -621,10 +623,11 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             canvas.metalLayer.presentsWithTransaction = true
         }
         R5Log.write("R5i: немедленный показ включён, низколатентная доставка событий: %@, "
-                    + "путь: %@, вид в окне: %@, кадр: %@", lowLatencyEvents ? "да" : "нет",
+                    + "путь: %@, вид в окне: %@, кадр: %@, HUD: %@", lowLatencyEvents ? "да" : "нет",
                     plainPresentation ? "обычная презентация" : "транзакция",
                     view.window != nil ? "да" : "нет",
-                    minimalFrame ? "один прямоугольник, геометрия не пересобирается" : "полный холст")
+                    minimalFrame ? "один прямоугольник, геометрия не пересобирается" : "полный холст",
+                    noHUD ? "нет, в окне только слой Metal" : "есть")
     }
 
     /// Значения UI-обновления читаются здесь и сразу: вне фазы объект недействителен.
@@ -730,6 +733,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
         if args.contains("-r5-minimal") {
             minimalFrame = true
+        }
+        if args.contains("-r5-no-hud") {
+            noHUD = true
         }
         if let raw = value(after: "-r5-pool"), let n = Int(raw), n >= 1, n <= 3 {
             drawablePool = n
@@ -855,6 +861,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     }
 
     private func showHint(_ text: String?) {
+        // R5f: без HUD сцена состоит только из нашего слоя. Текст в этом режиме не выводится
+        // вовсе — `isHidden` оставил бы вид в иерархии и его слой в сцене компоновщика.
+        guard !noHUD else {
+            hintLabel.isHidden = true
+            hintLabel.text = nil
+            return
+        }
         hintLabel.text = text
         hintLabel.isHidden = text == nil
     }
