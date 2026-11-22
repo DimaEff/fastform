@@ -386,7 +386,8 @@ final class TipRecord {
     private let cell: String
     private let stroke: Int
     /// Вид кончика: 0 — по доставленному сэмплу, 1 — по системной догадке, 2 — по своему
-    /// предсказанию. По этому полю строки делятся на выборки (R5i: 0/1, R5j: 0/1/2).
+    /// линейному предсказанию, 3 — по своему с ускорением. По этому полю строки делятся на
+    /// выборки (R5i: 0/1, R5j: 0/1/2, R5k: 0/1/2/3).
     private let kind: Int
     private let mode: String
     private let frame: Int
@@ -394,12 +395,19 @@ final class TipRecord {
     private let y: Double
     /// Время сэмпла, к которому относится нарисованный кончик.
     private let tContent: Double
+    /// R5k: что посчитало своё предсказание в этом кадре — горизонт (мс), скорость пера и
+    /// ускорение (точки/с и точки/с²). У видов без хвоста — нули. Без этих полей разбор R5j
+    /// мог только догадываться, ошибся ли момент показа или оценка скорости.
+    private let horizon: Double
+    private let speed: Double
+    private let accel: Double
     private var submit: Double?
     private var presented: Double?
     private var emitted = false
 
     init(cell: String, stroke: Int, kind: Int, mode: String, frame: Int,
-         x: Double, y: Double, tContent: Double) {
+         x: Double, y: Double, tContent: Double,
+         horizon: Double = 0, speed: Double = 0, accel: Double = 0) {
         self.cell = cell
         self.stroke = stroke
         self.kind = kind
@@ -408,6 +416,9 @@ final class TipRecord {
         self.x = x
         self.y = y
         self.tContent = tContent
+        self.horizon = horizon
+        self.speed = speed
+        self.accel = accel
     }
 
     /// Регистрируется до `commit` — иначе `presentedTime` не придёт.
@@ -442,9 +453,10 @@ final class TipRecord {
         // показанным кадрам этой же сессии.
         TipLog.notePresentationDelta(presented - submit)
         TipLog.append(String(
-            format: "%@,%d,%d,%@,%d,%.3f,%.3f,%.0f,%.0f,%.0f\n",
+            format: "%@,%d,%d,%@,%d,%.3f,%.3f,%.0f,%.0f,%.0f,%.2f,%.1f,%.1f\n",
             cell, stroke, kind, mode, frame, x, y,
-            tContent * 1e6, submit * 1e6, presented * 1e6
+            tContent * 1e6, submit * 1e6, presented * 1e6,
+            horizon, speed, accel
         ))
     }
 }
@@ -454,8 +466,11 @@ final class TipRecord {
 enum TipLog {
     private static let queue = DispatchQueue(label: "dev.fastform.tiplog")
 
+    /// R5k дописал три поля (`horizon_ms,speed_pt_s,accel_pt_s2`); первые десять — формат R5i/R5j,
+    /// поэтому старые файлы и разборы читаются как раньше.
     static let header =
-        "cell,stroke,predict,mode,frame,x,y,t_content_us,t_submit_us,t_presented_us\n"
+        "cell,stroke,predict,mode,frame,x,y,t_content_us,t_submit_us,t_presented_us,"
+        + "horizon_ms,speed_pt_s,accel_pt_s2\n"
 
     /// R5j: сколько кадр живёт от коммита до показа. Своё предсказание целится в момент показа,
     /// а он в момент коммита неизвестен; оценка — ЭМА по уже показанным кадрам. Начало — 33 мс

@@ -125,20 +125,26 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     // `on` — кончик по системному предсказанию во всех штрихах; `alternate` — через штрих.
     // R5j: `own` — своё предсказание с длинным горизонтом; `cycle3` — три вида по кругу
     // (`real → sys → own`), чтобы все три видели одну руку в одной ячейке.
-    private enum PredictMode: String { case off, on, alternate, own, cycle3 }
+    // R5k: `cycle4` — четыре вида по кругу (`real → sys → own_lin → own_quad`): линейная оценка
+    // R5j остаётся контролем, а гипотеза — квадратичная с половинным весом ускорения.
+    private enum PredictMode: String { case off, on, alternate, own, cycle3, cycle4 }
     private var predictMode: PredictMode = .off
     /// Хвост предсказанных точек активного штриха. В `stroke.samples` не попадает никогда:
     /// это догадка о будущем, а не ввод (`plan/52 §4`), и итоговый рисунок от неё не зависит.
     private var predictedTail: [TouchSample] = []
-    /// Вид кончика для текущего штриха (R5j): 0 — по доставленному, 1 — по системной догадке,
-    /// 2 — по своему предсказанию. Решается один раз на штрих: внутри одного движения два разных
-    /// способа показа смешались бы, и «резинка» перехода попала бы в замер.
+    /// Вид кончика для текущего штриха (R5j/R5k): 0 — по доставленному, 1 — по системной
+    /// догадке, 2 — по своему линейному предсказанию, 3 — по своему квадратичному. Решается один
+    /// раз на штрих: внутри одного движения два разных способа показа смешались бы, и «резинка»
+    /// перехода попала бы в замер.
     private var tipKind = 0
     /// Кончик, реально попавший в геометрию последнего пересчёта: точка, время её сэмпла, вид
     /// штриха и был ли у кончика хвост. Без хвоста кончик построен по доставленному сэмплу, но
     /// штрих остаётся штрихом своего вида — по паре (вид, хвост) разбор отличает «кончик без
-    /// предсказания» от «штрих с предсказанием, а кадр прошёл без догадки».
-    private var drawnTip: (x: Double, y: Double, t: Double, kind: Int, tail: Bool)?
+    /// предсказания» от «штрих с предсказанием, а кадр прошёл без догадки». Последние три поля —
+    /// для `tip.csv` (R5k): посчитанный горизонт и оценённые скорость с ускорением; у видов без
+    /// хвоста — нули.
+    private var drawnTip: (x: Double, y: Double, t: Double, kind: Int, tail: Bool,
+                           horizon: Double, speed: Double, accel: Double)?
     /// Номер строки `tip.csv` в ячейке. Отдельный счётчик: кадры без событий не увеличивают
     /// `frameIndex`, и несколько кончиков получили бы один номер кадра.
     private var tipFrame = 0
@@ -1142,6 +1148,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         case .own: wantedKind = 2
         // R5j: три вида по кругу. Штрих 1 — real, 2 — sys, 3 — own, и так далее.
         case .cycle3: wantedKind = (strokes.count - 1) % 3
+        // R5k: четыре вида по кругу. Штрих 1 — real, 2 — sys, 3 — own_lin, 4 — own_quad.
+        case .cycle4: wantedKind = (strokes.count - 1) % 4
         }
         // У пальца `predictedTouches` не бывает: «предсказание» у него было бы нулём под видом
         // режима, и ячейка испортила бы сравнение.
@@ -1149,7 +1157,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         if predictMode != .off {
             R5Log.write("R5i-pred: штрих %d, тип %@, кончик %@", strokes.count,
                         touch.type == .pencil ? "перо" : "палец",
-                        ["по доставленному", "по предсказанию системы", "по своему"][tipKind])
+                        ["по доставленному", "по предсказанию системы", "по своему",
+                         "по своему с ускорением"][tipKind])
         }
         appendSamples(from: touch, event: event)
     }
@@ -1313,7 +1322,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // R5i: предсказанный хвост идёт только в кадр, не в документ. На подъёме пера он уже
         // снят, и геометрия пересобирается из одних доставленных: итоговый штрих в обоих
         // режимах один, различается лишь то, что видно во время движения.
-        let tail = current != nil ? tipTail(samples: stroke.samples) : []
+        let guess = current != nil ? tipTail(samples: stroke.samples)
+                                   : (tail: [TouchSample](), horizon: 0.0, speed: 0.0, accel: 0.0)
+        let tail = guess.tail
         guard let entry = geometryBuffer(samples: stroke.samples + tail) else { return }
         strokeBuffers[index] = entry.buffer
         strokeVertexCounts[index] = entry.count
@@ -1322,60 +1333,142 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // от неё: `t_presented − t_content`. Предсказанный кончик относится к более позднему
         // моменту, и именно это (а не только ошибку догадки) надо назвать числом.
         if let last = tail.last {
-            drawnTip = (Double(last.x), Double(last.y), last.t, tipKind, true)
+            drawnTip = (Double(last.x), Double(last.y), last.t, tipKind, true,
+                        guess.horizon * 1000.0, guess.speed, guess.accel)
         } else if let last = stroke.samples.last {
-            drawnTip = (Double(last.x), Double(last.y), last.t, tipKind, false)
+            drawnTip = (Double(last.x), Double(last.y), last.t, tipKind, false, 0, 0, 0)
         }
     }
 
-    /// Хвост кончика для кадра (R5i/R5j). `sys` — системная догадка события; `own` — своя
-    /// экстраполяция на оценку момента показа. В `stroke.samples` не попадает ни один из них.
-    private func tipTail(samples: [TouchSample]) -> [TouchSample] {
+    /// Хвост кончика для кадра (R5i/R5j/R5k) и его разбор. `sys` — системная догадка события;
+    /// `own_lin` — своя линейная экстраполяция R5j; `own_quad` — та же экстраполяция с членом
+    /// ускорения (R5k). В `stroke.samples` не попадает ни один из них.
+    private func tipTail(samples: [TouchSample])
+        -> (tail: [TouchSample], horizon: Double, speed: Double, accel: Double) {
         switch tipKind {
-        case 1: return predictedTail
-        case 2: return ownTail(samples)
-        default: return []
+        case 1: return (predictedTail, 0, 0, 0)
+        case 2: return ownTail(samples, accelShrink: 0)
+        case 3: return ownTail(samples, accelShrink: 0.5)
+        default: return ([], 0, 0, 0)
         }
     }
 
-    /// R5j: предсказание с длинным горизонтом — кончик туда, где перо будет в момент показа
-    /// этого кадра. Скорость — МНК по времени по последним сэмплам (не старше 48 мс, не больше
-    /// 12); момент показа оценивается по уже показанным кадрам (`TipLog.presentationDelta`).
-    /// Горизонт ограничен 55 мс: дальше догадка уже не про этот кадр. На старте штриха и при
-    /// остановке пера хвоста нет — кончик остаётся доставленным, как без предсказания.
-    private func ownTail(_ samples: [TouchSample]) -> [TouchSample] {
-        guard let last = samples.last else { return [] }
+    /// R5j/R5k: предсказание с длинным горизонтом — кончик туда, где перо будет в момент показа
+    /// этого кадра. Окно одно и то же: последние не больше 12 сэмплов не старше 48 мс. Скорость —
+    /// МНК по времени по этому окну; при `accelShrink > 0` то же окно даёт ещё и ускорение
+    /// (квадратичный МНК), и перенос получает член `λ·½·a·h²`. Момент показа оценивается по уже
+    /// показанным кадрам (`TipLog.presentationDelta`), горизонт ограничен 55 мс: дальше догадка
+    /// уже не про этот кадр. На старте штриха и при остановке пера хвоста нет — кончик остаётся
+    /// доставленным, как без предсказания.
+    private func ownTail(_ samples: [TouchSample], accelShrink: Double)
+        -> (tail: [TouchSample], horizon: Double, speed: Double, accel: Double) {
+        guard let last = samples.last else { return ([], 0, 0, 0) }
         var window: [TouchSample] = []
         for sample in samples.suffix(12).reversed() {
             if last.t - sample.t > 0.048 { break }
             window.append(sample)
         }
-        guard window.count >= 3 else { return [] }
-        var tMean = 0.0, xMean = 0.0, yMean = 0.0
-        for s in window {
-            tMean += s.t
-            xMean += Double(s.x)
-            yMean += Double(s.y)
-        }
-        let n = Double(window.count)
-        tMean /= n
-        xMean /= n
-        yMean /= n
-        var stt = 0.0, stx = 0.0, sty = 0.0
-        for s in window {
-            let dt = s.t - tMean
-            stt += dt * dt
-            stx += dt * (Double(s.x) - xMean)
-            sty += dt * (Double(s.y) - yMean)
-        }
-        guard stt > 1e-12 else { return [] }
+        // Окно собирается от новых к старым; дальше оно читается как обычный ряд по времени.
+        window.reverse()
         let target = CACurrentMediaTime() + TipLog.presentationDelta()
         let horizon = min(max(target - last.t, 0), 0.055)
-        guard horizon > 0.0005 else { return [] }
-        return [TouchSample(x: Float(Double(last.x) + stx / stt * horizon),
-                            y: Float(Double(last.y) + sty / stt * horizon),
-                            pressure: last.pressure,
-                            t: target)]
+        guard horizon > 0.0005 else { return ([], 0, 0, 0) }
+
+        var vx = 0.0, vy = 0.0, ax = 0.0, ay = 0.0
+        if accelShrink > 0, window.count >= 4,
+           let fit = quadraticVelocity(window) {
+            (vx, vy, ax, ay) = fit
+        } else {
+            guard window.count >= 3 else { return ([], 0, 0, 0) }
+            var tMean = 0.0, xMean = 0.0, yMean = 0.0
+            for s in window {
+                tMean += s.t
+                xMean += Double(s.x)
+                yMean += Double(s.y)
+            }
+            let n = Double(window.count)
+            tMean /= n
+            xMean /= n
+            yMean /= n
+            var stt = 0.0, stx = 0.0, sty = 0.0
+            for s in window {
+                let dt = s.t - tMean
+                stt += dt * dt
+                stx += dt * (Double(s.x) - xMean)
+                sty += dt * (Double(s.y) - yMean)
+            }
+            guard stt > 1e-12 else { return ([], 0, 0, 0) }
+            vx = stx / stt
+            vy = sty / stt
+        }
+        let h2 = 0.5 * accelShrink * horizon * horizon
+        return ([TouchSample(x: Float(Double(last.x) + vx * horizon + ax * h2),
+                             y: Float(Double(last.y) + vy * horizon + ay * h2),
+                             pressure: last.pressure,
+                             t: target)],
+                horizon, (vx * vx + vy * vy).squareRoot(),
+                (ax * ax + ay * ay).squareRoot())
+    }
+
+    /// R5k: скорость в последнем сэмпле и ускорение — квадратичный МНК по времени по окну.
+    /// Время отсчитывается от самого нового сэмпла и нормируется на длину окна: без нормировки
+    /// суммы четвёртой степени (порядка 1e-9) теряют точность в `Double`. Новый и старый концы
+    /// берутся по времени, а не по месту в массиве: первый заход R5k взял `window[count-1]`
+    /// за «последний», окно было перевёрнуто, и скорость считалась там, где перо ещё стояло
+    /// (на разгоне 0 вместо 880 точ/с — см. `reports/R5k-acceleration.md`). Задача 3×3
+    /// решается правилом Крамера; вырожденное окно (все сэмплы в один момент) — `nil`.
+    private func quadraticVelocity(_ window: [TouchSample])
+        -> (vx: Double, vy: Double, ax: Double, ay: Double)? {
+        let n = Double(window.count)
+        var tOldest = window[0].t
+        var tNewest = window[0].t
+        for sample in window {
+            tOldest = min(tOldest, sample.t)
+            tNewest = max(tNewest, sample.t)
+        }
+        let t0 = tNewest
+        let span = max(tNewest - tOldest, 1e-4)
+        var s = [0.0, 0.0, 0.0, 0.0, 0.0]
+        for sample in window {
+            let t = (sample.t - t0) / span
+            s[1] += t
+            s[2] += t * t
+            s[3] += t * t * t
+            s[4] += t * t * t * t
+        }
+        let m = [[n, s[1], s[2]], [s[1], s[2], s[3]], [s[2], s[3], s[4]]]
+
+        func det(_ m: [[Double]]) -> Double {
+            m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+                - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+        }
+
+        let base = det(m)
+        guard abs(base) > 1e-18 else { return nil }
+
+        func coefficients(_ values: [Double]) -> (Double, Double) {
+            var b0 = 0.0, b1 = 0.0, b2 = 0.0
+            for (sample, value) in zip(window, values) {
+                let t = (sample.t - t0) / span
+                b0 += value
+                b1 += t * value
+                b2 += t * t * value
+            }
+            var c1 = 0.0, c2 = 0.0
+            for column in 1...2 {
+                var shifted = m
+                shifted[0][column] = b0
+                shifted[1][column] = b1
+                shifted[2][column] = b2
+                if column == 1 { c1 = det(shifted) / base } else { c2 = det(shifted) / base }
+            }
+            return (c1, c2)
+        }
+
+        let (c1x, c2x) = coefficients(window.map { Double($0.x) })
+        let (c1y, c2y) = coefficients(window.map { Double($0.y) })
+        return (c1x / span, c1y / span, 2 * c2x / (span * span), 2 * c2y / (span * span))
     }
 
     private func geometryBuffer(samples source: [TouchSample]) -> (buffer: MTLBuffer, count: Int)? {
@@ -1884,8 +1977,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             tipFrame += 1
             let shot = TipRecord(cell: cell.name, stroke: strokes.count,
                                  kind: tip.kind,
-                                 mode: tip.tail ? ["real", "sys", "own"][tip.kind] : "real",
-                                 frame: tipFrame, x: tip.x, y: tip.y, tContent: tip.t)
+                                 mode: tip.tail
+                                     ? ["real", "sys", "own", "own_quad"][tip.kind] : "real",
+                                 frame: tipFrame, x: tip.x, y: tip.y, tContent: tip.t,
+                                 horizon: tip.horizon, speed: tip.speed, accel: tip.accel)
             shot.attach(drawable: drawable)
             tipRecord = shot
         }

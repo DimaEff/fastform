@@ -154,17 +154,18 @@ prediction-stats: ## R5g/F3: ошибка предсказания касани�
 	@mkdir -p reports
 	python3 -I tools/prediction_stats.py $(TRACE) --csv reports/f3-prediction.csv
 
-tip: ## R5i/R5j: сессия кончика (человек рисует один раз), VARIANT=… [PREDICT=alternate|cycle3]
+tip: ## R5i/R5j/R5k: сессия кончика (человек рисует один раз), VARIANT=… [PREDICT=alternate|cycle3|cycle4]
 	@test -n "$(VARIANT)" || { echo "нужен VARIANT: имя папки в logs/"; exit 1; }
 	DEVICE=$(DEVICE) WAIT=$(if $(WAIT),$(WAIT),300) \
 		PREDICT=$(if $(PREDICT),$(PREDICT),alternate) tools/r5i_tip.sh $(VARIANT) $(ARGS)
 
-tip-stats: ## R5j: промах кончика и «резинка», TIP=logs/r5j-tip/tip.csv [R5I=1 — разбор R5i]
+tip-stats: ## R5j/R5k: промах кончика и «резинка», TIP=logs/r5j-tip/tip.csv [R5I=1|R5K=1]
 	@test -n "$(TIP)" || { echo "нужен TIP: путь к tip.csv"; exit 1; }
 	@mkdir -p reports
 	python3 -I tools/tip_stats.py $(TIP) --trace $(if $(TRACE),$(TRACE),$(dir $(TIP))trace.csv) \
-		$(if $(R5I),--r5i) --csv reports/tip-$(if $(R5I),r5i,r5j).csv \
-		$(if $(R5I),,--per-stroke reports/tip-r5j-per-stroke.csv)
+		$(if $(R5I),--r5i) $(if $(R5K),--cycle4) \
+		--csv reports/tip-$(if $(R5I),r5i,$(if $(R5K),r5k,r5j)).csv \
+		$(if $(R5I),,--per-stroke reports/tip-$(if $(R5K),r5k,r5j)-per-stroke.csv)
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 
