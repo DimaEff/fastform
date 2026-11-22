@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats ink-lag flash-lag side-lag order-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats ink-lag flash-lag side-lag order-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -153,6 +153,16 @@ prediction-stats: ## R5g/F3: ошибка предсказания касани�
 	@test -n "$(TRACE)" || { echo "нужен TRACE: путь к trace.csv"; exit 1; }
 	@mkdir -p reports
 	python3 -I tools/prediction_stats.py $(TRACE) --csv reports/f3-prediction.csv
+
+tip: ## R5i: сессия предсказания кончика (человек рисует один раз), VARIANT=<имя папки в logs/>
+	@test -n "$(VARIANT)" || { echo "нужен VARIANT: имя папки в logs/"; exit 1; }
+	DEVICE=$(DEVICE) WAIT=$(if $(WAIT),$(WAIT),300) tools/r5i_tip.sh $(VARIANT) $(ARGS)
+
+tip-stats: ## R5i: воспринимаемая задержка и «резинка» кончика, TIP=logs/r5i-tip/tip.csv
+	@test -n "$(TIP)" || { echo "нужен TIP: путь к tip.csv"; exit 1; }
+	@mkdir -p reports
+	python3 -I tools/tip_stats.py $(TIP) --trace $(if $(TRACE),$(TRACE),$(dir $(TIP))trace.csv) \
+		--csv reports/tip-r5i.csv
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 

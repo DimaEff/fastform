@@ -377,6 +377,104 @@ final class LatencyLog {
     }
 }
 
+/// R5i: кончик штриха, нарисованный в кадре. Ждёт `presentedTime` того буфера, в котором он ушёл,
+/// и только потом пишет свою строку: воспринимаемая задержка — это `t_presented − t_content`,
+/// и без времени показа её не измерить. Точка берётся та, из которой реально построена геометрия:
+/// предсказанная (`pred`) или последний доставленный сэмпл (`real`).
+final class TipRecord {
+    private let lock = NSLock()
+    private let cell: String
+    private let stroke: Int
+    /// 1 — штрих шёл с предсказанием, 0 — без: по этому полю строки делятся на две выборки.
+    private let predict: Int
+    private let mode: String
+    private let frame: Int
+    private let x: Double
+    private let y: Double
+    /// Время сэмпла, к которому относится нарисованный кончик.
+    private let tContent: Double
+    private var submit: Double?
+    private var presented: Double?
+    private var emitted = false
+
+    init(cell: String, stroke: Int, predict: Bool, mode: String, frame: Int,
+         x: Double, y: Double, tContent: Double) {
+        self.cell = cell
+        self.stroke = stroke
+        self.predict = predict ? 1 : 0
+        self.mode = mode
+        self.frame = frame
+        self.x = x
+        self.y = y
+        self.tContent = tContent
+    }
+
+    /// Регистрируется до `commit` — иначе `presentedTime` не придёт.
+    func attach(drawable: CAMetalDrawable) {
+        drawable.addPresentedHandler { [self] handler in
+            let t = handler.presentedTime
+            lock.lock()
+            // Кадр не показан — строки нет: считать задержку по нулю значило бы выдумать число.
+            if t <= 0 { emitted = true }
+            presented = t > 0 ? t : nil
+            lock.unlock()
+            tryEmit()
+        }
+    }
+
+    func submitted(at time: Double) {
+        lock.lock()
+        submit = time
+        lock.unlock()
+        tryEmit()
+    }
+
+    private func tryEmit() {
+        lock.lock()
+        guard !emitted, let submit, let presented else {
+            lock.unlock()
+            return
+        }
+        emitted = true
+        lock.unlock()
+        TipLog.append(String(
+            format: "%@,%d,%d,%@,%d,%.3f,%.3f,%.0f,%.0f,%.0f\n",
+            cell, stroke, predict, mode, frame, x, y,
+            tContent * 1e6, submit * 1e6, presented * 1e6
+        ))
+    }
+}
+
+/// R5i: приёмник строк кончика (`tip.csv`). Одна строка на кадр, в котором нарисован кончик
+/// активного штриха живой ячейки.
+enum TipLog {
+    private static let queue = DispatchQueue(label: "dev.fastform.tiplog")
+
+    static let header =
+        "cell,stroke,predict,mode,frame,x,y,t_content_us,t_submit_us,t_presented_us\n"
+
+    static var fileURL: URL { LatencyLog.fileURL.deletingLastPathComponent()
+        .appendingPathComponent("tip.csv") }
+
+    static func reset() {
+        queue.sync { try? FileManager.default.removeItem(at: fileURL) }
+    }
+
+    static func append(_ row: String) {
+        queue.async {
+            let url = fileURL
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try? (header + row).write(to: url, atomically: true, encoding: .utf8)
+                return
+            }
+            guard let handle = try? FileHandle(forWritingTo: url) else { return }
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(row.utf8))
+        }
+    }
+}
+
 /// Живая трасса для F3 (R5g): доставленные и предсказанные точки с координатами и временем.
 /// Строка: `вид,штрих,событие,номер,время,x,y`; вид `a` — доставлено (coalesced), `p` — догадка
 /// системы (`predictedTouches`). В геометрию предсказанные точки по-прежнему не идут.

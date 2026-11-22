@@ -121,6 +121,21 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     /// Живое касание уже было: первый раз пишется в журнал, чтобы молчание журнала не
     /// смешивалось с «человек не рисовал».
     private var sawLiveTouch = false
+    // R5i: предсказание как средство. `off` — поведение прежнее (хвоста нет вовсе);
+    // `on` — кончик по предсказанию во всех штрихах; `alternate` — через штрих, чтобы оба
+    // режима видели одну руку в одной ячейке и сравнивались на одних условиях.
+    private enum PredictMode: String { case off, on, alternate }
+    private var predictMode: PredictMode = .off
+    /// Хвост предсказанных точек активного штриха. В `stroke.samples` не попадает никогда:
+    /// это догадка о будущем, а не ввод (`plan/52 §4`), и итоговый рисунок от неё не зависит.
+    private var predictedTail: [TouchSample] = []
+    /// Решение для текущего штриха: `alternate` чередует штрихи, `on` включает для всех.
+    private var predictForStroke = false
+    /// Кончик, реально попавший в геометрию последнего пересчёта: точка, время её сэмпла и вид.
+    private var drawnTip: (x: Double, y: Double, t: Double, pred: Bool)?
+    /// Номер строки `tip.csv` в ячейке. Отдельный счётчик: кадры без событий не увеличивают
+    /// `frameIndex`, и несколько кончиков получили бы один номер кадра.
+    private var tipFrame = 0
     /// Фаза, в которой нарисован текущий кадр: по ней видно, какая из фаз успела.
     private var renderedInPhase = "—"
     /// След по фазам: последний записанный набор флагов и число смен.
@@ -748,6 +763,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             LatencyLog.resetFile()
             R5Log.reset()
             LiveTraceLog.reset()
+            TipLog.reset()
         }
         if let raw = value(after: "-r5-delay"), let n = Double(raw), n >= 0 {
             suiteStartAt = CACurrentMediaTime() + n
@@ -859,6 +875,19 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         // без человека и без живого ввода: в R5g сессия вставала ровно на нём.
         if let raw = value(after: "-r5-warm-only"), let n = Double(raw), n >= 0 {
             autoSteps = [.warm(n)]
+        }
+        // R5i: короткая сессия предсказания. Реплей — разогрев конвейера и проверка прибора на
+        // известном 33,7; затем одна живая ячейка, чтобы человек рисовал всего один раз.
+        if args.contains("-r5-session-tip") {
+            autoSteps = [.replayCell(.native), .liveCell(.native)]
+        }
+        // R5i: предсказание кончика. Без флага хвоста нет вовсе — поведение прежнее.
+        if let raw = value(after: "-r5-predict"), let mode = PredictMode(rawValue: raw) {
+            predictMode = mode
+        }
+        if predictMode != .off {
+            R5Log.write("R5i-pred: предсказание кончика %@, шагов в сессии %d",
+                        predictMode.rawValue, autoSteps.count)
         }
         if !autoSteps.isEmpty {
             // Кнопки в скриптовой сессии не нужны: их нажатие только испортило бы порядок.
@@ -991,6 +1020,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         strokeVertexCounts.removeAll()
         pendingEvents.removeAll()
         rebuildCount = 0
+        predictedTail.removeAll()
+        drawnTip = nil
+        tipFrame = 0
         let cell = Cell(source: source, path: path, state: stateName)
         LatencyLog.shared.begin(cell)
         closingCell = false
@@ -1090,6 +1122,26 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         strokes.append(current!)
         strokeBuffers.append(nil)
         strokeVertexCounts.append(0)
+        // R5i: режим кончика решается один раз на штрих — иначе внутри одного движения
+        // смешались бы два разных способа показа и «резинка» перехода между ними.
+        predictedTail.removeAll()
+        drawnTip = nil
+        let wantsPrediction: Bool
+        switch predictMode {
+        case .off: wantsPrediction = false
+        case .on: wantsPrediction = true
+        // Нечётные штрихи ячейки — с предсказанием, чётные — без. `strokes` очищается в начале
+        // ячейки, поэтому счёт идёт по штрихам этой ячейки.
+        case .alternate: wantsPrediction = strokes.count % 2 == 1
+        }
+        // У пальца `predictedTouches` не бывает: «предсказание» у него было бы нулём под видом
+        // режима, и ячейка испортила бы сравнение.
+        predictForStroke = wantsPrediction && touch.type == .pencil
+        if predictMode != .off {
+            R5Log.write("R5i-pred: штрих %d, тип %@, кончик %@", strokes.count,
+                        touch.type == .pencil ? "перо" : "палец",
+                        predictForStroke ? "по предсказанию" : "по доставленному")
+        }
         appendSamples(from: touch, event: event)
     }
 
@@ -1102,8 +1154,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         guard let active = currentTouch, active == ObjectIdentifier(touch) else { return }
         setCameraFlash(false)
         appendSamples(from: touch, event: event)
+        // R5i: перо поднято — хвост снимается, и штрих пересобирается из одних доставленных.
+        // Это крайний случай «резинки» (кончик возвращается с предсказанной точки на настоящую),
+        // и он обязан быть на экране, а не остаться в хвосте: рисунок — это документ.
+        predictedTail.removeAll()
         current = nil
         currentTouch = nil
+        if !minimalFrame { rebuildLastStroke() }
     }
 
     /// `coalescedTouches` — то, что реально дошло; `predictedTouches` в геометрию не идут:
@@ -1144,6 +1201,20 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             }
         }
         if recordTrace { LiveTraceLog.append(lines: traceLines) }
+        // R5i: хвост кончика. Он обновляется на каждом событии и снимается, когда догадок нет:
+        // хвост прошлого события не должен пережить своё событие, иначе кончик «зависнет»
+        // в точке, к которой перо уже не относится.
+        if predictForStroke, let guesses = event?.predictedTouches(for: touch) {
+            predictedTail = guesses.map { guess -> TouchSample in
+                let point = guess.preciseLocation(in: canvas)
+                let maxForce = guess.maximumPossibleForce
+                return TouchSample(x: Float(point.x), y: Float(point.y),
+                                   pressure: maxForce > 0 ? Float(guess.force / maxForce) : 0,
+                                   t: guess.timestamp)
+            }
+        } else {
+            predictedTail.removeAll()
+        }
         current = stroke
         strokes[strokes.count - 1] = stroke
 
@@ -1229,19 +1300,32 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     private func rebuildLastStroke() {
         let index = strokes.count - 1
         guard index >= 0 else { return }
-        guard let entry = geometryBuffer(for: strokes[index]) else { return }
+        let stroke = strokes[index]
+        // R5i: предсказанный хвост идёт только в кадр, не в документ. На подъёме пера он уже
+        // снят, и геометрия пересобирается из одних доставленных: итоговый штрих в обоих
+        // режимах один, различается лишь то, что видно во время движения.
+        let tail = current != nil ? predictedTail : []
+        guard let entry = geometryBuffer(samples: stroke.samples + tail) else { return }
         strokeBuffers[index] = entry.buffer
         strokeVertexCounts[index] = entry.count
         rebuildCount += 1
+        // Кончик кадра — последняя точка, ушедшая в геометрию. Воспринимаемая задержка считается
+        // от неё: `t_presented − t_content`. Предсказанный кончик относится к более позднему
+        // моменту, и именно это (а не только ошибку догадки) надо назвать числом.
+        if let last = tail.last {
+            drawnTip = (Double(last.x), Double(last.y), last.t, true)
+        } else if let last = stroke.samples.last {
+            drawnTip = (Double(last.x), Double(last.y), last.t, false)
+        }
     }
 
-    private func geometryBuffer(for stroke: Stroke) -> (buffer: MTLBuffer, count: Int)? {
-        let n = stroke.samples.count
+    private func geometryBuffer(samples source: [TouchSample]) -> (buffer: MTLBuffer, count: Int)? {
+        let n = source.count
         let size = canvas.bounds.size
         guard n >= 2, size.width > 1, size.height > 1 else { return nil }
 
         var samples = [FFSample](repeating: FFSample(), count: n)
-        for (i, s) in stroke.samples.enumerated() {
+        for (i, s) in source.enumerated() {
             samples[i].x = Float(Double(s.x) / Double(size.width) * 2 - 1)
             samples[i].y = Float(1 - Double(s.y) / Double(size.height) * 2)
             samples[i].pressure = s.pressure
@@ -1731,6 +1815,20 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             framesInFlight += 1
             LatencyLog.shared.frameSubmitted()
         }
+        // R5i: кончик активного штриха живой ячейки. Строка появляется только когда известен
+        // `presentedTime` этого буфера: воспринимаемая задержка — это `t_presented − t_content`,
+        // и по времени коммита её не получить. Строка пишется на каждый кадр с кончиком, а не
+        // только на кадр с новым событием: важно именно то, что видно в каждом показанном кадре.
+        var tipRecord: TipRecord?
+        if target == .live, current != nil, let tip = drawnTip,
+           let cell = LatencyLog.shared.currentCell {
+            tipFrame += 1
+            let shot = TipRecord(cell: cell.name, stroke: strokes.count,
+                                 predict: predictForStroke, mode: tip.pred ? "pred" : "real",
+                                 frame: tipFrame, x: tip.x, y: tip.y, tContent: tip.t)
+            shot.attach(drawable: drawable)
+            tipRecord = shot
+        }
 
         Self.signposter.endInterval("encode", encodeInterval)
         if transactional {
@@ -1780,6 +1878,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         }
         Self.signposter.emitEvent("submitted", id: signpostID)
         record?.submitted(at: committedAt)
+        tipRecord?.submitted(at: committedAt)
         return true
     }
 
