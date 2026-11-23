@@ -46,7 +46,7 @@ golden: ## R8: побайтовое совпадение геометрии на
 
 wasm: ## R3: wasm-модуль и замер стоимости границы против static (дамп R2, wasmi)
 	cd $(WS) && cargo build --release --quiet --target wasm32-unknown-unknown -p fastform-wasm
-	cd $(WS) && cargo run --release --quiet -p bench -- ../dumps/s02.f32dump \
+	cd $(WS) && cargo run --release --quiet -p bench --bin bench -- ../dumps/s02.f32dump \
 		target/wasm32-unknown-unknown/release/fastform_wasm.wasm ../reports/wasm.csv
 
 project: wasm-module lib ## сгенерировать FastFormSpike.xcodeproj из project.yml
