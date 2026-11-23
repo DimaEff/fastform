@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats ink-lag flash-lag side-lag order-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l ink-lag flash-lag side-lag order-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -184,6 +184,15 @@ tip-stats: ## R5j/R5k: промах кончика и «резинка», TIP=lo
 		$(if $(R5I),--r5i) $(if $(R5K),--cycle4) \
 		--csv reports/tip-$(if $(R5I),r5i,$(if $(R5K),r5k,r5j)).csv \
 		$(if $(R5I),,--per-stroke reports/tip-$(if $(R5K),r5k,r5j)-per-stroke.csv)
+
+r5l: ## R5l: предел ускорения офлайн на записи R5k (приёмка: самопроверка, прибор, правило)
+	@mkdir -p reports
+	python3 -I tools/r5l_limit.py --selftest --csv reports/r5l-selftest.csv
+	python3 -I tools/r5l_limit.py --trace logs/r5k-tip/trace.csv --tip logs/r5k-tip/tip.csv \
+		--out-tip reports/tip-r5l-variant.csv --csv reports/r5l-instrument.csv
+	python3 -I tools/tip_stats.py reports/tip-r5l-variant.csv --trace logs/r5k-tip/trace.csv \
+		--cycle4 --csv reports/tip-r5l.csv --per-stroke reports/tip-r5l-per-stroke.csv
+	python3 -I tools/r5l_limit.py --check-summary reports/tip-r5l.csv
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 
