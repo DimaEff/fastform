@@ -9,6 +9,10 @@ publish = false
 name = "bench"
 path = "src/main.rs"
 
+[[bin]]
+name = "wasm-size"
+path = "src/bin/wasm_size.rs"
+
 [dependencies]
 fastform-api = { path = "../api" }
 wasmi = "2.0.0"

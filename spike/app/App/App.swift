@@ -353,6 +353,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     private var pendingLivePath: GeometryPath?
 
     private var replay: ReplaySource?
+    /// R7: тест памяти запускается один раз, через секунду после появления вида.
+    private var r7MemoryStarted = false
     /// Флаг «прогрев выполнен» — с этого момента ячейки называются `warm`.
     private var warmReached = false
     private var lastStatusRefresh: Double = 0
@@ -392,6 +394,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        R7.viewDidAppear()
+        // R7: память документа — через секунду после появления вида: первый кадр уже показан,
+        // и «до» сравнимо между запусками.
+        if R7.memoryStrokes > 0, !r7MemoryStarted {
+            r7MemoryStarted = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.r7RunMemoryTest()
+            }
+        }
         // R5d: звено ставится, когда вид уже в окне и у сцены есть дисплей. В `viewDidLoad`
         // окна ещё нет, а `UIUpdateLink(view:)` привязывается к сцене через вид.
         if immediateMode, updateLink == nil { setUpUpdateLink() }
@@ -453,11 +464,28 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         }
 
         R5Log.write("R5: запуск, %.0f мс до первого кадра", (CACurrentMediaTime() - launchAt) * 1000)
+        let wasmStarted = CACurrentMediaTime()
         if let error = Geometry.loadWasmModule() {
             R5Log.write("R5: wasm-путь НЕ поднялся: %@", error)
         } else {
             R5Log.write("R5: wasm-путь поднят, принимает до %zu сэмплов", ff_wasm_max_samples())
             R5Log.write("%@", Geometry.selfCheck())
+        }
+        // R7: `wasm_мс` — загрузка модуля и самопроверка, а не только чтение файла.
+        R7.viewDidLoad(wasmMs: (CACurrentMediaTime() - wasmStarted) * 1000)
+        if R7.mode {
+            // Пока приложение не активно, компоновщик пропускает кадры (`presentedTime` = 0).
+            // Один нарисованный кадр в этом окне — не замер: рисуем следующий тиком дисплея.
+            R7.onFirstFrameMissing = { [weak self] in self?.needsFrame = true }
+        }
+        if R7.autoMode {
+            R7.onFirstFrame = { [weak self] in self?.r7AddDemoStroke() }
+            // Кадр со штрихом не показан (обработчик не позвали или `presentedTime` = 0, то есть
+            // кадр пропущен): просим ещё кадр. Рисует его тик `CADisplayLink` — прямой `render()`
+            // из главной очереди отдавал кадры мимо цикла компоновщика, и они пропускались пачкой.
+            R7.onStrokeFrameMissing = { [weak self] in
+                self?.needsFrame = true
+            }
         }
 
         if drawablePool > 0 {
@@ -2207,7 +2235,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     @discardableResult
     private func render() -> Bool {
         // Простой после блокировки: кадр не отдаётся, события копятся до следующего.
-        guard CACurrentMediaTime() >= blackoutUntil else { return false }
+        guard CACurrentMediaTime() >= blackoutUntil else {
+            if R7.needsStrokeFrame || R7.needsFirstFrame {
+                R5Log.write("R7: кадр отложен простоем ещё %.0f мс",
+                            (blackoutUntil - CACurrentMediaTime()) * 1000)
+            }
+            return false
+        }
         let layer = canvas.metalLayer
         // R6: в транзакционном режиме содержимое слоя уходит на экран вместе с `CATransaction`,
         // а не следующим тиком компоновщика (CAMetalLayer.h). Транзакция обязана закрыться на
@@ -2239,10 +2273,25 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
                 R5Log.write("R6order: буфера нет (цикл %d кадр %@ путь %@) — кадр пропущен",
                             orderCycle, orderFrameTag, transactional ? "tx" : "normal")
             }
+            if R7.needsStrokeFrame || R7.needsFirstFrame {
+                R5Log.write("R7: буфера нет — nextDrawable пуст")
+            }
             return false
         }
         guard let commandBuffer = queue.makeCommandBuffer() else { return false }
         let tDrawable = CACurrentMediaTime()
+        // R7: за показом следят только первый кадр и кадр со штрихом; после них обработчики
+        // не ставятся вовсе, чтобы не трогать путь кадра в остальных прогонах.
+        if R7.needsFirstFrame {
+            R7.firstFrameHandlerArmed()
+            drawable.addPresentedHandler { presented in R7.framePresented(presented.presentedTime) }
+        }
+        if R7.needsStrokeFrame {
+            R7.strokeHandlerArmed()
+            drawable.addPresentedHandler { presented in
+                R7.strokePresented(presented.presentedTime, drawableID: presented.drawableID)
+            }
+        }
         if orderMode {
             // Проверка самого переключения: в обычном пути `presentedTime` приходит, в
             // транзакционном — нет (R5). Если в журнале у кадров `normal` время есть, а у `tx`
@@ -2458,6 +2507,86 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     }
 }
 
+// MARK: - R7: старт и память
+
+extension ViewController {
+    /// R7: штрих первого кадра — тот же путь, что живой ввод: `strokes` → `geometryBuffer` → буфер.
+    /// Штрих не идёт через `UITouch`: человека в прогоне нет, и число — нижняя граница
+    /// «коснулся сразу» (без доставки ввода и реакции человека, оговорено в run-файле).
+    fileprivate func r7AddDemoStroke() {
+        let size = canvas.bounds.size
+        guard size.width > 1, size.height > 1 else { return }
+        let samples = (0..<R7.memorySamples).map { index -> TouchSample in
+            let p = Double(index) / Double(R7.memorySamples - 1)
+            return TouchSample(x: Float(size.width * (0.2 + 0.6 * p)),
+                               y: Float(size.height * (0.5 + 0.25 * sin(p * 6))),
+                               pressure: 0.5,
+                               t: CACurrentMediaTime())
+        }
+        strokes.append(Stroke(kind: Dump.kindPencil, samples: samples,
+                              delivered: UInt32(samples.count), predicted: 0))
+        strokeBuffers.append(nil)
+        strokeVertexCounts.append(0)
+        rebuildLastStroke()
+        needsFrame = true
+        R7.armStrokeFrame()
+        // Кадр рисует тик `CADisplayLink` (`onFrame`), как и первый кадр приложения: кадр,
+        // нарисованный прямо из главной очереди, компоновщик пропускал (`presentedTime` = 0).
+        R5Log.write("R7: штрих вставлен (%d сэмплов), просим кадр", samples.count)
+    }
+
+    /// R7: память документа. Строим пачками по 500 на главной очереди: 50 000 штрихов одним
+    /// куском держали бы поток секунды и мешали бы сторожу и снимку экрана.
+    fileprivate func r7RunMemoryTest() {
+        let target = R7.memoryStrokes
+        let samplesPerStroke = R7.memorySamples
+        let size = canvas.bounds.size
+        guard target > 0, size.width > 1, size.height > 1 else {
+            R5Log.write("R7: память — нет размера канвы, тест не запущен")
+            return
+        }
+        let before = R7.footprintKB()
+        let started = CACurrentMediaTime()
+        var built = 0
+        func chunk() {
+            let end = min(built + 500, target)
+            while built < end {
+                let samples = (0..<samplesPerStroke).map { index -> TouchSample in
+                    let p = Double(index) / Double(samplesPerStroke - 1)
+                    let x = Double(built % 100) / 100.0 * 0.8 + 0.1 + 0.002 * p
+                    let y = 0.5 + 0.3 * sin(p * 6 + Double(built % 10) * 0.3)
+                    return TouchSample(x: Float(size.width * x),
+                                       y: Float(size.height * y),
+                                       pressure: 0.5,
+                                       t: Double(built) + p)
+                }
+                if let entry = geometryBuffer(samples: samples) {
+                    strokes.append(Stroke(kind: Dump.kindPencil, samples: samples,
+                                          delivered: UInt32(samples.count), predicted: 0))
+                    strokeBuffers.append(entry.buffer)
+                    strokeVertexCounts.append(entry.count)
+                }
+                built += 1
+            }
+            if built < target {
+                DispatchQueue.main.async { chunk() }
+                return
+            }
+            let elapsed = (CACurrentMediaTime() - started) * 1000
+            let after = R7.footprintKB()
+            R7.writeMemoryRow(strokes: target, samples: samplesPerStroke, buildMs: elapsed,
+                              beforeKB: before, afterKB: after)
+            R5Log.write("R7: память, %d штрихов за %.0f мс, footprint %.1f → %.1f МБ, "
+                        + "%.0f байт на штрих",
+                        target, elapsed, before / 1024, after / 1024,
+                        (after - before) * 1024 / Double(target))
+        }
+        R5Log.write("R7: память, цель %d штрихов по %d сэмплов, footprint до %.1f МБ",
+                    target, samplesPerStroke, before / 1024)
+        chunk()
+    }
+}
+
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
@@ -2466,10 +2595,16 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // R7: до окна — момент старта процесса и разбор режимов; иначе pre-main не измерить.
+        R7.begin()
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = ViewController()
         window.makeKeyAndVisible()
         self.window = window
         return true
+    }
+
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        R7.becameActive()
     }
 }

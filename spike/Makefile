@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l ink-lag flash-lag side-lag order-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 ink-lag flash-lag side-lag order-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -57,10 +57,12 @@ build: project ## компиляция без подписи: проверяет
 		-configuration Debug -destination 'generic/platform=iOS' \
 		-derivedDataPath build CODE_SIGNING_ALLOWED=NO build -quiet
 
-signed: project ## сборка с подписью; требует TEAM
+signed: project ## сборка с подписью; требует TEAM (DEVICE — чтобы профиль включал устройство)
 	@test -n "$(TEAM)" || { echo "нужен TEAM: Xcode → Settings → Accounts → Team ID"; exit 1; }
-	cd $(APP) && xcodebuild -project $(SCHEME).xcodeproj -scheme $(SCHEME) \
-		-configuration Debug -destination 'generic/platform=iOS' \
+	cd $(APP) && dest=$$(if [ -n "$(DEVICE)" ]; then echo "platform=iOS,id=$(DEVICE)"; \
+		else echo "generic/platform=iOS"; fi); \
+		xcodebuild -project $(SCHEME).xcodeproj -scheme $(SCHEME) \
+		-configuration Debug -destination "$$dest" \
 		-derivedDataPath build DEVELOPMENT_TEAM=$(TEAM) -allowProvisioningUpdates build -quiet
 
 install: signed ## установить на устройство; требует DEVICE
@@ -193,6 +195,16 @@ r5l: ## R5l: предел ускорения офлайн на записи R5k 
 	python3 -I tools/tip_stats.py reports/tip-r5l-variant.csv --trace logs/r5k-tip/trace.csv \
 		--cycle4 --csv reports/tip-r5l.csv --per-stroke reports/tip-r5l-per-stroke.csv
 	python3 -I tools/r5l_limit.py --check-summary reports/tip-r5l.csv
+
+r7: ## R7: холодный старт, первый штрих, память 10k/50k, wasm-инстанс (DEVICE, TEAM)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@test -n "$(TEAM)" || { echo "нужен TEAM: Xcode → Settings → Accounts → Team ID"; exit 1; }
+	@mkdir -p reports
+	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE)
+	cd $(WS) && cargo run --release --quiet -p bench --bin wasm-size -- \
+		../app/Resources/fastform_wasm.wasm ../reports/r7-wasm-instance.csv
+	DEVICE=$(DEVICE) tools/r7_startup.sh
+	python3 -I tools/startup_stats.py
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 
