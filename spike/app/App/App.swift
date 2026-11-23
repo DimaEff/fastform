@@ -1,4 +1,5 @@
 import os
+import PencilKit
 import QuartzCore
 import UIKit
 
@@ -35,7 +36,7 @@ final class CanvasView: UIView {
     }
 }
 
-final class ViewController: UIViewController, CanvasTouchDelegate {
+final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewDelegate {
     private let canvas = CanvasView()
     private var device: MTLDevice!
     private var queue: MTLCommandQueue!
@@ -121,6 +122,51 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     /// Живое касание уже было: первый раз пишется в журнал, чтобы молчание журнала не
     /// смешивалось с «человек не рисовал».
     private var sawLiveTouch = false
+
+    // R4: PencilKit рядом с нашей канвой. Две полосы — в одной системная канва, в другой наша,
+    // человек рисует по очереди, прибор — камера снаружи (PencilKit не отдаёт `presentedTime`).
+    // Полосы меняются местами между клипами: смещение ракурса сокращается в разнице клипов.
+    private var r4Mode = false
+    /// Где стоит `PKCanvasView`. Наша канва всегда занимает другую полосу.
+    private enum R4PencilBand: String { case top, bottom }
+    private var r4PencilBand: R4PencilBand = .top
+    /// Задержка ввода в нашу полосу, мс — контроль прибора (`-r4-delay-ms 16.7`).
+    private var r4DelayMs: Double = 0
+    /// Клип «из дампа»: верхнюю полосу наполняет реплей, `PKCanvasView` остаётся пустой.
+    private var r4Inject = false
+    private var r4PencilView: PKCanvasView?
+    private var r4GuideView: UIView?
+    /// Полоса нашей канвы и полоса PencilKit в точках вида — журнал отдаёт их прибору.
+    private var r4OursRect: CGRect = .zero
+    private var r4PencilRect: CGRect = .zero
+    /// Отложенные события: контроль задержки и обычный путь идут одним кодом.
+    private struct R4Event {
+        var samples: [TouchSample]
+        var t0: Double
+        var begins: Bool
+        var ends: Bool
+        var due: Double
+    }
+    private var r4Queue: [R4Event] = []
+    /// Номер штриха и время последнего сэмпла — для сверки с `presentedTime` кадра.
+    private var r4FrameStroke = 0
+    private var r4FrameLastT: Double = 0
+    private var r4FrameSamples = 0
+    private var r4PresentedIndex = 0
+    private var r4InjectStartedAt: Double = 0
+    private var r4InjectStrokes = 0
+    private var r4InjectStop = false
+    /// Кадры нашей полосы в полёте — та же защита от исчерпания пула, что `guarded` в R5b
+    /// (без ячейки R5 счётчик `framesInFlight` не ведётся вовсе).
+    private var r4FramesInFlight = 0
+    /// Самопроверка агента: одна синтетическая дорожка PencilKit без человека.
+    private var r4DemoInk = false
+    private var r4DemoDrawn = false
+    /// Очистка полос между штрихами. Прибор ищет конец чернил по приросту, а штрихи идут по
+    /// одной линии: без очистки второй штрих не добавил бы ни пикселя и не измерился бы.
+    /// Очищает таймер простоя — по нему же видно, что можно браться за следующий штрих.
+    private var r4LastInkAt: Double = 0
+    private var r4ClearTimer: Timer?
     // R5i: предсказание как средство. `off` — поведение прежнее (хвоста нет вовсе);
     // `on` — кончик по системному предсказанию во всех штрихах; `alternate` — через штрих.
     // R5j: `own` — своё предсказание с длинным горизонтом; `cycle3` — три вида по кругу
@@ -387,6 +433,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
         parseLaunchArguments()
         loadReplaySource()
         if cameraMode { enterCameraMode() }
+        if r4Mode { setUpR4() }
         // Самопроверка агента: `-r6-flash-demo` мигает полосой без человека — по стоп-кадру видно,
         // что вспышка вообще рисуется и где она на экране. В протоколе человека не участвует.
         if cameraMode, cameraFlashDemo {
@@ -438,6 +485,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             height: view.bounds.height * scale
         )
         layoutPairLayer()
+        if r4Mode { layoutR4() }
     }
 
     deinit {
@@ -901,6 +949,28 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             R5Log.write("R5i-pred: предсказание кончика %@, шагов в сессии %d",
                         predictMode.rawValue, autoSteps.count)
         }
+        // R4: две полосы, PencilKit против нашей канвы. Полоса PencilKit задаётся аргументом,
+        // наша занимает вторую; между клипами полосы меняются местами (`sessions/R4.md`).
+        if args.contains("-r4-compare") {
+            r4Mode = true
+            if let raw = value(after: "-r4-pencil-band"), let band = R4PencilBand(rawValue: raw) {
+                r4PencilBand = band
+            }
+            if let raw = value(after: "-r4-delay-ms"), let ms = Double(raw), ms >= 0 {
+                r4DelayMs = ms
+            }
+            if args.contains("-r4-inject") { r4Inject = true }
+            if args.contains("-r4-demo-ink") { r4DemoInk = true }
+            // Схема кадра та же, что в R5g: кадр по вводу, без блокировки на буфере.
+            frameMode = .guarded
+            immediateMode = false
+            predictMode = .off
+            panel?.isHidden = true
+            hintLabel.isHidden = true
+            UIApplication.shared.isIdleTimerDisabled = true
+            R5Log.write("R4: полоса PencilKit %@, задержка нашей полосы %.1f мс, из дампа: %@",
+                        r4PencilBand.rawValue, r4DelayMs, r4Inject ? "да" : "нет")
+        }
         if !autoSteps.isEmpty {
             // Кнопки в скриптовой сессии не нужны: их нажатие только испортило бы порядок.
             panel?.isHidden = true
@@ -1106,6 +1176,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     }
 
     func canvasTouchBegan(_ touch: UITouch, event: UIEvent?) {
+        if r4Mode { r4TouchBegan(touch, event: event); return }
         guard current == nil else { return }
         if !sawLiveTouch {
             // Первое касание живого человека: без этой строки нельзя отличить «режим не
@@ -1164,11 +1235,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     }
 
     func canvasTouchMoved(_ touch: UITouch, event: UIEvent?) {
+        if r4Mode { r4TouchMoved(touch, event: event); return }
         guard let active = currentTouch, active == ObjectIdentifier(touch) else { return }
         appendSamples(from: touch, event: event)
     }
 
     func canvasTouchEnded(_ touch: UITouch, event: UIEvent?) {
+        if r4Mode { r4TouchEnded(touch, event: event); return }
         guard let active = currentTouch, active == ObjectIdentifier(touch) else { return }
         setCameraFlash(false)
         appendSamples(from: touch, event: event)
@@ -1258,6 +1331,294 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
             if framesInFlight < drawableLimit { requestFrame() }
         } else if frameMode != .tick {
             requestFrame()
+        }
+    }
+
+    // MARK: - R4: PencilKit рядом
+
+    /// Фон, чернила и толщина общие у обеих канв: прибор ищет чернила по цвету и меряет конец
+    /// дорожки, и разная толщина сместила бы распознавание края между полосами.
+    private static let r4Background = UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1)
+    private static let r4InkColor = UIColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1)
+    private static let r4Ink = SIMD4<Float>(0.0, 0.85, 1.0, 1)
+    private static let r4GuideColor = UIColor(white: 0.35, alpha: 1)
+    /// Метки в полосе: по ним прибор переводит пиксели видео в точки (масштаб своей полосы).
+    private static let r4TickLeft: CGFloat = 0.12
+    private static let r4TickRight: CGFloat = 0.88
+
+    /// Полоса PencilKit непрозрачна и закрывает наш слой; наша канва занимает вторую полосу —
+    /// касания туда доходят до этого вида, потому что `PKCanvasView` их не перекрывает.
+    private func setUpR4() {
+        let pk = PKCanvasView(frame: view.bounds)
+        pk.backgroundColor = Self.r4Background
+        pk.isOpaque = true
+        pk.isScrollEnabled = false
+        pk.minimumZoomScale = 1
+        pk.maximumZoomScale = 1
+        pk.drawingPolicy = .pencilOnly
+        pk.tool = PKInkingTool(.pen, color: Self.r4InkColor, width: r4StrokeWidthPoints)
+        pk.delegate = self
+        view.addSubview(pk)
+        r4PencilView = pk
+
+        let guide = UIView(frame: view.bounds)
+        guide.isUserInteractionEnabled = false
+        guide.backgroundColor = .clear
+        // Пурпурная рамка по краю, как в R6: по ней прибор находит экран в кадре и делит его
+        // на полосы. Цвет тот же, что у рамки R6 — тот же детектор, та же точность.
+        guide.layer.borderWidth = 8
+        guide.layer.borderColor = Self.cameraMagenta.cgColor
+        view.addSubview(guide)
+        r4GuideView = guide
+
+        layoutR4()
+        if !r4Inject {
+            r4ClearTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) {
+                [weak self] _ in self?.r4IdleClear()
+            }
+            R5Log.write("R4: полосы очищаются после 0,4 с простоя — иначе конец чернил "
+                        + "неотличим от предыдущего штриха")
+        }
+        R5Log.write("R4: чернила (0.00 0.85 1.00), фон (0.07 0.07 0.09), демо-дорожка: %@",
+                    r4DemoInk ? "да" : "нет")
+    }
+
+    /// Самопроверка агента: дорожка PencilKit без человека — видно, что системная канва вообще
+    /// рисует на этом фоне и что её чернила того же цвета, что наши.
+    private func drawR4DemoInk() {
+        guard let pk = r4PencilView, r4PencilRect.width > 100 else { return }
+        let left = view.bounds.width * Self.r4TickLeft
+        let right = view.bounds.width * Self.r4TickRight
+        // Координаты штриха — в системе самой `pk`: её начало это верх полосы, а не вида.
+        let middle = pk.bounds.midY
+        let width = r4StrokeWidthPoints
+        let points = stride(from: left, through: right, by: (right - left) / 40).enumerated()
+            .map { index, x in
+                PKStrokePoint(location: CGPoint(x: x, y: middle), timeOffset: Double(index) * 0.01,
+                              size: CGSize(width: width, height: width), opacity: 1,
+                              force: 1, azimuth: 0, altitude: .pi / 2)
+            }
+        let ink = PKInk(.pen, color: Self.r4InkColor)
+        let stroke = PKStroke(ink: ink,
+                              path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        pk.drawing = PKDrawing(strokes: [stroke])
+        R5Log.write("R4: демо-дорожка PencilKit %.0f…%.0f pt, %.1f pt толщиной",
+                    left, right, width)
+    }
+
+    /// Толщина наших чернил в точках: геометрия рисует полосу шириной 0,06 в NDC, а один NDC
+    /// по вертикали — это половина высоты вида.
+    private var r4StrokeWidthPoints: CGFloat { 0.06 * view.bounds.height / 2 }
+
+    private func layoutR4() {
+        guard r4Mode, let guide = r4GuideView, let pk = r4PencilView else { return }
+        let bounds = view.bounds
+        guard bounds.height > 100 else { return }
+        let split = (bounds.height / 2).rounded()
+        let top = CGRect(x: 0, y: 0, width: bounds.width, height: split)
+        let bottom = CGRect(x: 0, y: split, width: bounds.width, height: bounds.height - split)
+        r4PencilRect = r4PencilBand == .top ? top : bottom
+        r4OursRect = r4PencilBand == .top ? bottom : top
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pk.frame = r4PencilRect
+        pk.tool = PKInkingTool(.pen, color: Self.r4InkColor, width: r4StrokeWidthPoints)
+        guide.frame = bounds
+        CATransaction.commit()
+        buildR4Guide(bounds: bounds)
+        // Демо-дорожка рисуется только здесь: в `viewDidLoad` границы вида ещё нулевые, и
+        // дорожка молча не появлялась (`R4: демо` в журнале отсутствовала, полоса была пустой).
+        if r4DemoInk && !r4DemoDrawn {
+            r4DemoDrawn = true
+            drawR4DemoInk()
+        }
+        R5Log.write("R4: вид %.0f×%.0f pt, наши %.0f…%.0f, PencilKit %.0f…%.0f, метки %.0f и %.0f, "
+                    + "толщина %.1f pt", bounds.width, bounds.height,
+                    r4OursRect.minY, r4OursRect.maxY, r4PencilRect.minY, r4PencilRect.maxY,
+                    bounds.width * Self.r4TickLeft, bounds.width * Self.r4TickRight,
+                    Double(r4StrokeWidthPoints))
+    }
+
+    /// Серые метки: линия по центру полосы, засечки старта и финиша, подпись полосы. Серый
+    /// (0,35) выбран так, чтобы прибор не путал метки ни с чернилами, ни с белым пером.
+    private func buildR4Guide(bounds: CGRect) {
+        guard let guide = r4GuideView else { return }
+        guide.subviews.forEach { $0.removeFromSuperview() }
+        let left = bounds.width * Self.r4TickLeft
+        let right = bounds.width * Self.r4TickRight
+        let bands: [(CGRect, String)] = [(r4PencilRect, "PencilKit"), (r4OursRect, "наши")]
+        for (rect, title) in bands {
+            let middle = rect.midY
+            let line = UIView(frame: CGRect(x: left, y: middle, width: right - left, height: 1))
+            line.backgroundColor = Self.r4GuideColor
+            guide.addSubview(line)
+            for x in [left, right] {
+                let tick = UIView(frame: CGRect(x: x, y: middle - 12, width: 1, height: 24))
+                tick.backgroundColor = Self.r4GuideColor
+                guide.addSubview(tick)
+            }
+            let label = UILabel(frame: CGRect(x: 16, y: middle - 46, width: 260, height: 22))
+            label.text = title
+            label.textColor = Self.r4GuideColor
+            label.font = .systemFont(ofSize: 17, weight: .semibold)
+            guide.addSubview(label)
+        }
+    }
+
+    private func r4TouchBegan(_ touch: UITouch, event: UIEvent?) {
+        // Только перо: у PencilKit `drawingPolicy = .pencilOnly`, и ладонь, лежащая на стекле,
+        // не должна давать штрихи в нашей полосе — иначе прибор увидит не тот жест.
+        guard touch.type == .pencil else { return }
+        guard current == nil else { return }
+        currentTouch = ObjectIdentifier(touch)
+        current = Stroke(kind: Dump.kindPencil, samples: [], delivered: 0, predicted: 0)
+        strokes.append(current!)
+        strokeBuffers.append(nil)
+        strokeVertexCounts.append(0)
+        predictedTail.removeAll()
+        drawnTip = nil
+        tipKind = 0
+        r4Enqueue(touch, event: event, begins: true, ends: false)
+    }
+
+    private func r4TouchMoved(_ touch: UITouch, event: UIEvent?) {
+        guard let active = currentTouch, active == ObjectIdentifier(touch) else { return }
+        r4Enqueue(touch, event: event, begins: false, ends: false)
+    }
+
+    private func r4TouchEnded(_ touch: UITouch, event: UIEvent?) {
+        guard let active = currentTouch, active == ObjectIdentifier(touch) else { return }
+        r4Enqueue(touch, event: event, begins: false, ends: true)
+    }
+
+    /// Сэмплы снимаются в момент прихода (`UITouch` живёт только внутри события), а в штрих
+    /// попадают в свой срок: так контроль задержки и обычный путь идут одним кодом.
+    private func r4Enqueue(_ touch: UITouch, event: UIEvent?, begins: Bool, ends: Bool) {
+        let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
+        var samples: [TouchSample] = []
+        samples.reserveCapacity(coalesced.count)
+        for sample in coalesced {
+            let point = sample.preciseLocation(in: canvas)
+            let maxForce = sample.maximumPossibleForce
+            samples.append(TouchSample(x: Float(point.x), y: Float(point.y),
+                                       pressure: maxForce > 0 ? Float(sample.force / maxForce) : 0,
+                                       t: sample.timestamp))
+        }
+        let due = CACurrentMediaTime() + r4DelayMs / 1000
+        r4Queue.append(R4Event(samples: samples, t0: touch.timestamp, begins: begins, ends: ends,
+                               due: due))
+        if r4DelayMs == 0 { r4Drain(force: true) }
+    }
+
+    private func r4Drain(force: Bool = false) {
+        let now = CACurrentMediaTime()
+        while let first = r4Queue.first, force || first.due <= now {
+            r4Queue.removeFirst()
+            r4Apply(first)
+        }
+    }
+
+    private func r4Apply(_ event: R4Event) {
+        guard var stroke = current else { return }
+        stroke.samples.append(contentsOf: event.samples)
+        stroke.delivered += 1
+        current = stroke
+        strokes[strokes.count - 1] = stroke
+        rebuildLastStroke()
+        if let last = stroke.samples.last {
+            r4FrameStroke = strokes.count
+            r4FrameLastT = last.t
+            r4FrameSamples = stroke.samples.count
+        }
+        if r4FramesInFlight < maxFramesInFlight { requestFrame() } else { needsFrame = true }
+        r4LastInkAt = CACurrentMediaTime()
+        if event.ends {
+            // Подъём пера: штрих стал документом, кадр дорисовывает его без хвоста.
+            current = nil
+            currentTouch = nil
+            rebuildLastStroke()
+            if r4FramesInFlight < maxFramesInFlight { requestFrame() } else { needsFrame = true }
+            R5Log.write("R4: штрих %d, сэмплов %d, t0 %.6f…%.6f", strokes.count,
+                        stroke.samples.count, event.t0, stroke.samples.last?.t ?? 0)
+        }
+    }
+
+    /// Штрих PKCanvasView закончен (или изменён) — двигаем отметку простоя.
+    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        r4LastInkAt = CACurrentMediaTime()
+    }
+
+    /// Полосы пусты, если простоя больше 0,4 с: следующий штрих должен начаться с чистого листа.
+    private func r4IdleClear() {
+        // В контрольных режимах стирать нельзя: реплей рисует по расписанию, а демо-дорожка —
+        // это и есть образец чернил, по которому проверяют цвет и толщину в кадре.
+        guard r4Mode, !r4Inject, !r4DemoInk, current == nil else { return }
+        guard CACurrentMediaTime() - r4LastInkAt > 0.4 else { return }
+        let oursEmpty = strokes.isEmpty
+        let pencilEmpty = r4PencilView?.drawing.strokes.isEmpty ?? true
+        guard !oursEmpty || !pencilEmpty else { return }
+        r4ClearBands()
+    }
+
+    private func r4ClearBands() {
+        strokes.removeAll()
+        strokeBuffers.removeAll()
+        strokeVertexCounts.removeAll()
+        predictedTail.removeAll()
+        drawnTip = nil
+        r4FrameStroke = 0
+        r4FrameSamples = 0
+        if r4FramesInFlight < maxFramesInFlight { requestFrame() } else { needsFrame = true }
+        r4PencilView?.drawing = PKDrawing()
+        // Отметка ставится после очистки: очистка меняет рисунок и сама зовёт `didChange`,
+        // без этого таймер срабатывал бы ещё раз на пустых полосах.
+        r4LastInkAt = CACurrentMediaTime()
+        R5Log.write("R4: полосы очищены")
+    }
+
+    /// Клип «из дампа»: верхнюю полосу (полосу нашей канвы) наполняет реплей, по одному событию
+    /// за тик — как в R5. Человека в этом клипе нет; PencilKit остаётся пустым.
+    private func r4PumpInject() {
+        guard r4Inject, !r4InjectStop, let replay = replay else { return }
+        let now = CACurrentMediaTime()
+        if r4InjectStartedAt == 0 {
+            r4InjectStartedAt = now + 1.5
+            replay.restart()
+            R5Log.write("R4: инъекция начнётся через 1,5 с, полоса нашей канвы %.0f…%.0f pt",
+                        r4OursRect.minY, r4OursRect.maxY)
+            return
+        }
+        guard now >= r4InjectStartedAt else { return }
+        guard let event = replay.nextEvent(for: r4OursRect.size, at: now) else { return }
+        if event.beginsStroke {
+            strokes.append(Stroke(kind: Dump.kindPencil, samples: [], delivered: 0, predicted: 0))
+            strokeBuffers.append(nil)
+            strokeVertexCounts.append(0)
+        }
+        var stroke = strokes[strokes.count - 1]
+        for point in event.points {
+            stroke.samples.append(TouchSample(x: point.x + Float(r4OursRect.minX),
+                                              y: point.y + Float(r4OursRect.minY),
+                                              pressure: point.pressure,
+                                              t: CACurrentMediaTime()))
+        }
+        stroke.delivered += 1
+        strokes[strokes.count - 1] = stroke
+        rebuildLastStroke()
+        if let last = stroke.samples.last {
+            r4FrameStroke = strokes.count
+            r4FrameLastT = last.t
+            r4FrameSamples = stroke.samples.count
+        }
+        if r4FramesInFlight < maxFramesInFlight { requestFrame() } else { needsFrame = true }
+        if event.endsStroke {
+            r4InjectStrokes += 1
+            R5Log.write("R4: инъекция, штрих %d готов, сэмплов %d",
+                        r4InjectStrokes, stroke.samples.count)
+            if r4InjectStrokes >= 25 {
+                r4InjectStop = true
+                R5Log.write("R4: инъекция закончена, штрихов %d", r4InjectStrokes)
+            }
         }
     }
 
@@ -1512,6 +1873,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
     @objc private func onFrame() {
         tickCount += 1
         let now = CACurrentMediaTime()
+
+        // R4: отложенные события контроля и наполнение клипа «из дампа». Всё остальное —
+        // та же схема кадра `guarded`, что в R5g.
+        if r4Mode {
+            r4Drain()
+            r4PumpInject()
+        }
 
         if autoIndex < autoSteps.count, target == nil, now >= suiteStartAt, now >= stepGateUntil {
             startNextAutoStep()
@@ -1887,6 +2255,33 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
                             cycle, tag, mode, presented.presentedTime)
             }
         }
+        // R4: внутренняя сверка внешнего числа. `presentedTime` нашей полосы — это настоящий
+        // механический край, его печатаем против времени последнего сэмпла, ушедшего в кадр.
+        if r4Mode {
+            r4FramesInFlight += 1
+            let strokeNo = r4FrameStroke
+            let samples = r4FrameSamples
+            let lastT = r4FrameLastT
+            var index = 0
+            if strokeNo > 0 {
+                r4PresentedIndex += 1
+                index = r4PresentedIndex
+            }
+            drawable.addPresentedHandler { [weak self] presented in
+                self?.r4FramesInFlight = max(0, (self?.r4FramesInFlight ?? 1) - 1)
+                guard strokeNo > 0 else { return }
+                // Первые кадры после старта приходят без времени (`presentedTime = 0`) —
+                // печатать по ним Δ бессмысленно и вредно: получается −81 536 786 мс.
+                guard presented.presentedTime > 0 else {
+                    R5Log.write("R4: presented кадр %d штрих %d — времени нет", index, strokeNo)
+                    return
+                }
+                R5Log.write("R4: presented кадр %d штрих %d сэмплов %d t_content=%.6f "
+                            + "t_presented=%.6f Δ=%.2f",
+                            index, strokeNo, samples, lastT, presented.presentedTime,
+                            (presented.presentedTime - lastT) * 1000)
+            }
+        }
         lastWait = (tDrawable - tFrame) * 1000
         var immediateIndex = 0
         if immediateMode {
@@ -1920,7 +2315,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate {
 
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         encoder.setRenderPipelineState(pipeline)
-        var tint = orderTintOverride ?? (cameraMode ? Self.cameraTint : Self.defaultTint)
+        var tint = orderTintOverride ?? (r4Mode ? Self.r4Ink
+                                        : (cameraMode ? Self.cameraTint : Self.defaultTint))
         encoder.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         if minimalFrame {
             // R5e: минимальный кадр. Заголовок `UIUpdateLink.h` называет условием немедленного

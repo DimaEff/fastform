@@ -13,7 +13,7 @@ APP_PATH := $(DD)/Build/Products/Debug-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats ink-lag flash-lag side-lag order-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats ink-lag flash-lag side-lag order-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -124,6 +124,24 @@ flash-lag: ## R6: задержка по стимулу-вспышке, VIDEOS="m
 side-lag: ## R6: задержка по съёмке сбоку, VIDEOS="media/r6/a.MOV media/r6/b.MOV"
 	@test -n "$(VIDEOS)" || { echo "нужен VIDEOS: media/r6/a.MOV media/r6/b.MOV"; exit 1; }
 	python3 -I tools/ink_lag.py --side $(VIDEOS) --csv reports/r6-side-lag.csv
+
+r4: ## R4: две полосы, наши против PencilKit (DEVICE, TOP=ours|pencil [DELAY=16.7 INJECT=1 DEMO=1])
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@test -n "$(TOP)" || { echo "нужен TOP: ours — наши сверху, pencil — PencilKit сверху"; exit 1; }
+	xcrun devicectl device process launch --device $(DEVICE) --terminate-existing $(BUNDLE) \
+		-- -r4-compare -r4-pencil-band $(if $(filter ours,$(TOP)),bottom,top) \
+		$(if $(DELAY),-r4-delay-ms $(DELAY),) $(if $(INJECT),-r4-inject,) \
+		$(if $(DEMO),-r4-demo-ink,)
+	@echo "R4: сверху $(if $(filter ours,$(TOP)),наши,PencilKit), снизу $(if $(filter ours,$(TOP)),PencilKit,наши)$(if $(DELAY), · задержка $(DELAY) мс,)$(if $(INJECT), · реплей,)$(if $(DEMO), · демо-дорожка,)"
+
+r4-stats: ## R4: разница путей по клипам A/B/C и контроль по C (A=… B=… C=… D=…)
+	python3 -I tools/r4_bands.py \
+		--a $(or $(A),media/r4/a.MOV) --b $(or $(B),media/r4/b.MOV) \
+		--control $(or $(C),media/r4/c.MOV) --inject $(or $(D),media/r4/d.MOV) \
+		--csv reports/r4-bands.csv
+
+r4-selftest: ## R4: самопроверка прибора на синтетике с известными задержками
+	python3 -I tools/r4_bands.py --selftest
 
 r6-pair: ## R6b: две половины полосы, верх — транзакционный слой, низ — обычный (DEVICE, BOTH=1 — контроль)
 	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
