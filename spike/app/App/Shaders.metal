@@ -3,16 +3,20 @@ using namespace metal;
 
 // Вершина приходит как float4: xy — позиция в NDC, z — phase вдоль штриха.
 // Геометрию строит Rust (spike/ws/api): шейдер только трансформирует.
+//
+// R10: камера — `cam.xy` (масштаб), `cam.zw` (сдвиг в NDC). В остальных прогонах передаётся
+// единичная камера (1, 1, 0, 0): путь вершин не меняется.
 
 struct VOut {
     float4 position [[position]];
     float phase;
 };
 
-vertex VOut ff_vs(uint vid [[vertex_id]], const device float4 *verts [[buffer(0)]]) {
+vertex VOut ff_vs(uint vid [[vertex_id]], const device float4 *verts [[buffer(0)]],
+                  constant float4 &cam [[buffer(1)]]) {
     VOut out;
     float4 v = verts[vid];
-    out.position = float4(v.xy, 0.0, 1.0);
+    out.position = float4(v.xy * cam.xy + cam.zw, 0.0, 1.0);
     out.phase = v.z;
     return out;
 }

@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""R10: приёмка прогона масштаба документа (`runs/R10-scale.md`).
+
+Читает три CSV, снятых с устройства, и **падает**, если:
+  • хотя бы одна из 64 ячеек (4 документа × 4 варианта × 4 фазы) пуста;
+  • в ячейке меньше 30 показанных кадров (p99 по меньшему числу — это максимум двух-трёх);
+  • в числах есть NaN/inf или отрицательные времена;
+  • нет строки 1M в `r10-docs.csv` или строк длинного штриха по обоим путям;
+  • «R10: конец» не был записан (тогда файлов вообще нет).
+
+Печатает p50/p95/p99 стоимости кадра по каждой ячейке, вердикт W4/E5 и E8 — числами,
+и кладёт сводку в `reports/r10-summary.csv`.
+
+Стоимость кадра = `кодирование_мкс` + `gpu_мкс` (объявлено в файле прогона, п. 1).
+Стоимость события рисования (E8) = `геометрия_мкс` + `кодирование_мкс` + `gpu_мкс` (п. 7).
+
+usage: python3 -I tools/r10_stats.py [--frames F] [--docs D] [--stroke S] [--csv C]
+"""
+
+import argparse
+import csv
+import math
+import os
+import sys
+
+DOCS = ["1k", "10k", "50k", "1m"]
+VARIANTS = ["A", "B", "C", "D"]
+PHASES = ["fit", "pan1to1", "zoom4", "zoomanim"]
+MIN_FRAMES = 30
+STEADY_SKIP = 20
+
+W4_P95_PASS = 8.33   # мс, design/40:526
+W4_P95_FAIL = 16.7
+E8_OPEN_PASS = 1000.0   # мс
+E8_OPEN_FAIL = 2000.0
+E8_DRAW_PASS = 20.0     # мс
+E8_DRAW_FAIL = 33.0
+
+
+def fail(message):
+    print("R10: ПРИЁМКА НЕ ПРОЙДЕНА — " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def read_csv(path):
+    if not os.path.exists(path):
+        fail("файла нет: %s" % path)
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    if not rows:
+        fail("файл пуст: %s" % path)
+    return rows
+
+
+def number(row, key, path):
+    try:
+        value = float(row[key].strip())
+    except (KeyError, ValueError):
+        fail("%s: колонка %r не число в строке %r" % (path, key, row))
+    if math.isnan(value) or math.isinf(value):
+        fail("%s: NaN/inf в колонке %r" % (path, key))
+    return value
+
+
+def percentile(values, p):
+    """Тот же порядковый метод, что в Swift (`ScaleRunner.percentile`): ceil(n·p)-й элемент."""
+    if not values:
+        return float("nan")
+    ordered = sorted(values)
+    index = max(0, min(len(ordered) - 1, int(math.ceil(len(ordered) * p)) - 1))
+    return ordered[index]
+
+
+def fmt(value):
+    return "%.2f" % value
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--frames", default=os.path.join("reports", "r10-frames.csv"))
+    parser.add_argument("--docs", default=os.path.join("reports", "r10-docs.csv"))
+    parser.add_argument("--stroke", default=os.path.join("reports", "r10-stroke.csv"))
+    parser.add_argument("--csv", default=os.path.join("reports", "r10-summary.csv"))
+    args = parser.parse_args()
+
+    frames = read_csv(args.frames)
+    docs = read_csv(args.docs)
+    strokes = read_csv(args.stroke)
+
+    # --- Кадры: ячейки, N, стоимости -------------------------------------------------------
+    # Пропущенные компоновщиком кадры (`показан` = 0) в стоимость не входят: это не наш кадр.
+    # Их число печатается — но ячейка без показанных кадров так и остаётся пустой и валит приёмку.
+    cells = {}
+    steady = {}
+    skipped = 0
+    for row in frames:
+        doc = row["документ"].strip()
+        variant = row["вариант"].strip()
+        phase = row["фаза"].strip()
+        # В файле микросекунды; в сводке и вердиктах миллисекунды (пороги гейтов — в мс).
+        cost = (number(row, "кодирование_мкс", args.frames)
+                + number(row, "gpu_мкс", args.frames)) / 1000.0
+        if cost < 0:
+            fail("отрицательная стоимость кадра: %r" % row)
+        if number(row, "показан", args.frames) < 1:
+            skipped += 1
+            continue
+        key = (doc, variant, phase)
+        cells.setdefault(key, []).append((number(row, "кадр", args.frames), cost))
+        if number(row, "кадр", args.frames) >= STEADY_SKIP:
+            steady.setdefault(key, []).append(cost)
+
+    missing = []
+    short = []
+    for doc in DOCS:
+        for variant in VARIANTS:
+            for phase in PHASES:
+                key = (doc, variant, phase)
+                values = cells.get(key)
+                if not values:
+                    missing.append(key)
+                elif len(values) < MIN_FRAMES:
+                    short.append((key, len(values)))
+    if missing:
+        fail("пустых ячеек %d: %s" % (len(missing), ", ".join(
+            "%s/%s/%s" % key for key in missing)))
+    if short:
+        fail("ячеек с N < %d: %d (%s)" % (MIN_FRAMES, len(short), ", ".join(
+            "%s/%s/%s N=%d" % (key[0], key[1], key[2], n) for key, n in short)))
+
+    summary = []
+    print("R10: строк кадров %d, из них не показаны компоновщиком %d (в стоимость не входят)"
+          % (len(frames), skipped))
+    print("R10: стоимость кадра, мс (кодирование + gpu), все кадры фазы / установившийся режим")
+    print("%-4s %-3s %-9s %5s %7s %7s %7s   %5s %7s %7s"
+          % ("док", "вар", "фаза", "N", "p50", "p95", "p99", "Nу", "p50у", "p95у"))
+    for doc in DOCS:
+        for variant in VARIANTS:
+            for phase in PHASES:
+                key = (doc, variant, phase)
+                values = [cost for _, cost in cells[key]]
+                stable = steady[key]
+                row = [doc, variant, phase, len(values),
+                       percentile(values, 0.50), percentile(values, 0.95),
+                       percentile(values, 0.99), len(stable),
+                       percentile(stable, 0.50), percentile(stable, 0.95)]
+                print("%-4s %-3s %-9s %5d %7s %7s %7s   %5d %7s %7s"
+                      % (row[0], row[1], row[2], row[3], fmt(row[4]), fmt(row[5]),
+                         fmt(row[6]), row[7], fmt(row[8]), fmt(row[9])))
+                summary.append(["кадры", doc, variant, phase, len(values),
+                                "%.3f" % row[4], "%.3f" % row[5], "%.3f" % row[6],
+                                len(stable), "%.3f" % row[8], "%.3f" % row[9]])
+            print()
+
+    # --- W4/E5: 10k, pan/zoom, все кадры ----------------------------------------------------
+    print("W4/E5: документ 10k, кадры фаз pan1to1 + zoomanim, все кадры (порог p95 %.2f мс, "
+          "провал > %.1f мс)" % (W4_P95_PASS, W4_P95_FAIL))
+    gate = {}
+    for variant in VARIANTS:
+        values = ([cost for _, cost in cells[("10k", variant, "pan1to1")]]
+                  + [cost for _, cost in cells[("10k", variant, "zoomanim")]])
+        p95 = percentile(values, 0.95)
+        gate[variant] = p95
+        verdict = "держит" if p95 <= W4_P95_PASS else (
+            "провал" if p95 > W4_P95_FAIL else "между порогом и провалом")
+        label = " (текущий код)" if variant == "A" else ""
+        print("W4/E5: 10k %s%s p95=%.2f мс, p99=%.2f мс, N=%d — %s"
+              % (variant, label, p95, percentile(values, 0.99), len(values), verdict))
+        summary.append(["W4E5", "10k", variant, "pan+zoom", len(values),
+                        "%.3f" % percentile(values, 0.50), "%.3f" % p95,
+                        "%.3f" % percentile(values, 0.99), "", "", ""])
+
+    # --- E8: открытие 1M --------------------------------------------------------------------
+    opens = {}
+    for row in docs:
+        if row["документ"].strip() != "1m":
+            continue
+        value = number(row, "открытие_мс", args.docs)
+        if value < 0:
+            continue
+        variant = row["вариант"].strip()
+        opens[variant] = value
+    if not opens:
+        fail("в %s нет строки 1M с временем открытия" % args.docs)
+    print("E8: открытие 1M (порог %.0f мс, провал > %.0f мс)" % (E8_OPEN_PASS, E8_OPEN_FAIL))
+    for variant in sorted(opens):
+        value = opens[variant]
+        verdict = "держит" if value <= E8_OPEN_PASS else (
+            "провал" if value > E8_OPEN_FAIL else "между порогом и провалом")
+        print("E8: открытие 1M %s %.1f мс — %s" % (variant, value, verdict))
+        summary.append(["E8-открытие", "1m", variant, "fit", "", "", "%.1f" % value, "", "", "", ""])
+
+    # --- E8: рисование на 1M ----------------------------------------------------------------
+    drawing = {}
+    for row in strokes:
+        path = row["путь"].strip()
+        cost = (number(row, "геометрия_мкс", args.stroke)
+                + number(row, "кодирование_мкс", args.stroke)
+                + number(row, "gpu_мкс", args.stroke)) / 1000.0
+        if cost < 0:
+            fail("отрицательная стоимость события рисования: %r" % row)
+        drawing.setdefault(path, []).append(cost)
+    for path in ("native", "wasm"):
+        if path not in drawing:
+            fail("в %s нет ячейки длинного штриха: %s" % (args.stroke, path))
+        if len(drawing[path]) < MIN_FRAMES:
+            fail("длинный штрих %s: событий %d < %d" % (path, len(drawing[path]), MIN_FRAMES))
+    print("E8: рисование поверх 1M, мс = геометрия + кодирование + gpu (порог %.0f мс, "
+          "провал > %.0f мс)" % (E8_DRAW_PASS, E8_DRAW_FAIL))
+    for path in ("native", "wasm"):
+        values = drawing[path]
+        p95 = percentile(values, 0.95)
+        verdict = "держит" if p95 <= E8_DRAW_PASS else (
+            "провал" if p95 > E8_DRAW_FAIL else "между порогом и провалом")
+        print("E8: рисование %s p95=%.2f мс, p99=%.2f мс, геометрия p95=%.2f мс, событий %d — %s"
+              % (path, p95, percentile(values, 0.99),
+                 geometry_p95(strokes, path, args.stroke) / 1000.0,
+                 len(values), verdict))
+        summary.append(["E8-рисование", "1m", path, "draw", len(values),
+                        "%.3f" % percentile(values, 0.50), "%.3f" % p95,
+                        "%.3f" % percentile(values, 0.99), "", "", ""])
+
+    # --- Контроль дрейфа --------------------------------------------------------------------
+    # Первый проход A/10k и повтор в конце: если нагрев дал > 15 %, числа «двух наборов» несравнимы.
+    start = [cost for _, cost in cells[("10k", "A", "pan1to1")]]
+    control_rows = [row for row in frames
+                    if row["документ"].strip() == "10k-control"
+                    and row["фаза"].strip() == "pan1to1"]
+    if control_rows:
+        control = [(number(row, "кодирование_мкс", args.frames)
+                    + number(row, "gpu_мкс", args.frames)) / 1000.0 for row in control_rows]
+        first = percentile(start, 0.95)
+        last = percentile(control, 0.95)
+        drift = (last - first) / first * 100.0 if first else float("nan")
+        print("R10: контроль дрейфа — A/10k/pan1to1 p95 %.2f мс в начале, %.2f мс в конце "
+              "(10k-control, N=%d), разница %.1f %% (порог 15 %%)"
+              % (first, last, len(control), drift))
+        summary.append(["дрейф", "10k", "A", "pan1to1", len(control),
+                        "", "%.3f" % first, "%.3f" % last, "", "", "%.1f" % drift])
+    else:
+        print("R10: контроль дрейфа — строк 10k-control нет")
+        summary.append(["дрейф", "10k", "A", "pan1to1", 0, "", "", "", "", "", "нет"])
+
+    os.makedirs(os.path.dirname(args.csv) or ".", exist_ok=True)
+    with open(args.csv, "w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["вид", "документ", "вариант", "фаза", "N", "p50_мс", "p95_мс",
+                         "p99_мс", "N_установившийся", "p50у_мс", "p95у_мс"])
+        writer.writerows(summary)
+    print("R10: сводка записана в %s, строк %d" % (args.csv, len(summary)))
+
+
+def geometry_p95(rows, path, source):
+    values = [number(row, "геометрия_мкс", source) for row in rows
+              if row["путь"].strip() == path]
+    return percentile(values, 0.95)
+
+
+if __name__ == "__main__":
+    main()

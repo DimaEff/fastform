@@ -353,6 +353,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     private var pendingLivePath: GeometryPath?
 
     private var replay: ReplaySource?
+    /// R10: масштаб документа. `nil` — обычные прогоны; в R10 панель, подсказка и сессии
+    /// не работают, кадр рисует тик дисплея и только когда предыдущий кадр завершён.
+    private var scaleRunner: ScaleRunner?
+    private var r10Wanted = false
     /// R7: тест памяти запускается один раз, через секунду после появления вида.
     private var r7MemoryStarted = false
     /// Флаг «прогрев выполнен» — с этого момента ячейки называются `warm`.
@@ -486,6 +490,18 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             R7.onStrokeFrameMissing = { [weak self] in
                 self?.needsFrame = true
             }
+        }
+
+        // R10: прогон стартует через секунду после появления вида — первый кадр уже показан,
+        // и «открытие» не смешивается с подъёмом приложения.
+        if r10Wanted {
+            let runner = ScaleRunner(device: device)
+            scaleRunner = runner
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak runner] in
+                runner?.start()
+            }
+            R5Log.write("R10: масштаб документа, старт через 1 с, файлы %@",
+                        R10Log.framesURL.path)
         }
 
         if drawablePool > 0 {
@@ -979,6 +995,20 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         }
         // R4: две полосы, PencilKit против нашей канвы. Полоса PencilKit задаётся аргументом,
         // наша занимает вторую; между клипами полосы меняются местами (`sessions/R4.md`).
+        // R10: масштаб документа. Кадр — по тику дисплея (`tick`), по одному в полёте: стоимость
+        // кадра без перекрытия, а не пропускная способность (`runs/R10-scale.md`, п. 1).
+        if args.contains("-r10-scale") {
+            r10Wanted = true
+            frameMode = .tick
+            immediateMode = false
+            predictMode = .off
+            panel?.isHidden = true
+            hintLabel.isHidden = true
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        if args.contains("-r10-reset") {
+            R10Log.reset()
+        }
         if args.contains("-r4-compare") {
             r4Mode = true
             if let raw = value(after: "-r4-pencil-band"), let band = R4PencilBand(rawValue: raw) {
@@ -1902,6 +1932,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         tickCount += 1
         let now = CACurrentMediaTime()
 
+        // R10: кадры масштаба. Тик решает, начинать ли кадр (камера, фаза, сборка документа),
+        // но рисует только когда предыдущий кадр завершён на GPU — это и есть «один в полёте».
+        if let runner = scaleRunner {
+            if runner.tick(now: now), !runner.frameInFlight {
+                _ = render()
+            }
+            return
+        }
+
         // R4: отложенные события контроля и наполнение клипа «из дампа». Всё остальное —
         // та же схема кадра `guarded`, что в R5g.
         if r4Mode {
@@ -2356,6 +2395,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         let signpostID = Self.signposter.makeSignpostID()
         let encodeInterval = Self.signposter.beginInterval("encode", id: signpostID)
 
+        // R10: что именно ушло в кадр (вызовы, видимые штрихи, вершины) — для строки CSV.
+        var r10Stats: R10EncodeStats?
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
@@ -2364,6 +2405,14 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
 
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         encoder.setRenderPipelineState(pipeline)
+        // R10: камера — `xy` масштаб, `zw` сдвиг в NDC. Вне R10 передаётся единичная камера:
+        // вершины уходят на экран так же, как до R10.
+        var camera = SIMD4<Float>(1, 1, 0, 0)
+        if let runner = scaleRunner {
+            let scale = runner.cameraScale
+            camera = SIMD4<Float>(scale, scale, runner.cameraOffset.x, runner.cameraOffset.y)
+        }
+        encoder.setVertexBytes(&camera, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         var tint = orderTintOverride ?? (r4Mode ? Self.r4Ink
                                         : (cameraMode ? Self.cameraTint : Self.defaultTint))
         encoder.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
@@ -2375,6 +2424,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
                 encoder.setVertexBuffer(quad, offset: 0, index: 0)
                 encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             }
+        } else if let runner = scaleRunner {
+            // R10: холст не используется — документ, варианты отправки и камера живут в прогоне.
+            r10Stats = runner.encode(into: encoder)
         } else {
             for (index, buffer) in strokeBuffers.enumerated() {
                 guard let buffer = buffer else { continue }
@@ -2430,6 +2482,11 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             tipRecord = shot
         }
 
+        // R10: кадр регистрируется до коммита — обработчики GPU и показа ставятся на этот буфер.
+        if let runner = scaleRunner {
+            runner.attach(drawable: drawable, commandBuffer: commandBuffer,
+                          waitUs: (tDrawable - tFrame) * 1e6)
+        }
         Self.signposter.endInterval("encode", encodeInterval)
         if transactional {
             // Порядок из документации: буфер отдаётся слою внутри транзакции, а `present()` —
@@ -2457,6 +2514,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             commandBuffer.commit()
         }
         let committedAt = CACurrentMediaTime()
+        // R10: `кодирование` — от `nextDrawable` до `commit()`; `gpu` придёт из обработчика.
+        if let runner = scaleRunner, let stats = r10Stats {
+            runner.frameCommitted(encodeUs: (committedAt - tDrawable) * 1e6, stats: stats)
+        }
         if immediateMode {
             // Отсечка и оценка момента показа — из UI-обновления: по ним видно, попал ли кадр
             // в своё окно или ушёл следующим (R6b: коммит→показ ровно два уровня, 20 и 33 мс).
