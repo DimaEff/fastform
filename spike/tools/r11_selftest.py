@@ -109,6 +109,12 @@ def make_corruptions(latency, frames):
                                                  row.__setitem__(fr_new, "0"),
                                                  row.__setitem__(fr_events, "0")))
 
+    def repeat_with_tick_reason(l, f):
+        # Тот же дубль, но причина подменена на «тик»: правило не должно зависеть от причины.
+        return l, with_cell(f, "a1", lambda row: (row.__setitem__(fr_reason, "тик"),
+                                                  row.__setitem__(fr_new, "0"),
+                                                  row.__setitem__(fr_events, "0")))
+
     def no_reason_column(l, f):
         index = fr_reason
         return l, [row[:index] + row[index + 1:] for row in f]
@@ -164,6 +170,7 @@ def make_corruptions(latency, frames):
         ("номер кадра повторён", duplicate_frame),
         ("дубль после показа без события", repeat_after_presentation),
         ("нет колонки причина", no_reason_column),
+        ("дубль с причиной тик", repeat_with_tick_reason),
         ("единицы задержки /1000", wrong_units),
         ("событие записано дважды", duplicate_event),
         ("дрейф A₂ на 50 %", drift),
