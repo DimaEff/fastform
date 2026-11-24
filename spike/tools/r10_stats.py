@@ -6,7 +6,12 @@
   • хотя бы одна из 64 ячеек (4 документа × 4 варианта × 4 фазы) пуста;
   • в ячейке меньше 30 показанных кадров (p99 по меньшему числу — это максимум двух-трёх);
   • в числах есть NaN/inf или отрицательные времена;
-  • нет строки 1M в `r10-docs.csv` или строк длинного штриха по обоим путям;
+  • нет строки 1M по любому из четырёх вариантов в `r10-docs.csv` или строк длинного
+    штриха по обоим путям;
+  • нет контроля дрейфа (`10k-control`);
+  • числа не проходят проверку правдоподобия: нулевые или отрицательные времена, медиана
+    стоимости ячейки вне 0,05…2000 мс, медиана интервала кадров не 60 Гц ± 5 % —
+    так ловится перепутанная единица (мкс под метками мс и наоборот);
   • «R10: конец» не был записан (тогда файлов вообще нет).
 
 Печатает p50/p95/p99 стоимости кадра по каждой ячейке, вердикт W4/E5 и E8 — числами,
@@ -28,7 +33,15 @@ DOCS = ["1k", "10k", "50k", "1m"]
 VARIANTS = ["A", "B", "C", "D"]
 PHASES = ["fit", "pan1to1", "zoom4", "zoomanim"]
 MIN_FRAMES = 30
+# «Установившийся режим» — все кадры фазы, кроме первых 20 (объявлено в файле прогона, п. 4).
+# Отсев — по номеру кадра ВНУТРИ фазы, а не по сквозному номеру прогона: он растёт от начала
+# сессии, и при сквозном счёте отсев срабатывал только в самой первой ячейке прогона.
 STEADY_SKIP = 20
+# Правдоподобие: медиана стоимости ячейки в миллисекундах и медиана интервала кадров.
+COST_MIN_MS = 0.05
+COST_MAX_MS = 2000.0
+FRAME_INTERVAL_US = 16666.0
+FRAME_INTERVAL_TOLERANCE = 0.05
 
 W4_P95_PASS = 8.33   # мс, design/40:526
 W4_P95_FAIL = 16.7
@@ -108,8 +121,6 @@ def main():
             continue
         key = (doc, variant, phase)
         cells.setdefault(key, []).append((number(row, "кадр", args.frames), cost))
-        if number(row, "кадр", args.frames) >= STEADY_SKIP:
-            steady.setdefault(key, []).append(cost)
 
     missing = []
     short = []
@@ -128,6 +139,14 @@ def main():
     if short:
         fail("ячеек с N < %d: %d (%s)" % (MIN_FRAMES, len(short), ", ".join(
             "%s/%s/%s N=%d" % (key[0], key[1], key[2], n) for key, n in short)))
+
+    # «Установившийся режим»: отсев первых STEADY_SKIP кадров каждой ячейки по её собственному
+    # номеру кадра. Сквозной номер тут не годится: он начинается с нуля один раз за прогон.
+    for key, values in cells.items():
+        first = min(frame for frame, _ in values)
+        steady[key] = [cost for frame, cost in values if frame >= first + STEADY_SKIP]
+
+    sanity(frames, cells, args.frames)
 
     summary = []
     print("R10: строк кадров %d, из них не показаны компоновщиком %d (в стоимость не входят)"
@@ -181,8 +200,10 @@ def main():
             continue
         variant = row["вариант"].strip()
         opens[variant] = value
-    if not opens:
-        fail("в %s нет строки 1M с временем открытия" % args.docs)
+    absent = [variant for variant in VARIANTS if variant not in opens]
+    if absent:
+        fail("в %s нет строки 1M с временем открытия у вариантов: %s"
+             % (args.docs, ", ".join(absent)))
     print("E8: открытие 1M (порог %.0f мс, провал > %.0f мс)" % (E8_OPEN_PASS, E8_OPEN_FAIL))
     for variant in sorted(opens):
         value = opens[variant]
@@ -239,8 +260,8 @@ def main():
         summary.append(["дрейф", "10k", "A", "pan1to1", len(control),
                         "", "%.3f" % first, "%.3f" % last, "", "", "%.1f" % drift])
     else:
-        print("R10: контроль дрейфа — строк 10k-control нет")
-        summary.append(["дрейф", "10k", "A", "pan1to1", 0, "", "", "", "", "", "нет"])
+        fail("контроль дрейфа объявлен стоп-условием, а строк 10k-control/pan1to1 в %s нет"
+             % args.frames)
 
     os.makedirs(os.path.dirname(args.csv) or ".", exist_ok=True)
     with open(args.csv, "w", encoding="utf-8", newline="") as handle:
@@ -249,6 +270,38 @@ def main():
                          "p99_мс", "N_установившийся", "p50у_мс", "p95у_мс"])
         writer.writerows(summary)
     print("R10: сводка записана в %s, строк %d" % (args.csv, len(summary)))
+
+
+def sanity(frames, cells, source):
+    """Правдоподобие чисел — до всяких вердиктов.
+
+    Смысл: единица измерения не должна проверяться глазами. Если колонку делят не на 1000,
+    а на 1 000 000, все вердикты становятся «держит» и приёмка этого не замечает. Здесь
+    проверяются три вещи, которые не могут быть верны одновременно с ошибкой единиц:
+    времена положительны, медиана стоимости ячейки в разумных миллисекундах, частота кадров
+    в файле — 60 Гц.
+    """
+    shown = [row for row in frames if number(row, "показан", source) >= 1]
+    for row in shown:
+        for key in ("кодирование_мкс", "gpu_мкс"):
+            if number(row, key, source) <= 0:
+                fail("%s <= 0 в строке %r: время кадра не может быть нулевым" % (key, row))
+    for key, values in cells.items():
+        median = percentile([cost for _, cost in values], 0.50)
+        if median < COST_MIN_MS or median > COST_MAX_MS:
+            fail("ячейка %s/%s/%s: медиана стоимости %.4f мс вне 0,05…2000 мс — единицы "
+                 "не те" % (key[0], key[1], key[2], median))
+    intervals = [number(row, "интервал_мкс", source) for row in shown
+                 if "интервал_мкс" in row and number(row, "интервал_мкс", source) > 0]
+    if intervals:
+        median = percentile(intervals, 0.50)
+        low = FRAME_INTERVAL_US * (1 - FRAME_INTERVAL_TOLERANCE)
+        high = FRAME_INTERVAL_US * (1 + FRAME_INTERVAL_TOLERANCE)
+        if median < low or median > high:
+            fail("медиана интервала кадров %.0f мкс вне %.0f…%.0f мкс: в файле не 60 Гц "
+                 "или перепутаны единицы" % (median, low, high))
+        print("R10: проверка правдоподобия — медиана интервала кадров %.0f мкс (60 Гц), "
+              "медианы стоимостей ячеек в 0,05…2000 мс" % median)
 
 
 def geometry_p95(rows, path, source):
