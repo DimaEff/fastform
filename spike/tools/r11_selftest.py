@@ -6,8 +6,9 @@
 их копии и требует код 1 с сообщением «ПРИЁМКА НЕ ПРОЙДЕНА». Нетронутая копия обязана
 проходить. Порчи: N < 300 после прогрева, нет ячейки, NaN, отрицательная задержка, схема B
 с двумя коммитами в цикле, схема B не лучше A по пустым кадрами, схема ячейки подменена,
-пустой файл, повтор номера кадра, дубль после показа без нового события (правило, добавленное
-после проверки V2), пропавшая колонка `причина`.
+пустой файл, повтор номера кадра, дубль после показа без нового события, пропавшая колонка
+`причина`, единицы задержки /1000, событие записано дважды, дрейф A₂ на 50 %, событие не доехало
+до журнала кадров, схема подменена в середине файла.
 
     python3 -I tools/r11_selftest.py
 """
@@ -112,6 +113,44 @@ def make_corruptions(latency, frames):
         index = fr_reason
         return l, [row[:index] + row[index + 1:] for row in f]
 
+    def wrong_units(l, f):
+        # Единицы, перепутанные в 1000 раз: задержки становятся 0,03–0,1 мс.
+        result = [list(row) for row in l]
+        for row in result[1:]:
+            row[lat_value] = "%.6f" % (float(row[lat_value]) / 1000.0)
+        return result, f
+
+    def duplicate_event(l, f):
+        # Строка одного события скопирована: N вырастет, распределение — нет.
+        result = [list(row) for row in l]
+        index = next(i for i, row in enumerate(result)
+                     if row[0].endswith("_b") and int(row[lat_event]) > 200)
+        return result + [list(result[index])], f
+
+    def drift(l, f):
+        # Контроль A₁/A₂ объявлен условием приёмки: сдвиг A₂ на 50 % обязан её валить.
+        result = [list(row) for row in l]
+        for row in result[1:]:
+            if row[0].endswith("_a2"):
+                row[lat_value] = "%.3f" % (float(row[lat_value]) * 1.5)
+        return result, f
+
+    def lost_events(l, f):
+        # Событие не доехало до журнала кадров: сумма событий ячейки станет 999.
+        return l, with_cell(f, "b", lambda row: row.__setitem__(fr_events, "0"))
+
+    def scheme_mid_file(l, f):
+        # Подмена схемы не в первой строке ячейки, а глубже — проверка обязана увидеть и её.
+        result = [list(row) for row in f]
+        seen = 0
+        for row in result[1:]:
+            if row[0].endswith("_b"):
+                seen += 1
+                if seen == 50:
+                    row[fr_scheme] = "a"
+                    return l, result
+        raise SystemExit("порча не нашла подходящую строку схемы")
+
     _ = fr_shown
     return [
         ("NaN в задержке", nan),
@@ -125,6 +164,11 @@ def make_corruptions(latency, frames):
         ("номер кадра повторён", duplicate_frame),
         ("дубль после показа без события", repeat_after_presentation),
         ("нет колонки причина", no_reason_column),
+        ("единицы задержки /1000", wrong_units),
+        ("событие записано дважды", duplicate_event),
+        ("дрейф A₂ на 50 %", drift),
+        ("событие не доехало до кадров", lost_events),
+        ("схема подменена в середине файла", scheme_mid_file),
     ]
 
 
