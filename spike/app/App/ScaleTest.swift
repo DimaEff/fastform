@@ -199,6 +199,10 @@ final class ScaleRunner {
     private var phaseIndex = 0
     private var phaseStartedAt: Double = 0
     private var phaseCosts: [Double] = []
+    /// Строк CSV, записанных на каждую фазу. Кадр попадает в CSV при своём завершении, а не при
+    /// закрытии фазы, поэтому «кадров» в журнале и строк фазы в CSV расходились на 1–2 (проверка
+    /// V2: 57 фаз на 2, 11 — на 1). Журнал теперь печатает оба числа.
+    private var rowsPerPhase: [String: Int] = [:]
     private var frameNo = 0
     private var debugFrames = 0
     private var lastPresented: Double = 0
@@ -294,6 +298,9 @@ final class ScaleRunner {
         let job = jobs[jobIndex]
         currentJob = job
         built = nil
+        // Счётчик строк — на документ и вариант: одинаковые имена фаз у следующего задания
+        // иначе сложились бы с прошлыми.
+        rowsPerPhase.removeAll(keepingCapacity: true)
         scratch = nil
         frameInFlight = false
         openWritten = false
@@ -466,9 +473,11 @@ final class ScaleRunner {
         emitLock.unlock()
         // Стоимость хранится в микросекундах, в журнал и сравнение идёт в миллисекундах.
         let p95 = Self.percentile(costs, 0.95) / 1000
-        R5Log.write("R10: %@ %@ — фаза %@ кончена, кадров %d, p95 стоимости %.2f мс",
+        let phaseName = Phase.allCases[phaseIndex].rawValue
+        R5Log.write("R10: %@ %@ — фаза %@ кончена, кадров %d, строк CSV %d, "
+                    + "p95 стоимости %.2f мс",
                     currentJob?.name ?? "—", currentJob?.variant.rawValue ?? "—",
-                    Phase.allCases[phaseIndex].rawValue, costs.count, p95)
+                    phaseName, costs.count, rowsPerPhase[phaseName] ?? 0, p95)
         // Стоп-условие: 200 мс — это уже «архитектура не держит», дальнейшие варианты не спасут.
         if costs.count >= 5, p95 > 200 {
             R5Log.write("R10: стоп — p95 стоимости кадра %.1f мс > 200 в фазе %@", p95,
@@ -712,7 +721,10 @@ final class ScaleRunner {
                          frame.waitUs, stats.cullUs, frame.encodeUs, frame.gpuUs,
                          shown ? 1 : 0, frame.intervalUs)
         R10Log.append(R10Log.framesURL, header: R10Log.framesHeader, row: row)
-        if shown {
+        rowsPerPhase[frame.phase, default: 0] += 1
+        // Стоимость фазы — только её собственные кадры: кадр, завершившийся после закрытия фазы,
+        // иначе попадал в p95 следующей (и там числился лишним кадром).
+        if shown, frame.phase == Phase.allCases[phaseIndex].rawValue {
             phaseCosts.append(cost)
         }
         // Открытие (E8): первый показанный кадр фазы fit после сборки.
