@@ -127,6 +127,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     // человек рисует по очереди, прибор — камера снаружи (PencilKit не отдаёт `presentedTime`).
     // Полосы меняются местами между клипами: смещение ракурса сокращается в разнице клипов.
     private var r4Mode = false
+    // R13: выдаёт ли система немедленный показ канве PencilKit. Наша канва на это время
+    // останавливается — проба должна видеть сцену без нашего кадра.
+    private var r13Mode = false
+    private var r13Probe: PencilProbe?
     /// Где стоит `PKCanvasView`. Наша канва всегда занимает другую полосу.
     private enum R4PencilBand: String { case top, bottom }
     private var r4PencilBand: R4PencilBand = .top
@@ -450,6 +454,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         // R5d: звено ставится, когда вид уже в окне и у сцены есть дисплей. В `viewDidLoad`
         // окна ещё нет, а `UIUpdateLink(view:)` привязывается к сцене через вид.
         if immediateMode, updateLink == nil { setUpUpdateLink() }
+        // R13: проба ставится, когда вид уже в окне — `UIUpdateLink(view:)` привязывается к сцене
+        // через вид, как и звено R5d.
+        if r13Mode, r13Probe == nil { setUpR13() }
         // R5g: сторож скриптовой сессии. Если приложение приостановят посреди шага (автоблокировка,
         // уход в фон), журнал просто замолчит — как в первой попытке. Сторож пишет строку раз
         // в 10 с; по ней видно, жив ли процесс и на каком шаге он стоит.
@@ -578,6 +585,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         )
         layoutPairLayer()
         if r4Mode { layoutR4() }
+        if r13Mode { r13Probe?.layout() }
     }
 
     deinit {
@@ -1073,6 +1081,24 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             R11Log.reset()
             LatencyLog.resetFile()
         }
+        // R13: проба немедленного показа на канве PencilKit. Человек только рисует пером.
+        // `-r13-check` — самопроверка оснастки без человека: вместо штриха свои обновления сцены,
+        // отдельный журнал. Человек на этой сборке не нужен и в приёмку она не входит.
+        if args.contains("-r13-check") {
+            PencilProbe.selfCheck = true
+        }
+        if args.contains("-r13-reset") {
+            PencilProbe.resetFile()
+        }
+        if args.contains("-r13-probe") {
+            r13Mode = true
+            frameMode = .guarded
+            immediateMode = false
+            predictMode = .off
+            panel?.isHidden = true
+            hintLabel.isHidden = true
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
         if args.contains("-r4-compare") {
             r4Mode = true
             if let raw = value(after: "-r4-pencil-band"), let band = R4PencilBand(rawValue: raw) {
@@ -1467,6 +1493,18 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     /// Метки в полосе: по ним прибор переводит пиксели видео в точки (масштаб своей полосы).
     private static let r4TickLeft: CGFloat = 0.12
     private static let r4TickRight: CGFloat = 0.88
+
+    /// R13: вся сцена — чужая канва. Наш кадр останавливается целиком: проба отвечает на вопрос
+    /// «что система выдаёт PencilKit», и наш слой в это время не должен ни рисовать, ни просить
+    /// кадров — иначе непонятно, чьей загрузке система отказывает в немедленном показе.
+    private func setUpR13() {
+        link?.isPaused = true
+        strokes.removeAll()
+        target = nil
+        let probe = PencilProbe(host: view)
+        probe.start()
+        r13Probe = probe
+    }
 
     /// Полоса PencilKit непрозрачна и закрывает наш слой; наша канва занимает вторую полосу —
     /// касания туда доходят до этого вида, потому что `PKCanvasView` их не перекрывает.

@@ -15,7 +15,7 @@ APP_PATH := $(DD)/Build/Products/$(CONFIG)-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair r11 pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag r12 r12-build clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair r11 pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag r12 r12-build r13 clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -231,6 +231,15 @@ r12: ## R12: граница C ABI и wasm-bindgen + сборка компози�
 
 r12-build: ## R12: только сборка композиции 30 плагинов (W7)
 	tools/r12_build.sh
+
+r13: ## R13: немедленный показ на канве PencilKit — человек рисует пером (DEVICE, TEAM)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@test -n "$(TEAM)" || { echo "нужен TEAM: Xcode → Settings → Accounts → Team ID"; exit 1; }
+	@mkdir -p reports
+	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE) CONFIG=Release
+	DEVICE=$(DEVICE) tools/r13_probe.sh
+	python3 -I tools/r13_stats.py
+	python3 -I tools/r13_selftest.py
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 
