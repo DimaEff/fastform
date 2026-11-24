@@ -1,0 +1,10 @@
+[package]
+name = "borders-touch"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[lib]
+name = "borders_touch"
+crate-type = ["staticlib"]
+

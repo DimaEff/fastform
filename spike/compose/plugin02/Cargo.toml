@@ -1,0 +1,12 @@
+[package]
+name = "compose-plugin02"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[lib]
+name = "compose_plugin02"
+path = "src/lib.rs"
+
+[dependencies]
+compose-core = { path = "../core" }

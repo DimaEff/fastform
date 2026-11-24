@@ -1,0 +1,9 @@
+[package]
+name = "compose-core"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[lib]
+name = "compose_core"
+path = "src/lib.rs"

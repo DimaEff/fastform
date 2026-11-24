@@ -15,7 +15,7 @@ APP_PATH := $(DD)/Build/Products/$(CONFIG)-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair r11 pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair r11 pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag r12 r12-build clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -221,6 +221,16 @@ r11: ## R11: две схемы кадра на одном вводе — A, B, A
 	@mkdir -p reports
 	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE) CONFIG=Release
 	DEVICE=$(DEVICE) tools/r11_sched.sh
+
+r12: ## R12: граница C ABI и wasm-bindgen + сборка композиции 30 плагинов (хост)
+	@mkdir -p reports logs/r12
+	tools/r12_borders.sh
+	tools/r12_build.sh
+	python3 -I tools/r12_stats.py
+	python3 -I tools/r12_selftest.py
+
+r12-build: ## R12: только сборка композиции 30 плагинов (W7)
+	tools/r12_build.sh
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 

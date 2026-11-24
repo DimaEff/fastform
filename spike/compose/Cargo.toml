@@ -1,0 +1,43 @@
+# R12: скелет композиции для W7. Не продуктовый код: нужен только чтобы ответить числом,
+# сколько стоит инкрементальная сборка приложения из ядра и 30 плагинов.
+[workspace]
+resolver = "2"
+members = [
+    "core",
+    "app",
+    "plugin01",
+    "plugin02",
+    "plugin03",
+    "plugin04",
+    "plugin05",
+    "plugin06",
+    "plugin07",
+    "plugin08",
+    "plugin09",
+    "plugin10",
+    "plugin11",
+    "plugin12",
+    "plugin13",
+    "plugin14",
+    "plugin15",
+    "plugin16",
+    "plugin17",
+    "plugin18",
+    "plugin19",
+    "plugin20",
+    "plugin21",
+    "plugin22",
+    "plugin23",
+    "plugin24",
+    "plugin25",
+    "plugin26",
+    "plugin27",
+    "plugin28",
+    "plugin29",
+    "plugin30",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

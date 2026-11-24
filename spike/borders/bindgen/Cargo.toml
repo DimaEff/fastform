@@ -1,0 +1,18 @@
+[package]
+name = "borders-bindgen"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[lib]
+name = "borders_bindgen"
+crate-type = ["cdylib"]
+
+[features]
+# Обвязка wasm-bindgen включается флагом: без него та же работа доступна сырым экспортом
+# (указатели в линейную память), и разница двух путей — цена обвязки.
+bindgen = ["dep:wasm-bindgen"]
+
+[dependencies]
+fastform-api = { path = "../../ws/api" }
+wasm-bindgen = { version = "=0.2.130", optional = true }

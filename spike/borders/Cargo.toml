@@ -1,0 +1,13 @@
+# R12: стенд замера границы. Отдельное рабочее пространство, чтобы не менять сборку спайка:
+# здесь только то, что нужно измерить, и ничего из продукта.
+[workspace]
+resolver = "2"
+members = ["touch", "baseline", "bindgen"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+# `borders-touch` — no_std: без этого cargo отказывается собирать статиблиблиотеку
+# («unwinding panics are not supported without std»). В стенде паника только обрывает процесс.
+panic = "abort"

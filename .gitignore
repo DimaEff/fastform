@@ -11,6 +11,9 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 
+# R12: стенд границы — собранные драйверы и wasm пересобираются `make r12`
+spike/borders/out/
+
 # Артефакты сессий и выгрузки с устройства
 spike/logs/
 # R6: видео с телефона — сотни мегабайт, в git не кладём

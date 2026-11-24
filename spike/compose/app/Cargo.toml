@@ -1,0 +1,42 @@
+[package]
+name = "compose-app"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "compose-app"
+path = "src/main.rs"
+
+[dependencies]
+compose-core = { path = "../core" }
+compose-plugin01 = { path = "../plugin01" }
+compose-plugin02 = { path = "../plugin02" }
+compose-plugin03 = { path = "../plugin03" }
+compose-plugin04 = { path = "../plugin04" }
+compose-plugin05 = { path = "../plugin05" }
+compose-plugin06 = { path = "../plugin06" }
+compose-plugin07 = { path = "../plugin07" }
+compose-plugin08 = { path = "../plugin08" }
+compose-plugin09 = { path = "../plugin09" }
+compose-plugin10 = { path = "../plugin10" }
+compose-plugin11 = { path = "../plugin11" }
+compose-plugin12 = { path = "../plugin12" }
+compose-plugin13 = { path = "../plugin13" }
+compose-plugin14 = { path = "../plugin14" }
+compose-plugin15 = { path = "../plugin15" }
+compose-plugin16 = { path = "../plugin16" }
+compose-plugin17 = { path = "../plugin17" }
+compose-plugin18 = { path = "../plugin18" }
+compose-plugin19 = { path = "../plugin19" }
+compose-plugin20 = { path = "../plugin20" }
+compose-plugin21 = { path = "../plugin21" }
+compose-plugin22 = { path = "../plugin22" }
+compose-plugin23 = { path = "../plugin23" }
+compose-plugin24 = { path = "../plugin24" }
+compose-plugin25 = { path = "../plugin25" }
+compose-plugin26 = { path = "../plugin26" }
+compose-plugin27 = { path = "../plugin27" }
+compose-plugin28 = { path = "../plugin28" }
+compose-plugin29 = { path = "../plugin29" }
+compose-plugin30 = { path = "../plugin30" }

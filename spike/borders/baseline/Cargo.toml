@@ -1,0 +1,14 @@
+[package]
+name = "borders-baseline"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "baseline"
+path = "src/main.rs"
+
+[dependencies]
+fastform-api = { path = "../../ws/api" }
+# Символ `ff_stroke_vertices` приходит из продуктовой статиблиблиотеки — тот же код, что видит Swift.
+fastform-spike-ffi = { path = "../../ws/ffi" }
