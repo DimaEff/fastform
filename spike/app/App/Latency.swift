@@ -192,6 +192,17 @@ final class FrameRecord {
         tryEmit()
     }
 
+    /// Состояние кадра строкой — для сторожа R11: когда кадр «в полёте» не закрывается, нужно
+    /// видеть, чего именно ему не хватает — показа, GPU или собственно `submitted`.
+    func state() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return String(format: "кадр %d submitted=%@ presented=%@ gpu=%@ emitted=%@",
+                      frameIndex, submittedAt != nil ? "да" : "нет",
+                      presentedAt != nil ? "да" : "нет",
+                      gpuMs != nil ? "да" : "нет", emitted ? "да" : "нет")
+    }
+
     private func tryEmit() {
         // GPU-время не обязательное: если его нет (сборка без Metal-таймингов), строка всё равно
         // должна попасть в CSV, иначе ячейка «зависает» и число событий перестаёт расти.

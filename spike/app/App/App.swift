@@ -357,6 +357,46 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     /// не работают, кадр рисует тик дисплея и только когда предыдущий кадр завершён.
     private var scaleRunner: ScaleRunner?
     private var r10Wanted = false
+    /// R11: планировщик кадров. Расписание событий общее для всех ячеек, схема переключается
+    /// вместе с ячейкой (A₁ → B → A₂). `nil` — обычные прогоны.
+    private var r11Source: R11Source?
+    private var r11Wanted = false
+    /// Ячейки прогона: схема и имя состояния, под которым они попадут в `latency.csv`.
+    private var r11Cells: [(scheme: R11Scheme, name: String)] = []
+    private var r11CellIndex = 0
+    /// Номер цикла UI = номер тика дисплея (`tickCount`). «Один коммит на цикл» проверяется
+    /// по нему: два коммита между двумя обновлениями экрана — это второй дефект P1, и его надо
+    /// видеть числом.
+    ///
+    /// Первая попытка считала цикл наблюдателем `CFRunLoopObserver` на `.entry` главного
+    /// runloop, и он не сработал ни разу за ячейку: 989 коммитов получили ординалы 1…989, то
+    /// есть весь прогон попал в один «цикл», а схема B сама себя заблокировала (31 коммит на
+    /// 1000 событий, p95 560 мс). Цикл UI — это обновление экрана, и его граница здесь —
+    /// колбэк `CADisplayLink`, тот же, что у `UIUpdateLink`.
+    private var uiCycle = 0
+    /// Цикл, в котором случился последний коммит, и номер коммита внутри него.
+    private var lastCommitCycle = -1
+    private var cycleCommits = 0
+    /// Записи о коммитах текущей ячейки: пишутся в CSV, когда ячейка закроется.
+    private var r11Commits: [R11Commit] = []
+    /// Номер кадра в пределах ячейки — по нему разбор отличает кадры одной ячейки от другой.
+    private var r11FrameNo = 0
+    /// Прогон запущен. До этого ячейки не начинаются: первая ячейка иначе стартует тиком
+    /// дисплея раньше, чем прогон получает оснастку, и её коммиты попадают не туда.
+    private var r11Started = false
+    /// Сторож прогона: раз в 2 с — строка с ходом. Без неё зависший прогон молчит так же, как
+    /// идущий, и различить их можно только по снимку экрана.
+    private var r11LastBeat: Double = 0
+    /// Время последнего закрытия кадра (коммит или emit) — по нему видно, что кадры встали.
+    private var r11LastFrameAt: Double = 0
+    /// Кадр не вернулся: сколько раз сторож снимал повисшие кадры. Ненулевое число — дефект
+    /// оснастки, и он должен быть виден в отчёте, а не раствориться в тишине.
+    private var r11StuckFrames = 0
+    /// Последний созданный кадр — сторож печатает его состояние, когда кадры встали.
+    private weak var r11LastRecord: FrameRecord?
+    /// Переопределение имени состояния для ячейки R11 (`a1`, `b`, `a2`): по нему `r11_stats.py`
+    /// делит ячейки, и по нему же видно, какая схема в них была.
+    private var cellStateOverride: String?
     /// R7: тест памяти запускается один раз, через секунду после появления вида.
     private var r7MemoryStarted = false
     /// Флаг «прогрев выполнен» — с этого момента ячейки называются `warm`.
@@ -502,6 +542,14 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             }
             R5Log.write("R10: масштаб документа, старт через 1 с, файлы %@",
                         R10Log.framesURL.path)
+        }
+        // R11: расписание ввода строится из дампа R2 и одинаково для всех ячеек. Старт — через
+        // секунду после появления вида: подъём приложения не должен попасть в первую ячейку.
+        if r11Wanted {
+            loadR11Source()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.startR11Suite()
+            }
         }
 
         if drawablePool > 0 {
@@ -1009,6 +1057,22 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         if args.contains("-r10-reset") {
             R10Log.reset()
         }
+        // R11: две схемы кадра в одном прогоне. Схема A — текущий код (`guarded`), B — P1:
+        // событие без геометрии кадр не просит, и в одном цикле UI выпускается один кадр.
+        if args.contains("-r11-suite") {
+            r11Wanted = true
+            r11Cells = [(.a, "a1"), (.b, "b"), (.a, "a2")]
+            frameMode = .guarded
+            immediateMode = false
+            predictMode = .off
+            panel?.isHidden = true
+            hintLabel.isHidden = true
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        if args.contains("-r11-reset") {
+            R11Log.reset()
+            LatencyLog.resetFile()
+        }
         if args.contains("-r4-compare") {
             r4Mode = true
             if let raw = value(after: "-r4-pencil-band"), let band = R4PencilBand(rawValue: raw) {
@@ -1163,7 +1227,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         predictedTail.removeAll()
         drawnTip = nil
         tipFrame = 0
-        let cell = Cell(source: source, path: path, state: stateName)
+        let cell = Cell(source: source, path: path, state: cellStateOverride ?? stateName)
         LatencyLog.shared.begin(cell)
         closingCell = false
         frameIndex = 0
@@ -1930,6 +1994,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
 
     @objc private func onFrame() {
         tickCount += 1
+        // R11: цикл UI — это тик дисплея. Счётчик общий, а не отдельный: второй номер жил бы
+        // своей жизнью и разъезжался с кадрами.
+        if r11Source != nil { uiCycle = tickCount }
         let now = CACurrentMediaTime()
 
         // R10: кадры масштаба. Тик решает, начинать ли кадр (камера, фаза, сборка документа),
@@ -1938,6 +2005,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             if runner.tick(now: now), !runner.frameInFlight {
                 _ = render()
             }
+            return
+        }
+
+        // R11: кадр решает схема, а не тик: события выдаются по расписанию, кадры — по правилам
+        // ячейки (`r11Tick`).
+        if r11Source != nil {
+            r11Tick(now: now)
             return
         }
 
@@ -2041,6 +2115,12 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             return
         }
         if frameMode == .guarded, !fromPresentation, framesInFlight >= maxFramesInFlight { return }
+        // R11, схема B: в одном цикле UI — один коммит. Второй здесь не выпускается; событие
+        // остаётся в `pendingEvents` и уйдёт следующим кадром (P1: «один кадр на цикл»).
+        if r11Source != nil, r11CurrentScheme == .b, lastCommitCycle == uiCycle {
+            needsFrame = true
+            return
+        }
         render()
     }
 
@@ -2051,6 +2131,196 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         guard frameMode == .paced || frameMode == .guarded else { return }
         guard needsFrame || !pendingEvents.isEmpty else { return }
         requestFrame(fromPresentation: true)
+    }
+
+    // MARK: - R11: планировщик кадров
+
+    /// Схема текущей ячейки. Считается из `r11CellIndex`, а не хранится флагом: схема и ячейка
+    /// обязаны меняться вместе, и одно место правды не даёт им разъехаться.
+    private var r11CurrentScheme: R11Scheme {
+        guard r11CellIndex > 0, r11CellIndex <= r11Cells.count else { return .a }
+        return r11Cells[r11CellIndex - 1].scheme
+    }
+
+    private func loadR11Source() {
+        let url = Dump.defaultURL
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            R5Log.write("R11: дампа нет в контейнере: %@", url.path)
+            return
+        }
+        do {
+            let (loaded, viewSize) = try Dump.load(from: url)
+            guard let source = R11Source(strokes: loaded, viewSize: viewSize,
+                                         targetEvents: cellEventsTarget) else {
+                R5Log.write("R11: расписание не построено — в дампе нет штрихов пера")
+                return
+            }
+            r11Source = source
+            R5Log.write("R11: расписание готово: событий %d, штрихов %d, вид %.0f×%.0f",
+                        source.eventCount, source.strokeCount, viewSize.width, viewSize.height)
+        } catch {
+            R5Log.write("R11: дамп не прочитан: %@", String(describing: error))
+        }
+    }
+
+    private func startR11Suite() {
+        r11CellIndex = 0
+        r11Started = true
+        r11LastBeat = CACurrentMediaTime()
+        r11LastFrameAt = r11LastBeat
+        R5Log.write("R11: прогон, ячеек %d (%@), событий в ячейке %d, кадры %@",
+                    r11Cells.count,
+                    r11Cells.map { "\($0.name)=\($0.scheme.rawValue)" }.joined(separator: ","),
+                    r11Source?.eventCount ?? 0, R11Log.fileURL.path)
+    }
+
+    private func r11Tick(now: Double) {
+        // До старта прогона ячейки не начинаются: первая ячейка должна получить оснастку
+        // целиком, а не половину.
+        guard r11Started else { return }
+
+        // Сторож: раз в 2 с — ход прогона. Здесь же снимается повисший кадр: если событий больше
+        // нет, а кадр «в полёте» не закрылся за 1,5 с, ячейка не закроется никогда, и прогон
+        // будет молчать, не отличаясь от идущего.
+        if now - r11LastBeat > 2 {
+            r11LastBeat = now
+            R5Log.write("R11: ход — ячейка %d из %d, выдано %d, в очереди %d, кадров в полёте %d, "
+                        + "коммитов %d, тиков %d",
+                        r11CellIndex, r11Cells.count, r11Source?.emitted ?? 0, pendingEvents.count,
+                        framesInFlight, r11Commits.count, tickCount)
+            if let record = r11LastRecord {
+                R5Log.write("R11: последний кадр — %@", record.state())
+            }
+        }
+        if framesInFlight > 0, now - r11LastFrameAt > 1.5 {
+            R5Log.write("R11: кадр не вернулся — в полёте %d, в очереди %d, простой %.1f с; "
+                        + "снимаю счётчик, чтобы ячейка закрылась", framesInFlight,
+                        pendingEvents.count, now - r11LastFrameAt)
+            r11StuckFrames += 1
+            framesInFlight = 0
+        }
+
+        if target == nil {
+            if r11CellIndex < r11Cells.count {
+                r11StartCell(now: now)
+            } else {
+                r11Finish()
+            }
+            return
+        }
+        guard let source = r11Source else { return }
+        let scheme = r11CurrentScheme
+        let due = source.dueEvents(for: canvas.bounds.size, at: now)
+
+        var produced = false
+        for event in due {
+            r11Apply(event)
+            // «Дало геометрию» — в активном штрихе появились вершины. Одного сэмпла для
+            // геометрии не хватает: у штриха в этот момент 0 вершин, и схема B кадр не просит.
+            if (strokeVertexCounts.last ?? 0) > 0 { produced = true }
+            if scheme == .a {
+                // Текущий путь ввода: кадр по каждому событию, если буферы свободны (как
+                // `appendSamples`). Именно отсюда второй коммит в том же цикле UI.
+                // Предел — `maxFramesInFlight` (2 из 3 буферов), как у `requestFrame`: без
+                // запаса пул исчерпывается, `nextDrawable` ждёт 16 мс, и схема упирается
+                // в буферы вместо того, чтобы показать, сколько кадров она выпускает.
+                if framesInFlight < maxFramesInFlight { _ = render() } else { needsFrame = true }
+            }
+        }
+        // Хвост: событие пришло в простой (кадр не состоялся из-за простоя буфера) — дожать его,
+        // иначе ячейка не закроется: она ждёт пустой `pendingEvents` и ноль кадров в полёте.
+        // Правило «один коммит на цикл» здесь тоже действует: дожатие ждёт следующего тика, а не
+        // выпускает второй кадр в том же цикле.
+        let idleDrain = due.isEmpty && !pendingEvents.isEmpty && framesInFlight == 0
+            && lastCommitCycle != uiCycle
+        if scheme == .b, produced || idleDrain {
+            if idleDrain {
+                _ = render()
+            } else if framesInFlight < maxFramesInFlight, lastCommitCycle != uiCycle {
+                _ = render()
+            } else {
+                needsFrame = true
+            }
+        }
+        if source.isExhausted, due.isEmpty, pendingEvents.isEmpty, framesInFlight == 0 {
+            r11CloseCell()
+        }
+    }
+
+    private func r11StartCell(now: Double) {
+        guard let source = r11Source, r11CellIndex < r11Cells.count else { return }
+        let def = r11Cells[r11CellIndex]
+        r11CellIndex += 1
+        selectPath(.native)
+        cellStateOverride = def.name
+        beginCell(source: .replay)
+        cellStateOverride = nil
+        target = .replay
+        cellStartedAt = now
+        r11Commits.removeAll(keepingCapacity: true)
+        r11FrameNo = 0
+        lastCommitCycle = -1
+        cycleCommits = 0
+        r11LastFrameAt = now
+        source.restart(at: now)
+        R5Log.write("R11: ячейка %d из %d, схема %@, событий %d, путь native — старт",
+                    r11CellIndex, r11Cells.count, def.scheme.rawValue, source.eventCount)
+    }
+
+    /// Одно событие синтетического ввода по тому же пути, что живое: сэмплы в активный штрих,
+    /// строка `pendingEvents` для замера, пересчёт геометрии последнего штриха.
+    private func r11Apply(_ event: R11Event) {
+        if event.beginsStroke || strokes.isEmpty {
+            strokes.append(Stroke(kind: Dump.kindPencil, samples: [], delivered: 0, predicted: 0))
+            strokeBuffers.append(nil)
+            strokeVertexCounts.append(0)
+        }
+        var stroke = strokes[strokes.count - 1]
+        for point in event.points {
+            stroke.samples.append(TouchSample(x: point.x, y: point.y,
+                                              pressure: point.pressure, t: event.scheduled))
+        }
+        stroke.delivered += 1
+        strokes[strokes.count - 1] = stroke
+        if !closingCell, LatencyLog.shared.currentCell != nil {
+            pendingEvents.append(PendingEvent(t0: event.scheduled, tProc: CACurrentMediaTime(),
+                                              samples: event.points.count, stroke: strokes.count))
+            Self.signposter.emitEvent("input")
+        }
+        rebuildLastStroke()
+    }
+
+    private func r11CloseCell() {
+        guard r11CellIndex > 0, r11CellIndex <= r11Cells.count else { return }
+        let def = r11Cells[r11CellIndex - 1]
+        // Имя ячейки в `latency.csv` строит `Cell.name`: источник, путь, состояние. Путь
+        // в колонке называется `static` (`GeometryPath.native.rawValue`), а не `native`.
+        let name = "replay_\(path.rawValue)_\(def.name)"
+        endCell()
+        var perCycle: [Int: Int] = [:]
+        for commit in r11Commits { perCycle[commit.cycle, default: 0] += 1 }
+        let multi = perCycle.values.filter { $0 > 1 }.count
+        let empty = r11Commits.filter { $0.newVerts == 0 }.count
+        let shown = r11Commits.filter { $0.shown }.count
+        R11Log.append(r11Commits.map { commit in
+            "\(name),\(def.scheme.rawValue),\(commit.frame),\(commit.verts),\(commit.newVerts),"
+            + "\(commit.ordinal),\(commit.shown ? 1 : 0)\n"
+        })
+        R5Log.write("R11: ячейка %@ (%@): коммитов %d, без новой геометрии %d, циклов UI "
+                    + "с двумя и более коммитами %d, показано %d",
+                    name, def.scheme.rawValue, r11Commits.count, empty, multi, shown)
+        r11Commits.removeAll(keepingCapacity: true)
+    }
+
+    private func r11Finish() {
+        guard r11Source != nil else { return }
+        r11Source = nil
+        R5Log.write("R11: конец, повисших кадров снято %d", r11StuckFrames)
+    }
+
+    private func r11MarkShown(_ index: Int, _ shown: Bool) {
+        guard index < r11Commits.count else { return }
+        r11Commits[index].shown = shown
     }
 
     /// Второй слой двойного замера: та же панель, но путь фиксирован на весь клип.
@@ -2460,6 +2730,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             }
             inFlight.attach(drawable: drawable, commandBuffer: commandBuffer)
             record = inFlight
+            if r11Source != nil { r11LastRecord = inFlight }
             frameIndex += 1
             framesInFlight += 1
             LatencyLog.shared.frameSubmitted()
@@ -2486,6 +2757,26 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         if let runner = scaleRunner {
             runner.attach(drawable: drawable, commandBuffer: commandBuffer,
                           waitUs: (tDrawable - tFrame) * 1e6)
+        }
+        // R11: запись о коммите — ДО `present`, иначе обработчик показа на этот буфер не встанет.
+        // `новых_вершин` — вершины активного штриха: ноль значит, что кадр не несёт нового
+        // содержимого (тот самый кадр, который схема B не выпускает), даже если на экране
+        // остаётся геометрия прошлых штрихов.
+        if r11Source != nil {
+            r11FrameNo += 1
+            if lastCommitCycle != uiCycle { cycleCommits = 0 }
+            cycleCommits += 1
+            lastCommitCycle = uiCycle
+            r11LastFrameAt = CACurrentMediaTime()
+            r11Commits.append(R11Commit(frame: r11FrameNo,
+                                        verts: strokeVertexCounts.reduce(0, +),
+                                        newVerts: strokeVertexCounts.last ?? 0,
+                                        cycle: uiCycle, ordinal: cycleCommits, shown: false))
+            let index = r11Commits.count - 1
+            drawable.addPresentedHandler { [weak self] presented in
+                let shown = presented.presentedTime > 0
+                DispatchQueue.main.async { self?.r11MarkShown(index, shown) }
+            }
         }
         Self.signposter.endInterval("encode", encodeInterval)
         if transactional {

@@ -15,7 +15,7 @@ APP_PATH := $(DD)/Build/Products/$(CONFIG)-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair r11 pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -214,6 +214,13 @@ r10: ## R10: масштаб документа 1k/10k/50k и 1M точек, ка
 	@mkdir -p reports
 	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE) CONFIG=Release
 	DEVICE=$(DEVICE) tools/r10_scale.sh
+
+r11: ## R11: две схемы кадра на одном вводе — A, B, A (DEVICE, TEAM)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@test -n "$(TEAM)" || { echo "нужен TEAM: Xcode → Settings → Accounts → Team ID"; exit 1; }
+	@mkdir -p reports
+	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE) CONFIG=Release
+	DEVICE=$(DEVICE) tools/r11_sched.sh
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 
