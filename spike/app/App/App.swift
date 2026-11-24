@@ -383,6 +383,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     private var cycleCommits = 0
     /// Записи о коммитах текущей ячейки: пишутся в CSV, когда ячейка закроется.
     private var r11Commits: [R11Commit] = []
+    /// Почему начался этот кадр: `событие`, `геометрия`, `дожатие`, `показ`, `запрос`, `тик`.
+    /// Колонка нужна, чтобы отличить кадр по вводу от кадра, выпущенного повтором после показа, —
+    /// ровно этого разбора не хватило проверке V2 в R11.
+    private var r11Reason = "тик"
     /// Номер кадра в пределах ячейки — по нему разбор отличает кадры одной ячейки от другой.
     private var r11FrameNo = 0
     /// Прогон запущен. До этого ячейки не начинаются: первая ячейка иначе стартует тиком
@@ -2131,8 +2135,11 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
                 // из него система не увидит как «коммит внутри обновления» — немедленный показ
                 // так не включается. Кадр уходит из первой фазы обновления (`afterEventDispatch`).
                 pendingRender = true
-            } else if render() {
-                needsFrame = false
+            } else {
+                r11Reason = "тик"
+                if render() {
+                    needsFrame = false
+                }
             }
         }
         // Панель обновляется 4 раза в секунду, а не каждый кадр: иначе обновление текста само
@@ -2159,6 +2166,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             needsFrame = true
             return
         }
+        r11Reason = fromPresentation ? "показ" : "запрос"
         render()
     }
 
@@ -2262,7 +2270,12 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
                 // Предел — `maxFramesInFlight` (2 из 3 буферов), как у `requestFrame`: без
                 // запаса пул исчерпывается, `nextDrawable` ждёт 16 мс, и схема упирается
                 // в буферы вместо того, чтобы показать, сколько кадров она выпускает.
-                if framesInFlight < maxFramesInFlight { _ = render() } else { needsFrame = true }
+                if framesInFlight < maxFramesInFlight {
+                    r11Reason = "событие"
+                    _ = render()
+                } else {
+                    needsFrame = true
+                }
             }
         }
         // Хвост: событие пришло в простой (кадр не состоялся из-за простоя буфера) — дожать его,
@@ -2273,8 +2286,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             && lastCommitCycle != uiCycle
         if scheme == .b, produced || idleDrain {
             if idleDrain {
+                r11Reason = "дожатие"
                 _ = render()
             } else if framesInFlight < maxFramesInFlight, lastCommitCycle != uiCycle {
+                r11Reason = "геометрия"
                 _ = render()
             } else {
                 needsFrame = true
@@ -2342,7 +2357,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         let shown = r11Commits.filter { $0.shown }.count
         R11Log.append(r11Commits.map { commit in
             "\(name),\(def.scheme.rawValue),\(commit.frame),\(commit.verts),\(commit.newVerts),"
-            + "\(commit.ordinal),\(commit.shown ? 1 : 0)\n"
+            + "\(commit.events),\(commit.ordinal),\(commit.reason),\(commit.shown ? 1 : 0)\n"
         })
         R5Log.write("R11: ячейка %@ (%@): коммитов %d, без новой геометрии %d, циклов UI "
                     + "с двумя и более коммитами %d, показано %d",
@@ -2809,12 +2824,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             r11Commits.append(R11Commit(frame: r11FrameNo,
                                         verts: strokeVertexCounts.reduce(0, +),
                                         newVerts: strokeVertexCounts.last ?? 0,
-                                        cycle: uiCycle, ordinal: cycleCommits, shown: false))
+                                        events: events.count, cycle: uiCycle, ordinal: cycleCommits,
+                                        reason: r11Reason, shown: false))
             let index = r11Commits.count - 1
             drawable.addPresentedHandler { [weak self] presented in
                 let shown = presented.presentedTime > 0
                 DispatchQueue.main.async { self?.r11MarkShown(index, shown) }
             }
+            // Причина относится к одному кадру: следующий кадр объявит свою.
+            r11Reason = "прочее"
         }
         Self.signposter.endInterval("encode", encodeInterval)
         if transactional {
@@ -2869,6 +2887,11 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         Self.signposter.emitEvent("submitted", id: signpostID)
         record?.submitted(at: committedAt)
         tipRecord?.submitted(at: committedAt)
+        // Обещанный кадр выпущен — долг снят. Без этой строки `needsFrame`, поднятый «буфер
+        // занят» (`requestFrame`, `r11Tick`), оставался поднятым навсегда: `onFramePresented`
+        // на каждом показе видел долг и выпускал ещё один кадр без события. Проверка V2 нашла
+        // это в R11 (50/52/39 коммитов без события) — чиним в корне, для всех схем сразу.
+        needsFrame = false
         return true
     }
 

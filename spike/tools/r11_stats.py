@@ -94,11 +94,14 @@ def main():
         if name is None:
             continue
         event = number(row, "event", args.latency)
-        if event <= WARMUP_EVENTS:
-            continue
+        # Число проверяется до отсева прогрева: NaN или минус в прогревочной строке — это
+        # порча файла, а не повод её молча выбросить (нашла самопроверка: она портит первую
+        # строку ячейки, и такая порча проходила с кодом 0).
         value = number(row, "latency_ms", args.latency)
         if value < 0:
             fail("отрицательная задержка %.3f в строке %r" % (value, row))
+        if event <= WARMUP_EVENTS:
+            continue
         latencies.setdefault(name, []).append(value)
 
     for name, scheme in CELLS:
@@ -110,6 +113,7 @@ def main():
 
     # --- кадры по ячейкам ----------------------------------------------------------------
     frames = {}
+    frames_seen = {}
     for row in frames_rows:
         name = cell_name(row.get("ячейка", ""))
         if name is None:
@@ -118,11 +122,29 @@ def main():
         new_verts = number(row, "новых_вершин", args.frames)
         ordinal = number(row, "коммит_в_цикле", args.frames)
         shown = number(row, "показан", args.frames)
+        if "причина" not in row:
+            fail("%s: нет колонки `причина` — без неё не отличить кадр по вводу от дубля "
+                 "после показа" % args.frames)
+        frame_no = number(row, "кадр", args.frames)
+        seen = frames_seen.setdefault(name, set())
+        if frame_no in seen:
+            fail("кадр %d ячейки %s записан дважды в %s" % (int(frame_no), name, args.frames))
+        seen.add(frame_no)
+        reason = row.get("причина", "").strip()
         stats = frames.setdefault(name, {"scheme": scheme, "commits": 0, "empty": 0,
-                                         "multi": 0, "shown": 0})
+                                         "multi": 0, "shown": 0, "reasons": {},
+                                         "repeat_empty": 0})
         stats["commits"] += 1
+        stats["reasons"][reason] = stats["reasons"].get(reason, 0) + 1
+        consumed = number(row, "событий", args.frames)
         if new_verts == 0:
             stats["empty"] += 1
+            # Кадр после показа, не забравший ни одного события и не давший новых вершин, —
+            # дубль: система показала кадр, долга нет, а приложение всё равно выпустило ещё
+            # один. Проверка V2 нашла их в R11 (50/52/39 в трёх ячейках) — теперь они обязаны
+            # быть нулём. Кадр, забравший подъём пера, сюда не попадает: событие было.
+            if reason == "показ" and consumed == 0:
+                stats["repeat_empty"] += 1
         # Цикл с двумя коммитами: второй (и следующий) коммит в том же цикле UI.
         if ordinal >= 2:
             stats["multi"] += 1
@@ -155,6 +177,10 @@ def main():
         print("%-6s %-6s %5d %8.2f %8.2f %8.2f %9d %7d %9d %9d"
               % (name, scheme, len(values), p50, p95, p99, frame_stats["commits"],
                  frame_stats["empty"], frame_stats["multi"], frame_stats["shown"]))
+        reasons = ", ".join("%s %d" % (key or "—", count)
+                            for key, count in sorted(frame_stats["reasons"].items()))
+        print("       причины кадров: %s; повторов после показа без события %d"
+              % (reasons, frame_stats["repeat_empty"]))
         summary.append([name, scheme, len(values) and "%d" % len(values),
                         "%.3f" % p50, "%.3f" % p95, "%.3f" % p99,
                         str(frame_stats["commits"]), str(frame_stats["empty"]),
@@ -206,6 +232,12 @@ def main():
              "правило «нет геометрии — нет кадра» не работает" % (b_share * 100, a_share * 100))
     print("R11: пустых кадров в B %.1f %% против %.1f %% в A, циклов с двумя коммитами в B — %d"
           % (b_share * 100, a_share * 100, b_multi))
+    for name, scheme in CELLS:
+        repeats = frames[name]["repeat_empty"]
+        if repeats:
+            fail("в ячейке %s (%s) %d кадров выпущены повтором после показа и не несли нового "
+                 "события: долг кадра не снимается после удачного коммита — это дубли, "
+                 "и число Δ по такой ячейке недействительно" % (name, scheme, repeats))
 
     summary.append(["delta", "B-A", "", "", "%.3f" % (b_p95 - a_p95), "%.3f" % (b_p99 - a_p99),
                     "", "", "", ""])

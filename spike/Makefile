@@ -221,6 +221,8 @@ r11: ## R11: две схемы кадра на одном вводе — A, B, A
 	@mkdir -p reports
 	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE) CONFIG=Release
 	DEVICE=$(DEVICE) tools/r11_sched.sh
+	python3 -I tools/r11_stats.py
+	python3 -I tools/r11_selftest.py
 
 r12: ## R12: граница C ABI и wasm-bindgen + сборка композиции 30 плагинов (хост)
 	@mkdir -p reports logs/r12
