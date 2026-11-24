@@ -291,8 +291,14 @@ def sanity(frames, cells, source):
         if median < COST_MIN_MS or median > COST_MAX_MS:
             fail("ячейка %s/%s/%s: медиана стоимости %.4f мс вне 0,05…2000 мс — единицы "
                  "не те" % (key[0], key[1], key[2], median))
+    # Колонка обязательна: без неё проверка 60 Гц молча выключалась, и испорченный файл проходил
+    # приёмку с кодом 0 (нашла проверка V2).
+    if not shown or "интервал_мкс" not in shown[0]:
+        fail("в %s нет колонки интервал_мкс — частота кадров не проверяется" % source)
     intervals = [number(row, "интервал_мкс", source) for row in shown
-                 if "интервал_мкс" in row and number(row, "интервал_мкс", source) > 0]
+                 if number(row, "интервал_мкс", source) > 0]
+    if not intervals:
+        fail("в %s ни одного положительного интервала кадров: частота не проверяется" % source)
     if intervals:
         median = percentile(intervals, 0.50)
         low = FRAME_INTERVAL_US * (1 - FRAME_INTERVAL_TOLERANCE)

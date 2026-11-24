@@ -12,7 +12,8 @@
   3. контроль дрейфа: строки `10k-control` удалены;
   4. пустая ячейка: удалены все кадры `50k/D/zoomanim`;
   5. NaN: одно время кадра заменено на `nan`;
-  6. мало кадров: в `1k/A/fit` оставлено 10 показанных кадров (порог — 30).
+  6. мало кадров: в `1k/A/fit` оставлено 10 показанных кадров (порог — 30);
+  7. нет колонки `интервал_мкс`: проверка 60 Гц обязана отказать, а не промолчать.
 
 usage: python3 -I tools/r10_selftest.py [--frames F] [--docs D] [--stroke S]
 """
@@ -40,12 +41,6 @@ def save(path, fields, rows):
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
-
-
-def run(stats_csv):
-    result = subprocess.run([sys.executable, "-I", STATS, "--csv", stats_csv],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return result.returncode
 
 
 def main():
@@ -110,6 +105,12 @@ def main():
                 continue
         few.append(row)
     cases.append(case("мало-кадров", few, docs, True))
+
+    # Колонка `интервал_мкс` без неё проверка 60 Гц молча выключалась и приёмка давала код 0
+    # на испорченном файле (нашла проверка V2). Здесь колонка удалена целиком.
+    without_interval = [{key: value for key, value in row.items() if key != "интервал_мкс"}
+                        for row in frames]
+    cases.append(case("нет-колонки-интервала", without_interval, docs, True))
 
     failures = 0
     try:
