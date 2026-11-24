@@ -10,8 +10,10 @@
     штриха по обоим путям;
   • нет контроля дрейфа (`10k-control`);
   • числа не проходят проверку правдоподобия: нулевые или отрицательные времена, медиана
-    стоимости ячейки вне 0,05…2000 мс, медиана интервала кадров не 60 Гц ± 5 % —
-    так ловится перепутанная единица (мкс под метками мс и наоборот);
+    стоимости ячейки вне 0,05…2000 мс, медиана интервала кадров не 60 Гц ± 5 %, открытие 1M
+    вне 5…10000 мс, геометрия события вне 1…100000 мкс, footprint вне 1000…4000000 КБ,
+    построение документа не положительно — так ловится перепутанная единица;
+  • W4/E5 или E8 провалены (код возврата 1, чтобы `make r10` не зеленел на провале гейта);
   • «R10: конец» не был записан (тогда файлов вообще нет).
 
 Печатает p50/p95/p99 стоимости кадра по каждой ячейке, вердикт W4/E5 и E8 — числами,
@@ -49,6 +51,17 @@ E8_OPEN_PASS = 1000.0   # мс
 E8_OPEN_FAIL = 2000.0
 E8_DRAW_PASS = 20.0     # мс
 E8_DRAW_FAIL = 33.0
+
+# Правдоподобие файлов, которые до сих пор только читались для таблиц: открытие не может
+# занять меньше 5 мс (генерация и загрузка в GPU на этом устройстве), геометрия события
+# длинного штриха — меньше 1 мкс. Так ловится перепутанная единица и выдуманное число.
+OPEN_MIN_MS = 5.0
+OPEN_MAX_MS = 10000.0
+GEOMETRY_MIN_US = 1.0
+GEOMETRY_MAX_US = 100000.0
+BUILD_MIN_MS = 0.1
+FOOTPRINT_MIN_KB = 1000.0
+FOOTPRINT_MAX_KB = 4000000.0
 
 
 def fail(message):
@@ -100,6 +113,7 @@ def main():
     frames = read_csv(args.frames)
     docs = read_csv(args.docs)
     strokes = read_csv(args.stroke)
+    check_docs(docs, args.docs)
 
     # --- Кадры: ячейки, N, стоимости -------------------------------------------------------
     # Пропущенные компоновщиком кадры (`показан` = 0) в стоимость не входят: это не наш кадр.
@@ -149,6 +163,7 @@ def main():
     sanity(frames, cells, args.frames)
 
     summary = []
+    gate_failures = []
     print("R10: строк кадров %d, из них не показаны компоновщиком %d (в стоимость не входят)"
           % (len(frames), skipped))
     print("R10: стоимость кадра, мс (кодирование + gpu), все кадры фазы / установившийся режим")
@@ -183,6 +198,8 @@ def main():
         gate[variant] = p95
         verdict = "держит" if p95 <= W4_P95_PASS else (
             "провал" if p95 > W4_P95_FAIL else "между порогом и провалом")
+        if p95 > W4_P95_FAIL:
+            gate_failures.append("W4/E5, 10k %s: p95 %.2f мс > %.1f" % (variant, p95, W4_P95_FAIL))
         label = " (текущий код)" if variant == "A" else ""
         print("W4/E5: 10k %s%s p95=%.2f мс, p99=%.2f мс, N=%d — %s"
               % (variant, label, p95, percentile(values, 0.99), len(values), verdict))
@@ -198,6 +215,9 @@ def main():
         value = number(row, "открытие_мс", args.docs)
         if value < 0:
             continue
+        if value < OPEN_MIN_MS or value > OPEN_MAX_MS:
+            fail("открытие 1M %.3f мс вне %.1f…%.0f мс в строке %r — не та единица или опечатка"
+                 % (value, OPEN_MIN_MS, OPEN_MAX_MS, row))
         variant = row["вариант"].strip()
         opens[variant] = value
     absent = [variant for variant in VARIANTS if variant not in opens]
@@ -209,6 +229,9 @@ def main():
         value = opens[variant]
         verdict = "держит" if value <= E8_OPEN_PASS else (
             "провал" if value > E8_OPEN_FAIL else "между порогом и провалом")
+        if value > E8_OPEN_FAIL:
+            gate_failures.append("E8, открытие 1M %s: %.1f мс > %.0f"
+                                 % (variant, value, E8_OPEN_FAIL))
         print("E8: открытие 1M %s %.1f мс — %s" % (variant, value, verdict))
         summary.append(["E8-открытие", "1m", variant, "fit", "", "", "%.1f" % value, "", "", "", ""])
 
@@ -216,7 +239,11 @@ def main():
     drawing = {}
     for row in strokes:
         path = row["путь"].strip()
-        cost = (number(row, "геометрия_мкс", args.stroke)
+        geometry = number(row, "геометрия_мкс", args.stroke)
+        if geometry < GEOMETRY_MIN_US or geometry > GEOMETRY_MAX_US:
+            fail("геометрия события %.3f мкс вне %.1f…%.0f мкс в строке %r — не та единица"
+                 % (geometry, GEOMETRY_MIN_US, GEOMETRY_MAX_US, row))
+        cost = (geometry
                 + number(row, "кодирование_мкс", args.stroke)
                 + number(row, "gpu_мкс", args.stroke)) / 1000.0
         if cost < 0:
@@ -234,6 +261,9 @@ def main():
         p95 = percentile(values, 0.95)
         verdict = "держит" if p95 <= E8_DRAW_PASS else (
             "провал" if p95 > E8_DRAW_FAIL else "между порогом и провалом")
+        if p95 > E8_DRAW_FAIL:
+            gate_failures.append("E8, рисование %s: p95 %.2f мс > %.0f"
+                                 % (path, p95, E8_DRAW_FAIL))
         print("E8: рисование %s p95=%.2f мс, p99=%.2f мс, геометрия p95=%.2f мс, событий %d — %s"
               % (path, p95, percentile(values, 0.99),
                  geometry_p95(strokes, path, args.stroke) / 1000.0,
@@ -270,6 +300,25 @@ def main():
                          "p99_мс", "N_установившийся", "p50у_мс", "p95у_мс"])
         writer.writerows(summary)
     print("R10: сводка записана в %s, строк %d" % (args.csv, len(summary)))
+    if gate_failures:
+        # Провал гейта — это тоже непройденная приёмка: иначе `make r10` зеленеет на провале
+        # гейта, и от код возврата ничего не остаётся.
+        fail("гейт провален: " + "; ".join(gate_failures))
+
+
+def check_docs(rows, source):
+    """Правдоподобие `r10-docs.csv`: до сих пор файл читался только для таблиц."""
+    for row in rows:
+        build = number(row, "построение_мс", source)
+        if build <= BUILD_MIN_MS:
+            fail("построение документа %.3f мс в строке %r: сборка не может быть мгновенной"
+                 % (build, row))
+        before = number(row, "footprint_до_кб", source)
+        after = number(row, "footprint_после_кб", source)
+        for value in (before, after):
+            if value < FOOTPRINT_MIN_KB or value > FOOTPRINT_MAX_KB:
+                fail("footprint %.1f КБ вне %.0f…%.0f КБ в строке %r — не та единица"
+                     % (value, FOOTPRINT_MIN_KB, FOOTPRINT_MAX_KB, row))
 
 
 def sanity(frames, cells, source):

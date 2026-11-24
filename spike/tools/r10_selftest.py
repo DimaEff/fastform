@@ -3,8 +3,8 @@
 """R10: самопроверка приёмки — приёмка обязана падать на испорченном входе.
 
 Приёмка, которая проходит всегда, ничего не проверяет. Этот скрипт берёт настоящие CSV прогона,
-портит их шестью способами и требует, чтобы `r10_stats.py` на каждой порче вернул код 1, а на
-нетронутой копии — 0. Всё делается во временном каталоге: настоящие файлы не меняются.
+портит их одиннадцатью способами и требует, чтобы `r10_stats.py` на каждой порче вернул код 1,
+а на нетронутой копии — 0. Всё делается во временном каталоге: настоящие файлы не меняются.
 
 Порчи:
   1. единицы: `кодирование_мкс` и `gpu_мкс` поделены на 1000 (мкс прочитаны как мс);
@@ -13,7 +13,11 @@
   4. пустая ячейка: удалены все кадры `50k/D/zoomanim`;
   5. NaN: одно время кадра заменено на `nan`;
   6. мало кадров: в `1k/A/fit` оставлено 10 показанных кадров (порог — 30);
-  7. нет колонки `интервал_мкс`: проверка 60 Гц обязана отказать, а не промолчать.
+  7. нет колонки `интервал_мкс`: проверка 60 Гц обязана отказать, а не промолчать;
+  8. память в 10 раз: `footprint_до_кб` и `footprint_после_кб` умножены на 10;
+  9. геометрия события /1000: `r10-stroke.csv` был нечитаемым для проверки;
+ 10. открытие 1M за 1,0 мс: правдоподобие открытия;
+ 11. провал гейта при целых числах: 10k/A стоит в 5 раз дороже — приёмка обязана вернуть 1.
 
 usage: python3 -I tools/r10_selftest.py [--frames F] [--docs D] [--stroke S]
 """
@@ -52,19 +56,22 @@ def main():
 
     frames_fields, frames = load(args.frames)
     docs_fields, docs = load(args.docs)
+    stroke_fields, strokes = load(args.stroke)
 
     work = tempfile.mkdtemp(prefix="r10selftest-")
     cases = []
 
-    def case(name, frames_rows, docs_rows, expect_fail):
+    def case(name, frames_rows, docs_rows, expect_fail, stroke_rows=None):
         directory = os.path.join(work, name)
         os.makedirs(directory)
         fpath = os.path.join(directory, "frames.csv")
         dpath = os.path.join(directory, "docs.csv")
+        spath = os.path.join(directory, "stroke.csv")
         save(fpath, frames_fields, frames_rows)
         save(dpath, docs_fields, docs_rows)
-        # Кадры и документы лежат в одном каталоге: `--frames`/`--docs` указывают на них явно.
-        return (name, fpath, dpath, expect_fail)
+        save(spath, stroke_fields, strokes if stroke_rows is None else stroke_rows)
+        # Все три файла лежат в одном каталоге: пути передаются дальше явно.
+        return (name, fpath, dpath, spath, expect_fail)
 
     cases.append(case("эталон", frames, docs, False))
 
@@ -112,12 +119,36 @@ def main():
                         for row in frames]
     cases.append(case("нет-колонки-интервала", without_interval, docs, True))
 
+    # Ниже — порчи в файлах, которые до сих пор только читались для таблиц (нашла проверка V2).
+    heavy = [dict(row) for row in docs]
+    for row in heavy:
+        for key in ("footprint_до_кб", "footprint_после_кб"):
+            row[key] = "%.1f" % (float(row[key]) * 10.0)
+    cases.append(case("память-в-10-раз", frames, heavy, True))
+
+    scaled_geometry = [dict(row) for row in strokes]
+    for row in scaled_geometry:
+        row["геометрия_мкс"] = "%.4f" % (float(row["геометрия_мкс"]) / 1000.0)
+    cases.append(case("геометрия-в-1000-раз-меньше", frames, docs, True, scaled_geometry))
+
+    instant_open = [dict(row) for row in docs]
+    for row in instant_open:
+        if row["документ"] == "1m" and row["вариант"] == "A":
+            row["открытие_мс"] = "1.0"
+    cases.append(case("открытие-1-мс", frames, instant_open, True))
+
+    slow = [dict(row) for row in frames]
+    for row in slow:
+        if row["документ"] == "10k" and row["вариант"] == "A":
+            row["кодирование_мкс"] = "%.3f" % (float(row["кодирование_мкс"]) * 5.0)
+    cases.append(case("гейт-провален", slow, docs, True))
+
     failures = 0
     try:
-        for name, fpath, dpath, expect_fail in cases:
+        for name, fpath, dpath, spath, expect_fail in cases:
             code = subprocess.run(
                 [sys.executable, "-I", STATS, "--frames", fpath, "--docs", dpath,
-                 "--stroke", args.stroke, "--csv", os.path.join(work, name + ".csv")],
+                 "--stroke", spath, "--csv", os.path.join(work, name + ".csv")],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
             ok = (code != 0) if expect_fail else (code == 0)
             print("R10 самопроверка: %-20s ожидался код %s, получен %d — %s"
