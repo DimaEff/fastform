@@ -4,7 +4,12 @@
 Читает `reports/r13-probe.csv` (или файл из `--csv`) и проверяет объявленное в
 `runs/R13-pencilkit-probe.md`: шапка на месте, строки есть, в ячейке A не меньше 300 кадров
 штриха, `ожидается_немедленный_показ` и `фаза_низкой_задержки` — только 0 или 1, время конечно,
-`штрих` = 1, номер обновления не повторяется. Печатает доли и квантили `опережение_мс`, затем
+`штрих` = 1, номер обновления не повторяется, `опережение_мс` сходится с
+`(estimatedPresentationTime − modelTime) × 1000` и лежит в −100…100 мс, номера обновлений идут
+подряд с 1, `modelTime` растёт от строки к строке, а если есть ячейка B — есть и служебная
+строка `# ячейка B: wantsImmediatePresentation = true`, стоящая ровно между ячейками A и B:
+без неё и без её места нечем подтвердить, что заявка на немедленный показ действительно
+включалась после пассивной ячейки. Печатает доли и квантили `опережение_мс`, затем
 вердикт: «выдаётся», «не выдаётся» или «нужна ячейка B».
 
 Код возврата 1 — журнал непригоден или нужная ячейка не снята; это отказ приёмки, а не вердикт.
@@ -41,22 +46,28 @@ def percentile(values: list[float], p: float) -> float:
 
 def read(path: Path):
     if not path.exists():
-        return None, refuse(f"нет файла {path} — сначала make r13")
+        return None, None, refuse(f"нет файла {path} — сначала make r13")
     rows = []
+    comments = []
     header = None
     with open(path, newline="", encoding="utf-8") as handle:
         for row in csv.reader(handle):
-            if not row or row[0].startswith("#"):
+            if not row:
+                continue
+            if row[0].startswith("#"):
+                # Позиция служебной строки в потоке данных важна: заявка на немедленный показ
+                # делается между ячейками A и B, и строка обязана стоять там же.
+                comments.append((len(rows), row[0]))
                 continue
             if header is None:
                 header = row
                 continue
             rows.append(row)
     if header != HEADER:
-        return None, refuse(f"шапка не та: {header}")
+        return None, None, refuse(f"шапка не та: {header}")
     if not rows:
-        return None, refuse("строк нет: ни один кадр штриха не записан")
-    return rows, 0
+        return None, None, refuse("строк нет: ни один кадр штриха не записан")
+    return rows, comments, 0
 
 
 def parse(rows):
@@ -91,6 +102,19 @@ def parse(rows):
                             ("опережение_мс", lead)):
             if not math.isfinite(value):
                 return None, refuse(f"строка {number}: {name} не конечно ({row})")
+        # Колонка опережения сверяется с двумя временами: без этого обнулённая колонка или
+        # `estimatedPresentationTime = modelTime` проходили приёмку с кодом 0 (нашла проверка V2).
+        computed = (present - model) * 1000
+        if abs(lead - computed) > 0.01:
+            return None, refuse(f"строка {number}: опережение {lead} мс не равно "
+                                f"(estimatedPresentationTime − modelTime) × 1000 = "
+                                f"{computed:.3f} мс")
+        # Правдоподобие: кадр не отстоит от «сейчас» на минуты. Ноль и минус допустимы — так
+        # выглядел бы немедленный показ, ради которого проба и поставлена; отсекаем только
+        # испорченные времена.
+        if not (-100.0 <= lead <= 100.0):
+            return None, refuse(f"строка {number}: опережение {lead} мс вне −100…100 мс — "
+                                f"время испорчено")
         cells[cell].append({"expected": expected, "lowlat": lowlat, "lead": lead,
                             "model": model, "present": present})
     return cells, 0
@@ -114,7 +138,7 @@ def main() -> int:
     parser.add_argument("--csv", default=str(DEFAULT), help="журнал пробы")
     args = parser.parse_args()
 
-    rows, code = read(Path(args.csv))
+    rows, comments, code = read(Path(args.csv))
     if rows is None:
         return code
     cells, code = parse(rows)
@@ -125,6 +149,32 @@ def main() -> int:
         return refuse(f"в ячейке A {len(cells['A'])} кадров штриха, нужно не меньше {TARGET}")
     if cells["B"] and len(cells["B"]) < TARGET:
         return refuse(f"в ячейке B {len(cells['B'])} кадров штриха, нужно не меньше {TARGET}")
+    # Колонка `ожидается_немедленный_показ` — ответ системы, а не наша заявка. Без служебной
+    # строки нечем подтвердить, что заявка вообще включалась, и «отказ системы» неотличим от
+    # «ячейку B сняли пассивно»: вердикт по B без неё недействителен.
+    request_lines = [position for position, line in comments
+                     if "wantsImmediatePresentation = true" in line]
+    if cells["B"] and not request_lines:
+        return refuse("в журнале есть ячейка B, но нет строки "
+                      "«# ячейка B: wantsImmediatePresentation = true» — заявка на немедленный "
+                      "показ не подтверждена")
+    # Строка заявки обязана стоять ровно на границе ячеек: после всех кадров A и до первого
+    # кадра B. Она пишется в той же ветке, что включает свойство; перенесённая в начало файла,
+    # она была бы надписью, а не свидетельством порядка (нашла проверка V2).
+    if cells["B"] and request_lines != [len(cells["A"])]:
+        return refuse("строка заявки стоит не между ячейками A и B (позиция %s, кадров A %d): "
+                      "порядок включения заявки не подтверждён"
+                      % (request_lines, len(cells["A"])))
+    # Номера обновлений идут подряд с 1, а `modelTime` растёт: журнал пишется по порядку, и
+    # разрыв в нумерации или убывание времени — потерянные/переставленные строки. Без этих
+    # проверок перестановка строк и пропуск номера проходили с кодом 0 (нашла проверка V2).
+    numbers = [int(row[0]) for row in rows]
+    if numbers != list(range(1, len(rows) + 1)):
+        return refuse("номера обновлений не идут подряд с 1: строки потеряны или переставлены")
+    times = [float(row[5]) for row in rows]
+    if any(later <= earlier for earlier, later in zip(times, times[1:])):
+        return refuse("modelTime не растёт от строки к строке: строки переставлены или время "
+                      "испорчено")
 
     a_ones = describe("A", cells["A"])
     b_ones = describe("B", cells["B"]) if cells["B"] else None
@@ -143,7 +193,7 @@ def main() -> int:
     else:
         print(f"вердикт: не выдаётся — ни в пассивной ячейке A, ни в ячейке B с заявкой "
               f"немедленного показа нет (0 из {len(cells['A'])} и 0 из {len(cells['B'])}); "
-              f"на этом железе и версии системы режима нет")
+              f"система не отметила немедленный показ ни в одном кадре штриха")
     return 0
 
 

@@ -46,7 +46,27 @@ def run_stats(path: Path) -> subprocess.CompletedProcess:
 
 
 def rows_of(lines: list[str]) -> list[list[str]]:
-    return [line.split(",") for line in lines]
+    # Служебные строки `# …` (переход A → B) и пустые — не данные: приёмка их пропускает,
+    # значит и порчи строятся только по строкам кадров. Настоящий журнал содержит такую
+    # строку, и без этого фильтра самопроверка падала индексом на ней.
+    return [line.split(",") for line in lines
+            if line.strip() and not line.startswith("#")]
+
+
+def render(rows: list[list[str]], evidence=True) -> str:
+    """Собирает файл обратно. Если в нём есть кадры ячейки B, приёмка требует строку заявки —
+    подкладываем её всем порчам, кроме двух, что проверяют само это требование: `evidence=False`
+    (строки нет) и `evidence="top"` (строка стоит в начале файла, а не между A и B)."""
+    lines = [",".join(row) for row in rows]
+    if evidence and any(len(row) > 1 and row[1] == "B" for row in rows[1:]) \
+            and not any(line.startswith("#") for line in lines):
+        if evidence == "top":
+            insert_at = 1
+        else:
+            insert_at = next(index for index, row in enumerate(rows)
+                             if len(row) > 1 and row[1] == "B")
+        lines.insert(insert_at, "# ячейка B: wantsImmediatePresentation = true")
+    return "\n".join(lines) + "\n"
 
 
 def corruptions(lines: list[str]):
@@ -55,6 +75,12 @@ def corruptions(lines: list[str]):
     def replace(index: int, column: int, value: str):
         result = [list(row) for row in rows]
         result[index][column] = value
+        return result
+
+    def map_rows(change):
+        result = [list(row) for row in rows]
+        for row in result[1:]:
+            change(row)
         return result
 
     def short_a() -> list[list[str]]:
@@ -71,6 +97,14 @@ def corruptions(lines: list[str]):
             row[3] = "0"
         return result
 
+    def swap_times():
+        # Оба времени переезжают вместе: опережение остаётся согласованным, и порча ловит
+        # именно проверку монотонности `modelTime`, а не сходимость колонки.
+        result = [list(row) for row in rows]
+        for column in (5, 6):
+            result[1][column], result[2][column] = result[2][column], result[1][column]
+        return result
+
     return [
         ("NaN в modelTime", lambda: replace(5, 5, "nan")),
         ("ожидается = 2", lambda: replace(5, 3, "2")),
@@ -81,6 +115,15 @@ def corruptions(lines: list[str]):
         ("строк нет", lambda: [rows[0]]),
         ("бесконечность в опережении", lambda: replace(5, 7, "inf")),
         ("в A ноль единиц и нет B", lambda: zero_expected()),
+        # Ячейка B без строки заявки: колонка `ожидается_немедленный_показ` — ответ системы,
+        # без служебной строки нельзя утверждать, что заявка вообще была.
+        ("B без строки заявки", lambda: [list(row) for row in rows], False),
+        ("строка заявки в начале файла", lambda: [list(row) for row in rows], "top"),
+        # Ниже — дыры, найденные проверкой V2: все они раньше давали код 0.
+        ("опережение обнулено", lambda: map_rows(lambda row: row.__setitem__(7, "0.000"))),
+        ("показ равен modelTime", lambda: map_rows(lambda row: row.__setitem__(6, row[5]))),
+        ("время пошло назад", lambda: swap_times()),
+        ("номер обновления пропущен", lambda: replace(300, 0, "999")),
     ]
 
 
@@ -104,9 +147,9 @@ def main() -> int:
             print(f"ПРОВАЛ: нетронутая копия отвергнута: {result.stderr.strip()}",
                   file=sys.stderr)
 
-        for name, build in corruptions(source):
-            path.write_text("\n".join(",".join(row) for row in build()) + "\n",
-                            encoding="utf-8")
+        for name, build, *rest in corruptions(source):
+            evidence = rest[0] if rest else True
+            path.write_text(render(build(), evidence), encoding="utf-8")
             result = run_stats(path)
             checks += 1
             if result.returncode != 1:
