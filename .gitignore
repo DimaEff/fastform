@@ -28,3 +28,6 @@ spike/dumps/*
 # Python
 __pycache__/
 *.pyc
+
+# Артефакты сессий Playwright MCP (браузерные дампы, к fastform не относятся)
+.playwright-mcp/
