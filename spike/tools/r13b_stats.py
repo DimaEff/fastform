@@ -19,7 +19,11 @@
 
 Код возврата 1 — журнал непригоден или нужная ячейка не снята; это отказ приёмки, а не вердикт.
 
-    python3 -I tools/r13b_stats.py [--csv reports/r13b-probe.csv]
+`--describe` печатает таблицы 1–3 отчёта (кадры по ячейкам, квантили опережения, промежутки
+`modelTime`) без условий приёмки: на живом журнале R13b приёмка отказывает, а числа отчёта
+должны воспроизводиться из закоммиченного CSV (нашла проверка V2).
+
+    python3 -I tools/r13b_stats.py [--csv reports/r13b-probe.csv] [--describe]
 """
 
 import argparse
@@ -127,7 +131,7 @@ def parse(rows):
             return None, refuse(f"строка {number}: опережение {lead} мс вне −100…100 мс — "
                                 f"время испорчено")
         cells[cell].append({"before": before, "after": after, "lowlat": lowlat,
-                            "request": request, "lead": lead})
+                            "request": request, "lead": lead, "model": model})
     return cells, 0
 
 
@@ -149,9 +153,64 @@ def describe(label: str, rows: list[dict]) -> dict:
             "split": split}
 
 
+def describe_journal(cells: dict) -> None:
+    """Таблицы 1–3 отчёта из журнала — без условий приёмки (те живут выше).
+
+    Считает то же, что печатает приёмка, плюс разбивку промежутков `modelTime`: без этого
+    таблица 3 отчёта не воспроизводилась из закоммиченного CSV (нашла проверка V2).
+    """
+    print("ячейка | кадров | expected=1 до | после | фазы разошлись | низкая задержка = 1 | "
+          "заявка = 1")
+    for label in ("A", "B"):
+        rows = cells[label]
+        if not rows:
+            continue
+        print("%-6s | %6d | %13d | %5d | %14d | %18d | %9d"
+              % (label, len(rows), sum(row["before"] for row in rows),
+                 sum(row["after"] for row in rows),
+                 sum(1 for row in rows if row["before"] != row["after"]),
+                 sum(row["lowlat"] for row in rows), sum(row["request"] for row in rows)))
+    print()
+    print("опережение, мс: ячейка | p5 | медиана | p95 | min | max")
+    for label in ("A", "B"):
+        rows = cells[label]
+        if not rows:
+            continue
+        leads = [row["lead"] for row in rows]
+        print("%-6s | %.3f | %.3f | %.3f | %.3f | %.3f"
+              % (label, percentile(leads, 0.05), percentile(leads, 0.50),
+                 percentile(leads, 0.95), min(leads), max(leads)))
+    print()
+    print("промежутки modelTime: внутри ячеек всего / короче 100 мс / разбивка короче 100 мс / "
+          "паузы больше 100 мс")
+    for label in ("A", "B"):
+        rows = cells[label]
+        if not rows:
+            continue
+        times = [row["model"] for row in rows]
+        gaps = [(later - earlier) * 1000.0 for earlier, later in zip(times, times[1:])]
+        short = [gap for gap in gaps if gap <= 100.0]
+        long = [gap for gap in gaps if gap > 100.0]
+        counts = {}
+        for gap in short:
+            key = "%.3f" % gap
+            counts[key] = counts.get(key, 0) + 1
+        print("  %s: %d / %d / %s / %s"
+              % (label, len(gaps), len(short),
+                 ", ".join("%s × %d" % (key, counts[key]) for key in sorted(counts)),
+                 ", ".join("%.3f" % gap for gap in long) or "нет"))
+        print("    длительность (последний − первый modelTime): %.6f с"
+              % (times[-1] - times[0]))
+    if cells["A"] and cells["B"]:
+        gap = (cells["B"][0]["model"] - cells["A"][-1]["model"]) * 1000.0
+        print("  между ячейками: %.3f мс" % gap)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Приёмка журнала R13b")
     parser.add_argument("--csv", default=str(DEFAULT), help="журнал пробы")
+    parser.add_argument("--describe", action="store_true",
+                        help="напечатать таблицы 1–3 отчёта без условий приёмки")
     args = parser.parse_args()
 
     rows, comments, code = read(Path(args.csv))
@@ -160,6 +219,10 @@ def main() -> int:
     cells, code = parse(rows)
     if cells is None:
         return code
+
+    if args.describe:
+        describe_journal(cells)
+        return 0
 
     if len(cells["A"]) < TARGET:
         return refuse(f"в ячейке A {len(cells['A'])} кадров штриха, нужно не меньше {TARGET}")

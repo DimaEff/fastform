@@ -50,6 +50,15 @@ def run_stats(path: Path) -> subprocess.CompletedProcess:
     )
 
 
+def run_describe(path: Path) -> subprocess.CompletedProcess:
+    """`--describe` — описание журнала, а не приёмка: обязан работать и на журнале, который
+    приёмку не проходит (на живом R13b он и не проходит)."""
+    return subprocess.run(
+        [sys.executable, "-I", str(STATS), "--csv", str(path), "--describe"],
+        capture_output=True, text=True,
+    )
+
+
 def rows_of(lines: list[str]) -> list[list[str]]:
     # Служебные строки `# …` и пустые — не данные: приёмка их пропускает, значит и порчи
     # строятся только по строкам кадров.
@@ -162,6 +171,13 @@ def main() -> int:
             failures += 1
             print(f"ПРОВАЛ: нетронутая копия отвергнута: {result.stderr.strip()}",
                   file=sys.stderr)
+
+        result = run_describe(path)
+        checks += 1
+        if result.returncode != 0 or "промежутки modelTime" not in result.stdout:
+            failures += 1
+            print(f"ПРОВАЛ: --describe не описал журнал: код {result.returncode}, "
+                  f"{result.stderr.strip()}", file=sys.stderr)
 
         for name, build, *rest in corruptions(source):
             scene = rest[0] if len(rest) > 0 else True

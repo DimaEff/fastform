@@ -11,18 +11,24 @@
 - `перечитано` = 0 во всех строках A; в B — либо 1 во всех, либо 0 во всех, но не смесь;
 - если в B перечитывание = 0, обязателен отрицательный контроль `reports/r13c-check.csv`
   (журнал `-r13c-check-request`): не меньше 20 строк, `наша_заявка` = 1 и `перечитано` = 0 во
-  всех — он показывает, что геттер на этом iPadOS не отдаёт установленное значение;
+  всех — он показывает, что геттер на этом iPadOS не отдаёт установленное значение; контроль
+  сам обязан быть привязан: строка звена сцены до данных, номера подряд с 1, `modelTime` растёт
+  (иначе вместо него можно подложить любой непустой журнал);
 - три флаговые колонки — только 0/1, `штрих` = 1, времена конечны, опережение сходится с
   временами и лежит в −100…100 мс, номера идут подряд с 1, `modelTime` растёт;
 - числа журнала сходятся со сводкой самого устройства в `logs/r13c/session.log`: строки
-  `R13c: ячейка A|B набрана, N кадров, expected=1: K` и `R13c: ячейка B — заявка на немедленный
-  показ включена, перечитано: K`. Это второй свидетель: без него одна правка колонки
-  `ожидается_после_коммита` переворачивала вердикт (нашла проверка V2).
+  `R13c: ячейка A|B набрана, N кадров, expected=1: K`, `R13c: ячейка B — заявка на немедленный
+  показ включена, перечитано: K` и `R13c: самопроверка оснастки, обновлений N, … перечитана = 1: K`
+  (число обновлений и нулевое перечитывание контроля). Это второй свидетель: без него одна
+  правка колонки `ожидается_после_коммита` переворачивала вердикт (нашла проверка V2).
 
 Код возврата 1 — отказ приёмки, а не вердикт.
 
+`--describe` печатает таблицы 1–4 отчёта без условий приёмки: кадры по ячейкам, квантили
+опережения, промежутки `modelTime`, строки контрольного журнала.
+
     python3 -I tools/r13c_stats.py [--csv reports/r13c-probe.csv] [--check reports/r13c-check.csv]
-                                   [--session logs/r13c/session.log]
+                                   [--session logs/r13c/session.log] [--describe]
 """
 
 import argparse
@@ -48,6 +54,9 @@ REQUEST_LINE = "заявка: установлено true, перечитано"
 SUMMARY = re.compile(r"^R13c: ячейка ([AB]) набрана, (\d+) кадров, expected=1: (\d+)$")
 REQUEST_STATE = re.compile(
     r"^R13c: ячейка B — заявка на немедленный показ включена, перечитано: (\d+)$")
+CONTROL_SUMMARY = re.compile(
+    r"^R13c: самопроверка оснастки, обновлений (\d+), expected=1: \d+, "
+    r"заявка перечитана = 1: (\d+)$")
 
 
 def refuse(message: str) -> int:
@@ -134,44 +143,68 @@ def parse(rows):
             return None, refuse(f"строка {number}: опережение {lead} мс вне −100…100 мс — "
                                 f"время испорчено")
         cells[cell].append({"before": before, "after": after, "lowlat": lowlat,
-                            "our": our, "read": read_back, "lead": lead})
+                            "our": our, "read": read_back, "lead": lead,
+                            "update": update, "model": model})
     return cells, 0
 
 
-def check_control(path: Path) -> int:
-    """Отрицательный контроль: заявка выставлена без человека, геттер обязан не отдать её."""
-    rows, _, code = read(path)
+def check_control(path: Path):
+    """Отрицательный контроль: заявка выставлена без человека, геттер обязан не отдать её.
+
+    Возвращает (число строк, код): число строк нужно, чтобы сверить контроль со сводкой самого
+    устройства — без этого журнал контроля можно подменить другим непустым журналом (нашла
+    проверка V2).
+    """
+    rows, comments, code = read(path)
     if rows is None:
-        return code
+        return None, code
     cells, code = parse(rows)
     if cells is None:
-        return code
+        return None, code
+    # Как и у живого журнала: звено, которым снят контроль, — часть утверждения.
+    scene_lines = [position for position, line in comments if line == SCENE_LINE]
+    if not scene_lines:
+        return None, refuse(f"в контрольном журнале нет строки «{SCENE_LINE}» — он не "
+                            f"подтверждает, что снят на звене сцены")
+    if scene_lines != [0]:
+        return None, refuse(f"в контрольном журнале строка звена стоит не до данных "
+                            f"(позиции {scene_lines})")
     if cells["B"]:
-        return refuse(f"в контрольном журнале {path} есть ячейка B — это не самопроверка заявки")
+        return None, refuse(f"в контрольном журнале {path} есть ячейка B — это не самопроверка "
+                            f"заявки")
     control = cells["A"]
     if len(control) < 20:
-        return refuse(f"в контрольном журнале {len(control)} строк, нужно не меньше 20")
+        return None, refuse(f"в контрольном журнале {len(control)} строк, нужно не меньше 20")
+    numbers = [row["update"] for row in control]
+    if numbers != list(range(1, len(control) + 1)):
+        return None, refuse("в контрольном журнале номера обновлений не идут подряд с 1: "
+                            "строки потеряны или переставлены")
+    models = [row["model"] for row in control]
+    if any(later <= earlier for earlier, later in zip(models, models[1:])):
+        return None, refuse("в контрольном журнале modelTime не растёт от строки к строке: "
+                            "строки переставлены или время испорчено")
     passive = [index for index, row in enumerate(control, start=1) if row["our"] != 1]
     if passive:
-        return refuse(f"в контрольном журнале заявка программы не стоит в 1 в {len(passive)} "
-                      f"строках (первая — {passive[0]}-я)")
+        return None, refuse(f"в контрольном журнале заявка программы не стоит в 1 в "
+                            f"{len(passive)} строках (первая — {passive[0]}-я)")
     seen = [index for index, row in enumerate(control, start=1) if row["read"] != 0]
     if seen:
-        return refuse(f"в контрольном журнале геттер отдал 1 в {len(seen)} строках (первая — "
-                      f"{seen[0]}-я): значит перечитывание работает, и нулевая колонка живого "
-                      f"журнала требует другого объяснения")
+        return None, refuse(f"в контрольном журнале геттер отдал 1 в {len(seen)} строках "
+                            f"(первая — {seen[0]}-я): значит перечитывание работает, и нулевая "
+                            f"колонка живого журнала требует другого объяснения")
     print(f"контроль геттера: {len(control)} строк, заявка программы = 1 во всех, "
           f"перечитывание = 0 во всех")
-    return 0
+    return len(control), 0
 
 
-def check_session(path: Path, cells: dict) -> int:
+def check_session(path: Path, cells: dict, control_count) -> int:
     """Сводка устройства: числа журнала обязаны совпасть с тем, что приложение сказало само.
     Без этого одна правка `ожидается_после_коммита` переворачивала вердикт при коде 0."""
     if not path.exists():
         return refuse(f"нет сводки сессии {path}: журнал без второго свидетеля не принимается")
     summaries: dict[str, list[tuple[int, int]]] = {}
     states: list[int] = []
+    controls: list[tuple[int, int]] = []
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
             line = line.rstrip("\r\n")
@@ -183,6 +216,10 @@ def check_session(path: Path, cells: dict) -> int:
             match = REQUEST_STATE.match(line)
             if match:
                 states.append(int(match.group(1)))
+                continue
+            match = CONTROL_SUMMARY.match(line)
+            if match:
+                controls.append((int(match.group(1)), int(match.group(2))))
     for label in ("A", "B"):
         rows = cells[label]
         if not rows:
@@ -209,6 +246,17 @@ def check_session(path: Path, cells: dict) -> int:
             return refuse(f"сводка сессии говорит «перечитано: {states[0]}», а журнал — "
                           f"{read_b} во всех строках B: одно из двух испорчено")
         print(f"сводка сессии по перечитыванию в B сходится с журналом: {states[0]}")
+    if control_count is not None:
+        if len(controls) != 1:
+            return refuse(f"в сводке сессии {path} строк «самопроверка оснастки» {len(controls)}, "
+                          f"нужна ровно одна: контроль геттера не подтверждён устройством")
+        updates, reread = controls[0]
+        if (updates, reread) != (control_count, 0):
+            return refuse(f"сводка сессии и контрольный журнал расходятся: устройство сказало "
+                          f"обновлений {updates}, перечитывание = 1 в {reread}; в журнале "
+                          f"{control_count} строк и 0 перечитываний")
+        print(f"сводка сессии по контролю геттера сходится с журналом: обновлений {updates}, "
+              f"перечитывание {reread}")
     return 0
 
 
@@ -230,6 +278,71 @@ def describe(label: str, rows: list[dict]) -> dict:
             "split": split}
 
 
+def describe_journal(cells: dict, check_path: Path) -> None:
+    """Таблицы 1–4 отчёта из журналов — без условий приёмки (те живут выше)."""
+    print("ячейка | кадров | expected=1 до | после | фазы разошлись | наша заявка = 1 | "
+          "перечитано = 1 | низкая задержка = 1")
+    for label in ("A", "B"):
+        rows = cells[label]
+        if not rows:
+            continue
+        print("%-6s | %6d | %13d | %5d | %14d | %16d | %14d | %18d"
+              % (label, len(rows), sum(row["before"] for row in rows),
+                 sum(row["after"] for row in rows),
+                 sum(1 for row in rows if row["before"] != row["after"]),
+                 sum(row["our"] for row in rows), sum(row["read"] for row in rows),
+                 sum(row["lowlat"] for row in rows)))
+    print()
+    print("опережение, мс: ячейка | p5 | медиана | p95 | min | max")
+    for label in ("A", "B"):
+        rows = cells[label]
+        if not rows:
+            continue
+        leads = [row["lead"] for row in rows]
+        print("%-6s | %.3f | %.3f | %.3f | %.3f | %.3f"
+              % (label, percentile(leads, 0.05), percentile(leads, 0.50),
+                 percentile(leads, 0.95), min(leads), max(leads)))
+    print()
+    print("промежутки modelTime: внутри ячеек всего / короче 100 мс / разбивка короче 100 мс / "
+          "паузы больше 100 мс")
+    for label in ("A", "B"):
+        rows = cells[label]
+        if not rows:
+            continue
+        times = [row["model"] for row in rows]
+        gaps = [(later - earlier) * 1000.0 for earlier, later in zip(times, times[1:])]
+        short = [gap for gap in gaps if gap <= 100.0]
+        long = [gap for gap in gaps if gap > 100.0]
+        counts = {}
+        for gap in short:
+            key = "%.3f" % gap
+            counts[key] = counts.get(key, 0) + 1
+        print("  %s: %d / %d / %s / %s"
+              % (label, len(gaps), len(short),
+                 ", ".join("%s × %d" % (key, counts[key]) for key in sorted(counts)),
+                 ", ".join("%.3f" % gap for gap in long) or "нет"))
+        print("    длительность (последний − первый modelTime): %.6f с"
+              % (times[-1] - times[0]))
+    if cells["A"] and cells["B"]:
+        gap = (cells["B"][0]["model"] - cells["A"][-1]["model"]) * 1000.0
+        print("  между ячейками: %.3f мс" % gap)
+    rows, _, code = read(check_path)
+    if rows is None or code != 0:
+        print()
+        print("контроль геттера: журнал %s не прочитан" % check_path)
+        return
+    control, code = parse(rows)
+    if control is None or code != 0:
+        print()
+        print("контроль геттера: журнал %s не разобран" % check_path)
+        return
+    print()
+    print("контроль геттера: строк %d, наша заявка = 1 в %d, перечитано = 1 в %d"
+          % (len(control["A"]) + len(control["B"]),
+             sum(row["our"] for row in control["A"] + control["B"]),
+             sum(row["read"] for row in control["A"] + control["B"])))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Приёмка журнала R13c")
     parser.add_argument("--csv", default=str(DEFAULT), help="журнал пробы")
@@ -237,6 +350,8 @@ def main() -> int:
                         help="журнал отрицательного контроля геттера")
     parser.add_argument("--session", default=str(DEFAULT_SESSION),
                         help="журнал сессии устройства со сводками «ячейка набрана»")
+    parser.add_argument("--describe", action="store_true",
+                        help="напечатать таблицы 1–4 отчёта без условий приёмки")
     args = parser.parse_args()
 
     rows, comments, code = read(Path(args.csv))
@@ -245,6 +360,10 @@ def main() -> int:
     cells, code = parse(rows)
     if cells is None:
         return code
+
+    if args.describe:
+        describe_journal(cells, Path(args.check))
+        return 0
 
     if len(cells["A"]) < TARGET:
         return refuse(f"в ячейке A {len(cells['A'])} кадров штриха, нужно не меньше {TARGET}")
@@ -282,19 +401,21 @@ def main() -> int:
     if read_a:
         return refuse(f"в пассивной ячейке A перечитывание = 1 в {len(read_a)} строках "
                       f"(первая — {read_a[0]}-я)")
+    control_count = None
     if cells["B"]:
         read_b = [row["read"] for row in cells["B"]]
         if any(value != read_b[0] for value in read_b):
             return refuse("в ячейке B перечитывание смешано из 0 и 1: геттер менялся посреди "
                           "ячейки — ни подтверждения, ни отказа")
+        control_count = None
         if read_b[0] == 0:
-            code = check_control(Path(args.check))
+            control_count, code = check_control(Path(args.check))
             if code != 0:
                 return code
         else:
             print("перечитывание подтверждает заявку: в B геттер отдал 1 во всех строках")
 
-    code = check_session(Path(args.session), cells)
+    code = check_session(Path(args.session), cells, control_count)
     if code != 0:
         return code
 

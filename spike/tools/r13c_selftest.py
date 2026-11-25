@@ -49,9 +49,11 @@ def fixture() -> list[str]:
     return lines
 
 
-def control_fixture() -> list[str]:
+def control_fixture(scene=True, count=30) -> list[str]:
     lines = [HEADER]
-    for number in range(1, 31):
+    if scene:
+        lines.append(SCENE)
+    for number in range(1, count + 1):
         lines.append(row(number, "A", our=1))
     return lines
 
@@ -64,13 +66,29 @@ def run_stats(path: Path, check: Path, session: Path) -> subprocess.CompletedPro
     )
 
 
+def run_describe(path: Path, check: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-I", str(STATS), "--csv", str(path), "--check", str(check),
+         "--describe"],
+        capture_output=True, text=True,
+    )
+
+
 def rows_of(lines: list[str]) -> list[list[str]]:
     return [line.split(",") for line in lines
             if line.strip() and not line.startswith("#")]
 
 
-def session_of(rows: list[list[str]]) -> str:
-    """Сводка, которую устройство пишет само: числа берутся из тех же строк журнала."""
+CONTROL_UPDATES = 30
+
+
+def session_of(rows: list[list[str]], control_updates=CONTROL_UPDATES) -> str:
+    """Сводка, которую устройство пишет само: числа берутся из тех же строк журнала.
+
+    Строка контроля геттера входит в сводку: приёмка сверяет по ней число обновлений и нулевое
+    перечитывание контрольного журнала (нашла проверка V2: без привязки контроль можно
+    подменить другим непустым журналом).
+    """
     lines = []
     for cell in ("A", "B"):
         part = [row for row in rows[1:] if len(row) > 1 and row[1] == cell]
@@ -81,6 +99,9 @@ def session_of(rows: list[list[str]]) -> str:
                          f"перечитано: {int(part[0][7])}")
         ones = sum(int(row[3]) + int(row[4]) for row in part)
         lines.append(f"R13c: ячейка {cell} набрана, {len(part)} кадров, expected=1: {ones}")
+    if control_updates is not None:
+        lines.append(f"R13c: самопроверка оснастки, обновлений {control_updates}, "
+                     f"expected=1: 0, заявка перечитана = 1: 0")
     return "\n".join(lines) + "\n"
 
 
@@ -177,6 +198,11 @@ def corruptions(lines: list[str]):
         ("подделан один «после коммита» в B", lambda: replace(305, 4, "1"),
          True, True, True, "source"),
         ("нет сводки сессии", lambda: [list(row) for row in rows], True, True, True, "missing"),
+        # Привязка контроля: звено, порядок и сверка числа обновлений со сводкой устройства.
+        ("контроль без строки звена", lambda: [list(row) for row in rows], True, True,
+         "no-scene"),
+        ("сводка контроля не сходится с журналом", lambda: [list(row) for row in rows],
+         True, True, True, "control-wrong"),
     ]
 
 
@@ -207,6 +233,13 @@ def main() -> int:
             print(f"ПРОВАЛ: нетронутая копия отвергнута: {result.stderr.strip()}",
                   file=sys.stderr)
 
+        result = run_describe(path, check_path)
+        checks += 1
+        if result.returncode != 0 or "промежутки modelTime" not in result.stdout:
+            failures += 1
+            print(f"ПРОВАЛ: --describe не описал журнал: код {result.returncode}, "
+                  f"{result.stderr.strip()}", file=sys.stderr)
+
         for name, build, *rest in corruptions(source):
             scene = rest[0] if len(rest) > 0 else True
             evidence = rest[1] if len(rest) > 1 else True
@@ -218,9 +251,19 @@ def main() -> int:
                 session_path.write_text(session_of(rows_of(source)), encoding="utf-8")
             elif session == "missing":
                 session_path.unlink(missing_ok=True)
+            elif session == "control-wrong":
+                session_path.write_text(session_of(corrupted, control_updates=76),
+                                        encoding="utf-8")
             else:
                 session_path.write_text(session_of(corrupted), encoding="utf-8")
-            target = Path(tmp) / "нет-контроля.csv" if control == "missing" else check_path
+            if control == "missing":
+                target = Path(tmp) / "нет-контроля.csv"
+            elif control == "no-scene":
+                target = Path(tmp) / "контроль-без-звена.csv"
+                target.write_text("\n".join(control_fixture(scene=False)) + "\n",
+                                  encoding="utf-8")
+            else:
+                target = check_path
             result = run_stats(path, target, session_path)
             checks += 1
             if result.returncode != 1:
