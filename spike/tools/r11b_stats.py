@@ -7,6 +7,10 @@
   • нет любой из пяти ячеек (`a1`, `b1`, `b2`, `b`, `a2`);
   • в ячейке меньше 300 событий после прогрева (первые 100 выброшены из распределения);
   • в числах NaN/inf, отрицательная задержка или задержка вне 10…120 мс (не та единица);
+  • `latency_ms` не равно `(t_presented_us − t0_us) / 1000` — метрика перестала быть той,
+    что объявлена, и числа колонки ни о чём не говорят (нашла проверка V2);
+  • строк журнала задержек в ячейке не столько, сколько событий в её кадрах — журнал срезан,
+    и квантили посчитаны по выжившим (нашла проверка V2);
   • событие ячейки записано дважды;
   • строка ячейки в журнале кадров записана не той схемой (`a`, `b1`, `b2`, `a`);
   • A₁ и A₂ разошлись по p95 больше чем на 15 % (контроль дрейфа);
@@ -104,6 +108,7 @@ def main():
 
     # --- задержка по ячейкам -------------------------------------------------------------
     latencies = {}
+    lat_total = {}
     lat_seen = set()
     for row in latency_rows:
         name = cell_name(row.get("cell", ""))
@@ -114,10 +119,20 @@ def main():
         if value < LAT_MIN or value > READ_FAIL:
             fail("задержка %.3f мс вне %.1f…%.0f мс в строке %r — не та единица или опечатка"
                  % (value, LAT_MIN, READ_FAIL, row))
+        # Метрика объявлена как t_presented − t0. Если колонка с ней не сходится, все квантили
+        # выше считают неизвестно что (нашла проверка V2: сдвиг t0 на 10 мс проходил).
+        t0 = number(row, "t0_us", args.latency)
+        presented = number(row, "t_presented_us", args.latency)
+        computed = (presented - t0) / 1000.0
+        if abs(value - computed) > 0.01:
+            fail("строка события %d ячейки %s: задержка %.3f мс не равна "
+                 "(t_presented_us − t0_us) / 1000 = %.3f мс — метрика не та, что объявлена"
+                 % (int(event), name, value, computed))
         key = (name, int(event))
         if key in lat_seen:
             fail("событие %d ячейки %s записано дважды в %s" % (int(event), name, args.latency))
         lat_seen.add(key)
+        lat_total[name] = lat_total.get(name, 0) + 1
         if event <= WARMUP_EVENTS:
             continue
         latencies.setdefault(name, []).append(value)
@@ -174,6 +189,12 @@ def main():
         if frames[name]["events"] != CELL_EVENTS:
             fail("в ячейке %s ушло в кадры %d событий, ожидалось %d: часть событий не доехала, "
                  "сравнение не парное" % (name, frames[name]["events"], CELL_EVENTS))
+        # Полнота журнала задержек: срез самых медленных строк менял p99 при N ≥ 300, и приёмка
+        # этого не видела (нашла проверка V2). Сверка с кадрами дешёвая и не зависит от порогов.
+        if lat_total.get(name, 0) != frames[name]["events"]:
+            fail("в ячейке %s строк журнала задержек %d, а событий в кадрах %d: журнал срезан или "
+                 "дописан, квантили посчитаны не по всем событиям"
+                 % (name, lat_total.get(name, 0), frames[name]["events"]))
         if frames[name]["repeat_empty"]:
             fail("в ячейке %s %d кадров не несли ни события, ни новых вершин: это дубли, "
                  "числа ячейки недействительны (ловушка R11)"
@@ -207,11 +228,12 @@ def main():
     def p(key, q):
         return percentile(sorted(latencies[key]), q)
 
+    a_p50 = mean(p("a1", 0.50), p("a2", 0.50))
     a_p95 = mean(p("a1", 0.95), p("a2", 0.95))
     a_p99 = mean(p("a1", 0.99), p("a2", 0.99))
-    b1_p95, b1_p99 = p("b1", 0.95), p("b1", 0.99)
-    b2_p95, b2_p99 = p("b2", 0.95), p("b2", 0.99)
-    b_p95, b_p99 = p("b", 0.95), p("b", 0.99)
+    b1_p50, b1_p95, b1_p99 = p("b1", 0.50), p("b1", 0.95), p("b1", 0.99)
+    b2_p50, b2_p95, b2_p99 = p("b2", 0.50), p("b2", 0.95), p("b2", 0.99)
+    b_p50, b_p95, b_p99 = p("b", 0.50), p("b", 0.95), p("b", 0.99)
     print()
     print("R11b: A₁ p95 %.2f мс, A₂ p95 %.2f мс — контроль дрейфа"
           % (p("a1", 0.95), p("a2", 0.95)))
@@ -268,15 +290,15 @@ def main():
              "в схеме B не работает" % (share_b * 100, share_a * 100))
     print("R11b: обе правки исполнены по отдельности и вместе — разложение действительно")
 
-    summary.append(["delta_b1", "b1-A", "", "", "%.3f" % (b1_p95 - a_p95),
-                    "%.3f" % (b1_p99 - a_p99), "", str(frames["b1"]["empty"]),
-                    str(frames["b1"]["multi"]), ""])
-    summary.append(["delta_b2", "b2-A", "", "", "%.3f" % (b2_p95 - a_p95),
-                    "%.3f" % (b2_p99 - a_p99), "", str(frames["b2"]["empty"]),
-                    str(frames["b2"]["multi"]), ""])
-    summary.append(["delta_b", "b-A", "", "", "%.3f" % (b_p95 - a_p95),
-                    "%.3f" % (b_p99 - a_p99), "", str(frames["b"]["empty"]),
-                    str(frames["b"]["multi"]), ""])
+    summary.append(["delta_b1", "b1-A", "", "%.3f" % (b1_p50 - a_p50),
+                    "%.3f" % (b1_p95 - a_p95), "%.3f" % (b1_p99 - a_p99), "",
+                    str(frames["b1"]["empty"]), str(frames["b1"]["multi"]), ""])
+    summary.append(["delta_b2", "b2-A", "", "%.3f" % (b2_p50 - a_p50),
+                    "%.3f" % (b2_p95 - a_p95), "%.3f" % (b2_p99 - a_p99), "",
+                    str(frames["b2"]["empty"]), str(frames["b2"]["multi"]), ""])
+    summary.append(["delta_b", "b-A", "", "%.3f" % (b_p50 - a_p50),
+                    "%.3f" % (b_p95 - a_p95), "%.3f" % (b_p99 - a_p99), "",
+                    str(frames["b"]["empty"]), str(frames["b"]["multi"]), ""])
     with open(args.csv, "w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["ячейка", "схема", "N", "p50_мс", "p95_мс", "p99_мс",

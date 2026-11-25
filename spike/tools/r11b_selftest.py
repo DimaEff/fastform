@@ -40,7 +40,7 @@ EVENTS_PER_CELL = 1000
 
 def latency_value(index, shift):
     """Равномерно 30…50 мс минус сдвиг: хвост виден, значения в объявленном диапазоне."""
-    return "%.3f" % (30.0 + ((index * 37) % 100) / 100.0 * 20.0 - shift)
+    return 30.0 + ((index * 37) % 100) / 100.0 * 20.0 - shift
 
 
 def build():
@@ -49,8 +49,12 @@ def build():
     for cell, scheme, empty, multi, shift in CELLS:
         name = "replay_static_" + cell
         for event in range(1, EVENTS_PER_CELL + 1):
+            # Времена и задержка согласованы: приёмка проверяет, что latency_ms = t_presented − t0.
+            value = latency_value(event, shift)
+            t0 = 1_000_000 + event * 16_700
+            presented = t0 + int(round(value * 1000))
             latency.append([name, "static", "replay", cell, str(event), str(event // 8 + 1), "4",
-                            latency_value(event, shift), "0", "0", "0", "0", "0", "0",
+                            "%.3f" % value, str(t0), "0", "0", "0", "0", str(presented),
                             "1.000", "0.100", str(event)])
         # 800 кадров по одному событию и 100 по два — ровно 1 000 на ячейку.
         for frame in range(1, FRAMES_PER_CELL + 1):
@@ -185,6 +189,17 @@ def make_corruptions(latency, frames):
                 row[fr_new] = "3"
         return l, result
 
+    def trisected_journal(l, f):
+        # Срез 100 самых медленных строк a1: N после прогрева 800 ≥ 300, пороги пройдены,
+        # а p99 считается по выжившим (нашла проверка V2).
+        a1 = [row for row in l[1:] if row[0].endswith("_a1")]
+        keep = set(id(row) for row in a1[:-100])
+        return [l[0]] + [row for row in l[1:] if not row[0].endswith("_a1") or id(row) in keep], f
+
+    def broken_metric(l, f):
+        return with_cell(l, "b1", lambda row: row.__setitem__(lat_value, "%.3f"
+                                                               % (float(row[lat_value]) + 5.0))), f
+
     return [
         ("NaN в задержке", nan),
         ("отрицательная задержка", negative),
@@ -207,6 +222,8 @@ def make_corruptions(latency, frames):
         ("дрейф A₂ на 50 %", drift),
         ("событие не доехало до кадров", lost_event),
         ("в A нет пустых кадров", a_without_empty),
+        ("журнал задержек срезан: 100 строк a1 выброшено", trisected_journal),
+        ("latency_ms не равен t_presented − t0", broken_metric),
     ]
 
 
