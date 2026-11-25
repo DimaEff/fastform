@@ -5,6 +5,10 @@
 образец того же формата. Каждой порче подкладывается отрицательный контроль геттера
 (`r13c-check.csv`), кроме порчи «нет контроля»: без него приёмка обязана отказать.
 
+Сводка сессии устройства строится из тех же строк, что и журнал, — иначе сверка отказала бы
+любую порчу не по её правилу. Две порчи проверяют саму сверку: подделанный «после коммита» при
+честной сводке и отсутствующая сводка.
+
     python3 -I tools/r13c_selftest.py
 """
 
@@ -52,9 +56,10 @@ def control_fixture() -> list[str]:
     return lines
 
 
-def run_stats(path: Path, check: Path) -> subprocess.CompletedProcess:
+def run_stats(path: Path, check: Path, session: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, "-I", str(STATS), "--csv", str(path), "--check", str(check)],
+        [sys.executable, "-I", str(STATS), "--csv", str(path), "--check", str(check),
+         "--session", str(session)],
         capture_output=True, text=True,
     )
 
@@ -62,6 +67,21 @@ def run_stats(path: Path, check: Path) -> subprocess.CompletedProcess:
 def rows_of(lines: list[str]) -> list[list[str]]:
     return [line.split(",") for line in lines
             if line.strip() and not line.startswith("#")]
+
+
+def session_of(rows: list[list[str]]) -> str:
+    """Сводка, которую устройство пишет само: числа берутся из тех же строк журнала."""
+    lines = []
+    for cell in ("A", "B"):
+        part = [row for row in rows[1:] if len(row) > 1 and row[1] == cell]
+        if not part:
+            continue
+        if cell == "B":
+            lines.append("R13c: ячейка B — заявка на немедленный показ включена, "
+                         f"перечитано: {int(part[0][7])}")
+        ones = sum(int(row[3]) + int(row[4]) for row in part)
+        lines.append(f"R13c: ячейка {cell} набрана, {len(part)} кадров, expected=1: {ones}")
+    return "\n".join(lines) + "\n"
 
 
 def render(rows: list[list[str]], scene=True, evidence=True) -> str:
@@ -152,12 +172,19 @@ def corruptions(lines: list[str]):
         ("номер обновления пропущен", lambda: replace(300, 0, "999")),
         # Отрицательный контроль обязателен, когда геттер не подтверждает заявку.
         ("нет контроля геттера", lambda: [list(row) for row in rows], True, True, "missing"),
+        # Сверка со сводкой устройства (нашла проверка V2: без неё одна правка переворачивала
+        # вердикт при коде 0).
+        ("подделан один «после коммита» в B", lambda: replace(305, 4, "1"),
+         True, True, True, "source"),
+        ("нет сводки сессии", lambda: [list(row) for row in rows], True, True, True, "missing"),
     ]
 
 
 def main() -> int:
     check_real = ROOT / "reports" / "r13c-check.csv"
-    if REAL.exists() and check_real.exists() and run_stats(REAL, check_real).returncode == 0:
+    session_real = ROOT / "logs" / "r13c" / "session.log"
+    if (REAL.exists() and check_real.exists() and session_real.exists()
+            and run_stats(REAL, check_real, session_real).returncode == 0):
         source, note = REAL.read_text(encoding="utf-8").splitlines(), "настоящий журнал"
     else:
         source, note = fixture(), "синтетический образец (настоящий журнал не проходит приёмку)"
@@ -168,10 +195,12 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "r13c.csv"
         check_path = Path(tmp) / "r13c-check.csv"
+        session_path = Path(tmp) / "session.log"
         check_path.write_text("\n".join(control_fixture()) + "\n", encoding="utf-8")
 
         path.write_text(render(rows_of(source)), encoding="utf-8")
-        result = run_stats(path, check_path)
+        session_path.write_text(session_of(rows_of(source)), encoding="utf-8")
+        result = run_stats(path, check_path, session_path)
         checks += 1
         if result.returncode != 0:
             failures += 1
@@ -182,9 +211,17 @@ def main() -> int:
             scene = rest[0] if len(rest) > 0 else True
             evidence = rest[1] if len(rest) > 1 else True
             control = rest[2] if len(rest) > 2 else True
-            path.write_text(render(build(), scene, evidence), encoding="utf-8")
+            session = rest[3] if len(rest) > 3 else True
+            corrupted = build()
+            path.write_text(render(corrupted, scene, evidence), encoding="utf-8")
+            if session == "source":
+                session_path.write_text(session_of(rows_of(source)), encoding="utf-8")
+            elif session == "missing":
+                session_path.unlink(missing_ok=True)
+            else:
+                session_path.write_text(session_of(corrupted), encoding="utf-8")
             target = Path(tmp) / "нет-контроля.csv" if control == "missing" else check_path
-            result = run_stats(path, target)
+            result = run_stats(path, target, session_path)
             checks += 1
             if result.returncode != 1:
                 failures += 1

@@ -13,22 +13,29 @@
   (журнал `-r13c-check-request`): не меньше 20 строк, `наша_заявка` = 1 и `перечитано` = 0 во
   всех — он показывает, что геттер на этом iPadOS не отдаёт установленное значение;
 - три флаговые колонки — только 0/1, `штрих` = 1, времена конечны, опережение сходится с
-  временами и лежит в −100…100 мс, номера идут подряд с 1, `modelTime` растёт.
+  временами и лежит в −100…100 мс, номера идут подряд с 1, `modelTime` растёт;
+- числа журнала сходятся со сводкой самого устройства в `logs/r13c/session.log`: строки
+  `R13c: ячейка A|B набрана, N кадров, expected=1: K` и `R13c: ячейка B — заявка на немедленный
+  показ включена, перечитано: K`. Это второй свидетель: без него одна правка колонки
+  `ожидается_после_коммита` переворачивала вердикт (нашла проверка V2).
 
 Код возврата 1 — отказ приёмки, а не вердикт.
 
     python3 -I tools/r13c_stats.py [--csv reports/r13c-probe.csv] [--check reports/r13c-check.csv]
+                                   [--session logs/r13c/session.log]
 """
 
 import argparse
 import csv
 import math
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT = ROOT / "reports" / "r13c-probe.csv"
 DEFAULT_CHECK = ROOT / "reports" / "r13c-check.csv"
+DEFAULT_SESSION = ROOT / "logs" / "r13c" / "session.log"
 
 HEADER = [
     "обновление", "ячейка", "штрих", "ожидается_до_коммита", "ожидается_после_коммита",
@@ -38,6 +45,9 @@ HEADER = [
 TARGET = 300
 SCENE_LINE = "# звено: UIUpdateLink(windowScene:)"
 REQUEST_LINE = "заявка: установлено true, перечитано"
+SUMMARY = re.compile(r"^R13c: ячейка ([AB]) набрана, (\d+) кадров, expected=1: (\d+)$")
+REQUEST_STATE = re.compile(
+    r"^R13c: ячейка B — заявка на немедленный показ включена, перечитано: (\d+)$")
 
 
 def refuse(message: str) -> int:
@@ -155,6 +165,53 @@ def check_control(path: Path) -> int:
     return 0
 
 
+def check_session(path: Path, cells: dict) -> int:
+    """Сводка устройства: числа журнала обязаны совпасть с тем, что приложение сказало само.
+    Без этого одна правка `ожидается_после_коммита` переворачивала вердикт при коде 0."""
+    if not path.exists():
+        return refuse(f"нет сводки сессии {path}: журнал без второго свидетеля не принимается")
+    summaries: dict[str, list[tuple[int, int]]] = {}
+    states: list[int] = []
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.rstrip("\r\n")
+            match = SUMMARY.match(line)
+            if match:
+                summaries.setdefault(match.group(1), []).append(
+                    (int(match.group(2)), int(match.group(3))))
+                continue
+            match = REQUEST_STATE.match(line)
+            if match:
+                states.append(int(match.group(1)))
+    for label in ("A", "B"):
+        rows = cells[label]
+        if not rows:
+            continue
+        found = summaries.get(label, [])
+        if len(found) != 1:
+            return refuse(f"в сводке сессии {path} строк «ячейка {label} набрана» {len(found)}, "
+                          f"нужна ровно одна")
+        count, ones = found[0]
+        frames = len(rows)
+        in_journal = sum(row["before"] + row["after"] for row in rows)
+        if (count, ones) != (frames, in_journal):
+            return refuse(f"сводка сессии и журнал расходятся по ячейке {label}: устройство "
+                          f"сказало кадров {count}, expected=1 {ones}; в журнале кадров {frames}, "
+                          f"ожидается 1 в {in_journal} строках")
+        print(f"сводка сессии по ячейке {label} сходится с журналом: кадров {count}, "
+              f"expected=1 {ones}")
+    if cells["B"]:
+        if len(states) != 1:
+            return refuse(f"в сводке сессии {path} строк «ячейка B — заявка … перечитано» "
+                          f"{len(states)}, нужна ровно одна")
+        read_b = cells["B"][0]["read"]
+        if states[0] != read_b:
+            return refuse(f"сводка сессии говорит «перечитано: {states[0]}», а журнал — "
+                          f"{read_b} во всех строках B: одно из двух испорчено")
+        print(f"сводка сессии по перечитыванию в B сходится с журналом: {states[0]}")
+    return 0
+
+
 def describe(label: str, rows: list[dict]) -> dict:
     total = len(rows)
     before_ones = sum(row["before"] for row in rows)
@@ -178,6 +235,8 @@ def main() -> int:
     parser.add_argument("--csv", default=str(DEFAULT), help="журнал пробы")
     parser.add_argument("--check", default=str(DEFAULT_CHECK),
                         help="журнал отрицательного контроля геттера")
+    parser.add_argument("--session", default=str(DEFAULT_SESSION),
+                        help="журнал сессии устройства со сводками «ячейка набрана»")
     args = parser.parse_args()
 
     rows, comments, code = read(Path(args.csv))
@@ -234,6 +293,10 @@ def main() -> int:
                 return code
         else:
             print("перечитывание подтверждает заявку: в B геттер отдал 1 во всех строках")
+
+    code = check_session(Path(args.session), cells)
+    if code != 0:
+        return code
 
     numbers = [int(row[0]) for row in rows]
     if numbers != list(range(1, len(rows) + 1)):
