@@ -15,7 +15,7 @@ APP_PATH := $(DD)/Build/Products/$(CONFIG)-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair r11 pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag r12 r12-build r13 clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair r11 pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag r12 r12-build r13 r13b r13c clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -242,6 +242,25 @@ r13: ## R13: немедленный показ на канве PencilKit — ч�
 	DEVICE=$(DEVICE) tools/r13_probe.sh
 	python3 -I tools/r13_stats.py
 	python3 -I tools/r13_selftest.py
+
+r13b: ## R13b: немедленный показ на звене сцены — человек рисует пером (DEVICE, TEAM)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@test -n "$(TEAM)" || { echo "нужен TEAM: Xcode → Settings → Accounts → Team ID"; exit 1; }
+	@mkdir -p reports
+	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE) CONFIG=Release
+	DEVICE=$(DEVICE) tools/r13b_probe.sh
+	python3 -I tools/r13b_stats.py
+	python3 -I tools/r13b_selftest.py
+
+r13c: ## R13c: звено сцены, заявка отделена от перечитывания (DEVICE, TEAM)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@test -n "$(TEAM)" || { echo "нужен TEAM: Xcode → Settings → Accounts → Team ID"; exit 1; }
+	@mkdir -p reports
+	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE) CONFIG=Release
+	DEVICE=$(DEVICE) tools/r13c_check.sh
+	DEVICE=$(DEVICE) tools/r13c_probe.sh
+	python3 -I tools/r13c_stats.py
+	python3 -I tools/r13c_selftest.py
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 

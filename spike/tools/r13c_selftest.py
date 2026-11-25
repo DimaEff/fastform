@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""R13c: самопроверка приёмки — приёмка обязана падать на испорченном журнале.
+
+Берёт настоящий `reports/r13c-probe.csv`, если он проходит приёмку; иначе — синтетический
+образец того же формата. Каждой порче подкладывается отрицательный контроль геттера
+(`r13c-check.csv`), кроме порчи «нет контроля»: без него приёмка обязана отказать.
+
+    python3 -I tools/r13c_selftest.py
+"""
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REAL = ROOT / "reports" / "r13c-probe.csv"
+STATS = ROOT / "tools" / "r13c_stats.py"
+
+HEADER = ("обновление,ячейка,штрих,ожидается_до_коммита,ожидается_после_коммита,"
+          "фаза_низкой_задержки,наша_заявка,перечитано,"
+          "modelTime,estimatedPresentationTime,опережение_мс")
+SCENE = "# звено: UIUpdateLink(windowScene:)"
+REQUEST = "# заявка: установлено true, перечитано 0"
+
+
+def row(number, cell, before=0, after=0, lowlat=0, our=0, read_back=0, model=None):
+    model = 1000.0 + number * 0.0167 if model is None else model
+    present = model + 0.0167
+    return (f"{number},{cell},1,{before},{after},{lowlat},{our},{read_back},"
+            f"{model:.6f},{present:.6f},{(present - model) * 1000:.3f}")
+
+
+def fixture() -> list[str]:
+    """Годный журнал: A пассивная, B с заявкой программы, перечитывание = 0 в обеих ячейках.
+    Каждый десятый кадр A — с немедленным показом, чтобы нетронутая копия давала вердикт."""
+    lines = [HEADER]
+    number = 0
+    for i in range(300):
+        number += 1
+        lines.append(row(number, "A", before=1 if i % 10 == 0 else 0))
+    for i in range(300):
+        number += 1
+        lines.append(row(number, "B", our=1))
+    return lines
+
+
+def control_fixture() -> list[str]:
+    lines = [HEADER]
+    for number in range(1, 31):
+        lines.append(row(number, "A", our=1))
+    return lines
+
+
+def run_stats(path: Path, check: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-I", str(STATS), "--csv", str(path), "--check", str(check)],
+        capture_output=True, text=True,
+    )
+
+
+def rows_of(lines: list[str]) -> list[list[str]]:
+    return [line.split(",") for line in lines
+            if line.strip() and not line.startswith("#")]
+
+
+def render(rows: list[list[str]], scene=True, evidence=True) -> str:
+    lines = [",".join(row) for row in rows]
+    if evidence and any(len(row) > 1 and row[1] == "B" for row in rows[1:]) \
+            and not any(line.startswith("#") for line in lines):
+        if evidence == "top":
+            insert_at = 1
+        else:
+            insert_at = next(index for index, row in enumerate(rows)
+                             if len(row) > 1 and row[1] == "B")
+        lines.insert(insert_at, REQUEST)
+    if scene is True:
+        lines.insert(1, SCENE)
+    elif scene == "late":
+        lines.insert(2, SCENE)
+    return "\n".join(lines) + "\n"
+
+
+def corruptions(lines: list[str]):
+    rows = rows_of(lines)
+
+    def replace(index: int, column: int, value: str):
+        result = [list(row) for row in rows]
+        result[index][column] = value
+        return result
+
+    def map_rows(change):
+        result = [list(row) for row in rows]
+        for row in result[1:]:
+            change(row)
+        return result
+
+    def short_a() -> list[list[str]]:
+        a = [row for row in rows[1:] if row[1] == "A"][:200]
+        rest = [row for row in rows[1:] if row[1] != "A"]
+        return [rows[0]] + a + rest
+
+    def drop_b() -> list[list[str]]:
+        return [row for row in rows if row[0] == "обновление" or row[1] != "B"]
+
+    def zero_a() -> list[list[str]]:
+        result = [list(row) for row in drop_b()]
+        for row in result[1:]:
+            row[3] = "0"
+            row[4] = "0"
+        return result
+
+    def mixed_read() -> list[list[str]]:
+        # Половина строк B с перечитыванием 1, половина с 0: геттер «менялся посреди ячейки».
+        result = [list(row) for row in rows]
+        for row in result[301:]:
+            if int(row[0]) % 2 == 0:
+                row[7] = "1"
+        return result
+
+    def swap_times():
+        result = [list(row) for row in rows]
+        for column in (8, 9):
+            result[1][column], result[2][column] = result[2][column], result[1][column]
+        return result
+
+    return [
+        ("NaN в modelTime", lambda: replace(5, 8, "nan")),
+        ("до коммита = 2", lambda: replace(5, 3, "2")),
+        ("после коммита = 2", lambda: replace(5, 4, "2")),
+        ("кадр вне штриха", lambda: replace(5, 2, "0")),
+        ("номер обновления повторён", lambda: replace(6, 0, rows[5][0])),
+        ("в ячейке A 200 кадров", short_a),
+        ("шапка не та", lambda: [["кадр", "ячейка"] + rows[0][2:]] + rows[1:]),
+        ("строк нет", lambda: [rows[0]]),
+        ("бесконечность в опережении", lambda: replace(5, 10, "inf")),
+        ("в A ноль единиц и нет B", lambda: zero_a()),
+        # Заявка программы и перечитывание — отдельные колонки, их смешение ловится по одной.
+        ("наша заявка в A = 1", lambda: replace(5, 6, "1")),
+        ("наша заявка в B = 0", lambda: replace(305, 6, "0")),
+        ("перечитывание в A = 1", lambda: replace(5, 7, "1")),
+        ("перечитывание в B смешано", mixed_read),
+        # Строка заявки и строка звена.
+        ("B без строки заявки", lambda: [list(row) for row in rows], True, False),
+        ("строка заявки в начале файла", lambda: [list(row) for row in rows], True, "top"),
+        ("нет строки звена", lambda: [list(row) for row in rows], False),
+        ("строка звена после первого кадра", lambda: [list(row) for row in rows], "late"),
+        # Дыры, найденные проверкой V2 на R13.
+        ("опережение обнулено", lambda: map_rows(lambda row: row.__setitem__(10, "0.000"))),
+        ("показ равен modelTime", lambda: map_rows(lambda row: row.__setitem__(9, row[8]))),
+        ("время пошло назад", lambda: swap_times()),
+        ("номер обновления пропущен", lambda: replace(300, 0, "999")),
+        # Отрицательный контроль обязателен, когда геттер не подтверждает заявку.
+        ("нет контроля геттера", lambda: [list(row) for row in rows], True, True, "missing"),
+    ]
+
+
+def main() -> int:
+    check_real = ROOT / "reports" / "r13c-check.csv"
+    if REAL.exists() and check_real.exists() and run_stats(REAL, check_real).returncode == 0:
+        source, note = REAL.read_text(encoding="utf-8").splitlines(), "настоящий журнал"
+    else:
+        source, note = fixture(), "синтетический образец (настоящий журнал не проходит приёмку)"
+    print(f"источник порч: {note}")
+
+    failures = 0
+    checks = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "r13c.csv"
+        check_path = Path(tmp) / "r13c-check.csv"
+        check_path.write_text("\n".join(control_fixture()) + "\n", encoding="utf-8")
+
+        path.write_text(render(rows_of(source)), encoding="utf-8")
+        result = run_stats(path, check_path)
+        checks += 1
+        if result.returncode != 0:
+            failures += 1
+            print(f"ПРОВАЛ: нетронутая копия отвергнута: {result.stderr.strip()}",
+                  file=sys.stderr)
+
+        for name, build, *rest in corruptions(source):
+            scene = rest[0] if len(rest) > 0 else True
+            evidence = rest[1] if len(rest) > 1 else True
+            control = rest[2] if len(rest) > 2 else True
+            path.write_text(render(build(), scene, evidence), encoding="utf-8")
+            target = Path(tmp) / "нет-контроля.csv" if control == "missing" else check_path
+            result = run_stats(path, target)
+            checks += 1
+            if result.returncode != 1:
+                failures += 1
+                print(f"ПРОВАЛ: порча «{name}» дала код {result.returncode}, ожидался 1",
+                      file=sys.stderr)
+            elif "ОТКАЗ" not in result.stderr:
+                failures += 1
+                print(f"ПРОВАЛ: порча «{name}» отвергнута без сообщения ОТКАЗ", file=sys.stderr)
+
+    print(f"проверок {checks}, провалов {failures}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

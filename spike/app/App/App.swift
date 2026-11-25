@@ -1103,6 +1103,65 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             hintLabel.isHidden = true
             UIApplication.shared.isIdleTimerDisabled = true
         }
+        // R13b: то же самое, но звено ставится на сцену (`UIUpdateLink(windowScene:)`) — так его
+        // называет ревью P2. Режим задаётся до сброса журнала: от него зависит и имя файла, и шапка.
+        if args.contains("-r13b-check") {
+            PencilProbe.sceneLink = true
+            PencilProbe.selfCheck = true
+            PencilProbe.requestInSelfCheck = args.contains("-r13b-check-request")
+            r13Mode = true
+            frameMode = .guarded
+            immediateMode = false
+            predictMode = .off
+            panel?.isHidden = true
+            hintLabel.isHidden = true
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        if args.contains("-r13b-reset") {
+            PencilProbe.sceneLink = true
+            PencilProbe.resetFile()
+        }
+        if args.contains("-r13b-probe") {
+            PencilProbe.sceneLink = true
+            r13Mode = true
+            frameMode = .guarded
+            immediateMode = false
+            predictMode = .off
+            panel?.isHidden = true
+            hintLabel.isHidden = true
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        // R13c: то же звено сцены, но заявка пишется состоянием программы, а перечитывание —
+        // отдельной колонкой: геттер `wantsImmediatePresentation` на этом iPadOS отдаёт 0 всегда.
+        if args.contains("-r13c-check") {
+            PencilProbe.sceneLink = true
+            PencilProbe.splitRequest = true
+            PencilProbe.selfCheck = true
+            PencilProbe.requestInSelfCheck = args.contains("-r13c-check-request")
+            r13Mode = true
+            frameMode = .guarded
+            immediateMode = false
+            predictMode = .off
+            panel?.isHidden = true
+            hintLabel.isHidden = true
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        if args.contains("-r13c-reset") {
+            PencilProbe.sceneLink = true
+            PencilProbe.splitRequest = true
+            PencilProbe.resetFile()
+        }
+        if args.contains("-r13c-probe") {
+            PencilProbe.sceneLink = true
+            PencilProbe.splitRequest = true
+            r13Mode = true
+            frameMode = .guarded
+            immediateMode = false
+            predictMode = .off
+            panel?.isHidden = true
+            hintLabel.isHidden = true
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
         if args.contains("-r4-compare") {
             r4Mode = true
             if let raw = value(after: "-r4-pencil-band"), let band = R4PencilBand(rawValue: raw) {
