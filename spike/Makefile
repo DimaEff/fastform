@@ -15,7 +15,7 @@ APP_PATH := $(DD)/Build/Products/$(CONFIG)-iphoneos/FastFormSpike.app
 TEAM   ?=
 DEVICE ?=
 
-.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair r11 pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag r12 r12-build r13 r13b r13c clean
+.PHONY: help lib wasm-module test wasm project build signed install run devices logs latency dump presentation frames pauses r6 r4 r4-stats r4-selftest r6-order r6-pair r11 pair-stats immediate immediate-stats live warm-probe prediction-stats tip tip-stats r5l r7 r10 ink-lag flash-lag side-lag order-lag r12 r12-build r13 r13b r13c r4b r11b clean
 
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t— /'
@@ -224,6 +224,17 @@ r11: ## R11: две схемы кадра на одном вводе — A, B, A
 	python3 -I tools/r11_stats.py
 	python3 -I tools/r11_selftest.py
 
+r11b: ## R11b: две правки P1 по отдельности — A, b1, b2, A (DEVICE, TEAM)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@test -n "$(TEAM)" || { echo "нужен TEAM: Xcode → Settings → Accounts → Team ID"; exit 1; }
+	@mkdir -p reports logs/r11b
+	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE) CONFIG=Release
+	DEVICE=$(DEVICE) TAG=r11b SUITE=-r11b-suite tools/r11_sched.sh
+	cp logs/r11b/latency.csv reports/r11b-latency.csv
+	cp logs/r11b/r11-frames.csv reports/r11b-frames.csv
+	python3 -I tools/r11b_stats.py
+	python3 -I tools/r11b_selftest.py
+
 r12: ## R12: граница C ABI и wasm-bindgen + сборка композиции 30 плагинов (хост)
 	@mkdir -p reports logs/r12
 	tools/r12_borders.sh
@@ -261,6 +272,15 @@ r13c: ## R13c: звено сцены, заявка отделена от пер�
 	DEVICE=$(DEVICE) tools/r13c_probe.sh
 	python3 -I tools/r13c_stats.py
 	python3 -I tools/r13c_selftest.py
+
+r4b: ## R4b: режим сравнения на живой руке, две ячейки (DEVICE, TEAM)
+	@test -n "$(DEVICE)" || { echo "нужен DEVICE: make devices"; exit 1; }
+	@test -n "$(TEAM)" || { echo "нужен TEAM: Xcode → Settings → Accounts → Team ID"; exit 1; }
+	@mkdir -p reports
+	$(MAKE) install TEAM=$(TEAM) DEVICE=$(DEVICE) CONFIG=Release
+	DEVICE=$(DEVICE) tools/r4b_probe.sh
+	python3 -I tools/r4b_stats.py logs/r4b/session.log --csv reports/r4b-latency.csv
+	python3 -I tools/r4b_selftest.py
 
 pair-stats: ## R6b: путь показа по времени двух половин, LOG=logs/r6b/session.log
 

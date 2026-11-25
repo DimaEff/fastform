@@ -16,7 +16,11 @@ set -u
 BUNDLE=dev.fastform.spike
 DEVICE=${DEVICE:-00008122-000C184022DA801C}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DIR="$ROOT/logs/r11"
+# R11b идёт тем же скриптом: меняются только аргументы запуска и папка артефактов, чтобы
+# числа R11 не смешались с числами R11b и не перезаписались.
+TAG=${TAG:-r11}
+SUITE=${SUITE:--r11-suite}
+DIR="$ROOT/logs/$TAG"
 CEILING=${CEILING:-1200}
 
 stop_app() {
@@ -54,7 +58,7 @@ stop_app
 sleep 3
 echo "R11: запуск, потолок $CEILING с"
 xcrun devicectl device process launch --device "$DEVICE" --activate --console \
-    "$BUNDLE" -- -r11-reset -r11-suite > "$DIR/console.log" 2>&1 &
+    "$BUNDLE" -- -r11-reset "$SUITE" > "$DIR/console.log" 2>&1 &
 CONSOLE_PID=$!
 
 START=$(date +%s)

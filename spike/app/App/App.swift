@@ -150,6 +150,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         var begins: Bool
         var ends: Bool
         var due: Double
+        /// R4d: системная догадка о будущем на момент этого события (`predictedTouches`).
+        /// Живёт только в кадре, в `stroke.samples` не попадает — как в основном пути R5i.
+        var predicted: [TouchSample] = []
     }
     private var r4Queue: [R4Event] = []
     /// Номер штриха и время последнего сэмпла — для сверки с `presentedTime` кадра.
@@ -157,6 +160,11 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     private var r4FrameLastT: Double = 0
     private var r4FrameSamples = 0
     private var r4PresentedIndex = 0
+    /// R4d: две ячейки в одной сессии. A — предсказание выключено, B — включено; ячейка
+    /// закрывается сама на 25-м законченном штрихе, чтобы человеку нечего было нажимать.
+    private var r4Cells = false
+    private var r4Cell = "A"
+    private var r4CellStrokes = 0
     private var r4InjectStartedAt: Double = 0
     private var r4InjectStrokes = 0
     private var r4InjectStop = false
@@ -1081,6 +1089,22 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             hintLabel.isHidden = true
             UIApplication.shared.isIdleTimerDisabled = true
         }
+        // R11b: две правки P1 по отдельности — ячейка b1 только «нет геометрии — нет кадра»,
+        // ячейка b2 только «один коммит на цикл UI»; ячейка b — обе вместе (та же схема, что в R11),
+        // контроль сходимости разложения внутри одного прогона. Первая ячейка `warm` —
+        // отбрасываемый прогрев: после установки первые ~60 с система нагружена, и её числа
+        // в приёмку не входят (причина — в файле прогона).
+        if args.contains("-r11b-suite") {
+            r11Wanted = true
+            r11Cells = [(.a, "warm"), (.a, "a1"), (.noEmpty, "b1"), (.noDouble, "b2"),
+                        (.b, "b"), (.a, "a2")]
+            frameMode = .guarded
+            immediateMode = false
+            predictMode = .off
+            panel?.isHidden = true
+            hintLabel.isHidden = true
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
         if args.contains("-r11-reset") {
             R11Log.reset()
             LatencyLog.resetFile()
@@ -1172,6 +1196,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             }
             if args.contains("-r4-inject") { r4Inject = true }
             if args.contains("-r4-demo-ink") { r4DemoInk = true }
+            // R4d: две ячейки живого штриха — без предсказания кончика и с ним.
+            if args.contains("-r4d") { r4Cells = true }
             // Схема кадра та же, что в R5g: кадр по вводу, без блокировки на буфере.
             frameMode = .guarded
             immediateMode = false
@@ -1179,8 +1205,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             panel?.isHidden = true
             hintLabel.isHidden = true
             UIApplication.shared.isIdleTimerDisabled = true
-            R5Log.write("R4: полоса PencilKit %@, задержка нашей полосы %.1f мс, из дампа: %@",
-                        r4PencilBand.rawValue, r4DelayMs, r4Inject ? "да" : "нет")
+            R5Log.write("R4: полоса PencilKit %@, задержка нашей полосы %.1f мс, из дампа: %@, "
+                        + "ячейки A/B: %@",
+                        r4PencilBand.rawValue, r4DelayMs, r4Inject ? "да" : "нет",
+                        r4Cells ? "да" : "нет")
         }
         if !autoSteps.isEmpty {
             // Кнопки в скриптовой сессии не нужны: их нажатие только испортило бы порядок.
@@ -1700,7 +1728,9 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         strokeVertexCounts.append(0)
         predictedTail.removeAll()
         drawnTip = nil
-        tipKind = 0
+        // R4d: вид кончика решается на штрих, как в основном пути (R5i). В обычном режиме
+        // сравнения предсказание выключено, поэтому поведение прежнее.
+        tipKind = predictMode == .on ? 1 : 0
         r4Enqueue(touch, event: event, begins: true, ends: false)
     }
 
@@ -1728,8 +1758,19 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
                                        t: sample.timestamp))
         }
         let due = CACurrentMediaTime() + r4DelayMs / 1000
+        // Догадки снимаются сейчас, пока `UITouch` жив; в штрих они попадут только в кадр.
+        var predicted: [TouchSample] = []
+        if tipKind == 1, !ends, let guesses = event?.predictedTouches(for: touch) {
+            predicted = guesses.map { guess -> TouchSample in
+                let point = guess.preciseLocation(in: canvas)
+                let maxForce = guess.maximumPossibleForce
+                return TouchSample(x: Float(point.x), y: Float(point.y),
+                                   pressure: maxForce > 0 ? Float(guess.force / maxForce) : 0,
+                                   t: guess.timestamp)
+            }
+        }
         r4Queue.append(R4Event(samples: samples, t0: touch.timestamp, begins: begins, ends: ends,
-                               due: due))
+                               due: due, predicted: predicted))
         if r4DelayMs == 0 { r4Drain(force: true) }
     }
 
@@ -1743,6 +1784,13 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
 
     private func r4Apply(_ event: R4Event) {
         guard var stroke = current else { return }
+        // R4d: хвост кончика — только догадки этого события; прошлое событие своего хвоста не
+        // переживает (как в R5i). На подъёме пера хвоста нет вовсе: штрих становится документом.
+        if event.ends {
+            predictedTail.removeAll()
+        } else {
+            predictedTail = tipKind == 1 ? event.predicted : []
+        }
         stroke.samples.append(contentsOf: event.samples)
         stroke.delivered += 1
         current = stroke
@@ -1763,6 +1811,26 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             if r4FramesInFlight < maxFramesInFlight { requestFrame() } else { needsFrame = true }
             R5Log.write("R4: штрих %d, сэмплов %d, t0 %.6f…%.6f", strokes.count,
                         stroke.samples.count, event.t0, stroke.samples.last?.t ?? 0)
+            if r4Cells { r4AdvanceCell() }
+        }
+    }
+
+    /// R4d: ячейка закрывается на 25-м законченном штрихе. A — предсказание выключено,
+    /// B — включено; после B сессия кончается сама.
+    private func r4AdvanceCell() {
+        r4CellStrokes += 1
+        guard r4CellStrokes >= 25 else { return }
+        if r4Cell == "A" {
+            R5Log.write("R4d: ячейка A — 25 штрихов, предсказание выключено")
+            r4Cell = "B"
+            r4CellStrokes = 0
+            predictMode = .on
+            r4ClearBands()
+            R5Log.write("R4d: ячейка B — предсказание кончика включено")
+        } else {
+            R5Log.write("R4d: конец — ячейка B, 25 штрихов, предсказание кончика включено")
+            hintLabel.text = "Готово. Можно отложить перо."
+            hintLabel.isHidden = false
         }
     }
 
@@ -2221,7 +2289,10 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
         if frameMode == .guarded, !fromPresentation, framesInFlight >= maxFramesInFlight { return }
         // R11, схема B: в одном цикле UI — один коммит. Второй здесь не выпускается; событие
         // остаётся в `pendingEvents` и уйдёт следующим кадром (P1: «один кадр на цикл»).
-        if r11Source != nil, r11CurrentScheme == .b, lastCommitCycle == uiCycle {
+        // R11b: то же правило в схеме `noDouble` — иначе кадр по показу проходил бы мимо него,
+        // и b2 мерила бы не одну правку (поймала приёмка первого прогона).
+        if r11Source != nil, r11CurrentScheme == .b || r11CurrentScheme == .noDouble,
+           lastCommitCycle == uiCycle {
             needsFrame = true
             return
         }
@@ -2322,27 +2393,58 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             r11Apply(event)
             // «Дало геометрию» — в активном штрихе появились вершины. Одного сэмпла для
             // геометрии не хватает: у штриха в этот момент 0 вершин, и схема B кадр не просит.
-            if (strokeVertexCounts.last ?? 0) > 0 { produced = true }
-            if scheme == .a {
+            let gaveGeometry = (strokeVertexCounts.last ?? 0) > 0
+            if gaveGeometry { produced = true }
+            // Предел `maxFramesInFlight` (2 из 3 буферов) — как у `requestFrame`: без запаса пул
+            // исчерпывается, `nextDrawable` ждёт 16 мс, и схема упирается в буферы вместо того,
+            // чтобы показать, сколько кадров она выпускает.
+            switch scheme {
+            case .a:
                 // Текущий путь ввода: кадр по каждому событию, если буферы свободны (как
                 // `appendSamples`). Именно отсюда второй коммит в том же цикле UI.
-                // Предел — `maxFramesInFlight` (2 из 3 буферов), как у `requestFrame`: без
-                // запаса пул исчерпывается, `nextDrawable` ждёт 16 мс, и схема упирается
-                // в буферы вместо того, чтобы показать, сколько кадров она выпускает.
                 if framesInFlight < maxFramesInFlight {
                     r11Reason = "событие"
                     _ = render()
                 } else {
                     needsFrame = true
                 }
+            case .noEmpty:
+                // R11b, b1: правка «нет геометрии — нет кадра» без правила «один коммит на цикл».
+                guard gaveGeometry else { continue }
+                if framesInFlight < maxFramesInFlight {
+                    r11Reason = "геометрия"
+                    _ = render()
+                } else {
+                    needsFrame = true
+                }
+            case .noDouble:
+                // R11b, b2: правило «один коммит на цикл» без фильтра пустых кадров.
+                guard framesInFlight < maxFramesInFlight else {
+                    needsFrame = true
+                    continue
+                }
+                if lastCommitCycle == uiCycle {
+                    needsFrame = true
+                } else {
+                    r11Reason = "событие"
+                    _ = render()
+                }
+            case .b:
+                break // кадр — ниже, по накопленному `produced`
             }
         }
         // Хвост: событие пришло в простой (кадр не состоялся из-за простоя буфера) — дожать его,
         // иначе ячейка не закроется: она ждёт пустой `pendingEvents` и ноль кадров в полёте.
         // Правило «один коммит на цикл» здесь тоже действует: дожатие ждёт следующего тика, а не
         // выпускает второй кадр в том же цикле.
-        let idleDrain = due.isEmpty && !pendingEvents.isEmpty && framesInFlight == 0
-            && lastCommitCycle != uiCycle
+        let stuck = due.isEmpty && !pendingEvents.isEmpty && framesInFlight == 0
+        let idleDrain = stuck && lastCommitCycle != uiCycle
+        // R11b, b1: правило «один коммит на цикл» не действует, поэтому дожатие идёт сразу —
+        // иначе хвостовое событие без геометрии оставило бы ячейку незакрытой.
+        if scheme == .noEmpty, stuck {
+            r11Reason = "дожатие"
+            _ = render()
+        }
         if scheme == .b, produced || idleDrain {
             if idleDrain {
                 r11Reason = "дожатие"
@@ -2732,6 +2834,15 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             let strokeNo = r4FrameStroke
             let samples = r4FrameSamples
             let lastT = r4FrameLastT
+            // R4d: время кончика, который реально попал в этот кадр. Без хвоста это время
+            // последнего доставленного сэмпла, с хвостом — время догадки; воспринимаемая
+            // задержка — `t_presented − t_tip`.
+            let tipT = drawnTip?.t ?? lastT
+            let cellTag = r4Cell
+            // Порядковый номер штриха внутри ячейки: номера `strokes.count` после очистки
+            // полос начинаются заново, а разбору нужен признак, по которому кадры
+            // группируются в штрихи.
+            let strokeOrdinal = r4CellStrokes + 1
             var index = 0
             if strokeNo > 0 {
                 r4PresentedIndex += 1
@@ -2747,9 +2858,12 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
                     return
                 }
                 R5Log.write("R4: presented кадр %d штрих %d сэмплов %d t_content=%.6f "
-                            + "t_presented=%.6f Δ=%.2f",
+                            + "t_presented=%.6f Δ=%.2f ячейка=%@ штрих_ячейки=%d "
+                            + "t_tip=%.6f Δ_tip=%.2f",
                             index, strokeNo, samples, lastT, presented.presentedTime,
-                            (presented.presentedTime - lastT) * 1000)
+                            (presented.presentedTime - lastT) * 1000,
+                            cellTag, strokeOrdinal, tipT,
+                            (presented.presentedTime - tipT) * 1000)
             }
         }
         lastWait = (tDrawable - tFrame) * 1000
