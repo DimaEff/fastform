@@ -6,7 +6,12 @@
 
 - шапка из 11 колонок, не меньше 300 кадров штриха в A и 300 в B (если B снята);
 - служебная строка `# звено: UIUpdateLink(windowScene:)` ровно одна и до данных;
-- строка `# заявка: установлено true, перечитано …` ровно на границе ячеек;
+- строка `# заявка: установлено true, перечитано K` ровно одна, на границе ячеек, и K совпадает
+  с колонкой `перечитано` всех строк B (иначе служебная строка может лгать при верных колонках);
+- ячейки идут одним блоком A, затем одним блоком B: строка A после первой B — перемешанные
+  блоки, и счётчики «по ячейкам» тогда считают не то, что записано в файле;
+- при нулевых флагах немедленного показа медиана опережения не меньше половины шага кадров:
+  согласованно обнулённое опережение иначе проходит, потому что внутренняя сходимость держится;
 - `наша_заявка` = 0 во всех строках A и = 1 во всех строках B;
 - `перечитано` = 0 во всех строках A; в B — либо 1 во всех, либо 0 во всех, но не смесь;
 - если в B перечитывание = 0, обязателен отрицательный контроль `reports/r13c-check.csv`
@@ -50,7 +55,7 @@ HEADER = [
 ]
 TARGET = 300
 SCENE_LINE = "# звено: UIUpdateLink(windowScene:)"
-REQUEST_LINE = "заявка: установлено true, перечитано"
+REQUEST_LINE = re.compile(r"^# заявка: установлено true, перечитано (\d+)$")
 SUMMARY = re.compile(r"^R13c: ячейка ([AB]) набрана, (\d+) кадров, expected=1: (\d+)$")
 REQUEST_STATE = re.compile(
     r"^R13c: ячейка B — заявка на немедленный показ включена, перечитано: (\d+)$")
@@ -146,6 +151,23 @@ def parse(rows):
                             "our": our, "read": read_back, "lead": lead,
                             "update": update, "model": model})
     return cells, 0
+
+
+def check_blocks(rows) -> int:
+    """Ячейки обязаны идти одним блоком A, затем одним блоком B.
+
+    Счётчики `cells` разбирают строки по метке, поэтому перемешанные блоки дают верные числа при
+    неверном файле: 300 строк A и 300 B, но вперемешку (нашла проверка V2).
+    """
+    seen_b = False
+    for number, row in enumerate(rows, start=2):
+        cell = row[1]
+        if cell == "B":
+            seen_b = True
+        elif seen_b:
+            return refuse(f"строка {number}: ячейка A после ячейки B — блоки ячеек перемешаны, "
+                          f"порядок прогона не подтверждён")
+    return 0
 
 
 def check_control(path: Path):
@@ -376,13 +398,26 @@ def main() -> int:
     if scene_lines != [0]:
         return refuse(f"строка звена сцены стоит не до данных (позиции {scene_lines})")
 
-    requests = [position for position, line in comments if REQUEST_LINE in line]
+    code = check_blocks(rows)
+    if code != 0:
+        return code
+
+    requests = [(position, match.group(1)) for position, line in comments
+                for match in [REQUEST_LINE.match(line)] if match]
     if cells["B"] and not requests:
-        return refuse(f"нет строки «# {REQUEST_LINE} …» между ячейками: порядок заявки не "
-                      f"подтверждён")
-    if cells["B"] and requests != [len(cells["A"])]:
-        return refuse(f"строка заявки стоит не между ячейками A и B (позиции {requests}, "
-                      f"кадров A {len(cells['A'])})")
+        return refuse("нет строки «# заявка: установлено true, перечитано K» между ячейками: "
+                      "порядок заявки не подтверждён")
+    if cells["B"] and [position for position, _ in requests] != [len(cells["A"])]:
+        return refuse(f"строка заявки стоит не между ячейками A и B (позиции "
+                      f"{[position for position, _ in requests]}, кадров A {len(cells['A'])})")
+    # Значение строки разбирается и сверяется с колонкой: «перечитано 1» или «перечитано 0
+    # (подделка)» иначе проходят, потому что проверялась только позиция (нашла проверка V2).
+    if cells["B"]:
+        stated = int(requests[0][1])
+        if stated != cells["B"][0]["read"]:
+            return refuse(f"служебная строка говорит «перечитано {stated}», а колонка "
+                          f"«перечитано» — {cells['B'][0]['read']} во всех строках B: одно из "
+                          f"двух испорчено")
 
     # Заявка программы: 0 в A, 1 в B. Это наше состояние, а не ответ системы.
     early = [index for index, row in enumerate(cells["A"], start=1) if row["our"] != 0]
@@ -426,6 +461,20 @@ def main() -> int:
     if any(later <= earlier for earlier, later in zip(times, times[1:])):
         return refuse("modelTime не растёт от строки к строке: строки переставлены или время "
                       "испорчено")
+
+    # Опережение при нулевых флагах не может быть нулевым: система не обещала показ в тот же
+    # момент, и кадр обязан отстоять от modelTime хотя бы на половину шага. Иначе согласованное
+    # обнуление estimatedPresentationTime и опережения проходит с кодом 0 (нашла проверка V2).
+    all_rows = cells["A"] + cells["B"]
+    if not any(row["before"] or row["after"] for row in all_rows):
+        step = percentile([(later - earlier) * 1000.0 for earlier, later
+                           in zip([row["model"] for row in all_rows][:-1],
+                                  [row["model"] for row in all_rows][1:])], 0.50)
+        median_lead = percentile([row["lead"] for row in all_rows], 0.50)
+        if median_lead < 0.5 * step:
+            return refuse(f"при нулевых флагах немедленного показа медиана опережения "
+                          f"{median_lead:.3f} мс меньше половины шага кадров ({0.5 * step:.3f} мс): "
+                          f"время показа согласованно подделано")
 
     a = describe("A", cells["A"])
     b = describe("B", cells["B"]) if cells["B"] else None

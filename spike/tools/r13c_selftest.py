@@ -111,10 +111,15 @@ def render(rows: list[list[str]], scene=True, evidence=True) -> str:
             and not any(line.startswith("#") for line in lines):
         if evidence == "top":
             insert_at = 1
+        elif evidence == "mid":
+            # Граница блоков, когда B идёт первым: служебная строка остаётся на позиции,
+            # равной числу строк A, и проверка порядка заявки её пропускает.
+            insert_at = len(rows) - 300
         else:
             insert_at = next(index for index, row in enumerate(rows)
                              if len(row) > 1 and row[1] == "B")
-        lines.insert(insert_at, REQUEST)
+        line = REQUEST.replace("перечитано 0", "перечитано 1") if evidence == "lie" else REQUEST
+        lines.insert(insert_at, line)
     if scene is True:
         lines.insert(1, SCENE)
     elif scene == "late":
@@ -159,6 +164,29 @@ def corruptions(lines: list[str]):
                 row[7] = "1"
         return result
 
+    def swapped_blocks() -> list[list[str]]:
+        # Блоки переставлены (B первым), номера и времена пересобраны по порядку — все счётчики
+        # «по ячейкам» остаются верными, и без проверки непрерывности журнал проходит.
+        b = [list(row) for row in rows[1:] if row[1] == "B"]
+        a = [list(row) for row in rows[1:] if row[1] == "A"]
+        result = [rows[0]] + b + a
+        for number, row in enumerate(result[1:], start=1):
+            row[0] = str(number)
+            model = 1000.0 + number * 0.0167
+            row[8] = f"{model:.6f}"
+            row[9] = f"{model + 0.0167:.6f}"
+            row[10] = "16.700"
+        return result
+
+    def zero_lead_consistent() -> list[list[str]]:
+        # Опережение и estimatedPresentationTime обнулены согласованно: внутренняя сходимость
+        # держится, и прежняя проверка этого не видела.
+        result = [list(row) for row in rows]
+        for row in result[1:]:
+            row[9] = row[8]
+            row[10] = "0.000"
+        return result
+
     def swap_times():
         result = [list(row) for row in rows]
         for column in (8, 9):
@@ -198,6 +226,12 @@ def corruptions(lines: list[str]):
         ("подделан один «после коммита» в B", lambda: replace(305, 4, "1"),
          True, True, True, "source"),
         ("нет сводки сессии", lambda: [list(row) for row in rows], True, True, True, "missing"),
+        # Дыры приёмки, найденные повторной проверкой V2: порядок блоков, ложь служебной строки,
+        # согласованное обнуление опережения.
+        ("блоки A и B переставлены", lambda: swapped_blocks(), True, "mid"),
+        ("служебная строка перечитывания лжёт", lambda: [list(row) for row in rows],
+         True, "lie"),
+        ("опережение обнулено согласованно", zero_lead_consistent),
         # Привязка контроля: звено, порядок и сверка числа обновлений со сводкой устройства.
         ("контроль без строки звена", lambda: [list(row) for row in rows], True, True,
          "no-scene"),

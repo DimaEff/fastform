@@ -11,6 +11,11 @@
     что объявлена, и числа колонки ни о чём не говорят (нашла проверка V2);
   • строк журнала задержек в ячейке не столько, сколько событий в её кадрах — журнал срезан,
     и квантили посчитаны по выжившим (нашла проверка V2);
+  • набор событий ячейки не ровно 1…1000 или число строк в кадре не равно `событий` этого кадра
+    в журнале кадров — журнал заменён, а не срезан (нашла повторная проверка V2: подмена ста
+    самых медленных строк проходила при равенстве общего числа);
+  • `показано` в ячейке не равно числу коммитов — журнал кадров противоречит журналу задержек;
+  • в A₁ или A₂ нет ни одного цикла с двумя коммитами — дефект не воспроизведён;
   • событие ячейки записано дважды;
   • строка ячейки в журнале кадров записана не той схемой (`a`, `b1`, `b2`, `a`);
   • A₁ и A₂ разошлись по p95 больше чем на 15 % (контроль дрейфа);
@@ -110,6 +115,8 @@ def main():
     latencies = {}
     lat_total = {}
     lat_seen = set()
+    lat_frames = {}
+    lat_events = {}
     for row in latency_rows:
         name = cell_name(row.get("cell", ""))
         if name is None:
@@ -133,6 +140,10 @@ def main():
             fail("событие %d ячейки %s записано дважды в %s" % (int(event), name, args.latency))
         lat_seen.add(key)
         lat_total[name] = lat_total.get(name, 0) + 1
+        frame_index = int(number(row, "frame", args.latency))
+        lat_frames.setdefault(name, {}).setdefault(frame_index, 0)
+        lat_frames[name][frame_index] += 1
+        lat_events.setdefault(name, []).append(int(event))
         if event <= WARMUP_EVENTS:
             continue
         latencies.setdefault(name, []).append(value)
@@ -170,10 +181,12 @@ def main():
                  % (int(frame_no), name, scheme, expected[name]))
         reason = row.get("причина", "").strip()
         stats = frames.setdefault(name, {"commits": 0, "empty": 0, "multi": 0, "shown": 0,
-                                         "reasons": {}, "repeat_empty": 0, "events": 0})
+                                         "reasons": {}, "repeat_empty": 0, "events": 0,
+                                         "events_by_frame": {}})
         stats["commits"] += 1
         stats["reasons"][reason] = stats["reasons"].get(reason, 0) + 1
         stats["events"] += int(consumed)
+        stats["events_by_frame"][int(frame_no)] = int(consumed)
         if new_verts == 0:
             stats["empty"] += 1
             if consumed == 0:
@@ -195,6 +208,30 @@ def main():
             fail("в ячейке %s строк журнала задержек %d, а событий в кадрах %d: журнал срезан или "
                  "дописан, квантили посчитаны не по всем событиям"
                  % (name, lat_total.get(name, 0), frames[name]["events"]))
+        # Равенства общего числа мало: подмена ста медленных строк сотней новых проходит его.
+        # Набор событий и построчная сверка с кадрами закрывают замену, сдвиг номера кадра
+        # и фантомные кадры (нашла повторная проверка V2).
+        events = sorted(lat_events.get(name, []))
+        if events != list(range(1, CELL_EVENTS + 1)):
+            fail("в ячейке %s набор событий журнала задержек не 1…%d (строк %d, первые %s): "
+                 "журнал заменён, а не просто срезан"
+                 % (name, CELL_EVENTS, len(events), events[:5]))
+        for frame_no, count in sorted(frames[name]["events_by_frame"].items()):
+            in_lat = lat_frames.get(name, {}).get(frame_no - 1, 0)
+            if in_lat != count:
+                fail("кадр %d ячейки %s: в журнале кадров событий %d, в журнале задержек "
+                     "%d строк с frame %d — строки не принадлежат своим кадрам"
+                     % (frame_no, name, count, in_lat, frame_no - 1))
+        unknown = set(lat_frames.get(name, {})) - {frame_no - 1
+                                                   for frame_no in frames[name]["events_by_frame"]}
+        if unknown:
+            fail("в ячейке %s есть строки задержки с frame %s, которых нет в журнале кадров: "
+                 "журналы разошлись" % (name, sorted(unknown)[:5]))
+        # Показанный кадр — условие того, что у его событий есть строка задержки.
+        if frames[name]["shown"] != frames[name]["commits"]:
+            fail("в ячейке %s показано %d кадров из %d: журнал кадров говорит о потере, "
+                 "а журнал задержек — о полном наборе событий"
+                 % (name, frames[name]["shown"], frames[name]["commits"]))
         if frames[name]["repeat_empty"]:
             fail("в ячейке %s %d кадров не несли ни события, ни новых вершин: это дубли, "
                  "числа ячейки недействительны (ловушка R11)"
@@ -270,6 +307,10 @@ def main():
           % (frames["b1"]["multi"], frames["b2"]["multi"], frames["b"]["multi"]))
     if share_a <= 0:
         fail("в A нет пустых кадров: ввод не воспроизводит дефект P1, разложение мерить не на чем")
+    for name in ("a1", "a2"):
+        if frames[name]["multi"] == 0:
+            fail("в ячейке %s нет ни одного цикла с двумя коммитами: второй дефект не "
+                 "воспроизведён, разложение мерять не на чем" % name)
     if share_b1 > B1_EMPTY_MAX * share_a:
         fail("в b1 пустых кадров %.1f %% при %.1f %% в A (предел %.0f %% от доли A): правка "
              "«нет геометрии — нет кадра» не работает"

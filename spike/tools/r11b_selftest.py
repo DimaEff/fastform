@@ -53,9 +53,15 @@ def build():
             value = latency_value(event, shift)
             t0 = 1_000_000 + event * 16_700
             presented = t0 + int(round(value * 1000))
+            # `frame` — frameIndex с нуля, `кадр` — с единицы: событие e ≤ 800 лежит в кадре e,
+            # дальше по два события на кадр (кадры 801–900). Так же сверяет приёмка.
+            if event <= FRAMES_PER_CELL - 100:
+                frame_index = event - 1
+            else:
+                frame_index = FRAMES_PER_CELL - 100 + (event - (FRAMES_PER_CELL - 100 + 1)) // 2
             latency.append([name, "static", "replay", cell, str(event), str(event // 8 + 1), "4",
                             "%.3f" % value, str(t0), "0", "0", "0", "0", str(presented),
-                            "1.000", "0.100", str(event)])
+                            "1.000", "0.100", str(frame_index)])
         # 800 кадров по одному событию и 100 по два — ровно 1 000 на ячейку.
         for frame in range(1, FRAMES_PER_CELL + 1):
             events = "2" if frame > FRAMES_PER_CELL - 100 else "1"
@@ -196,6 +202,37 @@ def make_corruptions(latency, frames):
         keep = set(id(row) for row in a1[:-100])
         return [l[0]] + [row for row in l[1:] if not row[0].endswith("_a1") or id(row) in keep], f
 
+    def replaced_journal(l, f):
+        # Подмена, а не срез: общее число строк то же, но сто самых медленных строк a1 заменены
+        # сотней новых событий 1001–1100 (повторная проверка V2: приёмка видела только общее число).
+        a1 = [row for row in l[1:] if row[0].endswith("_a1")]
+        keep = set(id(row) for row in a1[:-100])
+        rest = [row for row in l[1:] if not row[0].endswith("_a1") or id(row) in keep]
+        fake = []
+        for event in range(EVENTS_PER_CELL + 1, EVENTS_PER_CELL + 101):
+            t0 = 1_000_000 + event * 16_700
+            presented = t0 + 41_500
+            fake.append(["replay_static_a1", "static", "replay", "a1", str(event), "1", "4",
+                         "41.500", str(t0), "0", "0", "0", "0", str(presented),
+                         "1.000", "0.100", str(FRAMES_PER_CELL - 1)])
+        head = [l[0]]
+        return head + rest[:len([row for row in l[1:] if row[0].endswith("_a1")]) - 100] \
+            + fake + rest[len([row for row in l[1:] if row[0].endswith("_a1")]) - 100:], f
+
+    def a1_no_second_commit(l, f):
+        result = [list(row) for row in f]
+        for row in result[1:]:
+            if row[0].endswith("_a1"):
+                row[fr_ordinal] = "1"
+        return l, result
+
+    def a1_not_shown(l, f):
+        result = [list(row) for row in f]
+        for row in result[1:]:
+            if row[0].endswith("_a1"):
+                row[-1] = "0"
+        return l, result
+
     def broken_metric(l, f):
         return with_cell(l, "b1", lambda row: row.__setitem__(lat_value, "%.3f"
                                                                % (float(row[lat_value]) + 5.0))), f
@@ -224,6 +261,9 @@ def make_corruptions(latency, frames):
         ("в A нет пустых кадров", a_without_empty),
         ("журнал задержек срезан: 100 строк a1 выброшено", trisected_journal),
         ("latency_ms не равен t_presented − t0", broken_metric),
+        ("журнал заменён: 100 медленных строк a1 подменены", replaced_journal),
+        ("в A₁ нет второго коммита", a1_no_second_commit),
+        ("кадры A₁ не показаны", a1_not_shown),
     ]
 
 
