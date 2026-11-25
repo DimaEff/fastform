@@ -2,8 +2,12 @@
 
 Прогон: `runs/R13c-scene-link-request.md` (объявлен до счёта). Устройство: iPad Air 11" (M3),
 iPadOS 26.6.1 (23G83), 60 Гц; Release, Xcode 27.2; звено `UIUpdateLink(windowScene:)` на сцене
-канвы. Артефакты: `logs/r13c/{r13c-probe.csv,session.log,console.log,screen.png,check-console.log}`,
-копия живого журнала `reports/r13c-probe.csv`, контроль геттера `reports/r13c-check.csv`. Записи
+канвы. Артефакты: `logs/r13c/{r13c-probe.csv,session.log,console.log,screen.png}`,
+копия живого журнала `reports/r13c-probe.csv`, контроль геттера `reports/r13c-check.csv` (все
+в коммите). Консоль контроля `logs/r13c/check-console.log` в коммит **не попала**: следующий шаг
+прогонщика сносит `logs/r13c` целиком (`rm -rf` в `tools/r13c_probe.sh:43`), а контроль писал
+туда же. Исправлено после проверки V2 — теперь контроль пишет `logs/r13c-check/`, но консоль
+этого прогона не восстанавливается; контроль читается по `reports/r13c-check.csv`. Записи
 прогона — `logs/r13c/session.log:21834–21838`, контроль геттера — `:21821–21826`.
 
 ## Итог

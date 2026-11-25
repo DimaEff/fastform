@@ -9,13 +9,16 @@
 #
 # usage: tools/r13c_check.sh
 #
-# Артефакты: reports/r13c-check.csv, logs/r13c/check-console.log
+# Артефакты: reports/r13c-check.csv, logs/r13c-check/check-console.log
+#
+# Живёт в своей папке, а не в logs/r13c: прогонщик `tools/r13c_probe.sh` сносит logs/r13c
+# целиком (`rm -rf`), и консоль контроля прежнего прогона пропадала молча (нашла проверка V2).
 set -u
 
 BUNDLE=dev.fastform.spike
 DEVICE=${DEVICE:-00008122-000C184022DA801C}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DIR="$ROOT/logs/r13c"
+DIR="$ROOT/logs/r13c-check"
 mkdir -p "$DIR" "$ROOT/reports"
 
 pid=$(xcrun devicectl device info processes --device "$DEVICE" 2>/dev/null \
