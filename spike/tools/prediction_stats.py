@@ -146,6 +146,7 @@ def report(errors, horizons, beyond, per_event, out):
             f.write(f"за_концом_штриха,{beyond}\n")
             f.write(f"ошибка_p50_точки,{pct(errors, 0.50):.3f}\n")
             f.write(f"ошибка_p95_точки,{pct(errors, 0.95):.3f}\n")
+            f.write(f"ошибка_max_точки,{errors[-1] if errors else float('nan'):.3f}\n")
             f.write(f"доля_не_более_1_точки,{share:.4f}\n")
             f.write(f"горизонт_p50_мс,{pct(horizons, 0.50):.2f}\n")
             f.write(f"горизонт_p95_мс,{pct(horizons, 0.95):.2f}\n")
