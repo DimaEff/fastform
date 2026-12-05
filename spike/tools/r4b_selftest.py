@@ -115,6 +115,12 @@ def main():
     expect("в B кончик позади доставленного",
            good.replace(first_b, base + f"Δ_tip={delta + 5:.2f}"), 1)
 
+    # Кадр после подъёма пера на 25-м штрихе помечен 26-м — именно так записал живой прогон
+    # 2026-12-05 до правки приложения (`App.swift`, номер штриха за потолком 25).
+    last_b = [line for line in good.splitlines() if "ячейка=B" in line][-1]
+    expect("кадр 25-го штриха помечен 26-м",
+           good.replace(last_b, last_b.replace("штрих_ячейки=25", "штрих_ячейки=26")), 1)
+
     # Номер кадра не растёт: меняем местами две соседние строки A.
     lines = good.splitlines()
     a_positions = [i for i, line in enumerate(lines) if "ячейка=A" in line]

@@ -35,6 +35,7 @@ TIP_SAME_MAX = 2.0     # A: хвоста нет, кончик — тот же с
 TIP_AHEAD_MAX = 2.0    # B: догадка не может оказаться позади доставленного
 BROKEN_SHARE_MAX = 0.02
 BROKEN_ABS_MAX = 3
+EDGE_FRAMES = 4        # кадры у границ штриха: без предсказания и на подъёме пера
 
 
 def quantile(values, percent):
@@ -191,6 +192,36 @@ def main(argv):
             figure = stats(medians)
             out_rows.append({"cell": cell, "kind": kind, "metric": "ms", **figure})
             print(f"R4b: ячейка {cell}, {kind}: штрихов {figure['n']}, "
+                  f"p50 {figure['p50']:.2f} / p95 {figure['p95']:.2f} / "
+                  f"p99 {figure['p99']:.2f} / max {figure['max']:.2f} мс")
+        # Хвост и польза догадки живут в разных местах штриха: кадры без догадки — первые и
+        # последние четыре кадра штриха (перо поднято или ещё не пришло предсказание), догадка
+        # работает в середине. Эти разбиения — отчётные строки CSV, вердикт приёмки от них не
+        # зависит. Позиция считается по порядку предъявления внутри штриха.
+        by_stroke = {}
+        for row in data:
+            by_stroke.setdefault(row["stroke"], []).append(row)
+        start = [row for rows_in_stroke in by_stroke.values()
+                 for position, row in enumerate(sorted(rows_in_stroke,
+                                                       key=lambda item: item["index"]))
+                 if position < EDGE_FRAMES]
+        end = [row for rows_in_stroke in by_stroke.values()
+               for position, row in enumerate(sorted(rows_in_stroke,
+                                                     key=lambda item: item["index"]))
+               if position >= len(rows_in_stroke) - EDGE_FRAMES]
+        middle = [row for rows_in_stroke in by_stroke.values()
+                  for position, row in enumerate(sorted(rows_in_stroke,
+                                                        key=lambda item: item["index"]))
+                  if EDGE_FRAMES <= position < len(rows_in_stroke) - EDGE_FRAMES]
+        for kind, rows_part, field in (("frame_start", start, "delta"),
+                                       ("frame_mid", middle, "delta"),
+                                       ("frame_end", end, "delta"),
+                                       ("frame_tip_start", start, "delta_tip"),
+                                       ("frame_tip_mid", middle, "delta_tip"),
+                                       ("frame_tip_end", end, "delta_tip")):
+            figure = stats([row[field] for row in rows_part])
+            out_rows.append({"cell": cell, "kind": kind, "metric": "ms", **figure})
+            print(f"R4b: ячейка {cell}, {kind}: N {figure['n']}, "
                   f"p50 {figure['p50']:.2f} / p95 {figure['p95']:.2f} / "
                   f"p99 {figure['p99']:.2f} / max {figure['max']:.2f} мс")
 
