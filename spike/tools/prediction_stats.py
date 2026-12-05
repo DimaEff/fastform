@@ -16,8 +16,10 @@
 
 import csv
 import math
+import os
 import random
 import sys
+import tempfile
 
 FIELDS = 7
 
@@ -28,13 +30,18 @@ def fail(message):
 
 
 def read_trace(path):
-    """Возвращает два словаря: доставленные и предсказанные точки, ключ — номер штриха.
+    """Возвращает два словаря: доставленные и предсказанные точки, ключ — (ячейка, штрих).
 
-    В каждом: список (t, x, y, событие).
+    В каждом: список (t, x, y, событие). Номер штриха и номер события сбрасываются в каждой
+    живой ячейке (`strokes.count`, `stroke.delivered`), поэтому ключ только по штриху склеивал
+    штрих 1 холодной ячейки со штрихом 1 горячей: горизонт считался до конца трассы и уходил
+    в −30 000 мс (живой прогон R5m 2026-12-05). Ячейка растёт, когда номер штриха падает.
     """
     actual = {}
     predicted = {}
     total = 0
+    cell = 0
+    last_key = (0, 0)
     with open(path, encoding="utf-8", newline="") as f:
         for row in csv.reader(f):
             if not row:
@@ -47,9 +54,15 @@ def read_trace(path):
             try:
                 item = (float(t), float(x), float(y), int(event))
                 stroke = int(stroke)
+                event = int(event)
             except ValueError:
                 fail(f"не число в строке: {row}")
-            (actual if kind == "a" else predicted).setdefault(stroke, []).append(item)
+            # Внутри ячейки пара (штрих, событие) только растёт; сброс счётчиков даёт пару
+            # меньше прошлой — это и есть граница ячейки (время при этом растёт всегда).
+            if (stroke, event) < last_key:
+                cell += 1
+            last_key = (stroke, event)
+            (actual if kind == "a" else predicted).setdefault((cell, stroke), []).append(item)
             total += 1
     if total == 0:
         fail("трасса пуста")
@@ -170,14 +183,38 @@ def selftest():
     if not (3.0 <= pct(sorted(horizons), 0.50) <= 9.0):
         print(f"F3: самопроверка провалена: горизонт p50 {pct(sorted(horizons), 0.5):.1f} мс")
         ok = False
+
+    # Две «ячейки» с одинаковыми номерами штриха и события — как в живой трассе R5m, где
+    # счётчики сбрасываются на каждой ячейке. Склейка по одному номеру давала горизонт
+    # −30 000 мс; ключ (ячейка, штрих) обязан вернуть 4–8 мс.
+    lines = []
+    for base in (10.0, 100.0):
+        for k in range(0, 40, 4):
+            event = k // 4
+            lines.append(f"a,1,{event},0,{base + k / 1000:.6f},0.0,0.0")
+            for step in (4, 8):
+                lines.append(f"p,1,{event},0,{base + (k + step) / 1000:.6f},0.0,0.0")
+    with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False,
+                                     encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+        two_cells = handle.name
+    actual_two, predicted_two = read_trace(two_cells)
+    os.unlink(two_cells)
+    _errors, horizons_two, _beyond, _per = analyse(actual_two, predicted_two)
+    median_two = pct(sorted(horizons_two), 0.50)
+    if not (3.0 <= median_two <= 9.0):
+        print(f"F3: самопроверка провалена: две ячейки с одинаковыми номерами штрихов дали "
+              f"горизонт p50 {median_two:.1f} мс")
+        ok = False
     if ok:
-        print("F3: самопроверка пройдена: 0 → 0, сдвиг 2 точки → 2, горизонт 4–8 мс")
+        print("F3: самопроверка пройдена: 0 → 0, сдвиг 2 точки → 2, горизонт 4–8 мс, "
+              "две ячейки с одинаковыми номерами — 4–8 мс")
+    return 0 if ok else 1
 
 
 def main(argv):
     if "--selftest" in argv:
-        selftest()
-        return
+        sys.exit(selftest())
     path = None
     out = None
     i = 1
