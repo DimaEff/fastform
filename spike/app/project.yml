@@ -32,6 +32,14 @@ targets:
         CFBundleVersion: "1"
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
+        # С SDK 27 (Xcode 27.2) UIKit требует жизненного цикла сцены: без манифеста
+        # приложение падает на старте (крэшлог FastFormSpike-2026-12-05, R4b).
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
         UIRequiredDeviceCapabilities: [arm64]
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false

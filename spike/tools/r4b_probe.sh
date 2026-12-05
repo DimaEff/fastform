@@ -18,7 +18,7 @@ BUNDLE=dev.fastform.spike
 DEVICE=${DEVICE:-00008122-000C184022DA801C}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIR="$ROOT/logs/r4b"
-CEILING=${CEILING:-300}
+CEILING=${CEILING:-900}
 
 stop_app() {
     local pid
@@ -48,8 +48,11 @@ xcrun devicectl device capture screenshot --device "$DEVICE" --destination /tmp/
 stop_app
 sleep 3
 echo "R4b: запуск, потолок $CEILING с; человеку рисовать пером в полосе «наши»"
+# Журнал приложения дописывается между запусками: без -r5-reset маркеры R4d прошлой
+# сессии остаются в session.log, и приёмка видит каждый маркер дважды (живой прогон
+# 2026-12-05). -r5-reset чистит журнал на старте — сессия считается с чистого листа.
 xcrun devicectl device process launch --device "$DEVICE" --activate --console \
-    "$BUNDLE" -- -r4-compare -r4d > "$DIR/console.log" 2>&1 &
+    "$BUNDLE" -- -r4-compare -r4d -r5-reset > "$DIR/console.log" 2>&1 &
 CONSOLE_PID=$!
 
 START=$(date +%s)

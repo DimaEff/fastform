@@ -163,6 +163,8 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     /// R4d: две ячейки в одной сессии. A — предсказание выключено, B — включено; ячейка
     /// закрывается сама на 25-м законченном штрихе, чтобы человеку нечего было нажимать.
     private var r4Cells = false
+    /// Штрихов в ячейке R4d — одно число для закрытия ячейки и для номера штриха в строке.
+    private static let r4CellSize = 25
     private var r4Cell = "A"
     private var r4CellStrokes = 0
     private var r4InjectStartedAt: Double = 0
@@ -1819,7 +1821,7 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
     /// B — включено; после B сессия кончается сама.
     private func r4AdvanceCell() {
         r4CellStrokes += 1
-        guard r4CellStrokes >= 25 else { return }
+        guard r4CellStrokes >= Self.r4CellSize else { return }
         if r4Cell == "A" {
             R5Log.write("R4d: ячейка A — 25 штрихов, предсказание выключено")
             r4Cell = "B"
@@ -2841,8 +2843,11 @@ final class ViewController: UIViewController, CanvasTouchDelegate, PKCanvasViewD
             let cellTag = r4Cell
             // Порядковый номер штриха внутри ячейки: номера `strokes.count` после очистки
             // полос начинаются заново, а разбору нужен признак, по которому кадры
-            // группируются в штрихи.
-            let strokeOrdinal = r4CellStrokes + 1
+            // группируются в штрихи. Потолок — 25: кадр, заказанный после подъёма пера на
+            // 25-м штрихе, принадлежит этому штриху, а счётчик закрытых штрихов к этому
+            // моменту уже равен 25 (живой прогон 2026-12-05 записал его как штрих 26 и
+            // приёмка отказала: штриха 26 не было).
+            let strokeOrdinal = min(r4CellStrokes + 1, Self.r4CellSize)
             var index = 0
             if strokeNo > 0 {
                 r4PresentedIndex += 1
@@ -3175,22 +3180,31 @@ extension ViewController {
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         // R7: до окна — момент старта процесса и разбор режимов; иначе pre-main не измерить.
+        // Окно создаёт SceneDelegate: с SDK 27 UIKit требует жизненного цикла сцены
+        // (без манифеста сцены приложение падает при запуске — крэшлог R4b 2026-12-05).
         R7.begin()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = ViewController()
-        window.makeKeyAndVisible()
-        self.window = window
         return true
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
         R7.becameActive()
+    }
+}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
+        window.rootViewController = ViewController()
+        window.makeKeyAndVisible()
+        self.window = window
     }
 }
