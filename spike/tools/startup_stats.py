@@ -191,9 +191,16 @@ def main():
     add("wasm лимит", WASM_LIMIT_KB, "КиБ", 1, "design/40 W8")
 
     for out, src in ((args.out_startup, args.startup), (args.out_memory, args.memory)):
+        # Копия «вход → выход» с теми же путями обнуляла вход: open(out, "w") срезал файл
+        # раньше, чем из него читали (найдено в R9 на reports/r7-*.csv). Сначала читаем, потом
+        # пишем, и не пишем вовсе, если это один и тот же файл.
+        with open(src, encoding="utf-8") as source:
+            text = source.read()
+        if os.path.abspath(out) == os.path.abspath(src):
+            continue
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-        with open(src, encoding="utf-8") as source, open(out, "w", encoding="utf-8") as target:
-            target.write(source.read())
+        with open(out, "w", encoding="utf-8") as target:
+            target.write(text)
     os.makedirs(os.path.dirname(args.summary) or ".", exist_ok=True)
     with open(args.summary, "w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
