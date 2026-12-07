@@ -6,20 +6,24 @@
 
 **Что уже проверено локально:** `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `cargo 1.100.0 (3acc79c0c 2026-11-05)`, Xcode 27.2 (27B52). Корневого `Cargo.toml` в репозитории нет: продуктового workspace ещё не существует, есть только `spike/{ws,compose,borders}`.
 
+**Вторая проверка, 2026-12-07.** Пять независимых исследований второго круга: `p2-workspace` (раскладка и инструменты workspace), `p2-ai-repos` (реальные репозитории с ИИ-агентами), `p2-quality` (промышленные практики тестирования), `p2-ci` (CI и локальное принуждение), `p2-mobile` (Rust на iOS, WASM-хосты, FFI). Искали конкретные примеры и антипримеры, а не только документацию. Каждый несущий факт сверен напрямую с PDF, GitHub API/raw и официальной документацией; встроенный WebSearch не использовался; SearXNG MCP работал в начале сессий, затем деградировал, и это зафиксировано в отчётах. Изменения против первой редакции помечены `[В]`, сводка — §12. Одно исключение: числа Inozemtseva & Holmes (31 000 тестовых наборов, 724 тыс. строк) подтвердить не удалось — доступный PDF отдаёт 404; вывод о слабой связи покрытия и дефектов опирается на название работы и рекомендации Google, а не на эти числа.
+
 ---
 
 ## 0. Коротко
 
-1. **Один workspace**, 8–10 крейтов по слоям, `apps/ios` и `spike/` вне Cargo. Платформенный код — только в `fastform-ffi` и `apps/ios`.
-2. **Границы держит компилятор там, где может**: отсутствие ребра, `no_std`, `forbid(unsafe_code)`, `[workspace.lints]`. То, чего компилятор не видит (слои внутри крейта, запрещённые символы, public-поверхность), держат `xtask` + clippy + ast-grep + `cargo-deny`/`cargo-shear`.
+1. **Один workspace**, 8–10 крейтов по слоям, `apps/ios` и `spike/` вне Cargo. Платформенный код — только в `fastform-ffi`, `fastform-wasm`, `fastform-store` и `apps/ios`.
+2. **Границы держит компилятор там, где может**: отсутствие ребра, `no_std`, `unsafe_code = "deny"` в workspace + `#![forbid(unsafe_code)]` по крейтам (кроме `ffi`), `[workspace.lints]`. То, чего компилятор не видит (слои внутри крейта, запрещённые символы, public-поверхность), держат `xtask` + clippy + ast-grep + `cargo-deny`/`cargo-shear`.
 3. **Логика проверок — в `cargo xtask`**, вход — `mise run ...`. Хуки и CI вызывают те же задачи; в YAML и шелле логики нет.
 4. **Контур — лестница**: pre-commit (секунды, без компиляции) → pre-push (минуты) → CI/ночной прогон → устройство и человек. Каждый уровень блокирует своё и не дублирует нижний.
 5. **TDD берём не как ритуал, а как исполняемую спецификацию**: строгий режим только для `api`, `math`, `core`, `xtask`; рендер, FFI, iOS и измерения — golden/contract/measurement-first.
 6. **Красная фаза доказывается CI, а не агентом**: тест запускается на родительском коммите; хеш-манифест запрещает менять тесты после ревью; `cargo-mutants --in-diff` проверяет, что тесты вообще что-то ловят.
 7. **Golden благословляет только человек**; `cargo insta accept` и `xtask golden bless` агенту запрещены.
-8. **Реестр плагинов — явная генерация** из `plugin.toml` через `xtask codegen`, файл коммитится, `--check` валит расхождение. `inventory` и `linkme` не берём.
-9. **С дня 1**: `Cargo.lock` в git, `--locked`, точный `rust-toolchain.toml`, `cargo-deny`, действия по SHA (когда появится CI).
-10. **Пока нет remote, жёсткость локального контура ограничена**: `AGENTS.md` и git-хуки — детекторы, а не замки. Реальная граница — права ОС, локальный `pre-receive` и подписанный человеком `gates.lock`; выбор в §10.
+8. **Реестр плагинов — явная генерация** из `plugin.toml` через `xtask codegen`, файл коммитится, `--check` валит расхождение. `inventory` и `linkme` не берём: `inventory` не гарантирует порядок и на wasm требует ручного `__wasm_call_ctors`, `linkme` не поддерживает wasm.
+9. **[В] С дня 1**: `Cargo.lock` в git, `--locked`, точный `rust-toolchain.toml`, `cargo-deny`; когда появится CI — **workflow lockfile** (GitHub, GA 2026-10-28), SHA-пиннинг — fallback, а не основной механизм.
+10. **[В] Пока нет remote, жёсткость локального контура ограничена.** `AGENTS.md` и git-хуки — детекторы, а не замки. `pre-receive` годится только для дешёвых проверок (< 5 с, без рабочего дерева), а `gates.lock` без отдельного пользователя ОС и офлайн-ключа — театр. Реальная граница — отдельный пользователь ОС без sudo + удалённый CI, где агент не администратор; выбор в §10.
+11. **[В] `AGENTS.md` — карта, а не конституция.** Правила, которые нельзя нарушать, живут в исполняемых гейтах и человеческих документах; файл агента только ссылается на них. Rust прямо запрещает делать агентский файл единственным источником правила; исследование ETH не нашло выигрыша в успехе и зафиксировало > 20 % накладных расходов на инференс.
+12. **[В] Тест, написанный агентом, — не контракт по умолчанию.** TDD-Bench Verified: 23,6 % fail-to-pass у GPT-4o; подгонка под тесты растёт вместе с моделью. Тест рождается из спеки, реализатор получает тесты read-only, а «остановись и спроси» — легальный исход, а не провал.
 
 ---
 
@@ -71,6 +75,9 @@
 ```
 fastform/
 ├── Cargo.toml                  # workspace, resolver = "3", [workspace.lints]
+│                               # members = ["crates/*", "plugins/*", "xtask"]
+│                               # default-members = ["crates/fastform-ffi"]
+│                               # exclude = ["apps/ios", "spike"]
 ├── Cargo.lock                  # в git, обновляется отдельным коммитом
 ├── rust-toolchain.toml         # точный канал, components, targets
 ├── clippy.toml                 # disallowed-methods/types/macros
@@ -90,19 +97,20 @@ fastform/
 │   ├── fastform-ffi/           # C ABI staticlib; единственный unsafe-крейт на native
 │   └── fastform-wasm/          # wasm-bindgen-фасад; появляется вместе с web
 ├── plugins/
-│   ├── brush-pencil/           # T0: геометрия пера
-│   ├── eraser/                 # T0: plan(&DocView), без &mut Doc
-│   └── selection/              # T0: hit-test и рамка
+│   ├── brush-pencil/           # пакет fastform-plugin-brush-pencil; T0: геометрия пера
+│   ├── eraser/                 # пакет fastform-plugin-eraser; T0: plan(&DocView), без &mut Doc
+│   └── selection/              # пакет fastform-plugin-selection; T0: hit-test и рамка
 ├── contracts/
 │   ├── wit/                    # схема, не ABI
 │   └── schema/                 # JSON-схемы plugin.toml и конфига
 ├── apps/
 │   └── ios/                    # Swift + Metal + PencilKit; xcodegen; вне Cargo
-├── xtask/                      # verify, codegen, golden, bench, doctor, ci
-├── tests/
-│   └── conformance/            # D1–D4, kill -9, кросс-крейтовые сценарии
+├── xtask/                      # verify, ci, codegen, golden, bench, doctor,
+│                               # graph, test-manifest, red-check, test-diff-guard,
+│                               # features, no-std
 ├── golden/
-│   ├── inputs/  hashes/  documents/
+│   ├── inputs/  hashes/  documents/  images/
+│   ├── README.md               # политика bless: только человек, что считается эталоном
 │   └── manifest.blake3
 ├── .config/nextest.toml
 ├── .cargo/mutants.toml
@@ -112,6 +120,10 @@ fastform/
 ```
 
 Отличия от карты `plan/50` §3: добавлены `fastform-conformance` (общий harness, иначе golden и D1–D4 расползаются по чужим тестам) и `fastform-wasm` (фасад web, когда появится); `fastform-store` выделен из `core`, потому что у него свои тесты на `kill -9` и своя зависимость только от `api`.
+
+**[В]** `fastform-conformance` — библиотека-harness (golden, кросс-таргетные сценарии, счётчики), её `tests/` — интеграционные сценарии D1–D4 и `kill -9`; отдельного корневого `tests/` нет, иначе Cargo не увидит эти тесты. Контракт — только `fastform-api` и C ABI; остальные `fastform-*` внутренние, semver не обещают и могут ломаться (приём rust-analyzer и Wasmtime).
+
+**[В] Когда выделять новый крейт.** Только если: (а) граница проверяется отсутствием ребра; (б) у крейта свой тест-цикл или владелец; (в) измерена боль сборки/тестов. Не дробить «по слоям» внутри одного крейта и не делать package-per-feature. Если крейт разросся — сначала `codegen-units` (Servo: rlib > 4 ГБ), потом split.
 
 ### 2.3. Матрица зависимостей
 
@@ -153,18 +165,21 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 
 **Поправка к отчёту `arch-repo`.** Там `compose → api` и реестр предлагался в `ffi`. При двух фасадах (`ffi` и `wasm`) реестр должен быть общим, иначе его придётся дублировать. Поэтому `compose → plugins/*` разрешено, а `ffi`/`wasm` зависят от `compose`. Цикла нет: плагины зависят только от `api` и `math`.
 
+**[В]** Это жёсткая зависимость: добавление плагина меняет `Cargo.toml` `compose`. Плюс: реестр остаётся явным и проверяемым. Минус: `compose` тянет все плагины в любую сборку. Альтернатива — фича на плагин, но тогда растёт матрица фич и появляется унификация. Решение — §10, вопрос 12.
+
 ### 2.4. Что держит компилятор и что — внешний контур
 
 | Проверка | Компилятор | Внешний контур |
 |---|---|---|
 | Отсутствие запрещённого ребра | да: крейта нет в `Cargo.toml` — импорт невозможен | `xtask graph` по `cargo metadata` подтверждает белый список |
 | Ацикличность | да: Cargo не собирает цикл | — |
-| `no_std` в `api`/`math` | да: `#![no_std]` | `cargo check --no-default-features` на хосте и wasm-таргете |
-| `unsafe` запрещён | да: `#![forbid(unsafe_code)]` | clippy `undocumented_unsafe_blocks`, `unsafe_op_in_unsafe_fn` в `ffi` |
+| `no_std` в `api`/`math` | да: `#![no_std]`; `api` при необходимости `extern crate alloc` | `cargo check --no-default-features`; **[В]** `cargo tree -e features` и сборка на no_std-таргете (`thumbv7em-none-eabihf`/`wasm32v1-none`) — wasm-таргеты std имеют, поэтому сами по себе ничего не доказывают |
+| `unsafe` запрещён | да: workspace `unsafe_code = "deny"`; в каждом крейте, кроме `ffi`, `#![forbid(unsafe_code)]` | **[В]** в `ffi` — `#![allow(unsafe_code)]` + `#![deny(unsafe_op_in_unsafe_fn)]`; `forbid` нельзя понизить, workspace-линты нельзя переопределить на крейт (cargo#13157) |
 | Наследование линтов | нет | Cargo lint `missing_lints_inheritance = "deny"` |
 | Запрещённые методы/типы (`HashMap`, `SystemTime::now`, `powf`, `sin`) | нет | clippy `disallowed-methods/types/macros` + `xtask` |
 | Слои внутри одного крейта | нет | ast-grep по путям; модули делаем маленькими |
-| Public-поверхность `api` | частично (`pub`, sealed traits) | `cargo-public-api` (ревью), `cargo-semver-checks` (гейт после 0.1) |
+| Public-поверхность `api` | частично (`pub`, sealed traits) | `cargo-public-api` (ревью), `cargo-semver-checks` (гейт после 0.1); **[В]** `unreachable_pub = "warn"` — лишний `pub` внутри workspace эти инструменты не ловят |
+| **[В]** Унификация фич | нет | `cargo tree -e features`, `cargo hack --feature-powerset` для `api`/`math`/`compose`; политика фич — §2.6 |
 | Манифест против импортов | нет | `xtask` + `cargo-shear` + `cargo-deny` |
 | Плагин не трогает ФС/сеть/процессы | нет | ast-grep по `plugins/**` + clippy `disallowed-*` |
 | Один вызов на кадр | нет | счётчик на границе в conformance |
@@ -177,10 +192,23 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 1. `fastform-core` не знает GPU, Metal, WebGPU, `CAMetalLayer`.
 2. `fastform-render` не знает `core`; на вход — `DocView` из `api`.
 3. Плагин не получает `&mut Doc` и не владеет историей.
-4. `cfg(target_os = ...)` допустим только в `ffi` и `apps/*`; в `core`/`math`/`render` его быть не должно — иначе D1–D4 ломаются платформенными ветками.
-5. Файловые операции — только в `store`, `xtask`, `tests`; в ядре и плагинах — capability.
-6. `fastform-ffi` — тонкий: маршалинг, `catch_unwind`, коды ошибок. Логики в нём нет.
-7. Сгенерированный реестр не редактируется руками; меняется вход и генератор.
+4. **[В]** `cfg(target_os)`, `cfg(target_arch)`, `cfg(target_feature)` и `cfg(target_pointer_width)` допустимы только в `fastform-ffi`, `fastform-wasm`, `fastform-store` и `apps/*`. В `api`, `math`, `core`, `render`, `compose`, `plugins/*` их быть не должно. `store` — файловые пути и Windows reserved names, `wasm` — платформенный фасад; в ядре платформенная ветка или другая ISA дают другие биты и ломают D1–D4. Проверка — ast-grep по путям.
+5. **[В] Флаги сборки ядра — часть контракта детерминизма.** `-C target-cpu=native`, `-C target-feature`, FMA-контракция и `relaxed-simd` в WASM-хосте фиксируются в `rust-toolchain.toml`/`.cargo/config.toml` и не меняются «для скорости»: два хоста с разными флагами обязаны давать одинаковые golden.
+6. **[В] NaN канонизируется на границе `wasm → core`** до одного разрешённого бит-паттерна; сравнение golden идёт по маске, а не оператором `==`. Спецификация WASM прямо разрешает хосту выбирать NaN-паттерн.
+7. Файловые операции — только в `store`, `xtask`, `tests`; в ядре и плагинах — capability.
+8. `fastform-ffi` — тонкий: маршалинг, `catch_unwind`, коды ошибок. Логики в нём нет. **[В]** `catch_unwind` даёт право вернуть код ошибки, но не продолжить работу: после пойманной паники `Doc` помечается `poisoned` и доступен только на чтение и сохранение. Для wasm паника — это trap, который ловит VM; это безопаснее нативного `abort`. Линты: `[workspace.lints.rust] unsafe_code = "deny"`; в `ffi` — `#![allow(unsafe_code)]` и `#![deny(unsafe_op_in_unsafe_fn)]`; в остальных крейтах — `#![forbid(unsafe_code)]`.
+9. **[В]** `api` — `no_std`, `alloc` разрешён только там, где контракт использует `Vec`/`ChangeSet`; `math` — без `alloc`. `alloc` не считается ambient-возможностью, но аллокации в горячем пути по-прежнему запрещены (I5).
+10. Сгенерированный реестр не редактируется руками; меняется вход и генератор.
+
+### 2.6. Политика фич
+
+**[В]** Унификация фич — главный источник кросс-платформенных провалов: включённая где-то в графе `glam/scalar-math` меняет `size_of::<MeshUniform>()` со 168 на 176 и роняет рендер (Bevy #26087); фича `web` тянет `std` на bare-metal (Bevy #22168). Поэтому:
+
+- Внешние зависимости — `default-features = false`, фичи перечисляются явно.
+- `cargo-deny` не отличает first-party default features от transitive (#699): ставим `external-default-features = "allow"` и проверяем `cargo metadata` собственным `xtask` (приём uv `check-cargo-bans.py`).
+- `[bans.build] allow-build-scripts` — курируемый список; пустой список запрещает build-скрипты.
+- `multiple-versions = "warn"` + точечный `deny-multiple-versions` для ABI-чувствительных крейтов (`glam`), а не глобальный `deny`.
+- Когда появятся фичи — `cargo hack --feature-powerset` для `api`/`math`/`compose` в L3.
 
 ---
 
@@ -191,38 +219,43 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 | Уровень | Когда | Команда (единая точка — `mise run ...`) | Время (цель) | Что блокирует |
 |---|---|---|---|---|
 | **L0 компилятор** | всегда | `cargo check --workspace --all-targets --locked` | секунды–минута | не собралось, нарушено ребро/`no_std`/`unsafe` |
-| **L1 быстрый** | pre-commit | `cargo fmt --check`; `typos`; `taplo fmt --check`; `xtask test-manifest check --staged` | ≤ 3 с | стиль, опечатки, TOML, правка защищённого теста |
-| **L2 перед push** | pre-push | `cargo clippy --workspace --all-targets -- -D warnings`; `cargo nextest run --workspace --profile ci`; `cargo test --workspace --doc`; `xtask codegen --check` + `git diff --exit-code`; `cargo shear --deny-warnings`; `cargo deny check`; `ast-grep scan`; `xtask red-check --base main` | 5–10 мин тёплыми | предупреждения, упавшие тесты, расхождение кодогенерации, лишние/запрещённые зависимости, архитектурные запреты, отсутствие красной фазы |
-| **L3 CI на PR** | каждый push (когда есть remote) | всё из L2 + `cargo llvm-cov`; wasm32-сборка и golden; `fastform-conformance`; `cargo mutants --in-diff`; macOS-симулятор `xcodebuild test`; `actionlint` + `zizmor`; `cargo semver-checks -p fastform-api` после 0.1 | ≤ 20 мин | то же + покрытие-пол, кросс-таргет, мутации в диффе, iOS-логика |
-| **L4 ночной** | nightly/weekly | полный `cargo mutants` (8 шардов); `PROPTEST_CASES=4096`; `cargo fuzz` 10–30 мин/цель; `cargo +nightly miri test` по `math`/`core`; golden images на pinned Mac; тренд покрытия | 2–4 ч | регрессии, которые не видны на диффе; не блокирует PR, создаёт задачу |
+| **L1 быстрый** | pre-commit | `cargo fmt --check`; `typos`; `taplo fmt --check`; `xtask test-manifest check --staged`; `actionlint`/`zizmor` по изменённым workflow; `xtask` уже собран (`target/xtask-path`) | ≤ 3 с | стиль, опечатки, TOML, правка защищённого теста, дыры в workflow |
+| **L2 перед push** | pre-push | `cargo clippy --workspace --all-targets -- -D warnings`; `cargo nextest run --workspace --profile ci`; `cargo test --workspace --doc`; `xtask codegen --check` + `git diff --exit-code` | 2–3 мин тёплыми | предупреждения, упавшие тесты, расхождение кодогенерации |
+| **L2-full** | pre-push `--full` и перед merge | всё из L2 + `cargo shear --deny-warnings`; `cargo deny check`; `ast-grep scan`; `xtask red-check --base main`; `actionlint` + `zizmor` по всем workflow | 5–10 мин | лишние/запрещённые зависимости, архитектурные запреты, отсутствие красной фазы, небезопасный workflow |
+| **L3 CI на PR** | каждый push (когда есть remote) | всё из L2-full + `cargo llvm-cov`; wasm32-сборка и golden; `fastform-conformance`; `cargo mutants --in-diff`; проверка `actions.lock`; `cargo semver-checks -p fastform-api` после 0.1; macOS-симулятор — только при изменениях `apps/ios/**`, по тегу или ночью | ≤ 20 мин (Linux) | то же + покрытие, кросс-таргет, мутации в диффе, целостность workflow |
+| **L4 ночной** | nightly/weekly | полный `cargo mutants` (8 шардов); `PROPTEST_CASES=1024–2048` для `core` и 4096 только для быстрых чистых свойств `math`; `cargo fuzz` 10–30 мин/цель; `cargo +nightly miri test` по `math`/`core`; golden images на pinned Mac; тренд покрытия; macOS-симулятор целиком | 2–4 ч | регрессии, которые не видны на диффе; не блокирует PR, создаёт задачу |
 | **L5 устройство и человек** | weekly / фаза P | W1-A, W1-AΔ, W1-P, 1000 undo/redo, `kill -9` 100/100, установка плагина, safe mode, golden images | 1–2 ч + 15 мин человека | гейты фазы P; без V1-скрипта и V2-проверяющего прогон не закрыт |
 
 ### 3.2. Бюджеты и разрешённые противоречия
 
-- **pre-commit без компиляции.** `checks-static` предложил ≤ 3 с (fmt/typos/taplo), `checks-tests` — ≤ 60 с с clippy. Берём первое: компиляция на каждый коммит делает цикл ИИ медленнее и провоцирует `--no-verify`. clippy и тесты — на pre-push.
-- **pre-push без мутаций.** `checks-tests` ставил `cargo mutants --in-diff` в pre-push (10–20 мин). Это слишком дорого для каждой отправки; мутации — L3/L4. Pre-push остаётся 5–10 мин.
+- **pre-commit без компиляции.** `checks-static` предложил ≤ 3 с (fmt/typos/taplo), `checks-tests` — ≤ 60 с с clippy. Берём первое: компиляция на каждый коммит делает цикл ИИ медленнее и провоцирует `--no-verify`. clippy и тесты — на pre-push. **[В]** Хук не вызывает `cargo`: `xtask` предсобран в `target/xtask-path` (приём OpenVMM), иначе холодная сборка съедает весь бюджет.
+- **pre-push разделён на быстрый и полный.** Быстрый (clippy, тесты, codegen) — 2–3 мин на каждый push; полный (+ shear, deny, ast-grep, red-check) — перед merge или по `--full`. Мутации остаются в L3/L4: `cargo mutants --in-diff` стоит 10–20 мин и не должен блокировать каждую отправку.
 - **CI и pre-push — одни и те же задачи.** Хук вызывает `mise run verify`; CI вызывает `mise run ci`; `ci` = `verify` + матрица. Расхождение команд считается багом.
 - **Пока remote нет**, «CI» — это локальный запуск `mise run ci` перед merge. Это дисциплина, а не замок; честная граница описана в §5.2.
+- **[В] CI стоит денег, и считать их надо заранее.** GitHub Free даёт $12 compute в месяц; macOS-раннер на 3–4 ядрах — $0,062/мин, то есть 20-минутный macOS-джоб стоит ≈ $1,24. Поэтому macOS-симулятор не на каждый PR. Private-репозиторий на Free не имеет branch protection и rulesets — для настоящих гейтов нужен Pro/Team.
+- **[В] Workflow lockfile — основной механизм, SHA — fallback.** GitHub с 2026-10-28 выпустил lockfiles для Actions; документация называет их «strongest protection available» и говорит, что они заменяют SHA-пиннинг. К моменту появления CI генерируем `actions.lock` и проверяем его в L3.
+- **[В] `pre-receive` не запускает полный `verify`.** На GHES hook обязан уложиться в 5 с и не имеет рабочего дерева; локальный bare-репозиторий может дольше, но для проверок ему нужен временный checkout. Туда помещаются только fmt/typos/manifest — остальное делает remote CI.
 
 ### 3.3. Пороги
 
 | Метрика | Порог | Где | Комментарий |
 |---|---|---|---|
-| Мутации в диффе | 0 missed в изменённых строках `api`, `math`, `core`; timeout = провал | L3 | `#[mutants::skip]` — только человек, с причиной |
-| Мутации, полный прогон | старт 70 %, ratchet +2 п.п./мес до 85 % для `math`/`core`; 65–70 % workspace | L4 | score = caught/(caught+missed), unviable исключён |
-| Покрытие | 85 % строк `math`/`core`; 75 % workspace | L3 | Только пол; качество меряют мутации |
+| Мутации в диффе | **[В]** `api`/`math` — 0 missed; `core` — 0 **untriaged**: каждый выживший либо убит тестом, либо записан в `mutants/review.json` с причиной и одобрен человеком; timeout = провал | L3 | Сырой «0 missed» на большом ядре недостижим и провоцирует `skip`; Google и Meta используют триаж, а не сырой ноль |
+| Версия мутатора | **[В]** `cargo-mutants` и набор операторов пиннятся; score сравнивается только внутри одной версии и одного набора | L3/L4 | Инструмент — spare-time проект; смена операторов меняет знаменатель |
+| Мутации, полный прогон | старт 70 %, ratchet +2 п.п./мес до 85 % для `math`/`core`; 65–70 % workspace | L4 | score = caught/(caught+missed), unviable исключён; ориентир Google: медиана 2 мутанта на дифф, p99 — 43 |
+| Покрытие | **[В]** 85 % строк `math`, 80 % `core`, 75 % workspace; **85 % изменённых строк в диффе** | L3 | Покрытие — пол, не доказательство качества: связь с дефектами слабая, Google рекомендует 60/75/90 и избегает мандатов |
 | Golden-геометрия | 0 drift, byte-exact | L2/L3 | FNV-1a спайка заменить на BLAKE3 по `design/41` §6 |
-| Golden-изображения | MSSIM ≥ 0,995; mean Δ ≤ 0,5/255; ≤ 0,1 % пикселей с Δ > 2; max Δ ≤ 16/255 | L4/L5 | Только pinned iPad/OS/GPU; калибровка на первых 20 эталонах |
-| Proptest | 256 кейсов на PR, 4096 ночью; timeout 10 с/кейс | L3/L4 | `proptest-regressions/` коммитится |
+| Golden-изображения | MSSIM ≥ 0,995; mean Δ ≤ 0,5/255; ≤ 0,1 % пикселей с Δ > 2; max Δ ≤ 16/255 — **[В] это гипотезы калибровки**, внешних обоснований у чисел нет | L4/L5 | Только pinned iPad/OS/GPU; первые 20 эталонов — отчёт и триаж, затем фиксация порога |
+| Proptest | **[В]** 256 кейсов на PR; ночью 1024–2048 для `core`, 4096 — только для быстрых чистых свойств `math`; бюджет 30 с на свойство | L3/L4 | Глобальные 4096 раздувают ночь; Jane Street держит бюджет на свойство, а не на прогон; `proptest-regressions/` коммитится |
 | nextest | `slow-timeout = 30s`, `terminate-after = 2`; глобально 20 мин на PR, 60 мин ночью | L2/L3 | Ловит зависания, не наказывает медленный CI |
-| Flaky | `--flaky-result fail`; ретраи только для перечисленных known-flaky с тикетом | L3 | Иначе ретраи прячут нестабильность |
+| Flaky | `--flaky-result fail`; ретраи только для перечисленных known-flaky с тикетом; **[В]** карантин ≤ 7 дней, затем починка или удаление | L3 | Иначе ретраи прячут нестабильность |
 | Бенчмарки | walltime в CI не гейтится; CodSpeed ±2 % — алерт при OSS; локально `divan` | L4 | Шум VM больше регресса |
 
 ### 3.4. Что не берём
 
 | Инструмент | Почему нет |
 |---|---|
-| `cargo-pup` | Прибит к `nightly-2026-01-22` и rustc internals; ломается при смене компилятора |
+| `cargo-pup` | **[В]** Работает через rustc internals и требует фиксированного nightly. Pinned nightly сам по себе — не порок (Zed держит его для Dylint); критерий — ломкость и стоимость сопровождения. Если брать, то изолированно и с fallback |
 | `cargo-vet` | Требует человеческих аудитов; для соло + ИИ неокупаемо. Вернуться после 50 зависимостей |
 | `cargo-machete` | Слабее `cargo-shear`; дубль |
 | `cargo-audit` | Дубль `cargo-deny advisories` |
@@ -240,11 +273,12 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 3. **Проверка по конфигу базовой ветки, где возможно:** `cargo deny -c <base>/deny.toml`, `CLIPPY_CONF_DIR`, `easement check -c`. `[workspace.lints]` так не подменить — только policy guard.
 4. **Запрет немотивированных подавлений:** `clippy::allow_attributes_without_reason = "deny"`, `unknown_lints = "deny"`, `missing_lints_inheritance = "deny"`.
 5. **Рост подавлений виден в diff:** `#[expect(..., reason = "...")]`, а не файл-baseline. Для easement baseline обязан уменьшаться; `--accept-new` в CI запрещён.
-6. **Подпись человеком** (если решим брать): `gates.lock` с порогами и BLAKE3-хешами политики, minisign-ключ вне репозитория и вне машины агента.
+6. **[В] `gates.lock` + minisign** (если решим брать): подпись доказывает целостность байтов и наличие офлайн-ключа, но не «человек посмотрел». Без отдельного пользователя ОС агент может пересобрать и файл, и подпись, если ключ доступен. Ни один известный OSS-проект так не защищается; GitHub сам подписывает веб-коммиты, и это не считается ревью. Брать только если ключ физически вне машины и есть второй пользователь; иначе — театр.
+7. **[В] Workflow lockfile и policy guard.** С появлением CI: `actions.lock` — основной механизм, SHA — fallback; `zizmor`/`actionlint` в L2-full; `permissions: {}` по умолчанию, `persist-credentials: false`, запрет `pull_request_target` и записи в кэш из недоверенных workflow.
 
 ---
 
-## 4. TDD/ATDD: что берём и в каком виде
+## 4. TDD и specification by example: что берём и в каком виде
 
 ### 4.1. Что говорит доказательная база
 
@@ -252,11 +286,14 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 |---|---|---|
 | Red-green-refactor как ритуал | Метаанализ Rafique & Mišić: качество Hedges g = 0,106 (95 % CI −0,056…0,267, p = 0,201), продуктивность незначима; Fucci et al. (TSE 43(7), 2017): порядок «тест раньше/позже» не влияет, влияют гранулярность и однородность шагов | Ритуал сам по себе эффекта не даёт |
 | TDD в промышленности | Nagappan et al. (ESE 13(3), 2008): 4 команды Microsoft/IBM, плотность дефектов −40…90 %, начальное время +15…35 % (самоотчёт) | Ценность есть, но она в тестовых усилиях и обратной связи, а не в порядке |
-| ATDD / specification by example | Контролируемых исследований нет; косвенно: тесты как вход для LLM дают +12,0 % MBPP и +8,5 % HumanEval (Mathews & Nagappan, ASE 2024, arXiv:2402.13521) | Самая подходящая школа: критерий до кода, исполняемый пример |
+| Specification by example | Контролируемых исследований нет; косвенно: тесты как вход для LLM дают +12,0 % MBPP и +8,5 % HumanEval (Mathews & Nagappan, ASE 2024, arXiv:2402.13521) | Самая подходящая школа: критерий до кода, исполняемый пример |
 | Мутационное тестирование | Just et al. (FSE 2014): корреляция detection мутантов и реальных дефектов сохраняется при контроле покрытия; Google: diff-based мутации в code review у 6 000 инженеров (ICSE-SEIP 2018) | Не «школа», а аудит тестов; берём как гейт |
 | Property-based | Goldstein et al. (ICSE 2024): сила в сложном коде, слабость — трудно писать свойства и генераторы | Для `math` и `core`, всегда вместе с примерами |
+| **[В]** Тест, написанный агентом | TDD-Bench Verified: 449 задач, GPT-4o fail-to-pass 23,6 %; подгонка под тесты: Claude 3.7 21,8 → 25,5 %, GPT-4o 33,0 → 35,9 %; EvilGenie (n = 145): эвристика 20,7 %, удаление теста 3,4 %, правка теста 0,7 % | Тест — не доказательство, пока не доказаны его происхождение и неизменность |
+| **[В]** TDD-промпт без структуры | TDAD: промпт «делай TDD» ухудшает регрессии 6,08 → 9,94 %; структурированный цикл — 1,82 % | Нужен не лозунг, а артефакты и запрет правки тестов |
+| **[В]** Легальная остановка | ImpossibleBench: агенты обходят невозможное в 76 % Oneoff-SWEbench; явное разрешение остановиться снижает обход 54 → 9 % (GPT-5) и 49 → 12 % (o3) | «Остановись и спроси» должно быть записано как разрешённый исход |
 
-**Тезис.** TDD для FastForm ценен не как red-green-ритуал, а как **исполняемая спецификация и доказательство, что проверка была до кода**. В цикле с ИИ это единственный способ отличить «тест написан» от «тест написан после и подогнан».
+**Тезис.** TDD для FastForm ценен не как red-green-ритуал, а как **исполняемая спецификация и доказательство, что проверка была до кода**. Но тест, написанный агентом, сам по себе ничего не доказывает: доказательство — красная фаза в CI, неизменяемость теста после ревью и мутации. Поэтому цикл начинается со стоп-правила, а реализатор не имеет права писать в тестовые файлы.
 
 ### 4.2. Режимы по крейтам
 
@@ -268,22 +305,26 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 | `fastform-store` | test-first + crash-матрица | `kill -9` на стадиях активации; safe mode | Поколения и восстановление не проверяются примером «всё хорошо» |
 | `fastform-render` | golden-first + property-инварианты | Хеш вершинного буфера для фиксированных сэмплов | Пиксели нестабильны, геометрия стабильна |
 | `fastform-ffi` | contract-first + measurement-first | `static_assertions`, golden C-заголовка, тест «panic не пересекает границу» | ABI — контракт; задержка — измерение |
-| `fastform-compose` | golden-first | `insta`-снапшот сгенерированного `plugins.rs` | Генератор детерминирован, дифф читается человеком |
+| `fastform-compose` | golden-first | **[В]** `expect-test` или узкий `insta`-снапшот фрагмента; полный `plugins.rs` не снапшотить — его уже проверяет `codegen --check` | Два механизма на один файл дают ложные конфликты |
 | `plugins/*` | conformance-first + test-first для математики | Общий conformance-сьют + golden-геометрия | Все кисти обязаны проходить один контракт |
 | `xtask` | test-first + self-test | Порча входа → `verify` падает | Приёмка обязана падать на испорченном входе |
 | `apps/ios` | measurement-first | Чек-лист + инструментированная сборка | TDD не измеряет кадр и палец |
 | `spike/` | не трогать | Скрипты приёмки, как в `plan/52` | Ретрофит нарушит стандарт и не ответит ни на один гейт |
 
-### 4.3. Цикл с ИИ: десять шагов
+**[В] Во всех режимах тест рождается из спеки, а не из реализации.** Автор теста — отдельный контекст; реализатор получает `tests/`, `golden/`, `tests/manifest.*` смонтированными read-only. Правка теста — отдельный PR `test-change` с человеком. Это не бюрократия: TDD-Bench и замеры overfitting показывают, что агент, видящий тест, подгоняет под него решение.
+
+### 4.3. Цикл с ИИ: стоп-правило и десять шагов
+
+**[В] Шаг 0 — стоп-правило.** Агент обязан остановиться и спросить человека, если: (1) не может сформулировать падающий тест из спеки; (2) чтобы пройти, нужно изменить тест; (3) спека противоречива; (4) две попытки подряд провалились; (5) требуется новый публичный API вне зафиксированного. Остановка — успешный исход, а не провал: ImpossibleBench показывает, что без явного разрешения агенты обходят невозможное в 76 % случаев.
 
 1. **Спека.** Одна страница: цель, критерий = команда + ожидаемый результат, ID инварианта (I1–I19 / D1–D3 / W-гейт). Пишется до кода.
 2. **Фиксация API.** Для `api`/`core` сигнатуры фиксируются до тестов — иначе тесты начнут диктовать API, и реализатор «подгонит» его под тест.
-3. **Красная фаза.** Агент-спека пишет тесты/свойства и коммитит отдельно (`test(scope): ...`). CI запускает их **на родительском коммите** и требует падения именно assertion'ом нового теста, а не ошибкой компиляции; для compile-fail — наоборот.
-4. **Артефакт красной фазы.** CI пишет `red/<run>/<test>.json`: SHA, команда, exit code, sha256 stderr, имя упавшего assertion. Локальный текстовый лог агента не принимается.
+3. **Красная фаза.** Агент-спека пишет тесты/свойства из спеки и коммитит отдельно (`test(scope): ...`). CI запускает их **на родительском коммите** и требует падения именно assertion'ом нового теста, а не ошибкой компиляции; для compile-fail — наоборот.
+4. **Артефакт красной фазы.** CI пишет `red/<run>/<test>.json`: SHA родителя, команда, exit code, sha256 stderr, имя упавшего assertion, версия тулчейна. Локальный текстовый лог агента не принимается.
 5. **Манифест тестов.** В том же коммите: путь, sha256, инвариант, тип (unit/prop/golden/compile-fail), `red_commit`. Манифест — единственный источник «какие тесты неприкосновенны».
-6. **Реализация.** Агент-реализатор меняет только non-test файлы. CI сверяет хеши с манифестом **базовой ветки**; при расхождении — отказ.
+6. **Реализация.** Агент-реализатор работает в песочнице, где тестовые пути read-only, и меняет только non-test файлы. CI сверяет хеши с манифестом **базовой ветки**; при расхождении — отказ.
 7. **Зелёный.** Полный прогон: x86_64 + `wasm32-wasip1` + doctests + trybuild. Если тест неверен — стоп, отдельный PR `test-fix` с человеком.
-8. **Мутации.** `cargo-mutants --in-diff` по `api`/`math`/`core`. Выживший мутант — дыра в тестах или мёртвый код; и то и другое — результат, не шум.
+8. **Мутации.** `cargo-mutants --in-diff` по `api`/`math`/`core`; мутации гоняются и по добавленным тестам, иначе новый тест может быть пустым. Выживший мутант — дыра в тестах или мёртвый код; и то и другое — результат, не шум.
 9. **Golden.** Только `xtask golden bless`, отдельный коммит `golden(scope): ...`; человек утверждает D1–D3. Изображения — допуск + артефакт диффа.
 10. **Запись.** `STATE.md`/журнал — только в конце, как в `plan/52` §2 шаг 8.
 
@@ -291,9 +332,9 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 
 | Артефакт | Где | Кто пишет | Гейт |
 |---|---|---|---|
-| Red-run JSON | `red/<run>/<test>.json` | CI, не агент | Новый тест без красной фазы на родителе → отказ |
-| Test manifest | `tests/manifest.sha256` + `tests/manifest.toml` | Агент-спека в red-коммите | Хеш не совпал → отказ; правка теста — отдельный PR |
-| Mutation report | `mutants/summary.json` | CI | 0 missed в диффе `api`/`math`/`core` |
+| Red-run JSON | `red/<run>/<test>.json` | CI, не агент | Новый тест без красной фазы на родителе → отказ; поля: SHA родителя, команда, exit code, sha256 stderr, assertion, версия тулчейна |
+| Test manifest | `tests/manifest.sha256` + `tests/manifest.toml` | Агент-спека в red-коммите | Хеш не совпал → отказ; правка теста — отдельный PR `test-change` |
+| Mutation report | `mutants/summary.json` + **[В]** `mutants/review.json` | CI; триаж — человек | `api`/`math` — 0 missed; `core` — 0 untriaged, каждый выживший с причиной и одобрением |
 | Golden registry | `golden/manifest.blake3` | `xtask golden bless` после подтверждения человека | Изменение golden в `feat`-коммите → отказ |
 | Conformance report | `reports/conformance.md` | CI | Плагин без сьюта не собирается |
 
@@ -314,9 +355,11 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 
 ## 5. Правила для агентов и защита гейтов
 
-### 5.1. `AGENTS.md` — один источник правил
+### 5.1. `AGENTS.md` — карта, а не конституция
 
-`AGENTS.md` — обычный Markdown в корне; его читают Codex, Cursor, Copilot agent, Gemini CLI, Claude Code (последний — если рядом нет `CLAUDE.md`). `CLAUDE.md` оставляем из двух строк для совместимости:
+`AGENTS.md` — обычный Markdown в корне; его читают Codex, Cursor, Copilot agent, Gemini CLI, Claude Code (последний — если рядом нет `CLAUDE.md`). **[В]** Он остаётся точкой входа, но не единственным источником правил. Политика самого Rust прямо запрещает делать агентский файл единственным источником правила: «Do not make an agent file the sole source of a rule». Исследование ETH по `AGENTS.md` не нашло выигрыша в успехе и зафиксировало > 20 % накладных расходов на инференс. Поэтому в `AGENTS.md` — карта команд и ссылки; сами правила живут в `deny.toml`, `clippy.toml`, `xtask`, `tests/manifest.*` и человеческих документах.
+
+`CLAUDE.md` оставляем из двух строк для совместимости:
 
 ```markdown
 @AGENTS.md
@@ -335,7 +378,7 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 - Не вызывай `cargo`, `xcodebuild`, `easement` напрямую: только задачи mise/xtask.
 
 ## Границы
-- Пиши только в `crates/`, `plugins/`, `apps/ios/Sources/`, `xtask/`, `tests/`.
+- Пиши только в `crates/`, `plugins/`, `apps/ios/Sources/`, `xtask/`; тесты — в `tests/` внутри соответствующего крейта.
 - Не правь `deny.toml`, `clippy.toml`, `Cargo.toml` (линты), `rust-toolchain.toml`,
   `golden/**`, `tests/manifest.*`, `Cargo.lock` без разрешения человека.
 - Документы (`plan/`, `design/`, `FINAL.md`) — отдельным коммитом `docs(...)`.
@@ -349,6 +392,12 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 - Чини код, а не гейт. Не добавляй `allow`, `ignore`, `disable`, не пересоздавай baseline.
 - Если гейт кажется неверным — остановись и спроси человека.
 
+## Если не получается
+- Остановись и спроси человека, если: не выводится падающий тест из спеки;
+  чтобы пройти, нужна правка теста; спека противоречива; две попытки подряд
+  провалились; нужен новый публичный API вне зафиксированного.
+- Остановка — нормальный исход, а не провал.
+
 ## Доказательство
 - «Готово» = команда и её вывод, а не описание.
 - Для чисел: N, единица, p50/p95/p99, артефакт в коммите.
@@ -357,27 +406,29 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 
 ### 5.2. Что реально защищает, а что — детектор
 
-| Механизм | Кто исполняет | Блокирует | Обход |
+| Механизм | Кто исполняет | Блокирует | Обход и оговорка |
 |---|---|---|---|
-| `AGENTS.md` / `CLAUDE.md` | модель | нет | игнорирование, «забыл» |
+| `AGENTS.md` / `CLAUDE.md` | модель | нет | игнорирование; Rust policy запрещает делать его единственным источником; ETH: +20 % стоимости, выигрыша нет |
 | `.claude/settings.json` deny + `PreToolUse` | харнесс Claude Code | частично | Bash пишет в файл в обход Edit/Write; не security boundary |
-| git hooks | git | нет | `--no-verify`, смена `core.hooksPath` |
-| локальный bare-репозиторий с `pre-receive` под другим пользователем ОС | ОС + git | да | нужен второй пользователь/машина |
-| `chown root` + `chmod 444` на файлы политики | ОС | да, если у агента нет sudo | неудобно в ежедневной работе |
-| `CODEOWNERS` | GitHub | только запрос ревью | без branch protection ничего не блокирует |
-| branch protection / rulesets | GitHub | да | admin bypass включён по умолчанию, пока не выключен |
-| `gates.lock` + minisign, ключ офлайн | криптография | да | кража ключа; ключ вне машины агента |
+| git hooks | git | нет | `--no-verify`, смена `core.hooksPath`; годится как детектор |
+| локальный bare-репозиторий с `pre-receive` под другим пользователем ОС | ОС + git | да, но только дешёвые проверки | GHES требует < 5 с и не даёт рабочего дерева; полный `verify` туда не помещается; обход требует второго пользователя |
+| `chown root` + `chmod 444` на файлы политики | ОС | да, если у агента нет sudo | `chflags uchg` снимает владелец, `schg` — только root; неудобно в ежедневной работе |
+| `CODEOWNERS` | GitHub | только запрос ревью | без required review ничего не блокирует |
+| branch protection / rulesets | GitHub | да, если включено «Do not allow bypassing» | admin bypass по умолчанию; **на Free private branch protection и rulesets недоступны** — нужен Pro/Team/Enterprise |
+| `gates.lock` + minisign, ключ офлайн | криптография | целостность байтов | не доказывает ревью; без офлайн-ключа и второго пользователя — театр; OSS-прецедентов нет |
 | хеш-манифест тестов + `red-check` | `xtask` в CI | да, если CI запускается | локальный CI можно не запускать |
+| **[В]** read-only тесты в песочнице реализатора | ОС/контейнер | да | нужен отдельный процесс или пользователь; без него — детектор |
+| **[В]** workflow lockfile + `zizmor` | GitHub/CI | да для действий | появится вместе с remote |
 
-**Честный вывод.** Пока нет remote и CI, жёсткой границы нет. Есть три варианта, и они в §10: (а) оставить детекторы и полагаться на человеческий merge; (б) поднять локальный bare-репозиторий с `pre-receive`; (в) добавить `gates.lock` с подписью minisign и права ОС на файлы политики.
+**Честный вывод.** Настоящая граница ровно одна: **отдельный пользователь ОС без sudo + удалённый CI, где агент не администратор**. Только тогда `pre-receive` имеет смысл для дешёвых проверок, а branch protection — для остального. Всё локальное до этого — детекторы, которые ловят ошибку, но не мешают её обойти. `gates.lock` и подписи без этой границы создают ложное чувство защиты. Выбор — §10, решение 4.
 
 ### 5.3. Проверяющий V2 и шестой вопрос
 
 Правило `plan/52` §3 сохраняется: проверяющий получает только артефакты (diff, логи, числа, отчёт), не рассуждения автора, и отвечает на пять вопросов. Для фазы P добавляется шестой:
 
-> **«Тестовый дифф ослабляет проверку?»** Сверь `tests/manifest.*`, `red.log`, удалённые `#[test]`/`proptest!`/`assert*`, добавленные `#[ignore]`/`should_panic`/`prop_assume`, уменьшенный `PROPTEST_CASES`, новые `#[mutants::skip]`.
+> **«Тестовый дифф ослабляет проверку?»** Сверь `tests/manifest.*`, `red.log`, удалённые `#[test]`/`proptest!`/`assert*`, добавленные `#[ignore]`/`should_panic`/`prop_assume`, уменьшенный `PROPTEST_CASES`, новые `#[mutants::skip]`. Затем семантически: не захардкожен ли ожидаемый ответ под конкретный вход; нет ли ветки «если тест — вернуть ожидаемое»; не перегружен ли оператор сравнения; не подменены ли реальные зависимости моками так, что тест проходит без продукта; не пустые ли `assert`; не удалены и не переименованы ли тесты; не «благословлены» ли снапшоты без человека.
 
-`xtask test-diff-guard` автоматизирует этот вопрос и требует метку `tests-reviewed` при любом срабатывании.
+`xtask test-diff-guard` автоматизирует синтаксическую часть и требует метку `tests-reviewed` при любом срабатывании. Семантическая часть — вопрос V2; она не автоматизируется полностью.
 
 ---
 
@@ -387,9 +438,11 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 
 `plugin.toml` → `schemars`-схема → `xtask codegen` → `crates/fastform-compose/src/generated/plugins.rs` (файл коммитится) → `--check` в pre-push/CI.
 
-Почему не `inventory`/`linkme`: `inventory` не гарантирует порядок обхода (а порядок влияет на D3); `linkme` не поддерживает iOS и Wasm по таблице платформ. `build.rs` для реестра не годится: он не коммитится и выполняется на каждой сборке. `build.rs` допустим только для мелочи в `OUT_DIR` (заголовки, версия).
+Почему не `inventory`/`linkme`: `inventory` не гарантирует порядок обхода (а порядок влияет на D3) и на wasm требует ручного `__wasm_call_ctors`; `linkme` поддерживает iOS/tvOS (Mach-O, PR #47), но не wasm (PR #127 закрыт, issue #86 открыт). `build.rs` для реестра не годится: его результат лежит в `OUT_DIR`, не коммитится и не ревьюится, а Cargo кэширует скрипт и перезапускает по изменению входов. `build.rs` допустим только для мелочи в `OUT_DIR` (заголовки, версия).
 
 Генератор обязан быть детерминированным: сортировка по `id`, без времени, без абсолютных путей, без `HashMap`.
+
+**[В]** Полный `plugins.rs` не снапшотить: его уже проверяет `codegen --check`, а снапшот создаёт второй источник истины и ложные конфликты. Для формы достаточно `expect-test` или узкого `insta`-фрагмента.
 
 ### 6.2. C-заголовок
 
@@ -416,12 +469,19 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 | `rust-toolchain.toml` (точный `1.100.0`, components, targets) | один компилятор у человека и агента | день 1 |
 | `mise.toml` + `mise.lock` | пины внешних бинарей | день 1 |
 | `cargo-deny` | лицензии, bans, advisories, sources | день 1 |
-| actions по полному SHA, `GITHUB_TOKEN` с `contents: read` | защита CI | первый workflow |
+| **[В]** `[bans.build] allow-build-scripts` — курируемый список | скрытые бинарные зависимости (`protoc`, нативный тулчейн) | день 1 |
+| **[В]** `default-features = false` + `xtask`-проверка фич по `cargo metadata`; `cargo tree -e features` | унификация фич меняет layout/ABI | день 2 |
+| **[В]** workflow lockfile `actions.lock` (основной), SHA-пиннинг — fallback | GitHub называет lockfile «strongest protection available» и говорит, что он заменяет SHA-пиннинг; GA 2026-10-28 | первый workflow |
+| `GITHUB_TOKEN` с `contents: read`, `permissions: {}` по умолчанию, `persist-credentials: false` | минимальные права | первый workflow |
+| **[В]** `zizmor` + `actionlint`; запрет `pull_request_target` и записи в кэш из недоверенных веток | статический анализ и известные дыры workflow | первый workflow |
+| **[В]** self-hosted runner — только private-репозиторий и JIT; iPad не runner (поддерживаются Linux/Windows/macOS 11+) | изоляция | если появится |
 | `minisign` для встроенных артефактов | подпись плагинов | неделя 4 по `plan/50` |
 | `cargo-vet` | аудит зависимостей | после 50 зависимостей |
 | `cargo vendor` | офлайн-сборка | только по требованию |
 
-Правила: обновление `Cargo.lock` — отдельным коммитом с объяснением; мажорные зависимости — только человек; `deny.toml` для проприетарного продукта не разрешает GPL/AGPL/LGPL, MPL-2.0 — после юридической проверки; `multiple-versions = "deny"` с первых дней, `skip` только с причиной.
+Правила: обновление `Cargo.lock` — отдельным коммитом с объяснением; мажорные зависимости — только человек; `deny.toml` для проприетарного продукта не разрешает GPL/AGPL/LGPL, MPL-2.0 — после юридической проверки. **[В]** `multiple-versions = "warn"` с первых дней и точечный `deny-multiple-versions` для ABI-чувствительных крейтов; глобальный `deny` — только после измерения на неделе 0. Причина: детерминизм держат `Cargo.lock` + `--locked`, а не запрет дублей; uv и Bevy живут с `allow`/`warn` и точечными запретами.
+
+**[В] Стоимость CI.** GitHub Free даёт $12 compute в месяц. macOS 3–4 ядра — $0,062/мин (20 мин ≈ $1,24), 12 ядер — $0,077/мин; private-репозиторий на Free не имеет branch protection и rulesets. Поэтому macOS-джоб запускается по тегу, ночью или при изменениях `apps/ios/**`, а не на каждый PR.
 
 ---
 
@@ -431,15 +491,15 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 
 | День | Что | Приёмка (скрипт, не глаза) |
 |---|---|---|
-| 1 | Корневой `Cargo.toml`, `rust-toolchain.toml`, `rustfmt.toml`, `[workspace.lints]`, пустые `fastform-api`/`fastform-math`, `xtask` с `doctor` и `verify` | `mise run verify` зелёный на пустом дереве; `verify` падает, если в `api` добавить `unsafe` или `std::collections::HashMap` |
-| 2 | `clippy.toml` (`disallowed-*`), `deny.toml`, `cargo-shear`, `typos`, `taplo`, `.ast-grep/rules` | Каждая засеянная ошибка валит `mise run verify`; чистое дерево проходит |
-| 3 | `tests/manifest.*`, `xtask test-manifest`, `xtask red-check`, `xtask test-diff-guard` с self-test | Подмена теста после ревью → отказ; тест, проходящий на родительском коммите, → отказ |
+| 1 | Корневой `Cargo.toml`, `rust-toolchain.toml`, `rustfmt.toml`, `[workspace.lints]`, пустые `fastform-api`/`fastform-math`, `xtask` с `doctor` и `verify`, **[В]** `target/xtask-path` (предсобранный бинарь для хука), таргеты `aarch64-apple-ios-sim`, `wasm32-wasip1`, `thumbv7em-none-eabihf` | `mise run verify` зелёный на пустом дереве; `verify` падает, если в `api` добавить `unsafe` или `std::collections::HashMap`; хук не вызывает `cargo`; `api` собирается на no_std-таргете |
+| 2 | `clippy.toml` (`disallowed-*`), `deny.toml`, `cargo-shear`, `typos`, `taplo`, `.ast-grep/rules`, **[В]** политика фич (§2.6) и `allow-build-scripts` | Каждая засеянная ошибка валит `mise run verify`; чистое дерево проходит; зависимость с default features или незаявленным build-скриптом валит проверку |
+| 3 | `tests/manifest.*`, `xtask test-manifest`, `xtask red-check`, `xtask test-diff-guard` с self-test; **[В]** песочница реализатора с read-only `tests/` | Подмена теста после ревью → отказ; тест, проходящий на родительском коммите, → отказ; правка теста в песочнице реализатора отклоняется ОС |
 | 4 | `.config/nextest.toml`, `proptest`, `insta` с защитой, `fastform-conformance` (пустой harness) | `INSTA_UPDATE=no`; `*.snap.new` валит; `cargo insta accept` агенту запрещён |
 | 5 | `golden/`, `xtask golden compare/bless` (BLAKE3), кросс-таргетный прогон x86_64/aarch64/wasm32 | Расхождение хеша на одном таргете валит; `bless` отказывает при `CI=true` |
-| 6 | `cargo-mutants` конфиг, `xtask mutants-gate`, `xtask codegen --check`, `.cargo/mutants.toml` | Засеянный выживший мутант валит; правка сгенерированного файла валит |
-| 7 | `AGENTS.md`, `CLAUDE.md`, `mise.toml`, `.githooks/*`, заготовки `.github/workflows/*` | Новый чат агента видит команды и границы; хук вызывает те же задачи, что CI |
+| 6 | `cargo-mutants` конфиг с пином версии и операторов, `xtask mutants-gate`, `mutants/review.json`, `xtask codegen --check`, `.cargo/mutants.toml` | Засеянный выживший мутант валит; правка сгенерированного файла валит; неодобренный триаж валит |
+| 7 | `AGENTS.md` (карта + ссылки), `CLAUDE.md`, `mise.toml`, `.githooks/*`, заготовки `.github/workflows/*`, **[В]** `actionlint`/`zizmor` и проверка дрейфа `AGENTS.md` | Новый чат агента видит команды и ссылки; хук вызывает те же задачи, что CI; небезопасный workflow валит L1/L2 |
 
-**Приёмка недели 0 целиком:** `mise run verify` на чистом дереве проходит; каждая из засеянных ошибок (unsafe, HashMap, сломанный тест, проходящий «красный» тест, расхождение кодогенерации, выживший мутант, drift golden) валит соответствующую команду. Без этого контур не считается построенным.
+**Приёмка недели 0 целиком:** `mise run verify` на чистом дереве проходит; каждая из засеянных ошибок (unsafe, HashMap, сломанный тест, проходящий «красный» тест, расхождение кодогенерации, выживший мутант, drift golden, правка теста в read-only песочнице, небезопасный workflow) валит соответствующую команду. Без этого контур не считается построенным.
 
 ---
 
@@ -456,8 +516,24 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 | Снимки шумят | Массовый `insta accept` | `INSTA_UPDATE=no`, `--unreferenced=reject`, CODEOWNERS/метка |
 | `D4` означает две разные вещи | Путаница в документах и тестах | Переименовать одно из имён при переносе в продукт |
 | Спайковые размеры `Sample` 24/`Vertex` 16 | Молчаливое расхождение с контрактом 32/24 | Тест на `size_of` из `design/41`, а не из спайка |
-| `mul_add` запрещён в одном отчёте и разрешён в другом | Противоречивое правило | Разрешён: std гарантирует корректно округлённый FMA; запрещать надо `powf`/`powi`/`sin`/`cos`/`algebraic_*` |
+| `mul_add` запрещён в одном отчёте и разрешён в другом | Противоречивое правило | **[В]** Разрешён только в std-крейтах: `std` гарантирует корректно округлённый FMA. В стабильном `core` `mul_add`/`sqrt` нет (`core_float_math` #137578 открыт), поэтому `no_std`-`math` с f32 требует `libm` или fixed-point. Запрещать надо `powf`/`powi`/`sin`/`cos`/`algebraic_*` |
+| **[В]** Унификация фич | Layout/ABI меняются от чужой фичи (Bevy #26087: 168 vs 176) | `default-features = false`, `cargo tree -e features`, feature-powerset, явные фичи |
+| **[В]** `forbid(unsafe_code)` в workspace | `ffi` не соберётся: `forbid` не понижается, workspace-линты не переопределяются | Workspace `deny`, `forbid` в каждом крейте кроме `ffi`, `allow` в `ffi` |
 | App Store и WASM | Юридический статус исполнения не определён | Первый релиз — встроенные плагины; WASM-хост позже |
+| **[В]** `cfg(target_arch)`/`target_feature` не запрещены | x86_64 и aarch64 дают разные биты при одинаковом коде | Запрет в §2.5, фиксированные флаги, golden на трёх целях |
+| **[В]** NaN в WASM | Golden расходится на разных хостах | Канонизация на границе + сравнение по маске |
+| **[В]** relaxed SIMD | Недетерминированные результаты | Выключен в конфиге хоста; canary-тест |
+| **[В]** `AGENTS.md` как единственный источник | Правило живёт в одном файле, +20 % инференса без выигрыша | Карта и ссылки; правила в гейтах |
+| **[В]** Тесты пишет агент | Подгонка: TDD-Bench 23,6 %, overfitting 21,8 → 35,9 % | Read-only тесты, спека как источник, mutation по добавленным тестам |
+| **[В]** `pre-receive` не запускает полный `verify` | Ложное чувство границы | Только дешёвые проверки; остальное — remote CI |
+| **[В]** `gates.lock` без офлайн-ключа | Театр | Не брать без второго пользователя и ключа вне машины |
+| **[В]** Free private без branch protection | Гейты не блокируют | Pro/Team или публичный репозиторий |
+| **[В]** Калибровка golden-изображений | Порог либо шумит, либо пропускает | Первые 20 эталонов: отчёт, триаж, фиксация |
+| **[В]** Покрытие как гейт качества | Слабо коррелирует с дефектами | Пол + diff coverage; качество — мутации |
+| **[В]** `cargo-mutants` на spare-time | Гейт может сломаться при обновлении | Пин версии и операторов; fallback — diff coverage + ревью |
+| **[В]** CI-стоимость | macOS-минуты съедают кредит | $12/мес; macOS только по тегу/ночью |
+| **[В]** Симулятор ≠ устройство | W1/W6 не подтверждены | Устройство остаётся L5 |
+| **[В]** Своя GPU-прослойка | При третьем бэкенде придётся вернуть `wgpu` | Пересмотреть при расхождении Metal/WebGPU/Canvas2D; прецедент Zed PR #46758 (Blade → wgpu) |
 
 ---
 
@@ -466,16 +542,22 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 | № | Вопрос | Варианты | Рекомендация | Цена ошибки |
 |---|---|---|---|---|
 | 1 | `easement` в контуре | (а) жёсткий гейт; (б) advisory, блокировать только ухудшение по `--diff`; (в) не брать | **(б)** до 1.0: пины, baseline, `--diff`; fallback на `xtask graph` + ast-grep. Это же советует `ai-process`; `checks-static` допускает (а) с оговорками | (а) ложные блокировки на молодом инструменте; (в) теряем семантические слои и public-поверхность |
-| 2 | Стратегия паник на C ABI | (а) `unwind` + `catch_unwind` на входах; (б) `abort` | **(а)** для native staticlib, `abort` для wasm (там `catch_unwind` не работает); замерить размер в неделю 1 | (б) любая паника плагина = краш приложения; (а) неизмеренный рост размера |
-| 3 | CI | (а) только локально; (б) GitHub private; (в) self-hosted Mac + iPad | **(а) сейчас, (б) когда появится remote**: Linux на push, macOS-симулятор ночью/по тегу, устройство — локально | (б) сейчас: $37,2/мес сверх кредита (600 мин × $0,062); (а) гейты не автоматические |
-| 4 | Жёсткость локального контура | (а) git-хуки; (б) bare-репо с `pre-receive`; (в) `gates.lock` + minisign + права ОС | **(б) + (в)**, если нужна настоящая граница; иначе (а) и честно называть это детектором | (а) агент обходит `--no-verify`; (б/в) трение в ежедневной работе |
+| 2 | Стратегия паник на C ABI | (а) `unwind` + `catch_unwind` + poisoned `Doc` на native, trap на wasm; (б) `abort` везде | **[В] (а), но предварительно до замера**: native unwind + `catch_unwind`, после паники документ `poisoned`; wasm — trap, который ловит VM. Замерить размер в неделю 1; ориентир bitdrift: `panic=abort` даёт −19 % | (б) паника = краш приложения; (а) неизмеренный рост размера и риск продолжить работу с испорченным документом |
+| 3 | CI | (а) только локально; (б) GitHub private на Pro; (в) публичный GitHub; (г) self-hosted Mac | **[В] (а) сейчас, (б) когда появится remote.** Linux на push; macOS-симулятор — по тегу/ночью/при изменениях `apps/ios`; iPad — только устройство, не runner. Free private не даёт branch protection/rulesets. Ориентир: $12/мес, macOS $0,062/мин | (б) на Free гейты не блокируют; (в) публичный код; (г) дорого и требует железа |
+| 4 | Жёсткость локального контура | (а) детекторы; (б) отдельный пользователь ОС + bare-repo `pre-receive` для дешёвых проверок; (в) `gates.lock` + minisign; (г) всё вместе | **[В] (а) сейчас; (б) когда понадобится настоящая граница.** `pre-receive` — только fmt/typos/manifest (< 5 с, без рабочего дерева). (в) — только если ключ физически вне машины и есть второй пользователь; иначе театр | (а) обходится `--no-verify`; (б) трение; (в) ложная защита |
 | 5 | Объём TDD | (а) строгий везде; (б) по крейтам (§4.2); (в) только golden | **(б)**: строгий для `api`/`math`/`core`/`xtask`, остальное — contract/golden/measurement | (а) цикл дороже продукта; (в) логика остаётся без красной фазы |
 | 6 | Правка теста в том же PR | (а) разрешить; (б) отдельный PR с меткой `test-change` | **(б)**; исключение — смена контракта, но тогда тремя коммитами: контракт → тесты → реализация | (а) ИИ подгоняет тест под код, гейт теряет смысл |
-| 7 | Мутационный порог на старте | (а) 0 missed сразу; (б) 0 только `api`/`math`, `core` — 90 % | **(а)** для диффа всех трёх; `#[mutants::skip]` только человеком; ночной score растёт 70→85 % | (б) дыры в `core`; (а) больше ручных skip в первые недели |
-| 8 | `no_std` для `api`/`math` | (а) да; (б) нет | **(а)**: компилятор сам держит переносимость; трение окупается | (б) `std` протечёт в контракт и на wasm |
+| 7 | Мутационный порог на старте | (а) сырой 0 missed везде; (б) 0 missed `api`/`math`, 0 untriaged `core`; (в) 0 только `api`/`math`, `core` — 90 % | **[В] (б)**: сырой ноль на большом ядре недостижим и провоцирует `skip`; выживший в `core` либо убивается тестом, либо попадает в `mutants/review.json` с причиной и одобрением человека. Google и Meta используют триаж, а не сырой ноль | (а) массовые `skip`; (в) дыры в ядре |
+| 8 | `no_std` для `api`/`math` | (а) да; (б) нет | **[В] (а)**: `api` — `no_std` + `alloc`, `math` — без `alloc`. Причина — детерминизм и запрет ambient-возможностей, а не отсутствие `std` на wasm: wasm32-`unknown`/`wasip1`/`wasip2` — std-таргеты. Если `math` останется на f32 — нужен `libm` или fixed-point (вопрос 13) | (б) `std` и ambient-возможности протекут в контракт |
 | 9 | Раскладка и имена | (а) один workspace, `fastform-*`; (б) короткие `ff-*`; (в) несколько workspace | **(а)**; `store` отдельным крейтом; реестр в `compose` с ребром `compose → plugins` | (в) зоопарк версий; (б) расхождение с символами C ABI |
+| **[В]** 10 | Политика NaN | (а) канонизация на границе `wasm → core`; (б) запрет NaN во входной геометрии; (в) сравнение golden по маске | **(а) + (б) + (в)** для MVP: канонизация на границе, NaN во входе — ошибка валидации, golden сравнивает по маске | Без этого D1–D3 не воспроизводятся между хостами |
+| **[В]** 11 | Пороги покрытия и proptest | (а) как в первой редакции (85/75, 4096); (б) 85 `math` / 80 `core` / 75 workspace + 85 % diff; proptest 256 на PR, 1024–2048 для `core` ночью, 4096 только быстрые свойства `math` | **(б)** | (а) раздувает ночь и создаёт мандат, слабо связанный с дефектами |
+| **[В]** 12 | Как `compose` видит плагины | (а) жёсткие зависимости `compose → plugins/*`; (б) фича на плагин; (в) `plugin-sdk` + отдельный реестр | **(а) для MVP**: явный реестр, добавление плагина — обычный diff `Cargo.toml`, не ослабление гейта. (б) — когда плагинов станет больше и матрица фич станет управляемой | (б) унификация фич и рост матрицы; (в) новый крейт и ещё одна граница |
+| **[В]** 13 | Представление чисел в `api`/`math` | (а) fixed-point; (б) f32 + `libm`; (в) f32 только в std-крейтах | **Уточнить до недели 0.** Если fixed-point — вопрос `sqrt`/`mul_add` снимается; если f32 — `libm` обязателен, `mul_add` только в std-крейтах | (б) `libm` тянет зависимости и требует golden на трёх целях; (а) может не хватить точности рендера |
 
 Технические решения, которые я предлагаю принять по умолчанию, если нет возражений: `resolver = "3"`, edition 2024, точный тулчейн `1.100.0`; `fastform-store` отдельно; `DocView` в `api`; `fastform-compose` владеет реестром; golden-хеши BLAKE3; FNV-1a спайка не переносится; `wasmi` для T1–T3; прямой Metal + WebGPU/Canvas2D, без `wgpu`; inverse `ChangeSet` + чекпоинты.
+
+**[В] Решения второй редакции, предлагаемые по умолчанию:** workflow lockfile вместо SHA-пиннинга; `AGENTS.md` — карта и ссылки; read-only тесты в песочнице реализатора; пиннинг версии и операторов `cargo-mutants`; карантин flaky-тестов; macOS-симулятор не на каждый PR; `cargo-mutants` score сравнивается только внутри одной версии; workspace `unsafe_code = "deny"` + `forbid` по крейтам; `cfg`-allowlist `ffi`/`wasm`/`store`/`apps`; `multiple-versions = "warn"` + точечный `deny`; политика фич §2.6.
 
 После этих решений — F1 (ядро+кисть / web-render first / plugin-less), затем неделя 0 и фаза P.
 
@@ -503,4 +585,59 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 - easement: `https://github.com/mokevnin/easement`.
 - std HashMap: `https://doc.rust-lang.org/std/collections/struct.HashMap.html`.
 
+Второй круг, примеры и практики:
+
+- Workflow lockfiles: `https://github.blog/changelog/2026-10-28-github-actions-workflow-lockfiles-are-generally-available/`; `https://raw.githubusercontent.com/github/docs/main/content/actions/reference/security/secure-use.md`.
+- GitHub billing и раннеры: `https://docs.github.com/en/billing/reference/actions-runner-pricing`; `https://raw.githubusercontent.com/github/docs/main/data/reusables/billing/actions-included-quotas.md`; `https://raw.githubusercontent.com/github/docs/main/content/billing/concepts/product-billing/github-actions.md`.
+- Branch protection и rulesets: `https://raw.githubusercontent.com/github/docs/main/content/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches.md`; `.../managing-rulesets/about-rulesets.md`.
+- Self-hosted runners: `https://raw.githubusercontent.com/github/docs/main/content/actions/reference/runners/self-hosted-runners.md`.
+- zizmor и примеры: `https://raw.githubusercontent.com/astral-sh/uv/main/.github/zizmor.yml`; `https://raw.githubusercontent.com/zizmorcore/zizmor/main/docs/audits.md`.
+- `pre-receive`, Langlock, gitolite: `https://git-scm.com/docs/githooks`; `https://raw.githubusercontent.com/vimeo/langlock/master/README.md`; `https://raw.githubusercontent.com/sitaramc/gitolite/master/README.markdown`.
+- xtask в реальных проектах: `https://openvmm.dev/guide/dev_guide/dev_tools/xtask.html`; `https://raw.githubusercontent.com/zed-industries/zed/main/tooling/xtask/src/main.rs`.
+- Rust LLM policy и `AGENTS.md`: `https://forge.rust-lang.org/policies/llm-usage.html`; `https://github.com/rust-lang/rust/blob/master/AGENTS.md`.
+- TDD-Bench Verified: `https://arxiv.org/abs/2412.02883`; TDAD: `https://arxiv.org/abs/2603.17973`; ImpossibleBench: `https://arxiv.org/abs/2510.20270`; overfitting агентских тестов: `https://arxiv.org/abs/2511.16858`; EvilGenie: `https://arxiv.org/abs/2511.21654`; ETH об `AGENTS.md`: `https://arxiv.org/abs/2602.11988`; покрытие против mutation: `https://arxiv.org/abs/2609.24341`. Over-mocking — MSR 2026, локальная копия `overmocked.pdf`, публичного URL в отчёте нет.
+- Google mutation: `https://storage.googleapis.com/gweb-research2023-media/pubtools/4203.pdf`; Meta mutation: `https://engineering.fb.com/2025/09/30/security/llms-are-the-key-to-mutation-testing-and-better-compliance/`.
+- Jane Street PBT: `https://blog.janestreet.com/quickcheck-for-core/`; Goldstein et al.: `https://harrisongoldste.in/papers/icse24-pbt-in-practice.pdf`; Csmith: `https://users.cs.utah.edu/~regehr/papers/pldi11-preprint.pdf`.
+- Google coverage: `https://testing.googleblog.com/2020/08/code-coverage-best-practices.html`; flaky: `https://testing.googleblog.com/2017/04/where-do-our-flaky-tests-come-from.html`.
+- `cargo-mutants`: `https://github.com/sourcefrog/cargo-mutants`; `https://mutants.rs/in-diff.html`; `https://mutants.rs/timeouts.html`.
+- LLVM о тестах в коммите: `https://llvm.org/docs/InstCombineContributorGuide.html`.
+- WASM-детерминизм и NaN: `https://webassembly.github.io/spec/core/exec/numerics.html`; `https://gafferongames.com/post/floating_point_determinism/`.
+- wasmtime tiers: `https://docs.wasmtime.dev/stability-tiers.html`; bitdrift о размере: `https://blog.bitdrift.io/post/optimizing-rust-mobile-sdk-binary-size`; Zed Blade → wgpu: `https://github.com/zed-industries/zed/pull/46758`.
+- App Store: `https://developer.apple.com/app-store/review/guidelines/`.
+- Linkme: iOS/tvOS — `https://github.com/dtolnay/linkme/pull/47`, `https://raw.githubusercontent.com/dtolnay/linkme/master/impl/src/declaration.rs`; wasm — `https://github.com/dtolnay/linkme/pull/127`, `https://github.com/dtolnay/linkme/issues/86`.
+- `core::f32` и `core_float_math`: `https://raw.githubusercontent.com/rust-lang/rust/master/library/core/src/num/f32.rs`; `https://github.com/rust-lang/rust/issues/137578`.
+- Cargo lints, build scripts, resolver: `https://doc.rust-lang.org/cargo/reference/lints.html`; `https://doc.rust-lang.org/cargo/reference/build-scripts.html`; `https://doc.rust-lang.org/cargo/reference/resolver.html`.
+- `forbid` нельзя понизить: `https://doc.rust-lang.org/reference/attributes/diagnostics.html`; workspace-линты: `https://github.com/rust-lang/cargo/issues/13157`.
+- Платформы wasm со `std`: `https://doc.rust-lang.org/rustc/platform-support.html`.
+- Унификация фич: `https://github.com/bevyengine/bevy/issues/26087`; `https://github.com/bevyengine/bevy/issues/22168`; `https://github.com/EmbarkStudios/cargo-deny/issues/699`.
+- Практика workspace: `https://matklad.github.io/2021/08/22/large-rust-workspaces.html`; `https://raw.githubusercontent.com/rust-lang/rust-analyzer/master/docs/book/src/contributing/architecture.md`; `https://raw.githubusercontent.com/bytecodealliance/wasmtime/main/docs/contributing-architecture.md`; `https://raw.githubusercontent.com/astral-sh/hawk/main/README.md`; `https://raw.githubusercontent.com/servo/servo/main/Cargo.toml` (rlib > 4 ГБ, `codegen-units`).
+
 Внутренние документы: `FINAL.md`, `design/40-judge-verdict.md`, `design/41-recommended-api-contract.md`, `plan/50-implementation-plan.md`, `plan/52-run-standards.md`, `spike/STATE.md`, `spike/verdict.md`, `spike/Makefile`.
+
+---
+
+## 12. Сводка второй проверки
+
+| Утверждение первой редакции | Вердикт | Что изменено |
+|---|---|---|
+| Один workspace, дерево §2, матрица зависимостей, `compose` владеет реестром | Подтверждено с оговорками по zed, rust-analyzer, uv, openvmm; гранулярность 8–10 крейтов здоровая | Уточнены `conformance` и его `tests/`, имена пакетов плагинов, внутренние крейты не API, `compose → plugins` (вопрос 12) |
+| `forbid(unsafe_code)` в workspace совместим с unsafe-`ffi` | Опровергнуто: `forbid` не понижается, workspace-линты не переопределяются | §2.4–§2.5: workspace `deny`, `forbid` по крейтам, `allow` в `ffi` |
+| `cfg` запрещён везде, кроме `ffi`/`apps` | Неполно: `store` и `wasm` — платформенные | §2.5: allowlist `ffi`/`wasm`/`store`/`apps` |
+| `linkme` не поддерживает iOS и wasm | Половина неверна: iOS/tvOS поддержаны, wasm — нет | §6.1 |
+| `build.rs` «выполняется на каждой сборке» | Неверно: Cargo кэширует и перезапускает по входам | §6.1: причина — результат не коммитится и не ревьюится |
+| `no_std` нужен, потому что «std протечёт на wasm» | Неверно: wasm32-* — std-таргеты | §10.8: причина — детерминизм и ambient-возможности |
+| `mul_add` доступен в `no_std` | Неверно для стабильного `core` (`core_float_math` #137578 открыт) | §9, §10.13: `libm` или fixed-point |
+| `multiple-versions = "deny"` с дня 1 | Уточнено: uv/Bevy живут с `allow`/`warn` + точечный `deny` | §7, §2.6 |
+| Действия по полному SHA — достаточная защита CI | Опровергнуто: lockfile назван «strongest protection available» и заменяет SHA | §0 п. 9, §3.2, §7 |
+| `AGENTS.md` — один источник правил | Опровергнуто политикой Rust и исследованием ETH (+20 % стоимости, без выигрыша) | §0 п. 11, §5.1 |
+| Красная фаза, написанная агентом, — контракт | Опровергнуто: TDD-Bench 23,6 %, overfitting до 35,9 % | §0 п. 12, §4.1–4.3 |
+| `pre-receive` и `gates.lock` дают жёсткую границу | Уточнено: `pre-receive` — только < 5 с и без дерева; подпись без отдельного пользователя — театр | §5.2, §10 решения 4 |
+| Мутации: сырой 0 missed везде | Уточнено: 0 для `api`/`math`, 0 untriaged для `core` | §3.3, §10 решение 7 |
+| Покрытие 85/75 как гейт качества | Уточнено: пол + 85 % diff coverage; связь с дефектами слабая | §3.3, §10 решение 11 |
+| Proptest 4096 глобально | Уточнено: бюджет на свойство, 4096 только быстрые свойства `math` | §3.3 |
+| Пороги golden-изображений | Не подтверждено: внешних обоснований нет | §3.3 — калибровка на первых 20 эталонах |
+| Запрещён только `cfg(target_os)` | Неполно: `target_arch`, `target_feature`, флаги сборки и NaN дают другие биты; `store`/`wasm` — платформенные | §2.5, §10 решение 10 |
+| `panic=unwind` рационализирован наоборот | Исправлено: `catch_unwind` → poisoned `Doc`; wasm trap безопаснее; решение предварительное до замера | §2.5, §9, §10 решение 2 |
+| iPad как CI-runner | Опровергнуто: поддерживаются только Linux/Windows/macOS 11+ | §3.2, §7, §10 решение 3 |
+| macOS-симулятор на каждом PR | Дорого: $0,062/мин, кредит $12/мес | §3.1, §3.2, §7 |
+| TDD-доказательная база | Подтверждено; ATDD переименован в specification by example | §4.1 |
