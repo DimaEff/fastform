@@ -18,7 +18,12 @@ use super::walk::{
 ///
 /// Only crates that exist today are listed; a future crate is added when its
 /// no-allocation rule is confirmed, not pre-emptively.
-const GEOMETRY_CRATES: &[&str] = &["fastform-math", "fastform-api"];
+const GEOMETRY_CRATES: &[&str] = &[
+    "fastform-math",
+    "fastform-api",
+    "fastform-core",
+    "fastform-render",
+];
 
 /// Scans `<root>/crates/*/src` and reports the forbidden APIs it finds.
 ///

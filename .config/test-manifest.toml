@@ -91,6 +91,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 errors/cap"
 
 [[test]]
+path = "crates/fastform-api/tests/geometry_buf.rs"
+sha256 = "091dbeed26394ca3d1247a1e6a4ada861cbf79dd99e4b9448786b440fa4f110e"
+kind = "integration"
+invariant = "geometry_buf"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: host GeometryBuf accessors for M2"
+
+[[test]]
 path = "crates/fastform-api/tests/order_key.rs"
 sha256 = "fdb2c8963d56f5678d37084e7d856319d31c5bab98a3972e71adc030ba4c0833"
 kind = "integration"
@@ -215,6 +224,33 @@ invariant = "lib"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M1 math surface"
+
+[[test]]
+path = "crates/fastform-render/tests/cache.rs"
+sha256 = "fd4bf5183a978b6c0043a8446fa5e776722cd97f8f02777621a9e77dfdf081ac"
+kind = "integration"
+invariant = "cache"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 render"
+
+[[test]]
+path = "crates/fastform-render/tests/frame.rs"
+sha256 = "707e1e0bfea8893e6cfcd5c32ff6ab7bf4967c7b7375f33735ba39b04461b3aa"
+kind = "integration"
+invariant = "frame"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 render"
+
+[[test]]
+path = "crates/fastform-render/tests/mesh.rs"
+sha256 = "64d7c170fc5af21ec66e8a75b42f97f5b734566c8bb098fae45f73c0967dad53"
+kind = "integration"
+invariant = "mesh"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 render"
 
 [[test]]
 path = "plugins/brush-pencil/src/domain/mod.rs"

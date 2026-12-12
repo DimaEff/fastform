@@ -131,6 +131,27 @@ impl<'a> GeometryBuf<'a> {
         Ok(())
     }
 
+    /// Resets both written prefixes without releasing the storage.
+    ///
+    /// The host reuses one buffer across strokes: `clear` makes it look empty
+    /// again while keeping the capacity the brush was given.
+    pub fn clear(&mut self) {
+        self.vertex_count = 0;
+        self.index_count = 0;
+    }
+
+    /// Returns the vertices appended so far.
+    #[must_use]
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.vertices[..self.vertex_count]
+    }
+
+    /// Returns the indices appended so far.
+    #[must_use]
+    pub fn indices(&self) -> &[u32] {
+        &self.indices[..self.index_count]
+    }
+
     /// Returns the whole vertex buffer for in-place updates.
     #[must_use]
     pub fn vertices_mut(&mut self) -> &mut [Vertex] {
