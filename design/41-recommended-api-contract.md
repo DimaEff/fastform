@@ -581,7 +581,7 @@ pub struct Sample {
 pub struct Vertex {
     pub pos: [f32; 2], pub width: f32, pub alpha: f32,
     pub uv: [f32; 2], pub color: u32,   // RGBA8
-}                          // size = 24
+}                          // size = 24 (alpha убран: opacity живёт в A канала Color)
 
 pub trait BrushEngine: Send + Sync + 'static {
     fn id(&self) -> BrushId;
