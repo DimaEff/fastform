@@ -3,8 +3,13 @@
 //! Product code lives in `crates/<name>/src`. The scanners also have to work
 //! on a tiny fixture tree whose root *is* a single source directory, so the
 //! helpers resolve both shapes from the root they receive.
+//!
+//! Traversal never fails silently: an unreadable directory becomes an error
+//! string that the caller turns into a violation.
 
 use std::path::{Path, PathBuf};
+
+use super::Violation;
 
 /// One source directory and, when known, the crate that owns it.
 #[derive(Debug)]
@@ -15,60 +20,139 @@ pub(crate) struct SourceRoot {
     pub(crate) dir: PathBuf,
 }
 
+/// Result of walking a directory: the files that could be read and the
+/// traversal errors that must be reported.
+#[derive(Debug, Default)]
+pub(crate) struct Scan {
+    /// Rust files found under the walked directory.
+    pub(crate) files: Vec<PathBuf>,
+    /// Human-readable traversal failures.
+    pub(crate) errors: Vec<String>,
+}
+
 /// Resolves the source roots a boundary scanner must visit.
 ///
 /// A workspace root (`<root>/crates`) yields one root per crate. A fixture
 /// root with a single `src` yields that directory. Anything else is walked as
 /// a whole, which keeps fixture trees without a `src` directory honest.
-pub(crate) fn source_roots(root: &Path) -> Vec<SourceRoot> {
+///
+/// Returns the roots together with any directory that could not be inspected.
+pub(crate) fn source_roots(root: &Path) -> (Vec<SourceRoot>, Vec<String>) {
+    let mut errors = Vec::new();
     let crates = root.join("crates");
-    if crates.is_dir() {
-        let mut roots = Vec::new();
-        let Ok(entries) = std::fs::read_dir(&crates) else {
-            return roots;
-        };
-        for entry in entries.flatten() {
-            let crate_dir = entry.path();
-            let src = crate_dir.join("src");
-            if src.is_dir() {
-                roots.push(SourceRoot {
-                    crate_name: crate_dir
+    match directory_exists(&crates) {
+        Ok(true) => (crate_roots(&crates, &mut errors), errors),
+        Ok(false) => match directory_exists(&root.join("src")) {
+            Ok(true) => (
+                vec![SourceRoot {
+                    crate_name: root
                         .file_name()
                         .and_then(std::ffi::OsStr::to_str)
                         .map(str::to_owned),
-                    dir: src,
-                });
+                    dir: root.join("src"),
+                }],
+                errors,
+            ),
+            Ok(false) => (
+                vec![SourceRoot {
+                    crate_name: None,
+                    dir: root.to_path_buf(),
+                }],
+                errors,
+            ),
+            Err(error) => {
+                errors.push(error);
+                (Vec::new(), errors)
             }
+        },
+        Err(error) => {
+            errors.push(error);
+            (Vec::new(), errors)
         }
-        roots.sort_by(|left, right| left.dir.cmp(&right.dir));
-        roots
-    } else if root.join("src").is_dir() {
-        vec![SourceRoot {
-            crate_name: root
-                .file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .map(str::to_owned),
-            dir: root.join("src"),
-        }]
-    } else {
-        vec![SourceRoot {
-            crate_name: None,
-            dir: root.to_path_buf(),
-        }]
+    }
+}
+
+/// Collects one source root per crate directory under `crates`.
+fn crate_roots(crates: &Path, errors: &mut Vec<String>) -> Vec<SourceRoot> {
+    let mut roots = Vec::new();
+    let entries = match std::fs::read_dir(crates) {
+        Ok(entries) => entries,
+        Err(error) => {
+            errors.push(format!("failed to read {}: {error}", crates.display()));
+            return roots;
+        }
+    };
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                let crate_dir = entry.path();
+                let src = crate_dir.join("src");
+                match directory_exists(&src) {
+                    Ok(true) => roots.push(SourceRoot {
+                        crate_name: crate_dir
+                            .file_name()
+                            .and_then(std::ffi::OsStr::to_str)
+                            .map(str::to_owned),
+                        dir: src,
+                    }),
+                    Ok(false) => {}
+                    Err(error) => errors.push(error),
+                }
+            }
+            Err(error) => errors.push(format!("failed to read {}: {error}", crates.display())),
+        }
+    }
+    roots.sort_by(|left, right| left.dir.cmp(&right.dir));
+    roots
+}
+
+/// Tells whether `path` is a directory, distinguishing "absent" from
+/// "unreadable".
+pub(crate) fn directory_exists(path: &Path) -> Result<bool, String> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("failed to inspect {}: {error}", path.display())),
     }
 }
 
 /// Every Rust source file under `dir`, sorted so violations are stable.
-pub(crate) fn rs_files(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = walkdir::WalkDir::new(dir)
+pub(crate) fn rs_files(dir: &Path) -> Scan {
+    let mut scan = Scan::default();
+    for entry in walkdir::WalkDir::new(dir) {
+        match entry {
+            Ok(entry) => {
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                let path = entry.into_path();
+                if path.extension().is_some_and(|extension| extension == "rs") {
+                    scan.files.push(path);
+                }
+            }
+            Err(error) => {
+                let path = error
+                    .path()
+                    .map_or_else(|| dir.to_path_buf(), Path::to_path_buf);
+                scan.errors
+                    .push(format!("failed to walk {}: {error}", path.display()));
+            }
+        }
+    }
+    scan.files.sort();
+    scan
+}
+
+/// Turns traversal errors into command-wide violations.
+pub(crate) fn violations_from_errors(rule: &'static str, errors: Vec<String>) -> Vec<Violation> {
+    errors
         .into_iter()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_file())
-        .map(walkdir::DirEntry::into_path)
-        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
-        .collect();
-    files.sort();
-    files
+        .map(|error| Violation {
+            path: PathBuf::from(error),
+            line: 0,
+            rule,
+        })
+        .collect()
 }
 
 /// One-based line number for a zero-based iterator index.
@@ -81,6 +165,9 @@ pub(crate) fn line_number(index: usize) -> u32 {
 /// The scanners look for tokens such as `unsafe`; a mention in a comment or a
 /// string is not code and must not be reported. Character literals are left
 /// alone because they hold a single character and cannot spell a keyword.
+///
+/// Only line comments and ordinary string literals are understood. Block
+/// comments and raw strings are a known residual gap; see the task report.
 pub(crate) fn mask_code(line: &str) -> String {
     let mut masked = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
@@ -114,12 +201,6 @@ pub(crate) fn contains_word(text: &str, word: &str) -> bool {
         let after = text[index + word.len()..].chars().next();
         !before.is_some_and(is_identifier_char) && !after.is_some_and(is_identifier_char)
     })
-}
-
-/// True when a path lives inside a directory named `name`.
-pub(crate) fn path_contains(path: &Path, name: &str) -> bool {
-    path.components()
-        .any(|component| component.as_os_str() == name)
 }
 
 /// Identifier characters, as Rust accepts them for the purposes of this gate.

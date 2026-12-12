@@ -1,0 +1,5 @@
+# `contract` and `state` may not import `host` (design/44 §3).
+[layers]
+contract = "contract"
+host = "host"
+state = "state"

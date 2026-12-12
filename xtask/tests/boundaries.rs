@@ -7,13 +7,30 @@
 
 use std::path::Path;
 
+use xtask::checks::Violation;
 use xtask::checks::{ast_grep, cfg, forbidden_api, imports, no_std, unsafe_rules};
 
 /// True when any violation points at a path containing `needle`.
-fn points_at(violations: &[xtask::checks::Violation], needle: &str) -> bool {
+fn points_at(violations: &[Violation], needle: &str) -> bool {
     violations
         .iter()
         .any(|violation| violation.path.to_string_lossy().contains(needle))
+}
+
+/// Violations whose path contains `needle`.
+fn violations_at<'a>(violations: &'a [Violation], needle: &str) -> Vec<&'a Violation> {
+    violations
+        .iter()
+        .filter(|violation| violation.path.to_string_lossy().contains(needle))
+        .collect()
+}
+
+/// Writes a fixture file, creating parent directories.
+fn write(path: &Path, contents: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, contents).unwrap();
 }
 
 #[test]
@@ -38,11 +55,46 @@ fn unsafe_inside_ffi_is_allowed() {
 }
 
 #[test]
+fn nested_directory_named_fastform_ffi_does_not_bypass_the_ban() {
+    // Only the owning crate may be `fastform-ffi`; a nested directory with
+    // that name must not exempt `fastform-math`.
+    let violations = unsafe_rules::check(Path::new("tests/fixtures/unsafe-nested"));
+    assert!(
+        points_at(&violations, "fastform-ffi/evil.rs"),
+        "unsafe in a nested `fastform-ffi` directory must be reported, got: {violations:?}"
+    );
+    assert_eq!(violations[0].line, 1);
+}
+
+#[test]
 fn unsafe_in_comments_strings_and_forbid_is_ignored() {
     let violations = unsafe_rules::check(Path::new("tests/fixtures/unsafe-ok"));
     assert!(
         violations.is_empty(),
         "comments, strings, and `forbid(unsafe_code)` are not unsafe code, got: {violations:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_crates_directory_is_a_violation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let crates = directory.path().join("crates");
+    std::fs::create_dir(&crates).unwrap();
+    std::fs::set_permissions(&crates, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let violations = unsafe_rules::check(directory.path());
+
+    std::fs::set_permissions(&crates, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        !violations.is_empty(),
+        "an unreadable `crates/` must fail closed, not pass clean"
+    );
+    assert!(
+        violations[0].path.to_string_lossy().contains("failed to"),
+        "the violation must describe the traversal error, got: {violations:?}"
     );
 }
 
@@ -85,12 +137,47 @@ fn reverse_import_is_a_violation() {
 }
 
 #[test]
+fn grouped_reverse_import_is_a_violation() {
+    // A use tree must not hide the edge: `use crate::{host::Service};`.
+    let violations = imports::check(Path::new("tests/fixtures/imports/reverse-grouped"));
+    let at_domain = violations_at(&violations, "domain.rs");
+    assert_eq!(
+        at_domain.len(),
+        1,
+        "the grouped `domain -> host` edge must be reported, got: {violations:?}"
+    );
+    assert_eq!(at_domain[0].line, 2);
+    assert_eq!(at_domain[0].rule, "imports");
+}
+
+#[test]
+fn contract_and_state_may_not_import_host() {
+    let violations = imports::check(Path::new("tests/fixtures/imports/contract-host"));
+    assert_eq!(
+        violations.len(),
+        2,
+        "both `contract -> host` and `state -> host` must be rejected, got: {violations:?}"
+    );
+    for file in ["contract.rs", "state.rs"] {
+        let at_file = violations_at(&violations, file);
+        assert_eq!(
+            at_file.len(),
+            1,
+            "expected a {file} violation: {violations:?}"
+        );
+        assert_eq!(at_file[0].line, 1);
+        assert_eq!(at_file[0].rule, "imports");
+    }
+}
+
+#[test]
 fn valid_imports_pass() {
-    // `host.rs` importing `crate::domain` is the important positive case.
+    // Positive cases: `host -> domain`, `ui -> api::ui`, `ui -> tokens`,
+    // `domain -> domain` (same layer), and a grouped allowed use tree.
     let violations = imports::check(Path::new("tests/fixtures/imports/ok"));
     assert!(
         violations.is_empty(),
-        "`host -> domain` is an allowed edge, got: {violations:?}"
+        "allowed edges must pass, got: {violations:?}"
     );
 }
 
@@ -105,17 +192,82 @@ fn missing_plugins_directory_is_not_a_violation() {
 }
 
 #[test]
-fn forbidden_api_rejects_product_crate() {
+fn imports_fail_closed_on_empty_layers() {
+    let directory = tempfile::tempdir().unwrap();
+    write(&directory.path().join("layout.toml"), "[layers]\n");
+    write(&directory.path().join("src/host.rs"), "pub fn host() {}\n");
+
+    let violations = imports::check(directory.path());
+    assert_eq!(
+        violations.len(),
+        1,
+        "empty layers must fail closed: {violations:?}"
+    );
+    assert!(violations[0].path.ends_with("layout.toml"));
+    assert_eq!(violations[0].rule, "imports");
+}
+
+#[test]
+fn imports_fail_closed_on_unknown_stem() {
+    let directory = tempfile::tempdir().unwrap();
+    write(
+        &directory.path().join("layout.toml"),
+        "[layers]\nhost = \"missing\"\n",
+    );
+    write(&directory.path().join("src/host.rs"), "pub fn host() {}\n");
+
+    let violations = imports::check(directory.path());
+    assert_eq!(
+        violations.len(),
+        1,
+        "a stem that does not resolve must fail closed: {violations:?}"
+    );
+    assert!(violations[0].path.ends_with("layout.toml"));
+}
+
+#[test]
+fn imports_fail_closed_without_src() {
+    let directory = tempfile::tempdir().unwrap();
+    write(
+        &directory.path().join("layout.toml"),
+        "[layers]\nhost = \"host\"\n",
+    );
+
+    let violations = imports::check(directory.path());
+    assert_eq!(
+        violations.len(),
+        1,
+        "a layout without `src/` must fail closed: {violations:?}"
+    );
+    assert!(violations[0].path.ends_with("layout.toml"));
+}
+
+#[test]
+fn forbidden_api_rejects_each_banned_construct() {
     let violations = forbidden_api::check(Path::new("tests/fixtures/forbidden"));
-    assert!(
-        points_at(&violations, "crates/fastform-math"),
-        "`println!` and `HashMap` in a geometry crate must be reported, got: {violations:?}"
+    let expected = [
+        ("crates/fastform-math/src/printing.rs", 1),
+        ("crates/fastform-math/src/error_printing.rs", 1),
+        ("crates/fastform-math/src/command.rs", 1),
+        ("crates/fastform-math/src/command_group.rs", 1),
+        ("crates/fastform-math/src/map.rs", 1),
+        ("crates/fastform-math/src/set.rs", 1),
+    ];
+    assert_eq!(
+        violations.len(),
+        expected.len(),
+        "each banned construct must be the sole reason for its violation: {violations:?}"
     );
-    assert!(
-        points_at(&violations, "crates/fastform-core"),
-        "`HashSet` in `fastform-core` must be reported, got: {violations:?}"
-    );
-    assert_eq!(violations[0].rule, "forbidden_api");
+    for (needle, line) in expected {
+        let at_file = violations_at(&violations, needle);
+        assert_eq!(
+            at_file.len(),
+            1,
+            "expected exactly one violation for {needle}: {violations:?}"
+        );
+        assert_eq!(at_file[0].line, line);
+        assert_eq!(at_file[0].rule, "forbidden_api");
+    }
 }
 
 #[test]
@@ -139,17 +291,14 @@ fn forbidden_api_allows_hashmap_outside_geometry_crates() {
 #[test]
 fn no_std_rejects_a_std_crate() {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::create_dir(directory.path().join("src")).unwrap();
-    std::fs::write(
-        directory.path().join("Cargo.toml"),
+    write(
+        &directory.path().join("Cargo.toml"),
         "[package]\nname = \"std-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        directory.path().join("src/lib.rs"),
+    );
+    write(
+        &directory.path().join("src/lib.rs"),
         "pub fn answer() -> u32 {\n    42\n}\n",
-    )
-    .unwrap();
+    );
 
     let violations = no_std::check(directory.path());
     assert!(
@@ -161,6 +310,63 @@ fn no_std_rejects_a_std_crate() {
     assert!(
         message.contains("can't find crate for `std`"),
         "the failure must be the missing `std`, not a missing manifest: {message}"
+    );
+    assert!(
+        !message.contains("may not be installed"),
+        "this test needs the `thumbv7em-none-eabihf` target installed: {message}"
+    );
+}
+
+#[test]
+fn no_std_covers_fastform_math() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    write(
+        &root.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n",
+    );
+    write(
+        &root.join("crates/fastform-api/Cargo.toml"),
+        "[package]\nname = \"fastform-api\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    write(
+        &root.join("crates/fastform-api/src/lib.rs"),
+        "#![no_std]\n\npub fn answer() -> u32 {\n    42\n}\n",
+    );
+    write(
+        &root.join("crates/fastform-math/Cargo.toml"),
+        "[package]\nname = \"fastform-math\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    // No `#![no_std]`: this crate must be caught by the math check.
+    write(
+        &root.join("crates/fastform-math/src/lib.rs"),
+        "pub fn answer() -> u32 {\n    42\n}\n",
+    );
+
+    let status = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--manifest-path"])
+        .arg(root.join("Cargo.toml"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "failed to prepare the fixture lockfile");
+
+    let violations = no_std::check(root);
+    let messages = violations
+        .iter()
+        .map(|violation| violation.path.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        messages.contains("could not compile `fastform-math`"),
+        "`fastform-math` must be compiled for the bare target: {messages}"
+    );
+    assert!(
+        !messages.contains("could not compile `fastform-api`"),
+        "the `no_std` API crate must stay clean: {messages}"
+    );
+    assert!(
+        !messages.contains("may not be installed"),
+        "this test needs the `thumbv7em-none-eabihf` target installed: {messages}"
     );
 }
 

@@ -53,15 +53,32 @@ pub fn check(root: &Path) -> Vec<Violation> {
         }
     };
 
-    let mut violations = parse_findings(&root, &output.stdout);
-    if !output.status.success() && violations.is_empty() {
-        violations.push(Violation {
-            path: PathBuf::from(command_output(&output)),
+    match parse_findings(&root, &output.stdout) {
+        Some(found) => {
+            if output.status.success() || !found.is_empty() {
+                found
+            } else {
+                vec![Violation {
+                    path: PathBuf::from(command_output(&output)),
+                    line: 0,
+                    rule: "ast_grep",
+                }]
+            }
+        }
+        // Exit 0 with output we cannot read is not proof of a clean tree.
+        None => vec![Violation {
+            path: PathBuf::from(if output.status.success() {
+                format!(
+                    "could not parse ast-grep output: {}",
+                    String::from_utf8_lossy(&output.stdout).trim()
+                )
+            } else {
+                command_output(&output)
+            }),
             line: 0,
             rule: "ast_grep",
-        });
+        }],
     }
-    violations
 }
 
 /// One match in ast-grep's compact JSON output.
@@ -83,20 +100,20 @@ struct Position {
     line: u32,
 }
 
-/// Parses ast-grep output; malformed output yields no findings and is handled
-/// by the caller as a command-wide violation.
-fn parse_findings(root: &Path, stdout: &[u8]) -> Vec<Violation> {
-    let Ok(findings) = serde_json::from_slice::<Vec<Finding>>(stdout) else {
-        return Vec::new();
-    };
-    findings
-        .into_iter()
-        .map(|finding| Violation {
-            path: root.join(finding.file),
-            line: finding.range.start.line.saturating_add(1),
-            rule: "ast_grep",
-        })
-        .collect()
+/// Parses ast-grep output; `None` means the output is not the expected JSON
+/// and the caller must treat the run as failed.
+fn parse_findings(root: &Path, stdout: &[u8]) -> Option<Vec<Violation>> {
+    let findings = serde_json::from_slice::<Vec<Finding>>(stdout).ok()?;
+    Some(
+        findings
+            .into_iter()
+            .map(|finding| Violation {
+                path: root.join(finding.file),
+                line: finding.range.start.line.saturating_add(1),
+                rule: "ast_grep",
+            })
+            .collect(),
+    )
 }
 
 /// Registry adapter: the scan itself cannot fail.

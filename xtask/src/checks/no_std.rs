@@ -1,8 +1,9 @@
-//! Bare-metal build check: the API crate must compile without `std`.
+//! Bare-metal build check: product crates must compile without `std`.
 //!
 //! `no_std` is only real if `cargo check --target thumbv7em-none-eabihf`
-//! succeeds. A missing target or toolchain is a violation, not a skip: the
-//! gate must never pass because it could not run.
+//! succeeds. `fastform-math` is checked too: it pulls in `libm` and must stay
+//! `no_std` without `alloc`. A missing target or toolchain is a violation, not
+//! a skip: the gate must never pass because it could not run.
 
 use std::path::Path;
 use std::process::Command;
@@ -11,7 +12,10 @@ use anyhow::Result;
 
 use super::{Violation, tool_violations};
 
-/// Compiles the API crate (or the given manifest) for a target without `std`.
+/// Product crates that must compile for a target without `std`.
+const NO_STD_CRATES: &[&str] = &["fastform-api", "fastform-math"];
+
+/// Compiles every product crate (or the given manifest) without `std`.
 #[must_use]
 pub fn check(root: &Path) -> Vec<Violation> {
     let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
@@ -23,16 +27,37 @@ pub fn check(root: &Path) -> Vec<Violation> {
             rule: "no_std",
         }];
     }
-    let mut command = Command::new("cargo");
-    command.arg("check");
-    if root.join("crates/fastform-api/Cargo.toml").is_file() {
-        command.args(["-p", "fastform-api", "--locked"]);
+
+    let mut violations = Vec::new();
+    let mut checked = 0;
+    for crate_name in NO_STD_CRATES {
+        if !root
+            .join("crates")
+            .join(crate_name)
+            .join("Cargo.toml")
+            .is_file()
+        {
+            continue;
+        }
+        checked += 1;
+        let mut command = Command::new("cargo");
+        command
+            .args(["check", "-p", crate_name, "--locked", "--manifest-path"])
+            .arg(&manifest)
+            .args(["--target", "thumbv7em-none-eabihf"]);
+        violations.extend(tool_violations("no_std", &root, &mut command));
     }
-    command
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .args(["--target", "thumbv7em-none-eabihf"]);
-    tool_violations("no_std", &root, &mut command)
+
+    if checked == 0 {
+        let mut command = Command::new("cargo");
+        command
+            .arg("check")
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .args(["--target", "thumbv7em-none-eabihf"]);
+        violations.extend(tool_violations("no_std", &root, &mut command));
+    }
+    violations
 }
 
 /// Registry adapter: the scan itself cannot fail.

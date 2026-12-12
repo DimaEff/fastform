@@ -9,15 +9,15 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::Violation;
-use super::walk::{contains_word, line_number, mask_code, rs_files};
+use super::walk::{
+    contains_word, directory_exists, line_number, mask_code, rs_files, violations_from_errors,
+};
 
 /// Crates that must stay deterministic and allocation-free: no hash maps.
-const GEOMETRY_CRATES: &[&str] = &[
-    "fastform-math",
-    "fastform-api",
-    "fastform-core",
-    "fastform-render",
-];
+///
+/// Only crates that exist today are listed; a future crate is added when its
+/// no-allocation rule is confirmed, not pre-emptively.
+const GEOMETRY_CRATES: &[&str] = &["fastform-math", "fastform-api"];
 
 /// Scans `<root>/crates/*/src` and reports the forbidden APIs it finds.
 ///
@@ -26,24 +26,52 @@ const GEOMETRY_CRATES: &[&str] = &[
 #[must_use]
 pub fn check(root: &Path) -> Vec<Violation> {
     let crates = root.join("crates");
-    let Ok(entries) = std::fs::read_dir(&crates) else {
-        return Vec::new();
+    match directory_exists(&crates) {
+        Ok(true) => {}
+        Ok(false) => return Vec::new(),
+        Err(error) => return violations_from_errors("forbidden_api", vec![error]),
+    }
+    let entries = match std::fs::read_dir(&crates) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return violations_from_errors(
+                "forbidden_api",
+                vec![format!("failed to read {}: {error}", crates.display())],
+            );
+        }
     };
-    let mut crate_dirs: Vec<_> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.join("src").is_dir())
-        .collect();
-    crate_dirs.sort();
 
     let mut violations = Vec::new();
+    let mut crate_dirs = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => crate_dirs.push(entry.path()),
+            Err(error) => violations.extend(violations_from_errors(
+                "forbidden_api",
+                vec![format!("failed to read {}: {error}", crates.display())],
+            )),
+        }
+    }
+    crate_dirs.sort();
+
     for crate_dir in crate_dirs {
+        let src = crate_dir.join("src");
+        match directory_exists(&src) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => {
+                violations.extend(violations_from_errors("forbidden_api", vec![error]));
+                continue;
+            }
+        }
         let crate_name = crate_dir
             .file_name()
             .and_then(std::ffi::OsStr::to_str)
             .unwrap_or_default();
         let geometry = GEOMETRY_CRATES.contains(&crate_name);
-        for file in rs_files(&crate_dir.join("src")) {
+        let scan = rs_files(&src);
+        violations.extend(violations_from_errors("forbidden_api", scan.errors));
+        for file in scan.files {
             let Ok(text) = std::fs::read_to_string(&file) else {
                 violations.push(Violation {
                     path: file,

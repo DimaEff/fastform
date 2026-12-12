@@ -1,0 +1,4 @@
+# The reverse edge is written as a use tree, which must not bypass the gate.
+[layers]
+domain = "domain"
+host = "host"

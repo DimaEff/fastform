@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::Violation;
-use super::walk::{line_number, mask_code, rs_files, source_roots};
+use super::walk::{line_number, mask_code, rs_files, source_roots, violations_from_errors};
 
 /// Crates allowed to branch on the compilation target.
 const ALLOWED_CRATES: &[&str] = &["fastform-ffi", "fastform-wasm", "fastform-store"];
@@ -23,10 +23,16 @@ const TARGET_MARKERS: &[&str] = &[
 ];
 
 /// Reports target `cfg` use outside the platform crates.
+///
+/// Line-scoped scan: it covers `cfg(...)`, `cfg!(...)`, and `cfg_attr(...)` on
+/// one line. A `#[cfg(...)]` wrapped over several lines is caught by the
+/// ast-grep rule at L2, not here.
 #[must_use]
 pub fn check(root: &Path) -> Vec<Violation> {
     let mut violations = Vec::new();
-    for source in source_roots(root) {
+    let (sources, errors) = source_roots(root);
+    violations.extend(violations_from_errors("cfg", errors));
+    for source in sources {
         if source
             .crate_name
             .as_deref()
@@ -34,7 +40,9 @@ pub fn check(root: &Path) -> Vec<Violation> {
         {
             continue;
         }
-        for file in rs_files(&source.dir) {
+        let scan = rs_files(&source.dir);
+        violations.extend(violations_from_errors("cfg", scan.errors));
+        for file in scan.files {
             let Ok(text) = std::fs::read_to_string(&file) else {
                 violations.push(Violation {
                     path: file,
@@ -45,9 +53,9 @@ pub fn check(root: &Path) -> Vec<Violation> {
             };
             for (index, line) in text.lines().enumerate() {
                 let code = mask_code(line);
-                if code.contains("cfg(")
-                    && TARGET_MARKERS.iter().any(|marker| code.contains(marker))
-                {
+                let selects_by_target =
+                    code.contains("cfg(") || code.contains("cfg!(") || code.contains("cfg_attr(");
+                if selects_by_target && TARGET_MARKERS.iter().any(|marker| code.contains(marker)) {
                     violations.push(Violation {
                         path: file.clone(),
                         line: line_number(index),
