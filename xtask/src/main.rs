@@ -1,6 +1,8 @@
+#![forbid(unsafe_code)]
+
 use clap::Parser;
 
-/// Developer tasks for the FastForm workspace.
+/// Developer tasks for the `FastForm` workspace.
 #[derive(Debug, Parser)]
 #[command(name = "xtask")]
 struct Cli {

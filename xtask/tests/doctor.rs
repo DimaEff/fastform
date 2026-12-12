@@ -1,6 +1,6 @@
 // xtask/tests/doctor.rs
 use assert_cmd::Command;
-use predicates::str::contains;
+use predicates::str::{contains, is_match};
 
 #[test]
 fn doctor_reports_toolchain_and_targets() {
@@ -10,6 +10,7 @@ fn doctor_reports_toolchain_and_targets() {
         .assert()
         .success()
         .stdout(contains("rustc"))
+        .stdout(contains("cargo:"))
         .stdout(contains("targets:"))
-        .stdout(contains("hooks:"));
+        .stdout(is_match(r"(?m)^hooks: (installed|not installed)$").unwrap());
 }
