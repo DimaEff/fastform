@@ -120,6 +120,17 @@ impl Repo {
         write(&self.path().join(format!("crates/{name}/src/lib.rs")), "");
     }
 
+    /// Adds an empty plugin crate named `name` under `plugins/`.
+    fn add_plugin(&self, name: &str) {
+        write(
+            &self.path().join(format!("plugins/{name}/Cargo.toml")),
+            &format!(
+                "[package]\nname = \"fastform-plugin-{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+            ),
+        );
+        write(&self.path().join(format!("plugins/{name}/src/lib.rs")), "");
+    }
+
     fn commit(&self, message: &str) -> String {
         commit_all(self.path(), message)
     }
@@ -939,9 +950,14 @@ fn not_applicable_allows_a_new_test_in_an_empty_contract_crate() {
 }
 
 #[test]
-fn not_applicable_allows_a_test_in_a_new_m1_crate() {
-    // At the M0 head only api/math exist; core/compose/ffi are new crates.
-    for name in ["fastform-core", "fastform-compose", "fastform-ffi"] {
+fn not_applicable_allows_a_test_in_a_new_crate() {
+    // At the M0 head only api/math exist; core/compose/ffi/render are new.
+    for name in [
+        "fastform-core",
+        "fastform-compose",
+        "fastform-ffi",
+        "fastform-render",
+    ] {
         let repo = Repo::new();
         repo.add_crate("fastform-api");
         repo.add_crate("fastform-math");
@@ -963,6 +979,49 @@ fn not_applicable_allows_a_test_in_a_new_m1_crate() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[test]
+fn not_applicable_allows_a_greenfield_plugin_test() {
+    let repo = Repo::with_members("[\"crates/*\", \"plugins/*\"]");
+    tag_greenfield_base(&repo, repo.seed());
+    repo.add_plugin("brush-pencil");
+    let path = "plugins/brush-pencil/tests/contract.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(&repo, path, "greenfield: M2 brush plugin")],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert!(
+        output.status.success(),
+        "a greenfield plugin test must pass:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn not_applicable_rejects_an_arbitrary_plugin() {
+    let repo = Repo::with_members("[\"crates/*\", \"plugins/*\"]");
+    tag_greenfield_base(&repo, repo.seed());
+    repo.add_plugin("evil");
+    let path = "plugins/evil/tests/shape.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(&repo, path, "greenfield: arbitrary plugin")],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("only M2 greenfield plugins"),
+        "an arbitrary plugin must be refused: {stderr}"
+    );
 }
 
 #[test]

@@ -62,8 +62,16 @@ const TOOLING_TEST_DIRS: [&str; 2] = ["xtask/tests", "crates/fastform-conformanc
 /// Crates whose new tests may be exempt from red evidence in M1.
 const GREENFIELD_CRATES: [&str; 2] = ["crates/fastform-api", "crates/fastform-math"];
 
-/// Crates created by M1; only these may use the new-crate branch.
-const NEW_M1_CRATES: [&str; 3] = ["fastform-core", "fastform-compose", "fastform-ffi"];
+/// Crates created by M1/M2; only these may use the new-crate branch.
+const NEW_CRATES: [&str; 4] = [
+    "fastform-core",
+    "fastform-compose",
+    "fastform-ffi",
+    "fastform-render",
+];
+
+/// Plugin directories created by M2; only these may use the plugin branch.
+const NEW_PLUGINS: [&str; 1] = ["plugins/brush-pencil"];
 
 /// One protected test.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -628,12 +636,28 @@ fn exemption_problem(
     None
 }
 
-/// `crates/<crate>` for a repository-relative product path.
+/// `crates/<crate>` or `plugins/<name>` for a repository-relative path.
 fn crate_dir(path: &str) -> Option<PathBuf> {
     let mut parts = path.split('/');
     match (parts.next(), parts.next()) {
-        (Some("crates"), Some(name)) if !name.is_empty() => Some(Path::new("crates").join(name)),
+        (Some(root @ ("crates" | "plugins")), Some(name)) if !name.is_empty() => {
+            Some(Path::new(root).join(name))
+        }
         _ => None,
+    }
+}
+
+/// True when a crate absent at the base is explicitly allowed to be new.
+fn is_new_crate(crate_dir: &Path) -> bool {
+    if crate_dir.starts_with("plugins") {
+        NEW_PLUGINS
+            .iter()
+            .any(|plugin| crate_dir == Path::new(plugin))
+    } else {
+        crate_dir
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|name| NEW_CRATES.contains(&name))
     }
 }
 
@@ -647,14 +671,14 @@ fn is_api_or_math_path(path: &str) -> bool {
 
 /// True when the crate, or the file inside it, is greenfield at the base.
 ///
-/// A crate directory that is absent at [`GREENFIELD_BASE`] is new in M1, so it
-/// cannot contain a test that was red on the parent. For an existing crate
+/// A crate directory that is absent at [`GREENFIELD_BASE`] is new in M1/M2, so
+/// it cannot contain a test that was red on the parent. For an existing crate
 /// only `api`/`math` files qualify, and only when the base blob is absent or
 /// has no `#[test]` / `#[cfg(test)]`. A crate absent at the base qualifies only
-/// when it is one of [`NEW_M1_CRATES`]: an arbitrary new crate is not
-/// greenfield. A base revision that does not resolve is an error, not a
-/// greenfield pass: without it the exemption cannot be proven and the entry
-/// must fail closed.
+/// when it is one of [`NEW_CRATES`] (or [`NEW_PLUGINS`] under `plugins/`): an
+/// arbitrary new crate is not greenfield. A base revision that does not
+/// resolve is an error, not a greenfield pass: without it the exemption cannot
+/// be proven and the entry must fail closed.
 fn greenfield_at_base(root: &Path, crate_dir: &Path, path: &str) -> Result<bool> {
     ensure!(
         git::is_commit(root, GREENFIELD_BASE)?,
@@ -663,11 +687,7 @@ fn greenfield_at_base(root: &Path, crate_dir: &Path, path: &str) -> Result<bool>
     let crate_ref = format!("{GREENFIELD_BASE}:{}", crate_dir.display());
     let crate_at_base = git::output(root, &["cat-file", "-e", &crate_ref])?;
     if !crate_at_base.status.success() {
-        let name = crate_dir
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .unwrap_or_default();
-        return Ok(NEW_M1_CRATES.contains(&name));
+        return Ok(is_new_crate(crate_dir));
     }
     if !is_api_or_math_path(path) {
         return Ok(false);
@@ -830,6 +850,16 @@ fn relative_path_problem(path: &str) -> Option<&'static str> {
         return Some("path must not contain `.` or `..`");
     }
     if is_tooling_test_path(path.to_str().unwrap_or_default()) {
+        return None;
+    }
+    if path.starts_with("plugins") {
+        let text = path.to_str().unwrap_or_default();
+        if !NEW_PLUGINS.iter().any(|plugin| text.starts_with(plugin)) {
+            return Some("only M2 greenfield plugins are protected");
+        }
+        if kind_for_path(text).is_none() {
+            return Some("path must be a plugin `src` or `tests` file");
+        }
         return None;
     }
     if !path.starts_with("crates") {
@@ -1303,6 +1333,8 @@ bogus = "x"
         assert!(relative_path_problem("crates/demo/tests/red.rs").is_none());
         assert!(relative_path_problem("xtask/tests/red.rs").is_none());
         assert!(relative_path_problem("crates/fastform-conformance/tests/red.rs").is_none());
+        assert!(relative_path_problem("plugins/brush-pencil/tests/red.rs").is_none());
+        assert!(relative_path_problem("plugins/brush-pencil/src/lib.rs").is_none());
         for bad in [
             "",
             "/abs/tests/red.rs",
@@ -1310,6 +1342,8 @@ bogus = "x"
             "crates/../demo/tests/red.rs",
             "xtask/src/red.rs",
             "crates/demo/red.rs",
+            "plugins/evil/tests/red.rs",
+            "plugins/brush-pencil/Cargo.toml",
         ] {
             assert!(
                 relative_path_problem(bad).is_some(),
