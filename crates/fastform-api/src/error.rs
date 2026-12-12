@@ -43,3 +43,55 @@ pub enum ErrorCode {
     /// The change set was already applied and was skipped.
     AlreadyApplied = 14,
 }
+
+impl ErrorCode {
+    /// Every stable code, in numeric order.
+    ///
+    /// The array is exhaustive by construction: a new variant is added here
+    /// and in [`Self::key`], and the tests reject a duplicate key or number.
+    pub const ALL: [Self; 15] = [
+        Self::Ok,
+        Self::Denied,
+        Self::InvalidArgument,
+        Self::Unsupported,
+        Self::LimitExceeded,
+        Self::Internal,
+        Self::Cancelled,
+        Self::Poisoned,
+        Self::NotFound,
+        Self::Conflict,
+        Self::Malformed,
+        Self::BufferFull,
+        Self::FormatTooNew,
+        Self::Protocol,
+        Self::AlreadyApplied,
+    ];
+
+    /// The stable i18n key of this code.
+    ///
+    /// The `match` has no wildcard arm on purpose: a new code fails to
+    /// compile until it is given a key. `Ok` has no user-facing message, so
+    /// its key is the empty string, which matches the `—` cell in
+    /// `design/45 §11.2` while keeping the code-to-key mapping total and
+    /// injective.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Ok => "",
+            Self::Denied => "error.denied",
+            Self::InvalidArgument => "error.invalid_argument",
+            Self::Unsupported => "error.unsupported",
+            Self::LimitExceeded => "error.limit",
+            Self::Internal => "error.internal",
+            Self::Cancelled => "error.cancelled",
+            Self::Poisoned => "error.poisoned",
+            Self::NotFound => "error.not_found",
+            Self::Conflict => "error.conflict",
+            Self::Malformed => "error.malformed",
+            Self::BufferFull => "error.buffer_full",
+            Self::FormatTooNew => "error.format_too_new",
+            Self::Protocol => "error.protocol",
+            Self::AlreadyApplied => "error.already_applied",
+        }
+    }
+}

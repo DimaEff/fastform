@@ -82,6 +82,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 cbor"
 
 [[test]]
+path = "crates/fastform-api/tests/error_and_cap.rs"
+sha256 = "f678fbfd1c8d18504db0a197fd2d860baa987627678fa2d71594220f7c2c46bc"
+kind = "integration"
+invariant = "error_and_cap"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 errors/cap"
+
+[[test]]
 path = "crates/fastform-api/tests/size_contract.rs"
 sha256 = "47b031e4eb7651ffb67b0cfa01d38f160e225a978dc378e72c4226d9450824ee"
 kind = "integration"

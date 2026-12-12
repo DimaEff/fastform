@@ -23,6 +23,7 @@ use serde_bytes as _;
     reason = "the module owns the `Brush*` traits; the prefix is the contract name"
 )]
 mod brush;
+mod capability;
 #[allow(
     clippy::module_name_repetitions,
     reason = "the module owns the `Cbor*`/`Container*` wire errors; the prefix is the contract name"
@@ -81,6 +82,7 @@ pub use brush::{
     BrushEngine, BrushError, BrushInfo, BrushParams, BrushResult, BrushStroke, BufferFull,
     CommonBrushParams, CostHint, FrameStats, GeometryBuf,
 };
+pub use capability::{Cap, CapToken, Denied, GrantTable, check_cap};
 pub use cbor::{
     CborError, ContainerError, DOCUMENT_DIGEST_DOMAIN, DecodedContainer, DecodedDocument,
     ResourceBytes, decode_change_set, decode_container, decode_document, document_digest,
