@@ -8,3 +8,17 @@ disallowed-macros = [
   { path = "std::todo", reason = "a todo! is a silent unfinished path" },
   { path = "std::unimplemented", reason = "an unimplemented! is a silent unfinished path" },
 ]
+
+# design/42 §2.4/§9. `disallowed-methods` matches exact paths, so the spec's
+# `algebraic_*` wildcard cannot be written here; every method is named.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "wall-clock time breaks reproducible geometry (D1-D3)" },
+  { path = "f32::powf", reason = "powf is not correctly rounded; results differ across targets" },
+  { path = "f32::powi", reason = "powi rounds differently across targets; use exact arithmetic" },
+  { path = "f32::sin", reason = "transcendental results differ across libm implementations (D1-D3)" },
+  { path = "f32::cos", reason = "transcendental results differ across libm implementations (D1-D3)" },
+  { path = "f64::powf", reason = "powf is not correctly rounded; results differ across targets" },
+  { path = "f64::powi", reason = "powi rounds differently across targets; use exact arithmetic" },
+  { path = "f64::sin", reason = "transcendental results differ across libm implementations (D1-D3)" },
+  { path = "f64::cos", reason = "transcendental results differ across libm implementations (D1-D3)" },
+]

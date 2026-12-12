@@ -358,13 +358,49 @@ fn forbidden_api_rejects_each_banned_construct() {
     }
 }
 
+// A "forbidden_api allows xtask content" test would be vacuous: the scanner
+// only reads `crates/*/src`, so it never visits `xtask/` and the assertion
+// could not fail. The allowance is a property of the scan scope, not of a
+// filter that a regression could remove.
+
 #[test]
-fn forbidden_api_allows_xtask_content() {
-    let violations = forbidden_api::check(Path::new("tests/fixtures/forbidden"));
-    assert!(
-        !points_at(&violations, "/xtask/"),
-        "`xtask` may print and spawn processes, got: {violations:?}"
+fn forbidden_api_rejects_hash_map_in_fastform_api() {
+    // design/42 §8 day 1: adding `HashMap` to `api` must fail `verify`.
+    let directory = tempfile::tempdir().unwrap();
+    write(
+        &directory.path().join("crates/fastform-api/src/lib.rs"),
+        "pub type Index = std::collections::HashMap<u32, u32>;\n",
     );
+
+    let violations = forbidden_api::check(directory.path());
+    let at_api = violations_at(&violations, "crates/fastform-api/src/lib.rs");
+    assert_eq!(
+        at_api.len(),
+        1,
+        "a hash map in `fastform-api` must be reported: {violations:?}"
+    );
+    assert_eq!(at_api[0].rule, "forbidden_api");
+    assert_eq!(at_api[0].line, 1);
+}
+
+#[test]
+fn unsafe_in_fastform_api_is_a_violation() {
+    // design/42 §8 day 1: adding `unsafe` to `api` must fail `verify`.
+    let directory = tempfile::tempdir().unwrap();
+    write(
+        &directory.path().join("crates/fastform-api/src/lib.rs"),
+        "pub unsafe fn touch() {}\n",
+    );
+
+    let violations = unsafe_rules::check(directory.path());
+    let at_api = violations_at(&violations, "crates/fastform-api/src/lib.rs");
+    assert_eq!(
+        at_api.len(),
+        1,
+        "unsafe code in `fastform-api` must be reported: {violations:?}"
+    );
+    assert_eq!(at_api[0].rule, "unsafe");
+    assert_eq!(at_api[0].line, 1);
 }
 
 #[test]

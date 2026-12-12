@@ -231,7 +231,7 @@ fn shear_accepts_the_workspace_fixtures() {
         .parent()
         .expect("xtask lives inside the workspace");
 
-    // The real tree, not a copy: all 47 fixture files must stay ignored.
+    // The real tree, not a copy: every fixture file must stay ignored.
     xtask()
         .args(["verify", "--only", "shear", "--root"])
         .arg(root)

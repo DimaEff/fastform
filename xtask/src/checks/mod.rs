@@ -14,6 +14,8 @@ use serde::Serialize;
 pub mod ast_grep;
 pub mod build_scripts;
 pub mod cfg;
+pub mod clippy;
+pub mod compile;
 pub mod deny;
 pub mod features;
 pub mod fmt;
@@ -94,6 +96,16 @@ pub const CHECKS: &[Check] = &[
         name: "no_alloc",
         level: Level::L1,
         run: no_alloc::run,
+    },
+    Check {
+        name: "compile",
+        level: Level::L2,
+        run: compile::check,
+    },
+    Check {
+        name: "clippy",
+        level: Level::L2,
+        run: clippy::check,
     },
     Check {
         name: "no_std",

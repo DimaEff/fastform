@@ -1,5 +1,6 @@
-# Frozen legacy documents predate the typo gate and stay as written.
-# Code, xtask, tasks, manifests, and new docs are still checked.
+# Frozen legacy documents predate the typo gate and stay as written. The
+# whole directories below are excluded, so a new document added under them is
+# not checked either. Code, xtask, tasks, and manifests are still checked.
 [files]
 extend-exclude = [
   "design/**",

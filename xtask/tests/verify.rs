@@ -25,6 +25,28 @@ fn bad_cargo_project(root: &Path) {
     std::fs::write(root.join("src/lib.rs"), "pub fn answer()->i32{42}\n").unwrap();
 }
 
+/// Writes a standalone Cargo project with the given `src/lib.rs` and a
+/// lockfile, so `--locked` gates can run against it.
+fn cargo_project(root: &Path, source: &str) {
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"verify-cargo-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/lib.rs"), source).unwrap();
+    let status = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "failed to prepare the fixture lockfile in {}",
+        root.display()
+    );
+}
+
 #[test]
 fn verify_lists_checks_in_stable_order() {
     xtask()
@@ -32,7 +54,7 @@ fn verify_lists_checks_in_stable_order() {
         .assert()
         .success()
         .stdout(
-            "fmt\ntaplo\ntypos\nunsafe\ncfg\nimports\nforbidden_api\nno_alloc\nno_std\nast_grep\nfeatures\nbuild_scripts\ndeny\nshear\n",
+            "fmt\ntaplo\ntypos\nunsafe\ncfg\nimports\nforbidden_api\nno_alloc\ncompile\nclippy\nno_std\nast_grep\nfeatures\nbuild_scripts\ndeny\nshear\n",
         );
 }
 
@@ -107,6 +129,87 @@ fn taplo_check_catches_misformatted_toml() {
         .code(1)
         .stderr(contains("bad.toml"))
         .stderr(contains("failed to run").not());
+}
+
+#[test]
+fn clippy_check_catches_a_lint_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    cargo_project(dir.path(), "pub fn answer() -> i32 {\n    return 42;\n}\n");
+
+    xtask()
+        .args(["verify", "--only", "clippy", "--root"])
+        .arg(dir.path())
+        .assert()
+        .code(1)
+        .stderr(contains("needless_return"))
+        .stderr(contains("failed to run").not());
+}
+
+#[test]
+fn clippy_check_accepts_a_clean_crate() {
+    let dir = tempfile::tempdir().unwrap();
+    cargo_project(dir.path(), "pub fn answer() -> i32 {\n    42\n}\n");
+
+    xtask()
+        .args(["verify", "--only", "clippy", "--root"])
+        .arg(dir.path())
+        .assert()
+        .success();
+}
+
+#[test]
+fn missing_clippy_tool_is_a_violation() {
+    let dir = tempfile::tempdir().unwrap();
+
+    xtask()
+        .args(["verify", "--only", "clippy", "--root"])
+        .arg(dir.path())
+        .env("PATH", "")
+        .assert()
+        .code(1)
+        .stderr(contains("failed to run"));
+}
+
+#[test]
+fn compile_check_catches_a_type_error() {
+    let dir = tempfile::tempdir().unwrap();
+    cargo_project(
+        dir.path(),
+        "pub fn answer() -> i32 {\n    \"not a number\"\n}\n",
+    );
+
+    xtask()
+        .args(["verify", "--only", "compile", "--root"])
+        .arg(dir.path())
+        .assert()
+        .code(1)
+        .stderr(contains("mismatched types"))
+        .stderr(contains("failed to run").not());
+}
+
+#[test]
+fn compile_check_accepts_a_clean_crate() {
+    let dir = tempfile::tempdir().unwrap();
+    cargo_project(dir.path(), "pub fn answer() -> i32 {\n    42\n}\n");
+
+    xtask()
+        .args(["verify", "--only", "compile", "--root"])
+        .arg(dir.path())
+        .assert()
+        .success();
+}
+
+#[test]
+fn missing_cargo_for_compile_is_a_violation() {
+    let dir = tempfile::tempdir().unwrap();
+
+    xtask()
+        .args(["verify", "--only", "compile", "--root"])
+        .arg(dir.path())
+        .env("PATH", "")
+        .assert()
+        .code(1)
+        .stderr(contains("failed to run"));
 }
 
 #[test]
