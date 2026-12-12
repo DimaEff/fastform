@@ -1,5 +1,5 @@
-//! Hook contract: the hooks call only the prebuilt `xtask`, and `install`
-//! copies without building.
+//! Hook contract: pre-commit calls the prebuilt `xtask` at L1, pre-push runs
+//! the same `mise run ci` task CI runs, and neither hook shells out to cargo.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,23 +12,55 @@ fn repository_root() -> PathBuf {
         .to_path_buf()
 }
 
-#[test]
-fn hooks_delegate_to_the_prebuilt_binary() {
-    let root = repository_root();
-    for (name, level) in [("pre-commit", "l1"), ("pre-push", "l2")] {
-        let text = std::fs::read_to_string(root.join(".githooks").join(name)).unwrap();
+/// Reads a hook script.
+fn hook(root: &Path, name: &str) -> String {
+    std::fs::read_to_string(root.join(".githooks").join(name)).unwrap()
+}
+
+/// No hook may build anything: `xtask hooks install` places the binary, so a
+/// literal `cargo` call would silently bring back a build on every commit.
+fn assert_no_build_tool(name: &str, text: &str) {
+    for forbidden in ["cargo", "xcodebuild"] {
         assert!(
-            text.contains("./target/xtask-path verify --level "),
-            "{name}: {text}"
+            !text.contains(forbidden),
+            "{name} must not mention {forbidden}: {text}"
         );
-        assert!(text.contains(level), "{name}: {text}");
-        for forbidden in ["cargo", "xcodebuild"] {
-            assert!(
-                !text.contains(forbidden),
-                "{name} must not mention {forbidden}"
-            );
-        }
     }
+}
+
+#[test]
+fn pre_commit_delegates_to_the_prebuilt_binary_at_l1() {
+    let text = hook(&repository_root(), "pre-commit");
+    assert!(
+        text.contains("./target/xtask-path verify --level l1"),
+        "pre-commit: {text}"
+    );
+    assert_no_build_tool("pre-commit", &text);
+}
+
+#[test]
+fn pre_push_runs_the_ci_task() {
+    let text = hook(&repository_root(), "pre-push");
+    assert!(text.contains("exec mise run ci"), "pre-push: {text}");
+    assert_no_build_tool("pre-push", &text);
+}
+
+#[test]
+fn ci_task_runs_l2_and_the_test_suite() {
+    let root = repository_root();
+    let text = std::fs::read_to_string(root.join("mise.toml")).unwrap();
+    let manifest: toml::Value = toml::from_str(&text).unwrap();
+    let run = manifest["tasks"]["ci"]["run"]
+        .as_str()
+        .expect("`tasks.ci.run` must be a string");
+    assert!(
+        run.contains("verify --level l2"),
+        "the ci task must run the L2 gate: {run}"
+    );
+    assert!(
+        run.contains("nextest") && run.contains("test --workspace --doc"),
+        "the ci task must run nextest and the doc tests: {run}"
+    );
 }
 
 #[test]

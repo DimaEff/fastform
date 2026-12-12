@@ -1,0 +1,23 @@
+# Exact versions of every external binary the gates invoke (design/42 §470).
+# `xtask doctor` prints the installed version next to each pin and warns on a
+# mismatch. Rust itself stays pinned by `rust-toolchain.toml`; the `rust` key
+# repeats that version so doctor can check it in one pass.
+#
+# CI is a placeholder until a remote exists. When it appears, the tool install
+# step must install exactly these versions (a `[tools]` section or explicit
+# pinned installs) before it can run the gates.
+version = 1
+
+[tools]
+rust = "1.100.0"
+taplo = "0.10.0"
+typos = "1.53.0"
+cargo-nextest = "0.9.152"
+cargo-deny = "0.22.3"
+cargo-shear = "1.14.1"
+ast-grep = "0.51.3"
+actionlint = "1.7.12"
+zizmor = "1.33.1"
+wasm-tools = "1.264.0"
+cbindgen = "0.29.4"
+cargo-mutants = "27.1.0"

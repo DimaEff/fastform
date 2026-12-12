@@ -17,7 +17,5 @@ jobs:
           persist-credentials: false
       - name: Install tools
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-      - name: L2 gate
-        run: mise run verify-l2
-      - name: Tests
-        run: cargo nextest run --workspace --locked
+      - name: L2 gate and tests
+        run: mise run ci

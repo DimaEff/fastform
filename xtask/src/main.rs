@@ -12,8 +12,9 @@ struct Cli {
 
 #[derive(Debug, clap::Subcommand)]
 enum Command {
-    /// Report toolchain versions, required targets, and hook status.
-    Doctor,
+    /// Report toolchain versions, required targets, hook status, and the
+    /// policy digest.
+    Doctor(xtask::doctor::Args),
     /// Run the static checks that gate the repository.
     Verify(xtask::verify::Args),
     /// Build, check, and record the protected-test manifest.
@@ -38,7 +39,7 @@ enum Command {
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Doctor => xtask::doctor::run(),
+        Command::Doctor(args) => xtask::doctor::run(&args),
         Command::Verify(args) => xtask::verify::run(&args),
         Command::TestManifest(args) => xtask::manifest::run(&args),
         Command::RedCheck(args) => xtask::red_check::run(&args),

@@ -721,6 +721,112 @@ fn a_not_applicable_contract_test_is_still_protected() {
     );
 }
 
+/// A tooling test the fixtures can modify or delete.
+const TOOLING: &str = "xtask/tests/seed.rs";
+
+/// A repository whose base commit contains one `xtask/tests` seed.
+fn tooling_repo() -> (Repo, String) {
+    let repo = Repo::plain();
+    let dir = repo.path().join("xtask/tests");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("seed.rs"),
+        "#[test]\nfn seed() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    let base = repo.commit("seed the tooling test");
+    (repo, base)
+}
+
+#[test]
+fn deleting_a_tooling_seed_is_rejected() {
+    let (repo, base) = tooling_repo();
+    std::fs::remove_file(repo.path().join(TOOLING)).unwrap();
+    repo.commit("remove the tooling seed");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("tooling-test-deleted") && stderr.contains(TOOLING),
+        "a deleted tooling seed must be a violation: {stderr}"
+    );
+}
+
+#[test]
+fn weakening_a_tooling_seed_is_rejected() {
+    let (repo, base) = tooling_repo();
+    std::fs::write(
+        repo.path().join(TOOLING),
+        "#[test]\nfn seed() {\n    assert!(false, \"weakened\");\n}\n",
+    )
+    .unwrap();
+    repo.commit("weaken the tooling seed");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("tooling-test-modified") && stderr.contains(TOOLING),
+        "a modified tooling seed must be a violation: {stderr}"
+    );
+}
+
+#[test]
+fn test_change_allows_a_tooling_edit() {
+    let (repo, base) = tooling_repo();
+    std::fs::write(
+        repo.path().join(TOOLING),
+        "#[test]\nfn seed() {\n    assert!(true);\n}\n\n#[test]\nfn extra() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    repo.commit("test-change: strengthen the tooling seed");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "a `test-change` commit must allow the edit:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn adding_a_tooling_test_is_allowed_and_reported() {
+    let (repo, base) = tooling_repo();
+    std::fs::write(
+        repo.path().join("xtask/tests/extra.rs"),
+        "#[test]\nfn extra() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    repo.commit("add a tooling seed");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "an added tooling test must be allowed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("added tooling test") && stdout.contains("xtask/tests/extra.rs"),
+        "the report must list the addition: {stdout}"
+    );
+}
+
 #[test]
 fn guard_is_registered_at_l2() {
     let check = CHECKS

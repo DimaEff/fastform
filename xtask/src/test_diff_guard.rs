@@ -21,6 +21,9 @@ pub const BASE_REVISION: &str = "main";
 /// The commit the guard judges; working-tree changes are ignored.
 const GUARDED_REVISION: &str = "HEAD";
 
+/// Directory that holds the gate's own tests.
+const TOOLING_DIR: &str = "xtask/tests";
+
 /// Arguments of `xtask test-diff-guard`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -49,6 +52,9 @@ pub fn run(args: &Args) -> Result<()> {
         );
     }
     if violations.is_empty() {
+        for path in tooling_additions(&args.root, &args.base) {
+            println!("test-diff-guard: added tooling test: {path}");
+        }
         println!("test-diff-guard: ok (base {})", args.base);
         return Ok(());
     }
@@ -143,7 +149,129 @@ pub fn check(root: &Path, base: &str) -> Vec<Violation> {
         &discovered,
         bootstrap,
     ));
+    violations.extend(tooling_changes(root, &base_sha, test_change));
     violations
+}
+
+/// The gate's own tests are outside the product manifest and outside the
+/// `crates/` guard, so they get a tooling section of their own.
+///
+/// Any modified or deleted `xtask/tests/*.rs` file requires `test-change` in
+/// the head commit message, exactly like a recorded product test. Additions
+/// are allowed: a new negative seed strengthens the gate and is listed by the
+/// command instead of being blocked.
+fn tooling_changes(root: &Path, base_sha: &str, test_change: bool) -> Vec<Violation> {
+    let diff = match tooling_diff(root, base_sha) {
+        Ok(diff) => diff,
+        Err(error) => return vec![violation("test-diff-guard", error.to_string())],
+    };
+    if test_change {
+        return Vec::new();
+    }
+    diff.modified
+        .into_iter()
+        .map(|path| {
+            violation(
+                "tooling-test-modified",
+                format!("{path}: the gate's test changed; use a `test-change` commit"),
+            )
+        })
+        .chain(diff.deleted.into_iter().map(|path| {
+            violation(
+                "tooling-test-deleted",
+                format!("{path}: the gate's test was deleted; use a `test-change` commit"),
+            )
+        }))
+        .collect()
+}
+
+/// Adds tooling tests relative to `base` to the report.
+///
+/// # Errors
+///
+/// Never fails; an unavailable base or git error simply produces no listing.
+#[must_use]
+pub fn tooling_additions(root: &Path, base: &str) -> Vec<String> {
+    let Ok(base_sha) = resolve_base(root, base) else {
+        return Vec::new();
+    };
+    tooling_diff(root, &base_sha).map_or_default(|diff| diff.added)
+}
+
+/// Changes under `xtask/tests/*.rs` between `base_sha` and HEAD.
+struct ToolingDiff {
+    added: Vec<String>,
+    modified: Vec<String>,
+    deleted: Vec<String>,
+}
+
+/// Diffs the tooling tests; additions, modifications, and deletions are
+/// separated so the caller can allow one and gate the others.
+fn tooling_diff(root: &Path, base_sha: &str) -> Result<ToolingDiff> {
+    let output = git::output(
+        root,
+        &[
+            "diff",
+            "--name-status",
+            "--no-renames",
+            "-z",
+            base_sha,
+            GUARDED_REVISION,
+            "--",
+            TOOLING_DIR,
+        ],
+    )?;
+    if !output.status.success() {
+        bail!(
+            "cannot diff tooling tests against {base_sha}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+
+    let fields: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .split('\0')
+        .filter(|field| !field.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let mut diff = ToolingDiff {
+        added: Vec::new(),
+        modified: Vec::new(),
+        deleted: Vec::new(),
+    };
+    for record in fields.chunks(2) {
+        let [status, path] = record else {
+            bail!("unparsable `git diff --name-status -z` record");
+        };
+        if !is_tooling_test(path) {
+            continue;
+        }
+        match status.as_str() {
+            "A" => diff.added.push(path.clone()),
+            "D" => diff.deleted.push(path.clone()),
+            _ => diff.modified.push(path.clone()),
+        }
+    }
+    Ok(diff)
+}
+
+/// True for a `.rs` file directly under `xtask/tests`.
+fn is_tooling_test(path: &str) -> bool {
+    let path = Path::new(path);
+    path.parent() == Some(Path::new(TOOLING_DIR))
+        && path.extension().is_some_and(|extension| extension == "rs")
+}
+
+/// Resolves a revision to a commit SHA.
+fn resolve_base(root: &Path, base: &str) -> Result<String> {
+    let sha = git::text(
+        root,
+        &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
+    )?;
+    if is_commit_sha(&sha) {
+        Ok(sha)
+    } else {
+        bail!("base revision `{base}` did not resolve to a commit");
+    }
 }
 
 /// Rejects commits that touch a test after the test's red commit.

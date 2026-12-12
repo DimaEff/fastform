@@ -13,7 +13,14 @@ license = "MIT OR Apache-2.0"
 unsafe_code = "deny"
 unreachable_pub = "warn"
 missing_debug_implementations = "warn"
+unknown_lints = "deny"
 
 [workspace.lints.clippy]
-all = "warn"
-pedantic = "warn"
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "deny"
+
+# Every member must inherit the lint table above; the `workspace_lints` L1
+# check proves the inheritance, and this cargo lint catches it at compile time.
+[workspace.lints.cargo]
+missing_lints_inheritance = "deny"

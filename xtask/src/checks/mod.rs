@@ -27,6 +27,7 @@ pub mod imports;
 pub mod insta;
 pub mod no_alloc;
 pub mod no_std;
+pub mod policy_digest;
 pub mod shear;
 mod supply_chain;
 pub mod taplo;
@@ -34,6 +35,7 @@ pub mod typos;
 pub mod unsafe_rules;
 mod walk;
 pub mod workflows;
+pub mod workspace_lints;
 
 /// The gate level a check belongs to.
 ///
@@ -128,6 +130,11 @@ pub const CHECKS: &[Check] = &[
         run: crate::codegen::check,
     },
     Check {
+        name: "workspace_lints",
+        level: Level::L1,
+        run: workspace_lints::run,
+    },
+    Check {
         name: "compile",
         level: Level::L2,
         run: compile::check,
@@ -181,6 +188,11 @@ pub const CHECKS: &[Check] = &[
         name: "workflows",
         level: Level::L2,
         run: workflows::run,
+    },
+    Check {
+        name: "policy_digest",
+        level: Level::L2,
+        run: policy_digest::run,
     },
 ];
 

@@ -4,6 +4,14 @@ run = "cargo run -q -p xtask -- verify --level l1"
 [tasks.verify-l2]
 run = "cargo run -q -p xtask -- verify --level l2"
 
+# The whole documented L2 set: static checks plus the test suite. CI and the
+# pre-push hook run exactly this task, so a failing test cannot be pushed past
+# the hook and then pass locally. The xtask fixtures invoke `verify` against
+# throwaway roots, so running nextest here does not recurse into the real L2
+# run. Budget: about 4 s warm for nextest, well under the 3 min L2 limit.
+[tasks.ci]
+run = "cargo run -q -p xtask -- verify --level l2 && cargo nextest run --workspace --profile ci && cargo test --workspace --doc"
+
 # Builds the binary the git hooks run. `xtask hooks install` copies it to
 # target/xtask-path and never builds.
 [tasks.xtask-build]
