@@ -223,6 +223,68 @@ fn re_pinning_without_gate_change_is_rejected() {
 }
 
 #[test]
+fn mutable_manifests_are_outside_the_digest_and_hooks_are_inside() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mutable = [
+        (".config/test-manifest.toml", "version = 1\n"),
+        ("golden/manifest.blake3", "golden digest\n"),
+        ("tasks/index.md", "# tasks\n"),
+    ];
+    for (path, contents) in [
+        ("Cargo.toml", "[workspace]\nresolver = \"3\"\n"),
+        ("xtask/Cargo.toml", "[package]\nname = \"xtask\"\n"),
+        (".config/nextest.toml", "[profile.default]\n"),
+        (".config/supply-chain.toml", "[policy]\n"),
+        (".config/policy.blake3", "self\n"),
+        (".githooks/pre-push", "#!/bin/sh\n"),
+    ]
+    .into_iter()
+    .chain(mutable)
+    {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let before = xtask::checks::policy_digest::current_digest(root).unwrap();
+
+    // Ordinary reviewed work moves these files, not the policy digest.
+    for (path, contents) in mutable {
+        std::fs::write(root.join(path), format!("{contents}# moved\n")).unwrap();
+    }
+    assert_eq!(
+        xtask::checks::policy_digest::current_digest(root).unwrap(),
+        before,
+        "mutable manifests must not be part of the policy digest"
+    );
+
+    // Hooks are gate inputs: editing one must move the digest.
+    std::fs::write(
+        root.join(".githooks/pre-push"),
+        "#!/bin/sh\nexec mise run ci\n",
+    )
+    .unwrap();
+    assert_ne!(
+        xtask::checks::policy_digest::current_digest(root).unwrap(),
+        before,
+        "`.githooks/**` must be part of the policy digest"
+    );
+
+    // So are the two individual `.config` policy files.
+    let after_hook = xtask::checks::policy_digest::current_digest(root).unwrap();
+    std::fs::write(
+        root.join(".config/supply-chain.toml"),
+        "[policy]\nstrict = true\n",
+    )
+    .unwrap();
+    assert_ne!(
+        xtask::checks::policy_digest::current_digest(root).unwrap(),
+        after_hook,
+        "`.config/supply-chain.toml` must be part of the policy digest"
+    );
+}
+
+#[test]
 fn policy_digest_is_registered_at_l2() {
     let check = xtask::checks::CHECKS
         .iter()

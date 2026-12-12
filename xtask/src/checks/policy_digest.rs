@@ -1,17 +1,32 @@
 //! The gate's own configuration is pinned by a BLAKE3 digest.
 //!
-//! `Cargo.toml` lints, `clippy.toml`, `deny.toml`, the toolchain file,
-//! `mise.toml`, `.config/**`, `.cargo/**`, `.ast-grep/**`, the workflows, and
-//! `xtask/**` decide what the gates check. Editing any of them without
-//! re-pinning `.config/policy.blake3` is a violation, and the commit that
-//! re-pins the digest must say `gate-change` in its message. Otherwise an
-//! agent could quietly weaken a gate and pass `verify`.
+//! Exactly these policy and tooling inputs are protected:
 //!
-//! Two files are excluded from the digest on purpose: the digest itself
-//! (self-reference is impossible) and `.config/test-manifest.toml` (mutable
-//! test data written by `xtask test-manifest`, protected by the manifest check
-//! and `test_diff_guard` instead). Everything else under the protected paths
-//! is covered.
+//! - `Cargo.toml`
+//! - `clippy.toml`
+//! - `deny.toml`
+//! - `rust-toolchain.toml`
+//! - `mise.toml`
+//! - `.config/supply-chain.toml`
+//! - `.config/nextest.toml`
+//! - `.cargo/**`
+//! - `.ast-grep/**`
+//! - `.github/workflows/**`
+//! - `.githooks/**`
+//! - `xtask/**`
+//!
+//! Editing any of them without re-pinning `.config/policy.blake3` is a
+//! violation, and the commit that re-pins the digest must say `gate-change` in
+//! its message. Otherwise an agent could quietly weaken a gate and pass
+//! `verify`.
+//!
+//! Mutable artifacts that change on ordinary reviewed work are deliberately
+//! outside the set: `.config/test-manifest.toml` (written by
+//! `xtask test-manifest`), `golden/manifest.blake3` (written by `golden bless`
+//! and `golden compare`), `tasks/index.md` (written by `xtask tasks index`),
+//! and `.config/policy.blake3` itself (self-reference is impossible). They are
+//! protected by their own checks; including them would force `gate-change` on
+//! every recorded test, blessed golden, or regenerated index.
 
 use std::path::{Path, PathBuf};
 
@@ -24,22 +39,22 @@ use crate::git;
 /// File that stores the pinned digest.
 pub const POLICY_FILE: &str = ".config/policy.blake3";
 
-/// Files and directories covered by the digest.
-pub const PROTECTED: [&str; 10] = [
+/// Files and directories covered by the digest; the module doc is the
+/// authoritative list.
+pub const PROTECTED: [&str; 12] = [
     "Cargo.toml",
     "clippy.toml",
     "deny.toml",
     "rust-toolchain.toml",
     "mise.toml",
-    ".config",
+    ".config/supply-chain.toml",
+    ".config/nextest.toml",
     ".cargo",
     ".ast-grep",
     ".github/workflows",
+    ".githooks",
     "xtask",
 ];
-
-/// Files under a protected directory that are not policy.
-const EXCLUDED: [&str; 2] = [POLICY_FILE, ".config/test-manifest.toml"];
 
 /// Marker that must appear in the commit which re-pins the digest.
 pub const GATE_CHANGE_MARKER: &str = "gate-change";
@@ -118,7 +133,6 @@ pub fn current_digest(root: &Path) -> Result<String> {
             }
         }
     }
-    files.retain(|path| !EXCLUDED.contains(&path.as_str()));
     files.sort();
 
     let mut hasher = blake3::Hasher::new();
