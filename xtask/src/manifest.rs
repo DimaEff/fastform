@@ -53,6 +53,12 @@ pub const GREENFIELD_BASE: &str = "5281b19";
 /// Reason prefix that marks a greenfield contract test.
 const GREENFIELD_REASON_PREFIX: &str = "greenfield:";
 
+/// Reason prefix that marks a gate or conformance test as tooling.
+const TOOLING_REASON_PREFIX: &str = "tooling:";
+
+/// Directories whose `.rs` files are tooling tests, not product behaviour.
+const TOOLING_TEST_DIRS: [&str; 2] = ["xtask/tests", "crates/fastform-conformance/tests"];
+
 /// Crates whose new tests may be exempt from red evidence in M1.
 const GREENFIELD_CRATES: [&str; 2] = ["crates/fastform-api", "crates/fastform-math"];
 
@@ -339,6 +345,26 @@ pub fn generate(root: &Path) -> Result<Manifest> {
             kind,
         });
     }
+    // Tooling tests are not discovered by `cargo metadata`; preserve the
+    // entries that were recorded by `mark-contract` instead of dropping them.
+    for old in &existing.tests {
+        if !is_tooling_test_path(&old.path) || !root.join(&old.path).is_file() {
+            continue;
+        }
+        if tests.iter().any(|entry| entry.path == old.path) {
+            continue;
+        }
+        tests.push(Entry {
+            sha256: sha256_file(&root.join(&old.path))?,
+            invariant: old.invariant.clone(),
+            red_commit: old.red_commit.clone(),
+            red_status: old.red_status,
+            reason: old.reason.clone(),
+            path: old.path.clone(),
+            kind: kind_for_path(&old.path).unwrap_or(old.kind),
+        });
+    }
+    tests.sort_by(|left, right| left.path.cmp(&right.path));
 
     Ok(Manifest {
         version: VERSION,
@@ -385,14 +411,20 @@ pub fn check(root: &Path, staged: bool) -> Vec<Violation> {
             }
         };
         for path in staged_paths {
-            let Some(kind) = discovered.get(&path) else {
+            let kind = discovered
+                .get(&path)
+                .copied()
+                .or_else(|| is_tooling_test_path(&path).then_some(Kind::Integration));
+            let Some(kind) = kind else {
                 continue;
             };
             let Some(entry) = manifest.tests.iter().find(|entry| entry.path == path) else {
-                violations.push(violation("test-unrecorded", path));
+                if !is_tooling_test_path(&path) {
+                    violations.push(violation("test-unrecorded", path));
+                }
                 continue;
             };
-            violations.extend(compare_kind(entry, *kind));
+            violations.extend(compare_kind(entry, kind));
             match sha256_index_file(root, &path) {
                 Ok(actual) if actual != entry.sha256 => violations.push(violation(
                     "test-drift",
@@ -404,14 +436,25 @@ pub fn check(root: &Path, staged: bool) -> Vec<Violation> {
         }
     } else {
         for entry in &manifest.tests {
-            let Some(kind) = discovered.get(&entry.path) else {
+            let kind = discovered
+                .get(&entry.path)
+                .copied()
+                .or_else(|| is_tooling_test_path(&entry.path).then_some(Kind::Integration));
+            let Some(kind) = kind else {
                 violations.push(violation(
                     "test-stale",
                     format!("{}: manifest entry is not a current test file", entry.path),
                 ));
                 continue;
             };
-            violations.extend(compare_kind(entry, *kind));
+            if is_tooling_test_path(&entry.path) && !root.join(&entry.path).is_file() {
+                violations.push(violation(
+                    "test-stale",
+                    format!("{}: manifest entry is not a current test file", entry.path),
+                ));
+                continue;
+            }
+            violations.extend(compare_kind(entry, kind));
             match sha256_file(&root.join(&entry.path)) {
                 Ok(actual) if actual != entry.sha256 => violations.push(violation(
                     "test-drift",
@@ -521,48 +564,60 @@ struct ExemptionProblem {
     message: String,
 }
 
-/// Checks the greenfield exemption: path, reason, base content, no evidence.
+/// Checks a `not-applicable` entry: reason, path, base content, no evidence.
 ///
-/// The exemption is deliberately narrow. A behavioural test in `api` or `math`
-/// is still red-capable unless it is genuinely greenfield, so a path under
-/// those crates is not enough: at [`GREENFIELD_BASE`] the file must be absent
-/// or carry no test markers. A test in a crate whose directory did not exist
-/// at the base is greenfield too: no red test could have lived there. In both
-/// cases the author must state a `greenfield:` reason.
+/// The exemption is deliberately narrow. A `greenfield:` reason is accepted
+/// only for a genuinely greenfield file or crate (see [`greenfield_at_base`]).
+/// A `tooling:` reason is accepted only under [`TOOLING_TEST_DIRS`]: the gate
+/// and the conformance harness have no product parent to be red on. Both
+/// variants require an empty `red_commit`.
 fn exemption_problem(
     root: &Path,
     path: &str,
     reason: &str,
     red_commit: &str,
 ) -> Option<ExemptionProblem> {
-    let Some(crate_dir) = crate_dir(path) else {
-        return Some(ExemptionProblem {
-            rule: "test-not-applicable-path",
-            message: "path must live under `crates/<crate>/`".to_owned(),
-        });
-    };
-    if !reason.starts_with(GREENFIELD_REASON_PREFIX) {
-        return Some(ExemptionProblem {
-            rule: "test-not-applicable-reason",
-            message: format!("reason must start with `{GREENFIELD_REASON_PREFIX}`"),
-        });
-    }
-    match greenfield_at_base(root, &crate_dir, path) {
-        Ok(true) => {}
-        Ok(false) => {
+    if reason.starts_with(TOOLING_REASON_PREFIX) {
+        if !is_tooling_test_path(path) {
             return Some(ExemptionProblem {
-                rule: "test-contract-not-greenfield",
+                rule: "test-tooling-path",
                 message: format!(
-                    "neither `{path}` nor its crate is greenfield at the M1 base {GREENFIELD_BASE}"
+                    "`{TOOLING_REASON_PREFIX}` is only allowed under `{}`",
+                    TOOLING_TEST_DIRS.join("/**` or `")
                 ),
             });
         }
-        Err(error) => {
+    } else if reason.starts_with(GREENFIELD_REASON_PREFIX) {
+        let Some(crate_dir) = crate_dir(path) else {
             return Some(ExemptionProblem {
-                rule: "test-contract-not-greenfield",
-                message: format!("cannot prove `{path}` is greenfield: {error}"),
+                rule: "test-not-applicable-path",
+                message: "path must live under `crates/<crate>/`".to_owned(),
             });
+        };
+        match greenfield_at_base(root, &crate_dir, path) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Some(ExemptionProblem {
+                    rule: "test-contract-not-greenfield",
+                    message: format!(
+                        "neither `{path}` nor its crate is greenfield at the M1 base {GREENFIELD_BASE}"
+                    ),
+                });
+            }
+            Err(error) => {
+                return Some(ExemptionProblem {
+                    rule: "test-contract-not-greenfield",
+                    message: format!("cannot prove `{path}` is greenfield: {error}"),
+                });
+            }
         }
+    } else {
+        return Some(ExemptionProblem {
+            rule: "test-not-applicable-reason",
+            message: format!(
+                "reason must start with `{GREENFIELD_REASON_PREFIX}` or `{TOOLING_REASON_PREFIX}`"
+            ),
+        });
     }
     if !red_commit.is_empty() {
         return Some(ExemptionProblem {
@@ -758,8 +813,8 @@ fn invariant_for(path: &str) -> String {
         .to_owned()
 }
 
-/// Checks that a manifest path is relative, stays under `crates/`, and points
-/// at `src` or `tests`.
+/// Checks that a manifest path is relative, normal, and either a product-crate
+/// `src`/`tests` file or a tooling test under [`TOOLING_TEST_DIRS`].
 fn relative_path_problem(path: &str) -> Option<&'static str> {
     if path.is_empty() {
         return Some("path is empty");
@@ -773,6 +828,9 @@ fn relative_path_problem(path: &str) -> Option<&'static str> {
         .any(|component| !matches!(component, Component::Normal(_)))
     {
         return Some("path must not contain `.` or `..`");
+    }
+    if is_tooling_test_path(path.to_str().unwrap_or_default()) {
+        return None;
     }
     if !path.starts_with("crates") {
         return Some("only product crates under `crates/` are protected");
@@ -789,6 +847,20 @@ fn relative_path_problem(path: &str) -> Option<&'static str> {
 /// and the diff guard must agree on the exclusion.
 pub(crate) fn is_harness_path(path: &str) -> bool {
     Path::new(path).starts_with(HARNESS_PACKAGE_DIR)
+}
+
+/// True for a `.rs` integration test of the gate or the conformance harness.
+///
+/// These tests are tooling, not product behaviour: they have no product parent
+/// to be red on, and their changes are protected by `test-diff-guard` and
+/// `policy_digest`.
+pub(crate) fn is_tooling_test_path(path: &str) -> bool {
+    let path = Path::new(path);
+    path.extension().is_some_and(|extension| extension == "rs")
+        && path
+            .parent()
+            .and_then(Path::to_str)
+            .is_some_and(|parent| TOOLING_TEST_DIRS.contains(&parent))
 }
 
 /// True when `path` is a binary target under `src/bin/`.
@@ -907,24 +979,47 @@ pub fn run(args: &Args) -> Result<()> {
     }
 }
 
-/// Marks an existing entry as a greenfield contract test.
+/// Marks a test as exempt from red evidence.
 ///
 /// The same rule that `check` enforces is applied up front, so a behavioural
-/// test cannot be exempted even by hand.
+/// test cannot be exempted even by hand. A tooling test that is not in the
+/// manifest yet is recorded by this command; a product test must be generated
+/// first.
 fn mark_contract(root: &Path, test: &str, reason: &str) -> Result<()> {
     let mut manifest = Manifest::load(root)?;
-    let entry = manifest
-        .tests
-        .iter_mut()
-        .find(|entry| entry.path == test)
-        .with_context(|| {
-            format!("no manifest entry for `{test}`; run `test-manifest generate` first")
-        })?;
-    if let Some(problem) = exemption_problem(root, test, reason, &entry.red_commit) {
-        bail!("{}: {test}: {}", problem.rule, problem.message);
+    if let Some(entry) = manifest.tests.iter_mut().find(|entry| entry.path == test) {
+        if let Some(problem) = exemption_problem(root, test, reason, &entry.red_commit) {
+            bail!("{}: {test}: {}", problem.rule, problem.message);
+        }
+        entry.red_status = RedStatus::NotApplicable;
+        reason.clone_into(&mut entry.reason);
+    } else {
+        // Tooling tests are not discovered by `cargo metadata`, so the first
+        // `mark-contract` call records them. Product tests must be generated.
+        ensure!(
+            is_tooling_test_path(test),
+            "no manifest entry for `{test}`; run `test-manifest generate` first"
+        );
+        if let Some(problem) = exemption_problem(root, test, reason, "") {
+            bail!("{}: {test}: {}", problem.rule, problem.message);
+        }
+        let kind =
+            kind_for_path(test).with_context(|| format!("`{test}` is not a crate `tests` file"))?;
+        let path = root.join(test);
+        ensure!(path.is_file(), "`{test}` does not exist");
+        manifest.tests.push(Entry {
+            path: test.to_owned(),
+            sha256: sha256_file(&path)?,
+            kind,
+            invariant: invariant_for(test),
+            red_commit: String::new(),
+            red_status: RedStatus::NotApplicable,
+            reason: reason.to_owned(),
+        });
+        manifest
+            .tests
+            .sort_by(|left, right| left.path.cmp(&right.path));
     }
-    entry.red_status = RedStatus::NotApplicable;
-    reason.clone_into(&mut entry.reason);
     manifest.save(root)?;
     println!("test-manifest: marked {test} as not-applicable");
     Ok(())
@@ -1206,12 +1301,14 @@ bogus = "x"
     #[test]
     fn manifest_paths_fail_closed() {
         assert!(relative_path_problem("crates/demo/tests/red.rs").is_none());
+        assert!(relative_path_problem("xtask/tests/red.rs").is_none());
+        assert!(relative_path_problem("crates/fastform-conformance/tests/red.rs").is_none());
         for bad in [
             "",
             "/abs/tests/red.rs",
             "../crates/demo/tests/red.rs",
             "crates/../demo/tests/red.rs",
-            "xtask/tests/red.rs",
+            "xtask/src/red.rs",
             "crates/demo/red.rs",
         ] {
             assert!(

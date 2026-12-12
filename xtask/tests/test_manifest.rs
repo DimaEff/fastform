@@ -1008,6 +1008,160 @@ fn not_applicable_rejects_a_new_crate_outside_the_m1_list() {
 }
 
 #[test]
+fn tooling_not_applicable_accepts_an_xtask_test() {
+    let repo = Repo::new();
+    let path = "xtask/tests/wit.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(&repo, path, "tooling: WIT contract check")],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert!(
+        output.status.success(),
+        "a recorded tooling test must pass:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn tooling_not_applicable_accepts_a_conformance_test() {
+    let repo = Repo::new();
+    write(
+        &repo.path().join("crates/fastform-conformance/Cargo.toml"),
+        "[package]\nname = \"fastform-conformance\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    write(
+        &repo.path().join("crates/fastform-conformance/src/lib.rs"),
+        "",
+    );
+    let path = "crates/fastform-conformance/tests/scenario.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(&repo, path, "tooling: harness scenario")],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert!(
+        output.status.success(),
+        "a recorded conformance test must pass:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn tooling_reason_is_rejected_outside_the_tooling_directories() {
+    let repo = Repo::new();
+    let path = "crates/demo/tests/shape.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(&repo, path, "tooling: not a tooling test")],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-tooling-path"),
+        "a `tooling:` reason outside the tooling dirs must be refused: {stderr}"
+    );
+}
+
+#[test]
+fn tooling_not_applicable_requires_an_empty_red_commit() {
+    let repo = Repo::new();
+    let path = "xtask/tests/wit.rs";
+    repo.write(path, TEST_BODY);
+    let mut entry = exempt_entry(&repo, path, "tooling: WIT contract check");
+    entry.red_commit = repo.seed().to_owned();
+    write_manifest(&repo, vec![entry]);
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-not-applicable-red-commit"),
+        "a tooling entry must not carry red evidence: {stderr}"
+    );
+}
+
+#[test]
+fn mark_contract_records_a_tooling_test() {
+    let repo = Repo::new();
+    let path = "xtask/tests/wit.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(&repo, Vec::new());
+
+    let output = run(
+        &repo,
+        &[
+            "test-manifest",
+            "mark-contract",
+            "--test",
+            path,
+            "--reason",
+            "tooling: WIT contract check",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "mark-contract must record a tooling test:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let after = manifest(&repo);
+    assert_eq!(after.tests.len(), 1);
+    assert_eq!(after.tests[0].path, path);
+    assert_eq!(after.tests[0].kind, Kind::Integration);
+    assert_eq!(after.tests[0].red_status, RedStatus::NotApplicable);
+    assert_eq!(after.tests[0].reason, "tooling: WIT contract check");
+    assert_eq!(after.tests[0].red_commit, "");
+
+    let check = run(&repo, &["test-manifest", "check"]);
+    assert!(
+        check.status.success(),
+        "the recorded tooling test must pass the check:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn generate_preserves_a_tooling_entry() {
+    let repo = Repo::new();
+    let path = "xtask/tests/wit.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(&repo, path, "tooling: WIT contract check")],
+    );
+
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+
+    let after = manifest(&repo);
+    let entry = after
+        .tests
+        .iter()
+        .find(|entry| entry.path == path)
+        .expect("generation must keep hand-recorded tooling tests");
+    assert_eq!(entry.red_status, RedStatus::NotApplicable);
+    assert_eq!(entry.reason, "tooling: WIT contract check");
+
+    let check = run(&repo, &["test-manifest", "check"]);
+    assert!(
+        check.status.success(),
+        "a regenerated tooling entry must pass the check:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
 fn not_applicable_rejects_a_harness_crate_with_test_markers_at_the_m0_head() {
     // The conformance harness exists at the M0 head and already carries tests,
     // so neither greenfield branch can apply to a test added there.
