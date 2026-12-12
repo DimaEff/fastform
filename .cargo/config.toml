@@ -1,0 +1,6 @@
+# Keep plain `cargo test` from rewriting or accepting `insta` snapshots.
+# `xtask verify --only insta` catches pending files; this default stops them
+# from being produced in the first place. `force = false` keeps an explicit
+# `INSTA_UPDATE=...` override possible for a human.
+[env]
+INSTA_UPDATE = { value = "no", force = false }

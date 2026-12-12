@@ -118,6 +118,20 @@ fn typos_check_catches_typo() {
 }
 
 #[test]
+fn insta_check_catches_a_pending_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("x.snap.new"), "pending").unwrap();
+
+    xtask()
+        .args(["verify", "--only", "insta", "--root"])
+        .arg(dir.path())
+        .assert()
+        .code(1)
+        .stderr(contains("x.snap.new"))
+        .stderr(contains("failed to run").not());
+}
+
+#[test]
 fn taplo_check_catches_misformatted_toml() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("bad.toml"), "[package]\nname=\"x\"\n").unwrap();

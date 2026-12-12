@@ -9,14 +9,20 @@
 
 /// Asserts that two byte slices are byte-for-byte identical.
 ///
-/// Golden comparisons use this instead of `==` so a failure names the
-/// conformance violation and not just "false".
+/// Golden comparisons use this instead of `==` so a failure reports the first
+/// differing offset and both lengths instead of dumping two whole documents.
 ///
 /// # Panics
 ///
 /// Panics with `byte mismatch` when the slices differ in length or content.
 pub fn assert_same_bytes(a: &[u8], b: &[u8]) {
-    assert_eq!(a, b, "byte mismatch");
+    assert!(
+        a == b,
+        "byte mismatch at offset {}: lengths {} and {}",
+        first_difference(a, b),
+        a.len(),
+        b.len()
+    );
 }
 
 /// Asserts that `T` has exactly the expected size in bytes.
@@ -37,6 +43,18 @@ pub fn assert_size<T>(expected: usize) {
     );
 }
 
+/// Index of the first byte where the slices differ, or the shorter length when
+/// one slice is a prefix of the other.
+fn first_difference(a: &[u8], b: &[u8]) -> usize {
+    a.iter()
+        .zip(b)
+        .position(|(left, right)| left != right)
+        .unwrap_or_else(|| a.len().min(b.len()))
+}
+
+#[cfg(test)]
+extern crate std;
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -55,7 +73,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "byte mismatch")]
+    #[should_panic(expected = "byte mismatch at offset 0: lengths 4 and 5")]
     fn assert_same_bytes_rejects_different_slices() {
         assert_same_bytes(b"left", b"right");
     }
@@ -65,6 +83,16 @@ mod tests {
         fn assert_same_bytes_accepts_equal_slices(bytes in proptest::collection::vec(any::<u8>(), 0..256)) {
             let copy = bytes.clone();
             assert_same_bytes(&bytes, &copy);
+        }
+
+        #[test]
+        fn assert_same_bytes_rejects_unequal_slices(
+            left in proptest::collection::vec(any::<u8>(), 0..64),
+            right in proptest::collection::vec(any::<u8>(), 0..64),
+        ) {
+            prop_assume!(left != right);
+            let outcome = std::panic::catch_unwind(|| assert_same_bytes(&left, &right));
+            prop_assert!(outcome.is_err(), "unequal slices must panic");
         }
     }
 }

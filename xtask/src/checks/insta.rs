@@ -1,9 +1,15 @@
-//! Pending `insta` snapshot guard: `*.snap.new` must never be committed.
+//! Pending `insta` snapshot guard: `*.snap.new` and `.pending-snap` must never
+//! be committed.
 //!
-//! Accepting a snapshot is a human decision (`cargo insta accept` is forbidden
-//! to agents), so a pending snapshot is a violation rather than something the
-//! gate silently blesses. The check is a plain file walk, which keeps it in
-//! L1 without compiling anything.
+//! This walk *detects* pending snapshots; it does not by itself stop a test run
+//! from rewriting or accepting one. The other half is the environment default
+//! `INSTA_UPDATE=no`, set in `.cargo/config.toml` for plain `cargo test` and in
+//! `.config/nextest.toml` for nextest. An explicit `INSTA_UPDATE=always` or
+//! `cargo insta accept` is still a human decision: the guard then reports the
+//! pending file, but it cannot undo an already accepted snapshot.
+//!
+//! The check is a plain file walk, which keeps it in L1 without compiling
+//! anything.
 
 use std::path::Path;
 
@@ -12,21 +18,30 @@ use walkdir::WalkDir;
 
 use super::Violation;
 
-/// Directories skipped by the walk: build output and VCS internals never hold
-/// snapshots that belong in the repository.
+/// Top-level directories skipped by the walk: build output and VCS internals
+/// never hold snapshots that belong in the repository.
 const SKIPPED: [&str; 2] = [".git", "target"];
 
-/// Collects one violation per `*.snap.new` file under `root`.
+/// File suffixes that mean "not accepted by a human yet".
 ///
-/// Traversal errors and an unwalkable root are violations too: the gate must
-/// say it could not prove the tree clean instead of passing silently.
+/// `insta` writes pending file snapshots as `*.snap.new` and inline snapshots
+/// as `.pending-snap`.
+const PENDING_SUFFIXES: [&str; 2] = [".snap.new", ".pending-snap"];
+
+/// Collects one violation per pending snapshot file under `root`.
+///
+/// Traversal errors and an unwalkable root are violations too, with the
+/// distinct `insta-walk` rule: the gate must say it could not prove the tree
+/// clean instead of passing silently. Symlinked directories are followed, so a
+/// snapshot reachable only through a link is still found.
 #[must_use]
 pub fn check(root: &Path) -> Vec<Violation> {
     let mut violations = Vec::new();
 
     let entries = WalkDir::new(root)
+        .follow_links(true)
         .into_iter()
-        .filter_entry(|entry| !is_skipped(entry.file_name()));
+        .filter_entry(|entry| !is_skipped(entry));
     for entry in entries {
         match entry {
             Ok(entry) => {
@@ -45,7 +60,7 @@ pub fn check(root: &Path) -> Vec<Violation> {
                 violations.push(Violation {
                     path: format!("failed to walk {}: {error}", path.display()).into(),
                     line: 0,
-                    rule: "pending-snapshot",
+                    rule: "insta-walk",
                 });
             }
         }
@@ -64,14 +79,22 @@ pub fn run(root: &Path) -> Result<Vec<Violation>> {
     Ok(check(root))
 }
 
-/// Whether the walk must not descend into this directory name.
-fn is_skipped(name: &std::ffi::OsStr) -> bool {
-    name.to_str().is_some_and(|name| SKIPPED.contains(&name))
+/// Whether this directory entry is a skipped top-level directory.
+///
+/// Only root-relative depth 1 is pruned. A root that is itself named `target`
+/// or `.git` must still be scanned (tests pass such a root explicitly), and a
+/// nested directory with one of those names is an ordinary source directory.
+fn is_skipped(entry: &walkdir::DirEntry) -> bool {
+    entry.depth() == 1
+        && entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| SKIPPED.contains(&name))
 }
 
-/// Whether `path` is an unaccepted `insta` snapshot.
+/// Whether `path` is a snapshot a human has not accepted yet.
 fn is_pending_snapshot(path: &Path) -> bool {
     path.file_name()
         .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|name| name.ends_with(".snap.new"))
+        .is_some_and(|name| PENDING_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)))
 }
