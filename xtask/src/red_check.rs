@@ -50,8 +50,9 @@ struct Evidence {
 enum Selector {
     /// A file directly under `tests/`: `cargo nextest run --test <stem>`.
     Integration(String),
-    /// A module inside `src/`: `cargo nextest run --lib`.
-    Lib,
+    /// A module inside `src/`: `cargo nextest run --lib`, scoped to the
+    /// module path of the selected file (`None` is the crate root).
+    Lib(Option<String>),
     /// A file under `src/bin/`: `cargo nextest run --bin <stem>`.
     Bin(String),
 }
@@ -61,19 +62,51 @@ impl Selector {
     fn args(&self) -> Vec<String> {
         match self {
             Selector::Integration(name) => vec!["--test".to_owned(), name.clone()],
-            Selector::Lib => vec!["--lib".to_owned()],
+            Selector::Lib(_) => vec!["--lib".to_owned()],
             Selector::Bin(name) => vec!["--bin".to_owned(), name.clone()],
         }
     }
 
-    /// The token that identifies this target in nextest's `FAIL` line.
-    ///
-    /// Nextest names an integration or binary target after the target itself,
-    /// but a library target is named after its package.
-    fn needle<'a>(&'a self, package: &'a str) -> &'a str {
+    /// The shape a matching `FAIL` line must have.
+    fn expectation<'a>(&'a self, package: &'a str) -> Expectation<'a> {
         match self {
-            Selector::Integration(name) | Selector::Bin(name) => name,
-            Selector::Lib => package,
+            Selector::Integration(name) | Selector::Bin(name) => Expectation::Target(name),
+            Selector::Lib(module) => Expectation::Unit {
+                package,
+                module: module.as_deref(),
+            },
+        }
+    }
+}
+
+/// What a nextest `FAIL` line must name to count for the selected file.
+#[derive(Debug)]
+enum Expectation<'a> {
+    /// Integration or binary target: nextest names the target in the id.
+    Target(&'a str),
+    /// Library target: the id is `<package> <test path>`. The test path must
+    /// live under the selected file's module, so a failure in `src/a.rs` is
+    /// not evidence for `src/b.rs`.
+    Unit {
+        package: &'a str,
+        module: Option<&'a str>,
+    },
+}
+
+impl Expectation<'_> {
+    /// True when `id` is a failure of the selected file.
+    fn matches(&self, id: &str) -> bool {
+        match self {
+            Expectation::Target(needle) => matches_target(id, needle),
+            Expectation::Unit { package, module } => {
+                let Some((binary, test)) = id.split_once(' ') else {
+                    return false;
+                };
+                binary == *package
+                    && module.is_none_or(|module| {
+                        test == module || test.starts_with(&format!("{module}::"))
+                    })
+            }
         }
     }
 }
@@ -193,8 +226,8 @@ fn run_on_parent(
             return Ok(());
         }
     };
-    let needle = selector.needle(&package).to_owned();
-    let mut nextest_args = vec!["run".to_owned(), "-p".to_owned(), package];
+    let expectation = selector.expectation(&package);
+    let mut nextest_args = vec!["run".to_owned(), "-p".to_owned(), package.clone()];
     nextest_args.extend(selector.args());
     evidence.command = format!("cargo nextest {}", nextest_args.join(" "));
 
@@ -219,12 +252,12 @@ fn run_on_parent(
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    classify(evidence, output.status.success(), &combined, &needle);
+    classify(evidence, output.status.success(), &combined, &expectation);
     Ok(())
 }
 
 /// Turns one nextest run into an acceptance or a rejection reason.
-fn classify(evidence: &mut Evidence, success: bool, combined: &str, needle: &str) {
+fn classify(evidence: &mut Evidence, success: bool, combined: &str, expectation: &Expectation<'_>) {
     if success {
         "the test passed on the parent".clone_into(&mut evidence.reason);
     } else if combined.contains("could not compile") {
@@ -236,7 +269,7 @@ fn classify(evidence: &mut Evidence, success: bool, combined: &str, needle: &str
     {
         "the test target did not run on the parent: nextest or the target is missing"
             .clone_into(&mut evidence.reason);
-    } else if let Some(assertion) = failure_line(combined, needle) {
+    } else if let Some(assertion) = failure_line(combined, expectation) {
         evidence.assertion = assertion;
         evidence.accepted = true;
         "the test failed on the parent".clone_into(&mut evidence.reason);
@@ -312,20 +345,45 @@ fn selector_for(test: &str) -> Result<Selector> {
         if parent.is_some_and(|parent| parent == "bin") {
             return Ok(Selector::Bin(stem));
         }
-        return Ok(Selector::Lib);
+        return Ok(Selector::Lib(module_for(test)));
     }
     bail!("`{test}` is neither under `tests/` nor `src/`")
 }
 
-/// Extracts the first matching nextest `FAIL` line.
-fn failure_line(output: &str, needle: &str) -> Option<String> {
+/// The module path a `src` file contributes to unit-test names.
+///
+/// `src/lib.rs` and `src/main.rs` are the crate root (`None`); `src/foo.rs`
+/// is `foo`; `src/foo/bar.rs` is `foo::bar`; `src/foo/mod.rs` is `foo`.
+fn module_for(test: &str) -> Option<String> {
+    let parts = Path::new(test)
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let src = parts.iter().position(|part| *part == "src")?;
+    let (file, dirs) = parts[src + 1..].split_last()?;
+    let stem = file.strip_suffix(".rs")?;
+    if stem == "lib" || stem == "main" {
+        return None;
+    }
+    let mut module = dirs.to_vec();
+    if stem != "mod" {
+        module.push(stem);
+    }
+    (!module.is_empty()).then(|| module.join("::"))
+}
+
+/// Extracts the first nextest `FAIL` line that matches the selection.
+fn failure_line(output: &str, expectation: &Expectation<'_>) -> Option<String> {
     output.lines().find_map(|line| {
         if !line.trim_start().starts_with("FAIL") {
             return None;
         }
         let (_, rest) = line.split_once("] ")?;
         let rest = strip_progress(rest.trim());
-        matches_target(rest, needle).then(|| rest.to_owned())
+        expectation.matches(rest).then(|| rest.to_owned())
     })
 }
 
@@ -374,7 +432,10 @@ fn write_evidence(path: &Path, evidence: &Evidence) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Selector, failure_line, matches_target, selector_for, strip_progress, test_path};
+    use super::{
+        Expectation, Selector, failure_line, matches_target, module_for, selector_for,
+        strip_progress, test_path,
+    };
 
     #[test]
     fn integration_files_select_their_target() {
@@ -387,16 +448,33 @@ mod tests {
     fn unit_files_select_the_library_or_binary() {
         assert!(matches!(
             selector_for("crates/demo/src/lib.rs").unwrap(),
-            Selector::Lib
+            Selector::Lib(None)
         ));
-        assert!(matches!(
-            selector_for("crates/demo/src/foo.rs").unwrap(),
-            Selector::Lib
-        ));
+        assert!(
+            matches!(selector_for("crates/demo/src/foo.rs").unwrap(), Selector::Lib(Some(ref module)) if module == "foo")
+        );
+        assert!(
+            matches!(selector_for("crates/demo/src/foo/bar.rs").unwrap(), Selector::Lib(Some(ref module)) if module == "foo::bar")
+        );
         assert!(
             matches!(selector_for("crates/demo/src/bin/tool.rs").unwrap(), Selector::Bin(ref name) if name == "tool")
         );
         assert!(selector_for("README.md").is_err());
+    }
+
+    #[test]
+    fn module_paths_follow_the_file_location() {
+        assert_eq!(module_for("crates/demo/src/lib.rs"), None);
+        assert_eq!(module_for("crates/demo/src/main.rs"), None);
+        assert_eq!(module_for("crates/demo/src/foo.rs").as_deref(), Some("foo"));
+        assert_eq!(
+            module_for("crates/demo/src/foo/bar.rs").as_deref(),
+            Some("foo::bar")
+        );
+        assert_eq!(
+            module_for("crates/demo/src/foo/mod.rs").as_deref(),
+            Some("foo")
+        );
     }
 
     #[test]
@@ -415,19 +493,37 @@ mod tests {
      Summary [   0.016s] 1 test run: 0 passed, 1 failed, 0 skipped
 ";
         assert_eq!(
-            failure_line(output, "red").as_deref(),
+            failure_line(output, &Expectation::Target("red")).as_deref(),
             Some("demo::red it_fails")
         );
-        assert_eq!(failure_line(output, "other"), None);
+        assert_eq!(failure_line(output, &Expectation::Target("other")), None);
     }
 
     #[test]
-    fn target_matching_covers_units_modules_and_binaries() {
+    fn target_matching_covers_binaries_and_integration_tests() {
         assert!(matches_target("demo::red it_fails", "red"));
-        assert!(matches_target("demo tests::unit", "demo"));
-        assert!(matches_target("demo::lib foo::tests::unit", "foo"));
         assert!(matches_target("demo::tool tool::tests::unit", "tool"));
         assert!(!matches_target("demo::red it_fails", "blue"));
+    }
+
+    #[test]
+    fn unit_expectations_require_the_selected_module() {
+        let module_a = Expectation::Unit {
+            package: "demo",
+            module: Some("a"),
+        };
+        assert!(module_a.matches("demo a::tests::a_fails"));
+        assert!(!module_a.matches("demo b::tests::b_fails"));
+        assert!(!module_a.matches("demo a_extra::tests::other"));
+        assert!(!module_a.matches("other a::tests::a_fails"));
+
+        let root = Expectation::Unit {
+            package: "demo",
+            module: None,
+        };
+        assert!(root.matches("demo tests::red"));
+        assert!(root.matches("demo b::tests::b_fails"));
+        assert!(!root.matches("other tests::red"));
     }
 
     #[test]

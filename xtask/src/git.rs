@@ -41,6 +41,25 @@ pub(crate) fn text(root: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// Runs git and returns stdout bytes, failing on a non-zero exit.
+///
+/// # Errors
+///
+/// Fails when git cannot be spawned or exits non-zero; the message carries the
+/// tool's stderr so the caller can show the real reason.
+pub(crate) fn bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let output = output(root, args)?;
+    if !output.status.success() {
+        bail!(
+            "`git {}` exited with {}: {}",
+            args.join(" "),
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(output.stdout)
+}
+
 /// Tells whether git considers `revision` a commit.
 ///
 /// # Errors

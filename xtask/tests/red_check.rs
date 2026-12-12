@@ -91,6 +91,32 @@ impl Fixture {
         Fixture { dir }
     }
 
+    /// Builds a crate with two unit-test modules: `a` fails, `b` passes.
+    fn with_failing_module_a() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"red-check-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("src/lib.rs"), "mod a;\nmod b;\n").unwrap();
+        std::fs::write(
+            root.join("src/a.rs"),
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn a_fails() {\n        assert!(false, \"seeded in a\");\n    }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/b.rs"),
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn b_passes() {\n        assert!(true);\n    }\n}\n",
+        )
+        .unwrap();
+        git(root, &["init", "-q", "-b", "main"]);
+        commit_all(root, "seed red-check fixture");
+        Fixture { dir }
+    }
+
     fn path(&self) -> &Path {
         self.dir.path()
     }
@@ -230,6 +256,51 @@ fn unit_test_failing_on_parent_is_accepted() {
         "the library target must be named: {}",
         evidence["assertion"]
     );
+}
+
+#[test]
+fn unit_failure_in_the_selected_module_is_accepted() {
+    let fixture = Fixture::with_failing_module_a();
+
+    let output = run_red_check(&fixture, "src/a.rs", "HEAD");
+
+    assert!(
+        output.status.success(),
+        "`src/a.rs` owns the failing test:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let evidence = evidence(&fixture);
+    assert_eq!(evidence["accepted"], true);
+    assert!(
+        evidence["assertion"]
+            .as_str()
+            .unwrap()
+            .contains("a::tests::a_fails"),
+        "the selected module's test must be recorded: {}",
+        evidence["assertion"]
+    );
+}
+
+#[test]
+fn unit_failure_in_another_module_is_rejected() {
+    let fixture = Fixture::with_failing_module_a();
+
+    let output = run_red_check(&fixture, "src/b.rs", "HEAD");
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a failure in `a` is not evidence for `b`:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("matching test failure"),
+        "the rejection must say no selected failure matched: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let evidence = evidence(&fixture);
+    assert_eq!(evidence["accepted"], false);
+    assert_eq!(evidence["assertion"], "");
 }
 
 #[test]

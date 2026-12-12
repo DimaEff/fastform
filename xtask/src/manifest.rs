@@ -89,6 +89,23 @@ impl Manifest {
         toml::from_str(&text).with_context(|| format!("failed to parse {}", path.display()))
     }
 
+    /// Reads the manifest from the git index, i.e. what the next commit holds.
+    ///
+    /// Pre-commit checks must judge the staged manifest, not a newer working
+    /// tree copy. A manifest that is not staged fails closed: the commit would
+    /// not contain the entry the check is validating.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the manifest is not staged or is not valid TOML for this
+    /// schema.
+    pub fn load_index(root: &Path) -> Result<Self> {
+        let bytes = git::bytes(root, &["show", &format!(":{MANIFEST_PATH}")])
+            .with_context(|| format!("{MANIFEST_PATH} is not staged; stage it first"))?;
+        toml::from_str(&String::from_utf8_lossy(&bytes))
+            .with_context(|| format!("failed to parse staged {MANIFEST_PATH}"))
+    }
+
     /// Writes the manifest to `root`, creating `.config` when needed.
     ///
     /// # Errors
@@ -288,7 +305,12 @@ pub fn generate(root: &Path) -> Result<Manifest> {
 /// manifest, controller ruling 5).
 #[must_use]
 pub fn check(root: &Path, staged: bool) -> Vec<Violation> {
-    let manifest = match Manifest::load(root) {
+    let loaded = if staged {
+        Manifest::load_index(root)
+    } else {
+        Manifest::load(root)
+    };
+    let manifest = match loaded {
         Ok(manifest) => manifest,
         Err(error) => return vec![violation("test-manifest", error.to_string())],
     };
@@ -544,7 +566,7 @@ fn relative_path(workspace_root: &str, path: &Path) -> Option<String> {
 }
 
 /// Whether a source file contains test code.
-fn has_test_markers(text: &str) -> bool {
+pub(crate) fn has_test_markers(text: &str) -> bool {
     text.contains("#[test]") || text.contains("#[cfg(test)]")
 }
 
@@ -583,7 +605,7 @@ fn relative_path_problem(path: &str) -> Option<&'static str> {
 }
 
 /// The kind implied by a path's location.
-fn kind_for_path(path: &str) -> Option<Kind> {
+pub(crate) fn kind_for_path(path: &str) -> Option<Kind> {
     let path = Path::new(path);
     if path
         .parent()

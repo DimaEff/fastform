@@ -1,21 +1,25 @@
 //! `xtask test-diff-guard`: reviewed tests may not change silently.
 //!
-//! The guard compares the manifest in the working tree with the manifest at
-//! `--base`. Deletions and modifications of entries present at the base fail
-//! unless the head commit message contains `test-change`; new test files are
-//! allowed once they are recorded in the current manifest.
+//! The guard compares the **HEAD tree** with the manifest at `--base`. A
+//! dirty working tree must not influence the verdict: the commit is what will
+//! be reviewed and merged. Deletions and modifications of entries present at
+//! the base fail unless the head commit message contains `test-change`; new
+//! test files are allowed once they are recorded in the head manifest.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::checks::Violation;
 use crate::git;
-use crate::manifest::{self, MANIFEST_PATH, Manifest, is_commit_sha, sha256_file};
+use crate::manifest::{self, MANIFEST_PATH, Manifest, is_commit_sha, sha256_bytes};
 
 /// Base revision used by the L2 registry check.
 pub const BASE_REVISION: &str = "main";
+
+/// The commit the guard judges; working-tree changes are ignored.
+const GUARDED_REVISION: &str = "HEAD";
 
 /// Arguments of `xtask test-diff-guard`.
 #[derive(Debug, clap::Args)]
@@ -60,7 +64,7 @@ pub fn run_main(root: &Path) -> Result<Vec<Violation>> {
     Ok(check(root, BASE_REVISION))
 }
 
-/// Compares the current manifest and files with the manifest at `base`.
+/// Compares the HEAD tree with the manifest at `base`.
 ///
 /// A base revision that does not resolve is a violation: the gate must fail
 /// closed instead of silently skipping the comparison. A resolvable base that
@@ -69,8 +73,6 @@ pub fn run_main(root: &Path) -> Result<Vec<Violation>> {
 /// (controller ruling 5 keeps M0's manifest empty).
 #[must_use]
 pub fn check(root: &Path, base: &str) -> Vec<Violation> {
-    let mut violations = Vec::new();
-
     let base_sha = match git::text(
         root,
         &["rev-parse", "--verify", &format!("{base}^{{commit}}")],
@@ -103,16 +105,22 @@ pub fn check(root: &Path, base: &str) -> Vec<Violation> {
             }
         };
 
-    let current = match Manifest::load(root) {
+    let current = match load_manifest_at(root, GUARDED_REVISION) {
         Ok(manifest) => manifest,
         Err(error) => {
             return vec![violation(
                 "test-manifest-current",
-                format!("failed to read the current manifest: {error}"),
+                format!("failed to read the {GUARDED_REVISION} manifest: {error}"),
             )];
         }
     };
-    let discovered = match manifest::discover(root) {
+    let head_files = match tree_files(root, GUARDED_REVISION) {
+        Ok(files) => files,
+        Err(error) => {
+            return vec![violation("test-diff-guard", error.to_string())];
+        }
+    };
+    let discovered = match discover_at(root, &head_files) {
         Ok(discovered) => discovered,
         Err(error) => {
             return vec![violation("test-diff-guard", error.to_string())];
@@ -125,7 +133,7 @@ pub fn check(root: &Path, base: &str) -> Vec<Violation> {
         }
     };
 
-    violations.extend(changed_entries(root, &base_manifest, &current, test_change));
+    let mut violations = changed_entries(root, &head_files, &base_manifest, &current, test_change);
     violations.extend(new_tests(
         root,
         &base_sha,
@@ -137,9 +145,56 @@ pub fn check(root: &Path, base: &str) -> Vec<Violation> {
     violations
 }
 
-/// Checks entries that existed at the base revision.
+/// Reads a manifest blob from a revision.
+fn load_manifest_at(root: &Path, revision: &str) -> Result<Manifest> {
+    let bytes = git::bytes(root, &["show", &format!("{revision}:{MANIFEST_PATH}")])?;
+    toml::from_str(&String::from_utf8_lossy(&bytes))
+        .with_context(|| format!("failed to parse {MANIFEST_PATH} at {revision}"))
+}
+
+/// Tracked files under `crates/` at a revision.
+fn tree_files(root: &Path, revision: &str) -> Result<BTreeSet<String>> {
+    let listing = git::text(
+        root,
+        &["ls-tree", "-r", "--name-only", revision, "--", "crates"],
+    )?;
+    Ok(listing.lines().map(str::to_owned).collect())
+}
+
+/// Product test files in the HEAD tree, mapped to their kind.
+fn discover_at(root: &Path, files: &BTreeSet<String>) -> Result<BTreeMap<String, manifest::Kind>> {
+    let mut discovered = BTreeMap::new();
+    for path in files {
+        if Path::new(path)
+            .extension()
+            .is_none_or(|extension| extension != "rs")
+        {
+            continue;
+        }
+        let Some(kind) = manifest::kind_for_path(path) else {
+            continue;
+        };
+        if kind == manifest::Kind::Unit {
+            let bytes = git::bytes(root, &["show", &format!("{GUARDED_REVISION}:{path}")])?;
+            if !manifest::has_test_markers(&String::from_utf8_lossy(&bytes)) {
+                continue;
+            }
+        }
+        discovered.insert(path.clone(), kind);
+    }
+    Ok(discovered)
+}
+
+/// SHA-256 of a file blob at the guarded revision.
+fn sha256_at(root: &Path, path: &str) -> Result<String> {
+    let bytes = git::bytes(root, &["show", &format!("{GUARDED_REVISION}:{path}")])?;
+    Ok(sha256_bytes(&bytes))
+}
+
+/// Checks entries that existed at the base revision against the HEAD tree.
 fn changed_entries(
     root: &Path,
+    head_files: &BTreeSet<String>,
     base: &Manifest,
     current: &Manifest,
     test_change: bool,
@@ -156,8 +211,7 @@ fn changed_entries(
             }
             continue;
         };
-        let file = root.join(path);
-        if !file.is_file() {
+        if !head_files.contains(path) {
             if !test_change {
                 violations.push(violation(
                     "test-deleted",
@@ -166,7 +220,7 @@ fn changed_entries(
             }
             continue;
         }
-        let actual = match sha256_file(&file) {
+        let actual = match sha256_at(root, path) {
             Ok(actual) => actual,
             Err(error) => {
                 violations.push(violation("test-diff-guard", error.to_string()));
@@ -183,7 +237,7 @@ fn changed_entries(
     violations
 }
 
-/// New test files must be recorded with their current hash.
+/// New test files must be recorded with their HEAD hash.
 ///
 /// A file that already existed at the base revision is a legacy test if the
 /// base manifest did not cover it: M0 does not invent red evidence for tests
@@ -226,10 +280,10 @@ fn new_tests(
             }
             continue;
         };
-        match sha256_file(&root.join(path)) {
+        match sha256_at(root, path) {
             Ok(actual) if actual != recorded.sha256 => violations.push(violation(
                 "test-manifest-drift",
-                format!("{path}: manifest hash does not match the file"),
+                format!("{path}: manifest hash does not match the HEAD blob"),
             )),
             Ok(_) => {}
             Err(error) => violations.push(violation("test-diff-guard", error.to_string())),

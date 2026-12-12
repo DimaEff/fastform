@@ -302,6 +302,86 @@ fn modified_test_is_rejected() {
 }
 
 #[test]
+fn dirty_working_tree_does_not_influence_the_guard() {
+    let (repo, base) = Repo::with_recorded_test();
+    // Both the test and the manifest are weakened, but neither is committed.
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(false);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &base,
+    }]);
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "the guard must judge HEAD, not the dirty working tree:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn untracked_test_in_the_working_tree_is_ignored() {
+    let (repo, base) = Repo::with_recorded_test();
+    std::fs::write(
+        repo.path().join("crates/demo/tests/dirty.rs"),
+        "#[test]\nfn dirty() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "an untracked test is not part of the guarded commit:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn head_modification_is_rejected_even_when_the_working_tree_is_reverted() {
+    let (repo, base) = Repo::with_recorded_test();
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(false);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &base,
+    }]);
+    repo.commit("fix: weaken the protected test");
+
+    // Put the working tree back to the base contents; HEAD still holds the
+    // weakening and must decide the verdict.
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &base,
+    }]);
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-modified") && stderr.contains(KEEP),
+        "a committed weakening must not be hidden by a clean working tree: {stderr}"
+    );
+}
+
+#[test]
 fn test_change_message_allows_modification() {
     let (repo, base) = Repo::with_recorded_test();
     std::fs::write(

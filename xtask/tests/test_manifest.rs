@@ -511,6 +511,54 @@ fn staged_check_ignores_unstaged_edits() {
 }
 
 #[test]
+fn staged_check_uses_the_index_manifest_not_the_working_tree() {
+    let repo = recorded_repo();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(true);\n}\n",
+    );
+    git(repo.path(), &["add", "crates/demo/tests/red.rs"]);
+    // The working tree claims the new hash, but the manifest is not staged.
+    // Pre-commit must judge the index, where the old hash still lives.
+    write_manifest(
+        &repo,
+        vec![entry(&repo, "crates/demo/tests/red.rs", repo.seed())],
+    );
+
+    let output = run(&repo, &["test-manifest", "check", "--staged"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-drift") && stderr.contains("crates/demo/tests/red.rs"),
+        "a working-tree-only manifest update must not satisfy the staged check: {stderr}"
+    );
+}
+
+#[test]
+fn staged_check_requires_a_staged_manifest() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    write_manifest(
+        &repo,
+        vec![entry(&repo, "crates/demo/tests/red.rs", repo.seed())],
+    );
+    git(repo.path(), &["add", "crates/demo/tests/red.rs"]);
+
+    let output = run(&repo, &["test-manifest", "check", "--staged"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("not staged"),
+        "an unstaged manifest must fail closed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn manifest_check_is_registered_at_l1() {
     let check = CHECKS
         .iter()
