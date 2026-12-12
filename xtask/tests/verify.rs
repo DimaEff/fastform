@@ -31,7 +31,9 @@ fn verify_lists_checks_in_stable_order() {
         .args(["verify", "--list"])
         .assert()
         .success()
-        .stdout("fmt\ntaplo\ntypos\nunsafe\ncfg\nimports\nforbidden_api\nno_std\nast_grep\n");
+        .stdout(
+            "fmt\ntaplo\ntypos\nunsafe\ncfg\nimports\nforbidden_api\nno_alloc\nno_std\nast_grep\n",
+        );
 }
 
 #[test]

@@ -107,10 +107,14 @@ fn crate_roots(crates: &Path, errors: &mut Vec<String>) -> Vec<SourceRoot> {
 }
 
 /// Tells whether `path` is a directory, distinguishing "absent" from
-/// "unreadable".
+/// "unreadable or not a directory".
+///
+/// A path that exists but is not a directory is an error: a layout or a crate
+/// source root replaced by a file must fail closed rather than scan nothing.
 pub(crate) fn directory_exists(path: &Path) -> Result<bool, String> {
     match std::fs::metadata(path) {
-        Ok(metadata) => Ok(metadata.is_dir()),
+        Ok(metadata) if metadata.is_dir() => Ok(true),
+        Ok(_) => Err(format!("{} is not a directory", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(format!("failed to inspect {}: {error}", path.display())),
     }

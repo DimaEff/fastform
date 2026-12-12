@@ -123,8 +123,8 @@ fn check_plugin(root: &Path) -> Vec<Violation> {
             });
             continue;
         };
-        for (index, line) in text.lines().enumerate() {
-            let crosses_a_forbidden_edge = use_crate_paths(line).iter().any(|path| {
+        for (line, paths) in use_statements(&text) {
+            let crosses_a_forbidden_edge = paths.iter().any(|path| {
                 stems
                     .get(path[0].as_str())
                     .copied()
@@ -133,7 +133,7 @@ fn check_plugin(root: &Path) -> Vec<Violation> {
             if crosses_a_forbidden_edge {
                 violations.push(Violation {
                     path: file.clone(),
-                    line: line_number(index),
+                    line,
                     rule: "imports",
                 });
             }
@@ -167,16 +167,78 @@ fn layer_of<'a>(file: &Path, src: &Path, stems: &'a BTreeMap<&str, &'a str>) -> 
     stems.get(stem).copied()
 }
 
-/// Extracts every `use crate::...` path on a line, including use trees.
+/// Collects every `use crate::...` statement with its one-based start line.
 ///
-/// `use crate::{host::Service, domain::Engine};` yields two paths, so a reverse
-/// edge cannot hide inside a brace group.
-fn use_crate_paths(line: &str) -> Vec<Vec<String>> {
-    let code = line.split("//").next().unwrap_or(line).trim();
-    let Some(rest) = code
+/// A statement may span several lines, so accumulation runs until the
+/// terminating `;` at brace/paren depth zero. `use crate::{host::Service,
+/// domain::Engine};` yields two paths, so a reverse edge cannot hide inside a
+/// brace group.
+fn use_statements(text: &str) -> Vec<(u32, Vec<Vec<String>>)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut statements = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        if !is_use_crate_start(lines[index]) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        let mut statement = String::new();
+        loop {
+            statement.push_str(strip_line_comment(lines[index]));
+            statement.push('\n');
+            if statement_complete(&statement) {
+                break;
+            }
+            index += 1;
+            if index >= lines.len() {
+                break;
+            }
+        }
+        let paths = parse_use_statement(&statement);
+        if !paths.is_empty() {
+            statements.push((line_number(start), paths));
+        }
+        index += 1;
+    }
+    statements
+}
+
+/// True when the line opens a `use crate::...` statement.
+fn is_use_crate_start(line: &str) -> bool {
+    let line = strip_line_comment(line).trim_start();
+    line.starts_with("use crate::")
+        || line.starts_with("pub use crate::")
+        || line.starts_with("pub(crate) use crate::")
+}
+
+/// True once a `;` appears outside any brace or paren group.
+fn statement_complete(statement: &str) -> bool {
+    let mut depth = 0_i32;
+    for character in statement.chars() {
+        match character {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            ';' if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Drops a trailing `//` comment. A `//` inside a string is not handled; see
+/// the residual gap documented in the task report.
+fn strip_line_comment(line: &str) -> &str {
+    line.split("//").next().unwrap_or(line)
+}
+
+/// Expands the paths of one complete `use crate::...;` statement.
+fn parse_use_statement(statement: &str) -> Vec<Vec<String>> {
+    let statement = statement.trim();
+    let Some(rest) = statement
         .strip_prefix("pub(crate) use crate::")
-        .or_else(|| code.strip_prefix("pub use crate::"))
-        .or_else(|| code.strip_prefix("use crate::"))
+        .or_else(|| statement.strip_prefix("pub use crate::"))
+        .or_else(|| statement.strip_prefix("use crate::"))
     else {
         return Vec::new();
     };

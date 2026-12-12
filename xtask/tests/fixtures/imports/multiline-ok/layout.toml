@@ -1,0 +1,4 @@
+# A multi-line grouped edge `host -> api` is allowed; `math` is external.
+[layers]
+api = "api"
+host = "host"

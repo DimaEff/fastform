@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use xtask::checks::Violation;
-use xtask::checks::{ast_grep, cfg, forbidden_api, imports, no_std, unsafe_rules};
+use xtask::checks::{ast_grep, cfg, forbidden_api, imports, no_alloc, no_std, unsafe_rules};
 
 /// True when any violation points at a path containing `needle`.
 fn points_at(violations: &[Violation], needle: &str) -> bool {
@@ -75,25 +75,26 @@ fn unsafe_in_comments_strings_and_forbid_is_ignored() {
     );
 }
 
-#[cfg(unix)]
 #[test]
-fn unreadable_crates_directory_is_a_violation() {
-    use std::os::unix::fs::PermissionsExt;
-
+fn non_directory_crates_path_is_a_violation() {
+    // Deterministic on any euid: `crates` is a file, so inspecting it as a
+    // directory must fail closed instead of scanning nothing.
     let directory = tempfile::tempdir().unwrap();
-    let crates = directory.path().join("crates");
-    std::fs::create_dir(&crates).unwrap();
-    std::fs::set_permissions(&crates, std::fs::Permissions::from_mode(0o000)).unwrap();
+    write(
+        &directory.path().join("crates"),
+        "this path must be a directory\n",
+    );
 
     let violations = unsafe_rules::check(directory.path());
-
-    std::fs::set_permissions(&crates, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(
         !violations.is_empty(),
-        "an unreadable `crates/` must fail closed, not pass clean"
+        "a non-directory `crates/` must fail closed, not pass clean"
     );
     assert!(
-        violations[0].path.to_string_lossy().contains("failed to"),
+        violations[0]
+            .path
+            .to_string_lossy()
+            .contains("is not a directory"),
         "the violation must describe the traversal error, got: {violations:?}"
     );
 }
@@ -148,6 +149,30 @@ fn grouped_reverse_import_is_a_violation() {
     );
     assert_eq!(at_domain[0].line, 2);
     assert_eq!(at_domain[0].rule, "imports");
+}
+
+#[test]
+fn multi_line_grouped_reverse_import_is_a_violation() {
+    // `use crate::{\n host::Service,\n};` must not hide a `domain -> host` edge.
+    let violations = imports::check(Path::new("tests/fixtures/imports/multiline-reverse"));
+    let at_domain = violations_at(&violations, "domain.rs");
+    assert_eq!(
+        at_domain.len(),
+        1,
+        "the multi-line `domain -> host` edge must be reported, got: {violations:?}"
+    );
+    assert_eq!(at_domain[0].line, 2);
+    assert_eq!(at_domain[0].rule, "imports");
+}
+
+#[test]
+fn multi_line_grouped_allowed_imports_pass() {
+    // `use crate::{\n api::Widget,\n math::Scalar,\n};` from `host` is legal.
+    let violations = imports::check(Path::new("tests/fixtures/imports/multiline-ok"));
+    assert!(
+        violations.is_empty(),
+        "a multi-line `host -> api` edge is allowed, got: {violations:?}"
+    );
 }
 
 #[test]
@@ -280,11 +305,51 @@ fn forbidden_api_allows_xtask_content() {
 }
 
 #[test]
-fn forbidden_api_allows_hashmap_outside_geometry_crates() {
+fn forbidden_api_allows_hash_maps_outside_geometry_crates() {
     let violations = forbidden_api::check(Path::new("tests/fixtures/forbidden"));
     assert!(
         !points_at(&violations, "crates/fastform-store"),
-        "`HashMap` is banned only in geometry crates, got: {violations:?}"
+        "`HashMap` and `HashSet` are banned only in geometry crates, got: {violations:?}"
+    );
+}
+
+#[test]
+fn no_alloc_rejects_each_alloc_construct_in_math() {
+    let violations = no_alloc::check(Path::new("tests/fixtures/no-alloc"));
+    let expected = [
+        ("crates/fastform-math/src/extern_alloc.rs", 1),
+        ("crates/fastform-math/src/alloc_path.rs", 1),
+        ("crates/fastform-math/src/vec.rs", 1),
+        ("crates/fastform-math/src/string.rs", 1),
+        ("crates/fastform-math/src/boxed.rs", 1),
+    ];
+    assert_eq!(
+        violations.len(),
+        expected.len(),
+        "each alloc construct must be the sole reason for its violation: {violations:?}"
+    );
+    for (needle, line) in expected {
+        let at_file = violations_at(&violations, needle);
+        assert_eq!(
+            at_file.len(),
+            1,
+            "expected exactly one violation for {needle}: {violations:?}"
+        );
+        assert_eq!(at_file[0].line, line);
+        assert_eq!(at_file[0].rule, "no_alloc");
+    }
+}
+
+#[test]
+fn no_alloc_ignores_other_crates_and_masked_mentions() {
+    let violations = no_alloc::check(Path::new("tests/fixtures/no-alloc"));
+    // `ok.rs` holds allocation words only in a comment and a string; the API
+    // and store crates are outside the math-only rule.
+    assert!(
+        !points_at(&violations, "ok.rs")
+            && !points_at(&violations, "fastform-api")
+            && !points_at(&violations, "fastform-store"),
+        "only real allocation in `fastform-math` is a violation, got: {violations:?}"
     );
 }
 

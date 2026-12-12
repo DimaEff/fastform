@@ -1,0 +1,4 @@
+# A reverse edge split over several lines must not bypass the gate.
+[layers]
+domain = "domain"
+host = "host"

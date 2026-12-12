@@ -16,6 +16,7 @@ pub mod cfg;
 pub mod fmt;
 pub mod forbidden_api;
 pub mod imports;
+pub mod no_alloc;
 pub mod no_std;
 pub mod taplo;
 pub mod typos;
@@ -83,6 +84,11 @@ pub const CHECKS: &[Check] = &[
         name: "forbidden_api",
         level: Level::L1,
         run: forbidden_api::run,
+    },
+    Check {
+        name: "no_alloc",
+        level: Level::L1,
+        run: no_alloc::run,
     },
     Check {
         name: "no_std",
