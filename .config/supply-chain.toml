@@ -14,15 +14,18 @@
 allow-default = []
 
 [build-scripts]
-# Curated allowlist of packages that ship a `build.rs`. Every entry is a
-# transitive dependency today; removing an entry fails `verify --level l2`
-# until the dependency is upgraded or replaced. Workspace crates are not
-# allowed to add a build script without an explicit edit here.
+# Curated allowlist of packages that ship a `build.rs`. Most entries are
+# transitive dependencies; `assert_cmd` is a direct dev-dependency of `xtask`.
+# Removing an entry fails `verify --level l2` until the dependency is upgraded
+# or replaced. Workspace crates are not allowed to add a build script without
+# an explicit edit here.
 allow = [
   # Probes rustc features (`std::error::Error::provide`, backtrace support).
   "anyhow",
   # Writes the current target triple so its test helpers know the build target.
   "assert_cmd",
+  # Detects MemorySanitizer builds for `tempfile`'s unpredictable temp names.
+  "getrandom",
   # Detects target ABI, symbol versions, and cfg values for the platform libc.
   "libc",
   # Emits `rustc-check-cfg`/`rustc-cfg` flags keyed on the rustc version.

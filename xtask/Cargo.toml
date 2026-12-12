@@ -31,7 +31,13 @@ walkdir = { version = "2", default-features = false }
 [dev-dependencies]
 assert_cmd = { version = "2", default-features = false }
 predicates = { version = "3", default-features = false, features = ["regex"] }
-tempfile = { version = "3", default-features = false }
+tempfile = { version = "3", default-features = false, features = ["getrandom"] }
+
+# Fixture trees are deliberately standalone: they are inputs for the scanners,
+# not code linked into this crate, so `cargo shear --deny-warnings` must not
+# treat them as unlinked source files.
+[package.metadata.cargo-shear]
+ignored-paths = ["tests/fixtures/**"]
 
 [lints]
 workspace = true

@@ -36,7 +36,6 @@ wildcards = "deny"
 # cargo-deny cannot separate first-party defaults from transitive ones
 # (EmbarkStudios/cargo-deny#699). The direct-dependency rule is enforced by
 # `xtask verify --only features`.
-workspace-default-features = "allow"
 external-default-features = "allow"
 
 [sources]

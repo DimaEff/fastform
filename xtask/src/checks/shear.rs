@@ -18,6 +18,8 @@ use super::{Violation, run_tool};
 /// `Result` keeps the registry signature uniform across checks.
 pub fn check(root: &Path) -> Result<Vec<Violation>> {
     let mut command = Command::new("cargo");
-    command.arg("shear");
+    // design/42 §3.1: warnings are findings on L2-full, and `--locked` keeps
+    // the gate from silently rewriting the committed lockfile.
+    command.args(["shear", "--deny-warnings", "--locked"]);
     run_tool("shear", root, &mut command)
 }

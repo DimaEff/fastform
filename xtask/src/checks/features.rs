@@ -19,6 +19,13 @@ use super::{Violation, command_output, supply_chain};
 #[must_use]
 pub fn parse(tree: &str, allow_default: &[&str]) -> Vec<Violation> {
     let roots = workspace_roots(tree);
+    if roots.is_empty() {
+        return vec![Violation {
+            path: "could not find workspace roots in `cargo tree` output".into(),
+            line: 0,
+            rule: "features",
+        }];
+    }
     let mut violations = Vec::new();
 
     for line in tree.lines() {
@@ -96,6 +103,10 @@ pub fn check(root: &Path) -> Vec<Violation> {
         "--depth",
         "1",
         "--locked",
+        // `CARGO_TERM_COLOR=always` colors the branch glyphs even on a pipe,
+        // which used to hide every violation. The parser stays text-based.
+        "--color",
+        "never",
     ]);
     match command.current_dir(root).output() {
         Ok(output) if output.status.success() => {

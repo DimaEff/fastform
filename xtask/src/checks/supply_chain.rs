@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 /// The whole supply-chain policy.
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Config {
     /// Feature policy.
     #[serde(default)]
@@ -20,6 +21,7 @@ pub(super) struct Config {
 
 /// Default-feature policy: packages allowed to keep `default` enabled.
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Features {
     /// Direct external packages that may use their default feature set.
     #[serde(default, rename = "allow-default")]
@@ -28,6 +30,7 @@ pub(super) struct Features {
 
 /// Build-script policy.
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct BuildScripts {
     /// Packages allowed to ship a `build.rs`.
     #[serde(default)]
