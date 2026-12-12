@@ -14,10 +14,13 @@ struct Cli {
 enum Command {
     /// Report toolchain versions, required targets, and hook status.
     Doctor,
+    /// Run the static checks that gate the repository.
+    Verify(xtask::verify::Args),
 }
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Doctor => xtask::doctor::run(),
+        Command::Verify(args) => xtask::verify::run(&args),
     }
 }

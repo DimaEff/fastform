@@ -1,0 +1,10 @@
+# Frozen legacy documents predate the typo gate and stay as written.
+# Code, xtask, tasks, manifests, and new docs are still checked.
+[files]
+extend-exclude = [
+  "design/**",
+  "research/**",
+  "analysis/**",
+  "spike/**",
+  "plan/**",
+]

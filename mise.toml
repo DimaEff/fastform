@@ -1,0 +1,8 @@
+[tasks.verify]
+run = "cargo run -q -p xtask -- verify --level l1"
+
+[tasks.verify-l2]
+run = "cargo run -q -p xtask -- verify --level l2"
+
+[tasks.fmt]
+run = "cargo fmt --all"

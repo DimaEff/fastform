@@ -1,0 +1,2 @@
+# The frozen spike manifests are outside the workspace and not maintained.
+exclude = ["spike/**"]
