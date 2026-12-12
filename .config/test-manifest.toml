@@ -1,1 +1,10 @@
 version = 1
+
+[[test]]
+path = "crates/fastform-math/src/lib.rs"
+sha256 = "f9d80f476305c11665d6a148fc1e90c7c8bafcae97c0c4634afd11eb53ebf4c0"
+kind = "unit"
+invariant = "lib"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 math surface"

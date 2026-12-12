@@ -40,6 +40,9 @@ allow = [
   "generic-array",
   # Detects target ABI, symbol versions, and cfg values for the platform libc.
   "libc",
+  # Emits the cfg flags that select float intrinsics and the software fallback
+  # for `libm`; the math crate keeps the `arch` feature off for determinism.
+  "libm",
   # Probes rustc with autocfg for `f64::total_cmp` support so the float trait
   # implementation picks the compatible path.
   "num-traits",
