@@ -1,6 +1,24 @@
 version = 1
 
 [[test]]
+path = "crates/fastform-api/src/cbor/decode.rs"
+sha256 = "3f815fb87acf71bd9a7eae493630cb6f4bbc21a5b69a09826c50626e54dc642e"
+kind = "unit"
+invariant = "decode"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 cbor"
+
+[[test]]
+path = "crates/fastform-api/src/cbor/encode.rs"
+sha256 = "1d1e0364dd3e7f03cde40fc2fce6c3fb6b6d1de0b1ec49aadf4a2dfce5721051"
+kind = "unit"
+invariant = "encode"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 cbor"
+
+[[test]]
 path = "crates/fastform-api/src/geometry.rs"
 sha256 = "b51272e416524fd5264a197212443dd9cf38967c925abc551e6bb12d1ed4ea67"
 kind = "unit"
@@ -37,6 +55,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 api scalars"
 
 [[test]]
+path = "crates/fastform-api/tests/cbor_canonical.rs"
+sha256 = "0f5cb552c0e82072d40bd8167d5cf1015123809f567f0bdae9a1636f5addeff4"
+kind = "integration"
+invariant = "cbor_canonical"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 cbor"
+
+[[test]]
 path = "crates/fastform-api/tests/change_set_contract.rs"
 sha256 = "ee2cd8d6f54a36662bd455d15aeabd8e4e1db9acc3006eae7bd0384a3eb2506b"
 kind = "integration"
@@ -44,6 +71,15 @@ invariant = "change_set_contract"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M1 api document"
+
+[[test]]
+path = "crates/fastform-api/tests/container.rs"
+sha256 = "c7327cd99c950a5be4563ffd1ad743412eae0ae5c5f33381f1707d572281ec3e"
+kind = "integration"
+invariant = "container"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 cbor"
 
 [[test]]
 path = "crates/fastform-api/tests/size_contract.rs"

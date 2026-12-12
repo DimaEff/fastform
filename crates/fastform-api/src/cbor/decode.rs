@@ -1,0 +1,1435 @@
+//! Canonical CBOR decoder for documents, change sets and their nested shapes.
+//!
+//! The decoder rejects non-shortest integer arguments, indefinite lengths,
+//! `NaN`/infinite floats, invalid UTF-8, duplicate unknown keys and trailing
+//! bytes. Unknown fields on open levels are captured byte for byte into an
+//! [`Unknown`] list; closed enums (`op`, `origin`, `precondition`, `patch`,
+//! payload patch) reject unknown variants as [`CborError::Malformed`].
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use fastform_math::{Mat2x3, Rect};
+
+use crate::Unknown;
+use crate::changeset::{
+    Base, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, MAX_OPS, Op, Origin, Precondition,
+};
+use crate::document::{
+    ActorRecord, DocumentHeader, EmbeddedPayload, GroupPayload, ImagePayload, ObjStamp,
+    ObjectRecord, Payload, StrokePayload, Tombstone, UnavailablePayload, UnavailableReason,
+};
+use crate::error::ErrorCode;
+use crate::geometry::{Color, Sample, Sampling, StrokeStyle};
+use crate::id::{ActorId, DocumentId, ObjId, TxId};
+use crate::order::OrderKey;
+use crate::patch::{FieldPatch, Patch, PayloadPatch, SampleMode};
+use crate::resource::{ResourceId, ResourceMeta};
+use crate::version::{InterfaceName, InterfaceRef, MediaType, PluginId, PluginRef, PrefixVersion};
+use crate::{MAX_OPAQUE_BYTES, MAX_PAYLOAD_BYTES};
+
+use super::{CborError, DecodedDocument};
+
+/// The maximum number of live objects in one document.
+const MAX_OBJECTS: usize = 1_000_000;
+
+/// The maximum number of resource metadata records in one document.
+const MAX_RESOURCES: usize = 4096;
+
+/// The maximum nesting depth accepted while skipping an unknown value.
+const MAX_DEPTH: usize = 64;
+
+/// Canonicalises a decoded float: rejects non-finite values and normalises
+/// `-0.0` to `+0.0`.
+fn canonical_float(value: f32) -> Result<f32, CborError> {
+    if !value.is_finite() {
+        return Err(CborError::NonFiniteFloat);
+    }
+    Ok(if value == 0.0 { 0.0 } else { value })
+}
+
+/// Converts `f16` bits to `f32` without any architecture-specific helper.
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exponent = u32::from((bits >> 10) & 0x1f);
+    let mantissa = u32::from(bits & 0x03ff);
+    match (exponent, mantissa) {
+        (0, 0) => f32::from_bits(sign),
+        (0, _) => {
+            let magnitude = f32::from(u16::try_from(mantissa).unwrap_or(0)) / 16_777_216.0;
+            if sign == 0 { magnitude } else { -magnitude }
+        }
+        (0x1f, _) => f32::from_bits(sign | 0x7f80_0000 | (mantissa << 13)),
+        (_, _) => f32::from_bits(sign | ((exponent + 127 - 15) << 23) | (mantissa << 13)),
+    }
+}
+
+/// A canonical CBOR reader over a byte slice.
+#[derive(Debug)]
+pub(crate) struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    /// Creates a reader positioned at the start of `bytes`.
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    /// Returns true when every byte has been consumed.
+    pub(crate) fn done(&self) -> bool {
+        self.pos == self.bytes.len()
+    }
+
+    /// Returns the number of bytes left.
+    fn remaining(&self) -> usize {
+        self.bytes.len() - self.pos
+    }
+
+    /// Takes exactly `len` bytes.
+    fn take(&mut self, len: usize) -> Result<&'a [u8], CborError> {
+        let end = self.pos.checked_add(len).ok_or(CborError::Malformed)?;
+        if end > self.bytes.len() {
+            return Err(CborError::Malformed);
+        }
+        let slice = &self.bytes[self.pos..end];
+        self.pos = end;
+        Ok(slice)
+    }
+
+    /// Reads a major-type head as `(major, info, argument)`.
+    ///
+    /// Integer arguments must use the shortest form. For major type 7 with an
+    /// `f16`/`f32`/`f64` info byte the payload is left for [`Self::float32`]
+    /// or [`Self::skip_value`], because those bytes are not an integer.
+    fn head(&mut self) -> Result<(u8, u8, u64), CborError> {
+        let first = self.take(1)?[0];
+        let major = first >> 5;
+        let info = first & 0x1f;
+        match info {
+            0..=23 => Ok((major, info, u64::from(info))),
+            24 => {
+                let value = u64::from(self.take(1)?[0]);
+                if major != 7 && value < 24 {
+                    return Err(CborError::Malformed);
+                }
+                Ok((major, info, value))
+            }
+            25..=27 if major == 7 => Ok((major, info, 0)),
+            25 => {
+                let value = u64::from(u16::from_be_bytes(
+                    self.take(2)?.try_into().map_err(|_| CborError::Malformed)?,
+                ));
+                if u8::try_from(value).is_ok() {
+                    return Err(CborError::Malformed);
+                }
+                Ok((major, info, value))
+            }
+            26 => {
+                let value = u64::from(u32::from_be_bytes(
+                    self.take(4)?.try_into().map_err(|_| CborError::Malformed)?,
+                ));
+                if u16::try_from(value).is_ok() {
+                    return Err(CborError::Malformed);
+                }
+                Ok((major, info, value))
+            }
+            27 => {
+                let value =
+                    u64::from_be_bytes(self.take(8)?.try_into().map_err(|_| CborError::Malformed)?);
+                if u32::try_from(value).is_ok() {
+                    return Err(CborError::Malformed);
+                }
+                Ok((major, info, value))
+            }
+            _ => Err(CborError::Malformed),
+        }
+    }
+
+    /// Reads a byte string.
+    fn bytes(&mut self) -> Result<&'a [u8], CborError> {
+        self.major_bytes(2)
+    }
+
+    /// Reads a text string.
+    fn text(&mut self) -> Result<&'a str, CborError> {
+        let bytes = self.major_bytes(3)?;
+        core::str::from_utf8(bytes).map_err(|_| CborError::Malformed)
+    }
+
+    /// Reads a string of the expected major type.
+    fn major_bytes(&mut self, expected: u8) -> Result<&'a [u8], CborError> {
+        let (major, _info, arg) = self.head()?;
+        if major != expected {
+            return Err(CborError::Malformed);
+        }
+        let len = usize::try_from(arg).map_err(|_| CborError::LimitExceeded)?;
+        self.take(len)
+    }
+
+    /// Reads an unsigned integer.
+    fn uint(&mut self) -> Result<u64, CborError> {
+        let (major, _info, arg) = self.head()?;
+        if major != 0 {
+            return Err(CborError::Malformed);
+        }
+        Ok(arg)
+    }
+
+    /// Reads an array length, bounded by the remaining byte count.
+    fn array_len(&mut self) -> Result<usize, CborError> {
+        let (major, _info, arg) = self.head()?;
+        if major != 4 {
+            return Err(CborError::Malformed);
+        }
+        let len = usize::try_from(arg).map_err(|_| CborError::LimitExceeded)?;
+        if len > self.remaining() {
+            return Err(CborError::Malformed);
+        }
+        Ok(len)
+    }
+
+    /// Reads a map length, bounded by the remaining byte count.
+    fn map_len(&mut self) -> Result<usize, CborError> {
+        let (major, _info, arg) = self.head()?;
+        if major != 5 {
+            return Err(CborError::Malformed);
+        }
+        let len = usize::try_from(arg).map_err(|_| CborError::LimitExceeded)?;
+        if len > self.remaining() {
+            return Err(CborError::Malformed);
+        }
+        Ok(len)
+    }
+
+    /// Reads a canonical float and narrows it to `f32`.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the narrow cast is followed by an exact-bits round-trip check"
+    )]
+    fn float32(&mut self) -> Result<f32, CborError> {
+        let (major, info, _arg) = self.head()?;
+        if major != 7 {
+            return Err(CborError::Malformed);
+        }
+        let value = match info {
+            25 => f16_to_f32(u16::from_be_bytes(
+                self.take(2)?.try_into().map_err(|_| CborError::Malformed)?,
+            )),
+            26 => f32::from_bits(u32::from_be_bytes(
+                self.take(4)?.try_into().map_err(|_| CborError::Malformed)?,
+            )),
+            27 => {
+                let wide = f64::from_bits(u64::from_be_bytes(
+                    self.take(8)?.try_into().map_err(|_| CborError::Malformed)?,
+                ));
+                let narrow = wide as f32;
+                if f64::from(narrow).to_bits() != wide.to_bits() {
+                    return Err(CborError::Malformed);
+                }
+                narrow
+            }
+            _ => return Err(CborError::Malformed),
+        };
+        canonical_float(value)
+    }
+
+    /// Captures the raw bytes of one value without interpreting it.
+    fn raw_value(&mut self) -> Result<&'a [u8], CborError> {
+        let start = self.pos;
+        self.skip_value(0)?;
+        Ok(&self.bytes[start..self.pos])
+    }
+
+    /// Skips one value, rejecting indefinite lengths and excessive nesting.
+    fn skip_value(&mut self, depth: usize) -> Result<(), CborError> {
+        if depth > MAX_DEPTH {
+            return Err(CborError::LimitExceeded);
+        }
+        let (major, info, arg) = self.head()?;
+        match major {
+            0 | 1 => Ok(()),
+            2 | 3 => {
+                let len = usize::try_from(arg).map_err(|_| CborError::LimitExceeded)?;
+                self.take(len).map(|_| ())
+            }
+            4 => {
+                let len = usize::try_from(arg).map_err(|_| CborError::LimitExceeded)?;
+                if len > self.remaining() {
+                    return Err(CborError::Malformed);
+                }
+                for _ in 0..len {
+                    self.skip_value(depth + 1)?;
+                }
+                Ok(())
+            }
+            5 => {
+                let len = usize::try_from(arg).map_err(|_| CborError::LimitExceeded)?;
+                let values = len.checked_mul(2).ok_or(CborError::LimitExceeded)?;
+                if values > self.remaining() {
+                    return Err(CborError::Malformed);
+                }
+                for _ in 0..values {
+                    self.skip_value(depth + 1)?;
+                }
+                Ok(())
+            }
+            6 => self.skip_value(depth + 1),
+            7 => match info {
+                25 => self.take(2).map(|_| ()),
+                26 => self.take(4).map(|_| ()),
+                27 => self.take(8).map(|_| ()),
+                _ => Ok(()),
+            },
+            _ => Err(CborError::Malformed),
+        }
+    }
+}
+
+/// Decodes exactly one value with `f`, rejecting trailing bytes.
+fn with_value<'a, T>(
+    raw: &'a [u8],
+    f: impl FnOnce(&mut Reader<'a>) -> Result<T, CborError>,
+) -> Result<T, CborError> {
+    let mut reader = Reader::new(raw);
+    let value = f(&mut reader)?;
+    if !reader.done() {
+        return Err(CborError::TrailingBytes);
+    }
+    Ok(value)
+}
+
+/// Adds an unknown field, validating its value and rejecting duplicates.
+fn push_unknown(unknown: &mut Unknown, key: &str, raw: &[u8]) -> Result<(), CborError> {
+    if cbor2::validate_slice(raw).is_err() {
+        return Err(CborError::Malformed);
+    }
+    if unknown.iter().any(|(existing, _)| existing == key) {
+        return Err(CborError::Malformed);
+    }
+    unknown.push((String::from(key), raw.to_vec()));
+    Ok(())
+}
+
+/// Reads a nested `"unknown"` map into `unknown`.
+fn read_unknown_map(reader: &mut Reader<'_>, unknown: &mut Unknown) -> Result<(), CborError> {
+    let len = reader.map_len()?;
+    for _ in 0..len {
+        let key = reader.text()?;
+        let raw = reader.raw_value()?;
+        push_unknown(unknown, key, raw)?;
+    }
+    Ok(())
+}
+
+/// Collects unrecognised fields and the nested `"unknown"` map of a payload.
+fn unknown_from_entries(entries: &[(&str, &[u8])], known: &[&str]) -> Result<Unknown, CborError> {
+    let mut unknown = Unknown::new();
+    for (key, raw) in entries {
+        if known.contains(key) {
+            continue;
+        }
+        if *key == "unknown" {
+            with_value(raw, |reader| read_unknown_map(reader, &mut unknown))?;
+        } else {
+            push_unknown(&mut unknown, key, raw)?;
+        }
+    }
+    Ok(unknown)
+}
+
+/// Returns the raw value of a required key.
+fn entry<'a>(entries: &[(&'a str, &'a [u8])], key: &str) -> Result<&'a [u8], CborError> {
+    entries
+        .iter()
+        .find(|(candidate, _)| *candidate == key)
+        .map(|(_, value)| *value)
+        .ok_or(CborError::Malformed)
+}
+
+/// Reads all key/value pairs of a map, keeping raw value bytes.
+fn entries<'a>(reader: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a [u8])>, CborError> {
+    let len = reader.map_len()?;
+    let mut entries = Vec::with_capacity(len);
+    for _ in 0..len {
+        let key = reader.text()?;
+        let value = reader.raw_value()?;
+        entries.push((key, value));
+    }
+    Ok(entries)
+}
+
+/// True when every element is strictly greater than its predecessor.
+fn sorted_unique<T: Ord>(items: &[T]) -> bool {
+    items.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+/// Reads a 16-byte object id, allowing the `ROOT`/`NONE` sentinels.
+fn read_obj_id(reader: &mut Reader<'_>) -> Result<ObjId, CborError> {
+    let bytes = reader.bytes()?;
+    if bytes.len() != 16 {
+        return Err(CborError::Malformed);
+    }
+    let actor = u64::from_be_bytes(bytes[..8].try_into().map_err(|_| CborError::Malformed)?);
+    let counter = u64::from_be_bytes(bytes[8..].try_into().map_err(|_| CborError::Malformed)?);
+    match (actor, counter) {
+        (0, 0) => Ok(ObjId::ROOT),
+        (0, 1) => Ok(ObjId::NONE),
+        (0, _) | (_, 0..=1) => Err(CborError::Malformed),
+        (actor, counter) => {
+            let actor = ActorId::new(actor).ok_or(CborError::Malformed)?;
+            ObjId::new(actor, counter).ok_or(CborError::Malformed)
+        }
+    }
+}
+
+/// Reads a 16-byte object id, rejecting the sentinels.
+fn read_object_id(reader: &mut Reader<'_>) -> Result<ObjId, CborError> {
+    match read_obj_id(reader)? {
+        ObjId::ROOT | ObjId::NONE => Err(CborError::Malformed),
+        id => Ok(id),
+    }
+}
+
+/// Reads a 16-byte document id.
+fn read_document_id(reader: &mut Reader<'_>) -> Result<DocumentId, CborError> {
+    let bytes = reader.bytes()?;
+    let bytes: [u8; 16] = bytes.try_into().map_err(|_| CborError::Malformed)?;
+    Ok(DocumentId::new(bytes))
+}
+
+/// Reads a 32-byte resource id.
+fn read_resource_id(reader: &mut Reader<'_>) -> Result<ResourceId, CborError> {
+    let bytes = reader.bytes()?;
+    let bytes: [u8; 32] = bytes.try_into().map_err(|_| CborError::Malformed)?;
+    Ok(ResourceId::new(bytes))
+}
+
+/// Reads a 16-byte transaction id.
+fn read_tx_id(reader: &mut Reader<'_>) -> Result<TxId, CborError> {
+    let bytes = reader.bytes()?;
+    tx_from_bytes(bytes)
+}
+
+/// Parses a 16-byte transaction id.
+fn tx_from_bytes(bytes: &[u8]) -> Result<TxId, CborError> {
+    if bytes.len() != 16 {
+        return Err(CborError::Malformed);
+    }
+    let actor = u64::from_be_bytes(bytes[..8].try_into().map_err(|_| CborError::Malformed)?);
+    let seq = u64::from_be_bytes(bytes[8..].try_into().map_err(|_| CborError::Malformed)?);
+    let actor = ActorId::new(actor).ok_or(CborError::Malformed)?;
+    Ok(TxId { actor, seq })
+}
+
+/// Reads an order key.
+fn read_order_key(reader: &mut Reader<'_>) -> Result<OrderKey, CborError> {
+    let text = reader.text()?;
+    OrderKey::parse(text.as_bytes()).ok_or(CborError::Malformed)
+}
+
+/// Parses a `"id@major.minor.patch"` plugin reference.
+fn parse_plugin_ref(text: &str) -> Result<PluginRef, CborError> {
+    let (id, version) = text.rsplit_once('@').ok_or(CborError::Malformed)?;
+    let id = PluginId::new(id).ok_or(CborError::Malformed)?;
+    Ok(PluginRef {
+        id,
+        version: parse_version(version)?,
+    })
+}
+
+/// Parses a `major.minor.patch` version.
+fn parse_version(text: &str) -> Result<PrefixVersion, CborError> {
+    let mut parts = text.split('.');
+    let major = parts.next().ok_or(CborError::Malformed)?;
+    let minor = parts.next().ok_or(CborError::Malformed)?;
+    let patch = parts.next().ok_or(CborError::Malformed)?;
+    if parts.next().is_some() {
+        return Err(CborError::Malformed);
+    }
+    Ok(PrefixVersion::new(
+        major.parse().map_err(|_| CborError::Malformed)?,
+        minor.parse().map_err(|_| CborError::Malformed)?,
+        patch.parse().map_err(|_| CborError::Malformed)?,
+    ))
+}
+
+/// Parses a `"namespace:name@version"` interface reference.
+fn parse_interface_ref(text: &str) -> Result<InterfaceRef, CborError> {
+    let (name, version) = text.rsplit_once('@').ok_or(CborError::Malformed)?;
+    let name = InterfaceName::new(name).ok_or(CborError::Malformed)?;
+    Ok(InterfaceRef {
+        name,
+        version: version.parse().map_err(|_| CborError::Malformed)?,
+    })
+}
+
+/// Decodes a logical document.
+///
+/// # Errors
+///
+/// Returns [`CborError::Malformed`] for a shape or length violation,
+/// [`CborError::FormatTooNew`] for a newer `format_version`,
+/// [`CborError::LimitExceeded`] for a count or size above the `M1` limits,
+/// and [`CborError::NonFiniteFloat`] for a `NaN`/infinite float.
+pub fn decode_document(bytes: &[u8]) -> Result<DecodedDocument, CborError> {
+    cbor2::validate_slice(bytes).map_err(|_| CborError::Malformed)?;
+    let mut reader = Reader::new(bytes);
+    let len = reader.map_len()?;
+    let mut header = None;
+    let mut objects = None;
+    let mut tombstones = None;
+    let mut resources = None;
+    let mut unknown = Unknown::new();
+    for _ in 0..len {
+        let key = reader.text()?;
+        match key {
+            "header" => header = Some(decode_header(&mut reader)?),
+            "objects" => objects = Some(decode_objects(&mut reader)?),
+            "tombstones" => tombstones = Some(decode_tombstones(&mut reader)?),
+            "resources" => resources = Some(decode_resources(&mut reader)?),
+            "unknown" => read_unknown_map(&mut reader, &mut unknown)?,
+            _ => {
+                let raw = reader.raw_value()?;
+                push_unknown(&mut unknown, key, raw)?;
+            }
+        }
+    }
+    if !reader.done() {
+        return Err(CborError::TrailingBytes);
+    }
+    Ok(DecodedDocument {
+        header: header.ok_or(CborError::Malformed)?,
+        objects: objects.ok_or(CborError::Malformed)?,
+        tombstones: tombstones.ok_or(CborError::Malformed)?,
+        resources: resources.ok_or(CborError::Malformed)?,
+        unknown,
+    })
+}
+
+/// Decodes the document header.
+fn decode_header(reader: &mut Reader<'_>) -> Result<DocumentHeader, CborError> {
+    let len = reader.map_len()?;
+    let mut format_version = None;
+    let mut data_schema = None;
+    let mut document_id = None;
+    let mut generation = None;
+    let mut lamport = None;
+    let mut frontier = None;
+    let mut actors = None;
+    let mut produced_by = None;
+    let mut requires = None;
+    let mut unknown = Unknown::new();
+    for _ in 0..len {
+        let key = reader.text()?;
+        match key {
+            "format_version" => format_version = Some(read_u16(reader)?),
+            "data_schema" => data_schema = Some(read_u16(reader)?),
+            "document_id" => document_id = Some(read_document_id(reader)?),
+            "generation" => generation = Some(reader.uint()?),
+            "lamport" => lamport = Some(reader.uint()?),
+            "frontier" => {
+                let count = reader.array_len()?;
+                let mut changes = Vec::with_capacity(count);
+                for _ in 0..count {
+                    changes.push(decode_change_ref(reader)?);
+                }
+                frontier = Some(changes);
+            }
+            "actors" => {
+                let count = reader.array_len()?;
+                let mut records = Vec::with_capacity(count);
+                for _ in 0..count {
+                    records.push(decode_actor(reader)?);
+                }
+                actors = Some(records);
+            }
+            "produced_by" => {
+                let count = reader.array_len()?;
+                let mut plugins = Vec::with_capacity(count);
+                for _ in 0..count {
+                    plugins.push(parse_plugin_ref(reader.text()?)?);
+                }
+                if !sorted_unique(&plugins) {
+                    return Err(CborError::Malformed);
+                }
+                produced_by = Some(plugins);
+            }
+            "requires" => {
+                let count = reader.array_len()?;
+                let mut interfaces = Vec::with_capacity(count);
+                for _ in 0..count {
+                    interfaces.push(parse_interface_ref(reader.text()?)?);
+                }
+                if !sorted_unique(&interfaces) {
+                    return Err(CborError::Malformed);
+                }
+                requires = Some(interfaces);
+            }
+            "unknown" => read_unknown_map(reader, &mut unknown)?,
+            _ => {
+                let raw = reader.raw_value()?;
+                push_unknown(&mut unknown, key, raw)?;
+            }
+        }
+    }
+    let format_version = format_version.ok_or(CborError::Malformed)?;
+    if format_version > 1 {
+        return Err(CborError::FormatTooNew);
+    }
+    if format_version != 1 {
+        return Err(CborError::Unsupported);
+    }
+    Ok(DocumentHeader {
+        format_version,
+        data_schema: data_schema.ok_or(CborError::Malformed)?,
+        document_id: document_id.ok_or(CborError::Malformed)?,
+        generation: generation.ok_or(CborError::Malformed)?,
+        lamport: lamport.ok_or(CborError::Malformed)?,
+        frontier: frontier.ok_or(CborError::Malformed)?,
+        actors: actors.ok_or(CborError::Malformed)?,
+        produced_by: produced_by.ok_or(CborError::Malformed)?,
+        requires: requires.ok_or(CborError::Malformed)?,
+        unknown,
+    })
+}
+
+/// Reads a `u16` field.
+fn read_u16(reader: &mut Reader<'_>) -> Result<u16, CborError> {
+    u16::try_from(reader.uint()?).map_err(|_| CborError::LimitExceeded)
+}
+
+/// Reads a `u32` field.
+fn read_u32(reader: &mut Reader<'_>) -> Result<u32, CborError> {
+    u32::try_from(reader.uint()?).map_err(|_| CborError::LimitExceeded)
+}
+
+/// Decodes one actor record.
+fn decode_actor(reader: &mut Reader<'_>) -> Result<ActorRecord, CborError> {
+    let len = reader.map_len()?;
+    let mut id = None;
+    let mut name = None;
+    let mut color = None;
+    let mut next_counter = None;
+    for _ in 0..len {
+        match reader.text()? {
+            "id" => {
+                let raw = reader.uint()?;
+                id = Some(ActorId::new(raw).ok_or(CborError::Malformed)?);
+            }
+            "name" => name = Some(String::from(reader.text()?)),
+            "color" => color = Some(Color(read_u32(reader)?)),
+            "next_counter" => next_counter = Some(reader.uint()?),
+            _ => return Err(CborError::Malformed),
+        }
+    }
+    Ok(ActorRecord {
+        id: id.ok_or(CborError::Malformed)?,
+        name,
+        color,
+        next_counter: next_counter.ok_or(CborError::Malformed)?,
+    })
+}
+
+/// Decodes a lamport/actor stamp.
+fn decode_stamp(reader: &mut Reader<'_>) -> Result<ObjStamp, CborError> {
+    let len = reader.map_len()?;
+    let mut lamport = None;
+    let mut actor = None;
+    for _ in 0..len {
+        match reader.text()? {
+            "lamport" => lamport = Some(reader.uint()?),
+            "actor" => {
+                let raw = reader.uint()?;
+                actor = Some(ActorId::new(raw).ok_or(CborError::Malformed)?);
+            }
+            _ => return Err(CborError::Malformed),
+        }
+    }
+    Ok(ObjStamp {
+        lamport: lamport.ok_or(CborError::Malformed)?,
+        actor: actor.ok_or(CborError::Malformed)?,
+    })
+}
+
+/// Decodes one `[tx, lamport]` change reference.
+fn decode_change_ref(reader: &mut Reader<'_>) -> Result<ChangeRef, CborError> {
+    if reader.array_len()? != 2 {
+        return Err(CborError::Malformed);
+    }
+    Ok(ChangeRef {
+        tx: read_tx_id(reader)?,
+        lamport: reader.uint()?,
+    })
+}
+
+/// Decodes the object array.
+fn decode_objects(reader: &mut Reader<'_>) -> Result<Vec<ObjectRecord>, CborError> {
+    let len = reader.array_len()?;
+    if len > MAX_OBJECTS {
+        return Err(CborError::LimitExceeded);
+    }
+    let mut objects = Vec::with_capacity(len);
+    for _ in 0..len {
+        objects.push(decode_object(reader)?);
+    }
+    Ok(objects)
+}
+
+/// Decodes one object record.
+fn decode_object(reader: &mut Reader<'_>) -> Result<ObjectRecord, CborError> {
+    let len = reader.map_len()?;
+    let mut id = None;
+    let mut parent = None;
+    let mut pos = None;
+    let mut at = None;
+    let mut transform = None;
+    let mut bounds = None;
+    let mut payload = None;
+    let mut ext = BTreeMap::new();
+    let mut unknown = Unknown::new();
+    for _ in 0..len {
+        let key = reader.text()?;
+        match key {
+            "id" => id = Some(read_object_id(reader)?),
+            "parent" => parent = Some(read_obj_id(reader)?),
+            "pos" => pos = Some(read_order_key(reader)?),
+            "at" => at = Some(decode_stamp(reader)?),
+            "transform" => transform = Some(decode_transform(reader)?),
+            "bounds" => bounds = Some(decode_bounds(reader)?),
+            "payload" => {
+                let raw = reader.raw_value()?;
+                payload = Some(decode_payload(raw)?);
+            }
+            "ext" => ext = decode_ext(reader)?,
+            "unknown" => read_unknown_map(reader, &mut unknown)?,
+            _ => {
+                let raw = reader.raw_value()?;
+                push_unknown(&mut unknown, key, raw)?;
+            }
+        }
+    }
+    Ok(ObjectRecord {
+        id: id.ok_or(CborError::Malformed)?,
+        parent: parent.ok_or(CborError::Malformed)?,
+        pos: pos.ok_or(CborError::Malformed)?,
+        at: at.ok_or(CborError::Malformed)?,
+        transform: transform.ok_or(CborError::Malformed)?,
+        bounds: bounds.ok_or(CborError::Malformed)?,
+        payload: payload.ok_or(CborError::Malformed)?,
+        ext,
+        unknown,
+    })
+}
+
+/// Decodes the plugin extension map.
+fn decode_ext(reader: &mut Reader<'_>) -> Result<BTreeMap<PluginId, Vec<u8>>, CborError> {
+    let len = reader.map_len()?;
+    let mut ext = BTreeMap::new();
+    for _ in 0..len {
+        let namespace = PluginId::new(reader.text()?).ok_or(CborError::Malformed)?;
+        let bytes = reader.bytes()?;
+        if bytes.len() > MAX_OPAQUE_BYTES {
+            return Err(CborError::LimitExceeded);
+        }
+        if ext.insert(namespace, bytes.to_vec()).is_some() {
+            return Err(CborError::Malformed);
+        }
+    }
+    Ok(ext)
+}
+
+/// Decodes the 24-byte transform.
+fn decode_transform(reader: &mut Reader<'_>) -> Result<Mat2x3, CborError> {
+    let bytes = reader.bytes()?;
+    if bytes.len() != 24 {
+        return Err(CborError::Malformed);
+    }
+    let mut coefficients = [0.0_f32; 6];
+    for (index, coefficient) in coefficients.iter_mut().enumerate() {
+        *coefficient = read_f32_le(&bytes[index * 4..index * 4 + 4])?;
+    }
+    Ok(Mat2x3::new(coefficients))
+}
+
+/// Decodes the 16-byte bounds.
+fn decode_bounds(reader: &mut Reader<'_>) -> Result<Rect, CborError> {
+    let bytes = reader.bytes()?;
+    if bytes.len() != 16 {
+        return Err(CborError::Malformed);
+    }
+    let mut values = [0.0_f32; 4];
+    for (index, value) in values.iter_mut().enumerate() {
+        *value = read_f32_le(&bytes[index * 4..index * 4 + 4])?;
+    }
+    if values[2] < 0.0 || values[3] < 0.0 {
+        return Err(CborError::Malformed);
+    }
+    Ok(Rect {
+        x: values[0],
+        y: values[1],
+        w: values[2],
+        h: values[3],
+    })
+}
+
+/// Reads one little-endian `f32` and canonicalises it.
+fn read_f32_le(bytes: &[u8]) -> Result<f32, CborError> {
+    let bytes: [u8; 4] = bytes.try_into().map_err(|_| CborError::Malformed)?;
+    canonical_float(f32::from_le_bytes(bytes))
+}
+
+/// Decodes the 32-byte sample records.
+fn decode_samples(reader: &mut Reader<'_>) -> Result<Vec<Sample>, CborError> {
+    let bytes = reader.bytes()?;
+    if bytes.len() > MAX_PAYLOAD_BYTES {
+        return Err(CborError::LimitExceeded);
+    }
+    if bytes.len() % 32 != 0 {
+        return Err(CborError::Malformed);
+    }
+    let mut samples = Vec::with_capacity(bytes.len() / 32);
+    for chunk in bytes.as_chunks::<32>().0 {
+        let reserved = read_f32_le(&chunk[20..24])?;
+        if reserved != 0.0 {
+            return Err(CborError::Malformed);
+        }
+        let t_micros =
+            u64::from_le_bytes(chunk[24..32].try_into().map_err(|_| CborError::Malformed)?);
+        samples.push(Sample::new(
+            read_f32_le(&chunk[0..4])?,
+            read_f32_le(&chunk[4..8])?,
+            read_f32_le(&chunk[8..12])?,
+            read_f32_le(&chunk[12..16])?,
+            read_f32_le(&chunk[16..20])?,
+            t_micros,
+        ));
+    }
+    Ok(samples)
+}
+
+/// Decodes a payload, keeping an unknown variant whole.
+fn decode_payload(raw: &[u8]) -> Result<Payload, CborError> {
+    let entries = with_value(raw, entries)?;
+    let kind = with_value(entry(&entries, "kind")?, Reader::text)?;
+    match kind {
+        "stroke" => {
+            if raw.len() > MAX_PAYLOAD_BYTES {
+                return Err(CborError::LimitExceeded);
+            }
+            decode_stroke(&entries)
+        }
+        "image" => {
+            if raw.len() > MAX_PAYLOAD_BYTES {
+                return Err(CborError::LimitExceeded);
+            }
+            decode_image(&entries)
+        }
+        "group" => {
+            if raw.len() > MAX_PAYLOAD_BYTES {
+                return Err(CborError::LimitExceeded);
+            }
+            decode_group(&entries)
+        }
+        "embedded" => {
+            if raw.len() > MAX_PAYLOAD_BYTES {
+                return Err(CborError::LimitExceeded);
+            }
+            decode_embedded(&entries)
+        }
+        "unavailable" => decode_unavailable(&entries),
+        _ => Ok(Payload::Unavailable(UnavailablePayload {
+            original_type: String::from(kind),
+            original_bytes: raw.to_vec(),
+            reason: UnavailableReason::UnknownType,
+            unknown: Unknown::new(),
+        })),
+    }
+}
+
+/// Decodes a stroke payload.
+fn decode_stroke(entries: &[(&str, &[u8])]) -> Result<Payload, CborError> {
+    let brush = with_value(entry(entries, "brush")?, Reader::text)?;
+    let seed = with_value(entry(entries, "seed")?, Reader::uint)?;
+    let samples = with_value(entry(entries, "samples")?, decode_samples)?;
+    let style = with_value(entry(entries, "style")?, decode_style)?;
+    let unknown = unknown_from_entries(entries, &["kind", "brush", "seed", "samples", "style"])?;
+    Ok(Payload::Stroke(StrokePayload {
+        brush: parse_plugin_ref(brush)?,
+        seed,
+        samples,
+        style,
+        unknown,
+    }))
+}
+
+/// Decodes a stroke style.
+fn decode_style(reader: &mut Reader<'_>) -> Result<StrokeStyle, CborError> {
+    let len = reader.map_len()?;
+    let mut size = None;
+    let mut color = None;
+    let mut opacity = None;
+    let mut extra = None;
+    for _ in 0..len {
+        match reader.text()? {
+            "size" => size = Some(reader.float32()?),
+            "color" => color = Some(Color(read_u32(reader)?)),
+            "opacity" => opacity = Some(reader.float32()?),
+            "extra" => {
+                let bytes = reader.bytes()?;
+                if bytes.len() > MAX_OPAQUE_BYTES {
+                    return Err(CborError::LimitExceeded);
+                }
+                extra = Some(bytes.to_vec());
+            }
+            _ => return Err(CborError::Malformed),
+        }
+    }
+    Ok(StrokeStyle {
+        size: size.ok_or(CborError::Malformed)?,
+        color: color.ok_or(CborError::Malformed)?,
+        opacity: opacity.ok_or(CborError::Malformed)?,
+        extra: extra.ok_or(CborError::Malformed)?,
+    })
+}
+
+/// Decodes an image payload.
+fn decode_image(entries: &[(&str, &[u8])]) -> Result<Payload, CborError> {
+    let resource = read_resource_id_value(entry(entries, "resource")?)?;
+    let natural = with_value(entry(entries, "natural")?, decode_natural)?;
+    let sampling = decode_sampling_value(entry(entries, "sampling")?)?;
+    let unknown = unknown_from_entries(entries, &["kind", "resource", "natural", "sampling"])?;
+    Ok(Payload::Image(ImagePayload {
+        resource,
+        natural,
+        sampling,
+        unknown,
+    }))
+}
+
+/// Decodes a group payload.
+fn decode_group(entries: &[(&str, &[u8])]) -> Result<Payload, CborError> {
+    Ok(Payload::Group(GroupPayload {
+        unknown: unknown_from_entries(entries, &["kind"])?,
+    }))
+}
+
+/// Decodes an embedded payload.
+fn decode_embedded(entries: &[(&str, &[u8])]) -> Result<Payload, CborError> {
+    let media_type = with_value(entry(entries, "media_type")?, Reader::text)?;
+    let provider = entries
+        .iter()
+        .find(|(key, _)| *key == "provider")
+        .map(|(_, raw)| with_value(raw, Reader::text))
+        .transpose()?
+        .map(parse_plugin_ref)
+        .transpose()?;
+    let resource = read_resource_id_value(entry(entries, "resource")?)?;
+    let natural = with_value(entry(entries, "natural")?, decode_natural)?;
+    let poster = entries
+        .iter()
+        .find(|(key, _)| *key == "poster")
+        .map(|(_, raw)| read_resource_id_value(raw))
+        .transpose()?;
+    let settings = with_value(entry(entries, "settings")?, Reader::bytes)?;
+    if settings.len() > MAX_OPAQUE_BYTES {
+        return Err(CborError::LimitExceeded);
+    }
+    let unknown = unknown_from_entries(
+        entries,
+        &[
+            "kind",
+            "media_type",
+            "provider",
+            "resource",
+            "natural",
+            "poster",
+            "settings",
+        ],
+    )?;
+    Ok(Payload::Embedded(EmbeddedPayload {
+        media_type: MediaType::new(media_type).ok_or(CborError::Malformed)?,
+        provider,
+        resource,
+        natural,
+        poster,
+        settings: settings.to_vec(),
+        unknown,
+    }))
+}
+
+/// Decodes an unavailable payload.
+fn decode_unavailable(entries: &[(&str, &[u8])]) -> Result<Payload, CborError> {
+    let original_type = String::from(with_value(entry(entries, "original_type")?, Reader::text)?);
+    let original_bytes = with_value(entry(entries, "original_bytes")?, Reader::bytes)?.to_vec();
+    let reason = decode_reason_value(entry(entries, "reason")?)?;
+    let unknown = unknown_from_entries(
+        entries,
+        &["kind", "original_type", "original_bytes", "reason"],
+    )?;
+    Ok(Payload::Unavailable(UnavailablePayload {
+        original_type,
+        original_bytes,
+        reason,
+        unknown,
+    }))
+}
+
+/// Reads a resource id from a raw value.
+fn read_resource_id_value(raw: &[u8]) -> Result<ResourceId, CborError> {
+    with_value(raw, read_resource_id)
+}
+
+/// Reads a natural size from a raw value.
+fn decode_natural(reader: &mut Reader<'_>) -> Result<[u32; 2], CborError> {
+    if reader.array_len()? != 2 {
+        return Err(CborError::Malformed);
+    }
+    Ok([read_u32(reader)?, read_u32(reader)?])
+}
+
+/// Reads a sampling mode from a raw value.
+fn decode_sampling_value(raw: &[u8]) -> Result<Sampling, CborError> {
+    match with_value(raw, Reader::text)? {
+        "nearest" => Ok(Sampling::Nearest),
+        "linear" => Ok(Sampling::Linear),
+        "mipmap" => Ok(Sampling::Mipmap),
+        _ => Err(CborError::Malformed),
+    }
+}
+
+/// Reads an unavailable reason from a raw value.
+fn decode_reason_value(raw: &[u8]) -> Result<UnavailableReason, CborError> {
+    match with_value(raw, Reader::text)? {
+        "unknown-type" => Ok(UnavailableReason::UnknownType),
+        "provider-missing" => Ok(UnavailableReason::ProviderMissing),
+        "schema-mismatch" => Ok(UnavailableReason::SchemaMismatch),
+        _ => Err(CborError::Malformed),
+    }
+}
+
+/// Decodes the resource metadata array.
+fn decode_resources(reader: &mut Reader<'_>) -> Result<Vec<ResourceMeta>, CborError> {
+    let len = reader.array_len()?;
+    if len > MAX_RESOURCES {
+        return Err(CborError::LimitExceeded);
+    }
+    let mut resources = Vec::with_capacity(len);
+    for _ in 0..len {
+        resources.push(decode_resource(reader)?);
+    }
+    Ok(resources)
+}
+
+/// Decodes one resource metadata record.
+fn decode_resource(reader: &mut Reader<'_>) -> Result<ResourceMeta, CborError> {
+    let len = reader.map_len()?;
+    let mut id = None;
+    let mut media_type = None;
+    let mut size = None;
+    let mut unknown = Unknown::new();
+    for _ in 0..len {
+        let key = reader.text()?;
+        match key {
+            "id" => id = Some(read_resource_id(reader)?),
+            "media_type" => {
+                media_type = Some(MediaType::new(reader.text()?).ok_or(CborError::Malformed)?);
+            }
+            "size" => size = Some(reader.uint()?),
+            "unknown" => read_unknown_map(reader, &mut unknown)?,
+            _ => {
+                let raw = reader.raw_value()?;
+                push_unknown(&mut unknown, key, raw)?;
+            }
+        }
+    }
+    Ok(ResourceMeta {
+        id: id.ok_or(CborError::Malformed)?,
+        media_type: media_type.ok_or(CborError::Malformed)?,
+        size: size.ok_or(CborError::Malformed)?,
+        unknown,
+    })
+}
+
+/// Decodes the tombstone array.
+fn decode_tombstones(reader: &mut Reader<'_>) -> Result<Vec<Tombstone>, CborError> {
+    let len = reader.array_len()?;
+    if len > MAX_OBJECTS {
+        return Err(CborError::LimitExceeded);
+    }
+    let mut tombstones = Vec::with_capacity(len);
+    for _ in 0..len {
+        tombstones.push(decode_tombstone(reader)?);
+    }
+    Ok(tombstones)
+}
+
+/// Decodes one tombstone.
+fn decode_tombstone(reader: &mut Reader<'_>) -> Result<Tombstone, CborError> {
+    let len = reader.map_len()?;
+    let mut id = None;
+    let mut at = None;
+    for _ in 0..len {
+        match reader.text()? {
+            "id" => id = Some(read_object_id(reader)?),
+            "at" => at = Some(decode_stamp(reader)?),
+            _ => return Err(CborError::Malformed),
+        }
+    }
+    Ok(Tombstone {
+        id: id.ok_or(CborError::Malformed)?,
+        at: at.ok_or(CborError::Malformed)?,
+    })
+}
+
+/// Decodes one change set.
+///
+/// # Errors
+///
+/// Returns [`CborError::Unsupported`] for a schema other than
+/// [`CHANGESET_SCHEMA_V1`], and the same errors as [`decode_document`].
+pub fn decode_change_set(bytes: &[u8]) -> Result<ChangeSet, CborError> {
+    cbor2::validate_slice(bytes).map_err(|_| CborError::Malformed)?;
+    let mut reader = Reader::new(bytes);
+    let len = reader.map_len()?;
+    let mut schema = None;
+    let mut doc = None;
+    let mut tx = None;
+    let mut lamport = None;
+    let mut base = None;
+    let mut start_op = None;
+    let mut origin = None;
+    let mut gesture = None;
+    let mut pre = None;
+    let mut ops = None;
+    let mut unknown = Unknown::new();
+    for _ in 0..len {
+        let key = reader.text()?;
+        match key {
+            "schema" => schema = Some(read_u16(&mut reader)?),
+            "doc" => doc = Some(read_document_id(&mut reader)?),
+            "tx" => tx = Some(read_tx_id(&mut reader)?),
+            "lamport" => lamport = Some(reader.uint()?),
+            "base" => base = Some(decode_base(&mut reader)?),
+            "start_op" => start_op = Some(reader.uint()?),
+            "origin" => origin = Some(decode_origin(&mut reader)?),
+            "gesture" => gesture = Some(read_tx_id(&mut reader)?),
+            "pre" => pre = Some(decode_preconditions(&mut reader)?),
+            "ops" => ops = Some(decode_ops(&mut reader)?),
+            "unknown" => read_unknown_map(&mut reader, &mut unknown)?,
+            _ => {
+                let raw = reader.raw_value()?;
+                push_unknown(&mut unknown, key, raw)?;
+            }
+        }
+    }
+    if !reader.done() {
+        return Err(CborError::TrailingBytes);
+    }
+    let schema = schema.ok_or(CborError::Malformed)?;
+    if schema != CHANGESET_SCHEMA_V1 {
+        return Err(CborError::Unsupported);
+    }
+    Ok(ChangeSet {
+        schema,
+        doc: doc.ok_or(CborError::Malformed)?,
+        tx: tx.ok_or(CborError::Malformed)?,
+        lamport: lamport.ok_or(CborError::Malformed)?,
+        base: base.ok_or(CborError::Malformed)?,
+        start_op: start_op.ok_or(CborError::Malformed)?,
+        origin: origin.ok_or(CborError::Malformed)?,
+        gesture,
+        pre: pre.ok_or(CborError::Malformed)?,
+        ops: ops.ok_or(CborError::Malformed)?,
+        unknown,
+    })
+}
+
+/// Decodes the change-set base.
+fn decode_base(reader: &mut Reader<'_>) -> Result<Base, CborError> {
+    let len = reader.map_len()?;
+    let mut rev = None;
+    let mut deps = None;
+    for _ in 0..len {
+        match reader.text()? {
+            "rev" => rev = Some(reader.uint()?),
+            "deps" => {
+                let count = reader.array_len()?;
+                let mut changes = Vec::with_capacity(count);
+                for _ in 0..count {
+                    changes.push(decode_change_ref(reader)?);
+                }
+                deps = Some(changes);
+            }
+            _ => return Err(CborError::Malformed),
+        }
+    }
+    Ok(Base {
+        rev: rev.ok_or(CborError::Malformed)?,
+        deps: deps.ok_or(CborError::Malformed)?,
+    })
+}
+
+/// Decodes the change-set origin.
+fn decode_origin(reader: &mut Reader<'_>) -> Result<Origin, CborError> {
+    let entries = entries(reader)?;
+    let kind = with_value(entry(&entries, "k")?, Reader::text)?;
+    let origin = match kind {
+        "user" => Origin::User,
+        "plugin" => Origin::Plugin(
+            PluginId::new(with_value(entry(&entries, "id")?, Reader::text)?)
+                .ok_or(CborError::Malformed)?,
+        ),
+        "remote" => {
+            let actor = with_value(entry(&entries, "actor")?, Reader::uint)?;
+            Origin::Remote(ActorId::new(actor).ok_or(CborError::Malformed)?)
+        }
+        "replay" => Origin::Replay,
+        "derived" => Origin::Derived,
+        "undo" => Origin::Undo {
+            of: with_value(entry(&entries, "of")?, tx_value)?,
+        },
+        "redo" => Origin::Redo {
+            of: with_value(entry(&entries, "of")?, tx_value)?,
+        },
+        _ => return Err(CborError::Malformed),
+    };
+    Ok(origin)
+}
+
+/// Reads a transaction id from a reader.
+fn tx_value(reader: &mut Reader<'_>) -> Result<TxId, CborError> {
+    let bytes = reader.bytes()?;
+    tx_from_bytes(bytes)
+}
+
+/// Decodes the precondition array.
+fn decode_preconditions(reader: &mut Reader<'_>) -> Result<Vec<Precondition>, CborError> {
+    let len = reader.array_len()?;
+    if len > MAX_OPS {
+        return Err(CborError::LimitExceeded);
+    }
+    let mut preconditions = Vec::with_capacity(len);
+    for _ in 0..len {
+        preconditions.push(decode_precondition(reader)?);
+    }
+    Ok(preconditions)
+}
+
+/// Decodes one precondition.
+fn decode_precondition(reader: &mut Reader<'_>) -> Result<Precondition, CborError> {
+    let entries = entries(reader)?;
+    let kind = with_value(entry(&entries, "k")?, Reader::text)?;
+    let precondition = match kind {
+        "doc_rev" => Precondition::DocRev {
+            rev: with_value(entry(&entries, "rev")?, Reader::uint)?,
+        },
+        "exists" => Precondition::Exists {
+            id: with_value(entry(&entries, "id")?, read_object_id)?,
+        },
+        "absent" => Precondition::Absent {
+            id: with_value(entry(&entries, "id")?, read_object_id)?,
+        },
+        "record_at" => {
+            let actor = with_value(entry(&entries, "actor")?, Reader::uint)?;
+            Precondition::RecordAt {
+                id: with_value(entry(&entries, "id")?, read_object_id)?,
+                lamport: with_value(entry(&entries, "lamport")?, Reader::uint)?,
+                actor: ActorId::new(actor).ok_or(CborError::Malformed)?,
+            }
+        }
+        "parent" => Precondition::Parent {
+            id: with_value(entry(&entries, "id")?, read_object_id)?,
+            parent: with_value(entry(&entries, "parent")?, read_obj_id)?,
+        },
+        _ => return Err(CborError::Malformed),
+    };
+    Ok(precondition)
+}
+
+/// Decodes the operation array.
+fn decode_ops(reader: &mut Reader<'_>) -> Result<Vec<Op>, CborError> {
+    let len = reader.array_len()?;
+    if len > MAX_OPS {
+        return Err(CborError::LimitExceeded);
+    }
+    let mut ops = Vec::with_capacity(len);
+    for _ in 0..len {
+        ops.push(decode_op(reader)?);
+    }
+    Ok(ops)
+}
+
+/// Decodes one operation.
+fn decode_op(reader: &mut Reader<'_>) -> Result<Op, CborError> {
+    let entries = entries(reader)?;
+    let kind = with_value(entry(&entries, "k")?, Reader::text)?;
+    let op = match kind {
+        "add" => Op::Add {
+            object: with_value(entry(&entries, "object")?, decode_object)?,
+        },
+        "remove" => Op::Remove {
+            id: with_value(entry(&entries, "id")?, read_object_id)?,
+        },
+        "modify" => Op::Modify {
+            id: with_value(entry(&entries, "id")?, read_object_id)?,
+            patch: with_value(entry(&entries, "patch")?, decode_patch)?,
+        },
+        "move" => Op::Move {
+            id: with_value(entry(&entries, "id")?, read_object_id)?,
+            parent: with_value(entry(&entries, "parent")?, read_obj_id)?,
+            pos: with_value(entry(&entries, "pos")?, read_order_key)?,
+        },
+        "ext" => {
+            let id = with_value(entry(&entries, "id")?, read_object_id)?;
+            let ns = PluginId::new(with_value(entry(&entries, "ns")?, Reader::text)?)
+                .ok_or(CborError::Malformed)?;
+            let before = optional_bytes(&entries, "before")?;
+            let after = optional_bytes(&entries, "after")?;
+            Op::Ext {
+                id,
+                ns,
+                before,
+                after,
+            }
+        }
+        _ => return Err(CborError::Malformed),
+    };
+    Ok(op)
+}
+
+/// Reads an optional byte-string field with its size limit.
+fn optional_bytes(entries: &[(&str, &[u8])], key: &str) -> Result<Option<Vec<u8>>, CborError> {
+    entries
+        .iter()
+        .find(|(candidate, _)| *candidate == key)
+        .map(|(_, raw)| {
+            let bytes = with_value(raw, Reader::bytes)?;
+            if bytes.len() > MAX_OPAQUE_BYTES {
+                return Err(CborError::LimitExceeded);
+            }
+            Ok(bytes.to_vec())
+        })
+        .transpose()
+}
+
+/// Decodes a field patch.
+fn decode_patch(reader: &mut Reader<'_>) -> Result<Patch, CborError> {
+    let entries = entries(reader)?;
+    let mut fields = Vec::with_capacity(entries.len());
+    for (key, raw) in &entries {
+        let field = match *key {
+            "transform" => FieldPatch::Transform(with_value(raw, decode_transform)?),
+            "bounds" => FieldPatch::Bounds(with_value(raw, decode_bounds)?),
+            "pos" => FieldPatch::Pos(with_value(raw, read_order_key)?),
+            "stroke_style" => FieldPatch::StrokeStyle(with_value(raw, decode_style)?),
+            "payload" => FieldPatch::Payload(with_value(raw, decode_payload_patch)?),
+            _ => return Err(CborError::Malformed),
+        };
+        fields.push(field);
+    }
+    let patch = Patch { fields };
+    patch.validate().map_err(|error| match error {
+        ErrorCode::LimitExceeded => CborError::LimitExceeded,
+        _ => CborError::Malformed,
+    })?;
+    Ok(patch)
+}
+
+/// Decodes a payload patch.
+fn decode_payload_patch(reader: &mut Reader<'_>) -> Result<PayloadPatch, CborError> {
+    let entries = entries(reader)?;
+    let kind = with_value(entry(&entries, "k")?, Reader::text)?;
+    let patch = match kind {
+        "stroke-samples" => {
+            let mode = match with_value(entry(&entries, "mode")?, Reader::text)? {
+                "append" => SampleMode::Append,
+                "replace" => SampleMode::Replace,
+                _ => return Err(CborError::Malformed),
+            };
+            PayloadPatch::StrokeSamples {
+                samples: with_value(entry(&entries, "samples")?, decode_samples)?,
+                mode,
+            }
+        }
+        "image-sampling" => {
+            PayloadPatch::ImageSampling(decode_sampling_value(entry(&entries, "sampling")?)?)
+        }
+        "embedded-settings" => {
+            let settings = with_value(entry(&entries, "settings")?, Reader::bytes)?;
+            if settings.len() > MAX_OPAQUE_BYTES {
+                return Err(CborError::LimitExceeded);
+            }
+            PayloadPatch::EmbeddedSettings(settings.to_vec())
+        }
+        _ => return Err(CborError::Malformed),
+    };
+    Ok(patch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CborError, Reader, f16_to_f32};
+
+    #[test]
+    fn shortest_integer_forms_decode() {
+        let mut reader = Reader::new(&[0x18, 0x18]);
+        assert_eq!(reader.uint().expect("24"), 24);
+        assert!(reader.done());
+    }
+
+    #[test]
+    fn non_shortest_integers_are_rejected() {
+        let mut reader = Reader::new(&[0x18, 0x17]);
+        assert_eq!(reader.uint(), Err(CborError::Malformed));
+        let mut reader = Reader::new(&[0x19, 0x00, 0xff]);
+        assert_eq!(reader.uint(), Err(CborError::Malformed));
+    }
+
+    #[test]
+    fn indefinite_lengths_are_rejected() {
+        let mut reader = Reader::new(&[0x9f, 0xff]);
+        assert_eq!(reader.array_len(), Err(CborError::Malformed));
+        let mut reader = Reader::new(&[0x5f, 0xff]);
+        assert!(reader.bytes().is_err());
+    }
+
+    #[test]
+    fn floats_decode_from_every_width() {
+        let mut reader = Reader::new(&[0xf9, 0x3e, 0x00]);
+        assert_eq!(reader.float32().expect("1.5"), 1.5);
+        let mut reader = Reader::new(&[0xfa, 0x47, 0xc3, 0x50, 0x00]);
+        assert_eq!(reader.float32().expect("100000"), 100_000.0);
+        let mut reader = Reader::new(&[0xfb, 0x3f, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(reader.float32().expect("1.5"), 1.5);
+    }
+
+    #[test]
+    fn nan_and_infinity_are_rejected() {
+        let mut reader = Reader::new(&[0xf9, 0x7e, 0x00]);
+        assert_eq!(reader.float32(), Err(CborError::NonFiniteFloat));
+        let mut reader = Reader::new(&[0xf9, 0x7c, 0x00]);
+        assert_eq!(reader.float32(), Err(CborError::NonFiniteFloat));
+    }
+
+    #[test]
+    fn negative_zero_is_normalised() {
+        let mut reader = Reader::new(&[0xf9, 0x80, 0x00]);
+        assert_eq!(reader.float32().expect("zero").to_bits(), 0.0_f32.to_bits());
+    }
+
+    #[test]
+    fn f16_subnormals_convert() {
+        assert_eq!(f16_to_f32(0x0001), 5.960_464_5e-8);
+        assert_eq!(f16_to_f32(0x0400), 6.103_515_6e-5);
+    }
+
+    #[test]
+    fn trailing_bytes_are_reported() {
+        let mut reader = Reader::new(&[0x01, 0x02]);
+        assert_eq!(reader.uint().expect("1"), 1);
+        assert!(!reader.done());
+    }
+}

@@ -1,0 +1,306 @@
+//! The FFRM v1 `.fastform` container (`design/45 §8.3`).
+//!
+//! ```text
+//! File header (16 bytes):
+//!   magic [4] = "FFRM", container_version u16 LE, flags u16 LE, file_length u64 LE
+//! Chunk (56-byte header, payload padded to 8):
+//!   type u16 LE, codec u8, reserved u8, id [32], reserved2 u32 LE,
+//!   uncompressed_len u64 LE, stored_len u64 LE, payload, zero padding
+//! ```
+//!
+//! Exactly one uncompressed document chunk comes first. Resource chunks are
+//! sorted by id, have no duplicates and are verified against `BLAKE3` after
+//! reading. Trailing bytes and non-zero padding are errors.
+
+use alloc::vec::Vec;
+
+use crate::resource::ResourceId;
+
+use super::{CborError, DecodedDocument, ResourceBytes, decode_document, encode_document};
+
+/// The file magic.
+const MAGIC: &[u8; 4] = b"FFRM";
+
+/// The container version understood by this build.
+const CONTAINER_VERSION: u16 = 1;
+
+/// The fixed file header length.
+const FILE_HEADER_LEN: usize = 16;
+
+/// The fixed chunk header length.
+const CHUNK_HEADER_LEN: usize = 56;
+
+/// The document chunk type.
+const CHUNK_DOCUMENT: u16 = 1;
+
+/// The resource chunk type.
+const CHUNK_RESOURCE: u16 = 2;
+
+/// The stored (uncompressed) codec.
+const CODEC_STORE: u8 = 0;
+
+/// A container and its decoded document.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedContainer {
+    /// The logical document from the first chunk.
+    pub document: DecodedDocument,
+    /// Resource bytes in canonical id order.
+    pub resources: Vec<ResourceBytes>,
+}
+
+/// Why a container could not be encoded or decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContainerError {
+    /// The magic, flags, reserved fields, layout or ordering are invalid.
+    Malformed,
+    /// `container_version` is newer than this build.
+    FormatTooNew,
+    /// The version or codec is not supported.
+    Unsupported,
+    /// `file_length` or a chunk length does not match the actual bytes.
+    LengthMismatch,
+    /// Bytes remain after `file_length`, or a chunk has a non-zero pad.
+    TrailingBytes,
+    /// A resource's bytes do not hash to its chunk id.
+    HashMismatch,
+    /// The document chunk is not valid canonical CBOR.
+    Document(CborError),
+}
+
+impl From<CborError> for ContainerError {
+    fn from(error: CborError) -> Self {
+        Self::Document(error)
+    }
+}
+
+/// Encodes a document and its resources as an FFRM v1 container.
+///
+/// Resources are sorted by id and duplicate ids are rejected. Each resource id
+/// must equal `BLAKE3(bytes)`.
+///
+/// # Errors
+///
+/// Returns [`ContainerError::HashMismatch`] for a wrong content address,
+/// [`ContainerError::Malformed`] for duplicate resources, and
+/// [`ContainerError::Document`] when the logical document cannot be encoded.
+pub fn encode_container(
+    document: &DecodedDocument,
+    resources: &[ResourceBytes],
+) -> Result<Vec<u8>, ContainerError> {
+    let document_cbor = encode_document(document)?;
+    let mut resources: Vec<&ResourceBytes> = resources.iter().collect();
+    resources.sort_by_key(|resource| resource.id);
+    for pair in resources.windows(2) {
+        if pair[0].id == pair[1].id {
+            return Err(ContainerError::Malformed);
+        }
+    }
+    for resource in &resources {
+        if super::resource_digest(&resource.bytes) != resource.id {
+            return Err(ContainerError::HashMismatch);
+        }
+    }
+    let mut file = Vec::new();
+    file.extend_from_slice(MAGIC);
+    file.extend_from_slice(&CONTAINER_VERSION.to_le_bytes());
+    file.extend_from_slice(&0_u16.to_le_bytes());
+    file.extend_from_slice(&0_u64.to_le_bytes());
+    write_chunk(
+        &mut file,
+        CHUNK_DOCUMENT,
+        CODEC_STORE,
+        &[0_u8; 32],
+        &document_cbor,
+    )?;
+    for resource in resources {
+        write_chunk(
+            &mut file,
+            CHUNK_RESOURCE,
+            CODEC_STORE,
+            resource.id.as_bytes(),
+            &resource.bytes,
+        )?;
+    }
+    let file_length = u64::try_from(file.len()).map_err(|_| ContainerError::LengthMismatch)?;
+    file[8..16].copy_from_slice(&file_length.to_le_bytes());
+    Ok(file)
+}
+
+/// Appends one chunk with its zero padding.
+fn write_chunk(
+    file: &mut Vec<u8>,
+    chunk_type: u16,
+    codec: u8,
+    id: &[u8; 32],
+    payload: &[u8],
+) -> Result<(), ContainerError> {
+    let len = u64::try_from(payload.len()).map_err(|_| ContainerError::LengthMismatch)?;
+    file.extend_from_slice(&chunk_type.to_le_bytes());
+    file.push(codec);
+    file.push(0);
+    file.extend_from_slice(id);
+    file.extend_from_slice(&0_u32.to_le_bytes());
+    file.extend_from_slice(&len.to_le_bytes());
+    file.extend_from_slice(&len.to_le_bytes());
+    file.extend_from_slice(payload);
+    let remainder = payload.len() % 8;
+    if remainder != 0 {
+        file.resize(file.len() + (8 - remainder), 0);
+    }
+    Ok(())
+}
+
+/// Decodes an FFRM v1 container.
+///
+/// # Errors
+///
+/// Returns [`ContainerError::FormatTooNew`] for a newer version,
+/// [`ContainerError::Unsupported`] for an unknown version, codec or chunk
+/// type, [`ContainerError::LengthMismatch`] and
+/// [`ContainerError::TrailingBytes`] for a broken layout,
+/// [`ContainerError::HashMismatch`] for a corrupted resource, and
+/// [`ContainerError::Document`] for an invalid document chunk.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the v1 layout is one linear byte-offset parser; splitting it would hide the offsets"
+)]
+pub fn decode_container(bytes: &[u8]) -> Result<DecodedContainer, ContainerError> {
+    if bytes.len() < FILE_HEADER_LEN {
+        return Err(ContainerError::Malformed);
+    }
+    if &bytes[..4] != MAGIC {
+        return Err(ContainerError::Malformed);
+    }
+    let version = u16::from_le_bytes(
+        bytes[4..6]
+            .try_into()
+            .map_err(|_| ContainerError::Malformed)?,
+    );
+    if version > CONTAINER_VERSION {
+        return Err(ContainerError::FormatTooNew);
+    }
+    if version != CONTAINER_VERSION {
+        return Err(ContainerError::Unsupported);
+    }
+    let flags = u16::from_le_bytes(
+        bytes[6..8]
+            .try_into()
+            .map_err(|_| ContainerError::Malformed)?,
+    );
+    if flags != 0 {
+        return Err(ContainerError::Malformed);
+    }
+    let file_length = u64::from_le_bytes(
+        bytes[8..16]
+            .try_into()
+            .map_err(|_| ContainerError::Malformed)?,
+    );
+    let actual = u64::try_from(bytes.len()).map_err(|_| ContainerError::LengthMismatch)?;
+    if file_length > actual {
+        return Err(ContainerError::LengthMismatch);
+    }
+    if file_length < actual {
+        return Err(ContainerError::TrailingBytes);
+    }
+    let mut position = FILE_HEADER_LEN;
+    let mut document = None;
+    let mut resources = Vec::new();
+    let mut last_id = None;
+    while position < bytes.len() {
+        if bytes.len() - position < CHUNK_HEADER_LEN {
+            return Err(ContainerError::Malformed);
+        }
+        let header = &bytes[position..position + CHUNK_HEADER_LEN];
+        let chunk_type = u16::from_le_bytes([header[0], header[1]]);
+        let codec = header[2];
+        if header[3] != 0 {
+            return Err(ContainerError::Malformed);
+        }
+        let chunk_id: [u8; 32] = header[4..36]
+            .try_into()
+            .map_err(|_| ContainerError::Malformed)?;
+        let reserved = u32::from_le_bytes(
+            header[36..40]
+                .try_into()
+                .map_err(|_| ContainerError::Malformed)?,
+        );
+        if reserved != 0 {
+            return Err(ContainerError::Malformed);
+        }
+        let uncompressed_len = u64::from_le_bytes(
+            header[40..48]
+                .try_into()
+                .map_err(|_| ContainerError::Malformed)?,
+        );
+        let stored_len = u64::from_le_bytes(
+            header[48..56]
+                .try_into()
+                .map_err(|_| ContainerError::Malformed)?,
+        );
+        position += CHUNK_HEADER_LEN;
+        let stored_len = usize::try_from(stored_len).map_err(|_| ContainerError::LengthMismatch)?;
+        if stored_len > bytes.len() - position {
+            return Err(ContainerError::LengthMismatch);
+        }
+        let payload = &bytes[position..position + stored_len];
+        position += stored_len;
+        let padding = (8 - stored_len % 8) % 8;
+        if padding > bytes.len() - position {
+            return Err(ContainerError::LengthMismatch);
+        }
+        if bytes[position..position + padding]
+            .iter()
+            .any(|byte| *byte != 0)
+        {
+            return Err(ContainerError::TrailingBytes);
+        }
+        position += padding;
+        let uncompressed_len =
+            usize::try_from(uncompressed_len).map_err(|_| ContainerError::LengthMismatch)?;
+        match chunk_type {
+            CHUNK_DOCUMENT => {
+                if document.is_some() || !resources.is_empty() {
+                    return Err(ContainerError::Malformed);
+                }
+                if chunk_id != [0_u8; 32] {
+                    return Err(ContainerError::Malformed);
+                }
+                if codec != CODEC_STORE {
+                    return Err(ContainerError::Unsupported);
+                }
+                if uncompressed_len != stored_len {
+                    return Err(ContainerError::LengthMismatch);
+                }
+                document = Some(decode_document(payload)?);
+            }
+            CHUNK_RESOURCE => {
+                if document.is_none() {
+                    return Err(ContainerError::Malformed);
+                }
+                if codec != CODEC_STORE {
+                    return Err(ContainerError::Unsupported);
+                }
+                if uncompressed_len != stored_len {
+                    return Err(ContainerError::LengthMismatch);
+                }
+                let id = ResourceId::new(chunk_id);
+                if last_id.is_some_and(|previous| id <= previous) {
+                    return Err(ContainerError::Malformed);
+                }
+                last_id = Some(id);
+                if super::resource_digest(payload) != id {
+                    return Err(ContainerError::HashMismatch);
+                }
+                resources.push(ResourceBytes {
+                    id,
+                    bytes: payload.to_vec(),
+                });
+            }
+            _ => return Err(ContainerError::Unsupported),
+        }
+    }
+    Ok(DecodedContainer {
+        document: document.ok_or(ContainerError::Malformed)?,
+        resources,
+    })
+}

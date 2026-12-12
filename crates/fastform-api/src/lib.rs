@@ -10,11 +10,24 @@
 
 extern crate alloc;
 
+// `serde` and `serde_bytes` are part of the declared M1 wire stack and are
+// pulled in directly so the codec's dependency set is explicit; the encoder
+// itself builds canonical CBOR by hand to preserve unknown value bytes.
+#[allow(unused_imports, reason = "declared wire-format dependencies")]
+use serde as _;
+#[allow(unused_imports, reason = "declared wire-format dependencies")]
+use serde_bytes as _;
+
 #[allow(
     clippy::module_name_repetitions,
     reason = "the module owns the `Brush*` traits; the prefix is the contract name"
 )]
 mod brush;
+#[allow(
+    clippy::module_name_repetitions,
+    reason = "the module owns the `Cbor*`/`Container*` wire errors; the prefix is the contract name"
+)]
+mod cbor;
 #[allow(
     clippy::module_name_repetitions,
     reason = "the module owns `ChangeSet`; the type name is the contract name"
@@ -67,6 +80,11 @@ pub use fastform_math::{Mat2x3, Rect, Vec2};
 pub use brush::{
     BrushEngine, BrushError, BrushInfo, BrushParams, BrushResult, BrushStroke, BufferFull,
     CommonBrushParams, CostHint, FrameStats, GeometryBuf,
+};
+pub use cbor::{
+    CborError, ContainerError, DOCUMENT_DIGEST_DOMAIN, DecodedContainer, DecodedDocument,
+    ResourceBytes, decode_change_set, decode_container, decode_document, document_digest,
+    encode_change_set, encode_container, encode_document,
 };
 pub use changeset::{
     Base, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, MAX_OPS, Op, Origin, Precondition,
