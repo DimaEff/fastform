@@ -5,11 +5,14 @@ use std::collections::BTreeMap;
 use proptest::prelude::*;
 
 use fastform_api::{
-    ActorId, Base, CHANGESET_SCHEMA_V1, CborError, ChangeRef, ChangeSet, Color, DecodedDocument,
-    DocumentHeader, DocumentId, GroupPayload, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
-    Origin, Patch, Payload, PluginId, PluginRef, Precondition, PrefixVersion, Rect, Sample,
-    SampleMode, Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, decode_change_set,
-    decode_document, document_digest, encode_change_set, encode_document,
+    ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, CborError, ChangeRef, ChangeSet, Color,
+    DecodedDocument, DocumentHeader, DocumentId, EmbeddedPayload, FieldPatch, GroupPayload,
+    ImagePayload, InterfaceName, InterfaceRef, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord,
+    Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, Precondition,
+    PrefixVersion, Rect, ResourceBytes, ResourceId, Sample, SampleMode, Sampling, StrokePayload,
+    StrokeStyle, Tombstone, TxId, UnavailablePayload, UnavailableReason, decode_change_set,
+    decode_container, decode_document, document_digest, encode_change_set, encode_container,
+    encode_document,
 };
 
 fn actor(value: u64) -> ActorId {
@@ -80,6 +83,247 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+fn plugin_version(version: PrefixVersion) -> PluginRef {
+    PluginRef {
+        id: PluginId::new("com.example.brush").expect("valid plugin id"),
+        version,
+    }
+}
+
+fn interface(version: u16) -> InterfaceRef {
+    InterfaceRef {
+        name: InterfaceName::new("fastform:brush").expect("valid interface name"),
+        version,
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for byte in bytes {
+        write!(out, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    out
+}
+
+/// The frozen document fixture: `DocumentId[0x01; 16]`, one actor, one stroke
+/// object `ObjId(actor 1, counter 2)` with a fixed sample, empty resources.
+fn fixture_document() -> DecodedDocument {
+    let actor_one = actor(1);
+    let mut header = header();
+    header.document_id = DocumentId::new([1; 16]);
+    header.actors = vec![ActorRecord {
+        id: actor_one,
+        name: None,
+        color: None,
+        next_counter: 3,
+    }];
+    let object = ObjectRecord {
+        id: obj_id(1, 2),
+        parent: ObjId::ROOT,
+        pos: OrderKey::parse(b"V").expect("valid order key"),
+        at: ObjStamp {
+            lamport: 0,
+            actor: actor_one,
+        },
+        transform: Mat2x3::IDENTITY,
+        bounds: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 10.0,
+            h: 20.0,
+        },
+        payload: Payload::Stroke(StrokePayload {
+            brush: plugin(),
+            seed: 7,
+            samples: vec![Sample::new(1.0, 2.0, 0.5, 0.0, 0.0, 1)],
+            style: StrokeStyle {
+                size: 4.0,
+                color: Color(0x1122_3344),
+                opacity: 0.5,
+                extra: Vec::new(),
+            },
+            unknown: Vec::new(),
+        }),
+        ext: BTreeMap::new(),
+        unknown: Vec::new(),
+    };
+    DecodedDocument {
+        header,
+        objects: vec![object],
+        tombstones: Vec::new(),
+        resources: Vec::new(),
+        unknown: Vec::new(),
+    }
+}
+
+const FIXTURE_RESOURCE_BYTES: &[u8] = b"fastform-resource";
+
+fn fixture_resource() -> ResourceBytes {
+    ResourceBytes {
+        id: ResourceId::new(*blake3::hash(FIXTURE_RESOURCE_BYTES).as_bytes()),
+        bytes: FIXTURE_RESOURCE_BYTES.to_vec(),
+    }
+}
+
+/// The frozen change-set fixture: one of every op, precondition and
+/// payload-patch variant.
+fn fixture_change_set() -> ChangeSet {
+    let actor_one = actor(1);
+    ChangeSet {
+        schema: CHANGESET_SCHEMA_V1,
+        doc: DocumentId::new([1; 16]),
+        tx: TxId {
+            actor: actor_one,
+            seq: 2,
+        },
+        lamport: 3,
+        base: Base {
+            rev: 0,
+            deps: Vec::new(),
+        },
+        start_op: 0,
+        origin: Origin::User,
+        gesture: None,
+        pre: vec![
+            Precondition::DocRev { rev: 0 },
+            Precondition::Exists { id: obj_id(1, 3) },
+            Precondition::Absent { id: obj_id(1, 4) },
+            Precondition::RecordAt {
+                id: obj_id(1, 5),
+                lamport: 2,
+                actor: actor_one,
+            },
+            Precondition::Parent {
+                id: obj_id(1, 6),
+                parent: ObjId::ROOT,
+            },
+        ],
+        ops: vec![
+            Op::Add {
+                object: group_object(obj_id(1, 2), ObjId::ROOT, b"V"),
+            },
+            Op::Remove { id: obj_id(1, 7) },
+            Op::Modify {
+                id: obj_id(1, 8),
+                patch: Patch {
+                    fields: vec![FieldPatch::Payload(PayloadPatch::StrokeSamples {
+                        samples: vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0)],
+                        mode: SampleMode::Append,
+                    })],
+                },
+            },
+            Op::Modify {
+                id: obj_id(1, 9),
+                patch: Patch {
+                    fields: vec![FieldPatch::Payload(PayloadPatch::ImageSampling(
+                        Sampling::Linear,
+                    ))],
+                },
+            },
+            Op::Modify {
+                id: obj_id(1, 10),
+                patch: Patch {
+                    fields: vec![FieldPatch::Payload(PayloadPatch::EmbeddedSettings(vec![
+                        1, 2, 3,
+                    ]))],
+                },
+            },
+            Op::Move {
+                id: obj_id(1, 11),
+                parent: ObjId::ROOT,
+                pos: OrderKey::parse(b"W").expect("valid order key"),
+            },
+            Op::Ext {
+                id: obj_id(1, 12),
+                ns: PluginId::new("com.example.brush").expect("valid plugin id"),
+                before: Some(vec![1]),
+                after: Some(vec![2]),
+            },
+        ],
+        unknown: Vec::new(),
+    }
+}
+
+/// A document covering every shape not exercised by the simpler fixtures.
+fn rich_document() -> DecodedDocument {
+    let actor_one = actor(1);
+    let mut header = header();
+    header.generation = 5;
+    header.lamport = 9;
+    header.frontier = vec![ChangeRef {
+        tx: TxId {
+            actor: actor_one,
+            seq: 4,
+        },
+        lamport: 9,
+    }];
+    header.actors = vec![ActorRecord {
+        id: actor_one,
+        name: Some("Alice".to_owned()),
+        color: Some(Color(0x1122_3344)),
+        next_counter: 5,
+    }];
+    // The encoder sorts by the emitted string, so `1.10.0` precedes `1.2.3`.
+    header.produced_by = vec![
+        plugin_version(PrefixVersion::new(1, 10, 0)),
+        plugin_version(PrefixVersion::new(1, 2, 3)),
+    ];
+    header.requires = vec![interface(10), interface(3)];
+
+    let mut ext = BTreeMap::new();
+    ext.insert(
+        PluginId::new("com.example.a").expect("valid plugin id"),
+        vec![1, 2, 3],
+    );
+    ext.insert(
+        PluginId::new("com.example.b").expect("valid plugin id"),
+        vec![4, 5, 6],
+    );
+
+    let mut image_object = group_object(obj_id(1, 2), ObjId::ROOT, b"1");
+    image_object.payload = Payload::Image(ImagePayload {
+        resource: ResourceId::new([9; 32]),
+        natural: [640, 480],
+        sampling: Sampling::Linear,
+        unknown: Vec::new(),
+    });
+
+    let mut embedded_object = group_object(obj_id(1, 3), ObjId::ROOT, b"2");
+    embedded_object.ext = ext;
+    embedded_object.payload = Payload::Embedded(EmbeddedPayload {
+        media_type: MediaType::new("application/pdf").expect("valid media type"),
+        provider: Some(plugin()),
+        resource: ResourceId::new([8; 32]),
+        natural: [595, 842],
+        poster: Some(ResourceId::new([7; 32])),
+        settings: vec![1, 2, 3],
+        unknown: Vec::new(),
+    });
+
+    let mut unavailable_object = group_object(obj_id(1, 4), ObjId::ROOT, b"3");
+    unavailable_object.payload = Payload::Unavailable(UnavailablePayload {
+        original_type: "future".to_owned(),
+        original_bytes: vec![0xa1, 0x61, 0x78, 0x01],
+        reason: UnavailableReason::UnknownType,
+        unknown: Vec::new(),
+    });
+
+    DecodedDocument {
+        header,
+        objects: vec![image_object, embedded_object, unavailable_object],
+        tombstones: vec![Tombstone {
+            id: obj_id(2, 2),
+            at: ObjStamp {
+                lamport: 2,
+                actor: actor(2),
+            },
+        }],
+        resources: Vec::new(),
+        unknown: vec![("future".to_owned(), vec![0x82, 0x01, 0x02])],
+    }
 }
 
 #[test]
@@ -462,25 +706,132 @@ fn every_payload_patch_round_trips() {
 }
 
 #[test]
-fn unknown_op_and_patch_kinds_are_rejected() {
+fn unknown_op_kind_is_rejected() {
     let bytes = encode_change_set(&change_set()).expect("encode");
     let remove = [0x66, b'r', b'e', b'm', b'o', b'v', b'e'];
-    let mut mutated = bytes.clone();
+    let mut mutated = bytes;
     let position = find(&mutated, &remove).expect("remove op");
     mutated[position + 6] = b'f';
     assert!(matches!(
         decode_change_set(&mutated),
         Err(CborError::Malformed)
     ));
+}
 
+#[test]
+fn unknown_patch_field_is_rejected() {
+    // A Modify-only set: the `pos` key now belongs to the patch, not to an
+    // object inside an `add` op.
+    let mut change_set = change_set();
+    change_set.ops = vec![Op::Modify {
+        id: obj_id(5, 2),
+        patch: Patch {
+            fields: vec![FieldPatch::Pos(
+                OrderKey::parse(b"a").expect("valid order key"),
+            )],
+        },
+    }];
+    let mut bytes = encode_change_set(&change_set).expect("encode");
     let pos_key = [0x63, b'p', b'o', b's'];
-    let mut mutated = bytes;
-    let position = find(&mutated, &pos_key).expect("pos patch key");
-    mutated[position + 3] = b'z';
+    let position = find(&bytes, &pos_key).expect("pos patch key");
+    bytes[position + 3] = b'z';
     assert!(matches!(
-        decode_change_set(&mutated),
+        decode_change_set(&bytes),
         Err(CborError::Malformed)
     ));
+}
+
+#[test]
+fn unknown_payload_patch_kind_is_rejected() {
+    let mut change_set = change_set();
+    change_set.ops = vec![Op::Modify {
+        id: obj_id(5, 2),
+        patch: Patch {
+            fields: vec![FieldPatch::Payload(PayloadPatch::StrokeSamples {
+                samples: vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0)],
+                mode: SampleMode::Append,
+            })],
+        },
+    }];
+    let mut bytes = encode_change_set(&change_set).expect("encode");
+    let kind = b"stroke-samples";
+    let position = find(&bytes, kind).expect("payload-patch kind");
+    bytes[position + kind.len() - 1] = b'z';
+    assert!(matches!(
+        decode_change_set(&bytes),
+        Err(CborError::Malformed)
+    ));
+}
+
+#[test]
+fn produced_by_and_requires_sort_by_emitted_string_bytes() {
+    let mut document = empty_document();
+    document.header.produced_by = vec![
+        plugin_version(PrefixVersion::new(1, 2, 3)),
+        plugin_version(PrefixVersion::new(1, 10, 0)),
+    ];
+    document.header.requires = vec![interface(3), interface(10)];
+    let bytes = encode_document(&document).expect("encode");
+
+    let early = find(&bytes, b"com.example.brush@1.10.0").expect("1.10.0");
+    let late = find(&bytes, b"com.example.brush@1.2.3").expect("1.2.3");
+    assert!(early < late, "1.10.0 sorts before 1.2.3 by string bytes");
+    let ten = find(&bytes, b"fastform:brush@10").expect("interface 10");
+    let three = find(&bytes, b"fastform:brush@3").expect("interface 3");
+    assert!(ten < three, "version 10 sorts before 3 by string bytes");
+
+    let decoded = decode_document(&bytes).expect("decode");
+    assert_eq!(
+        decoded.header.produced_by,
+        vec![
+            plugin_version(PrefixVersion::new(1, 10, 0)),
+            plugin_version(PrefixVersion::new(1, 2, 3)),
+        ]
+    );
+    assert_eq!(decoded.header.requires, vec![interface(10), interface(3)]);
+}
+
+#[test]
+fn unsorted_produced_by_text_is_rejected() {
+    // Both version strings are six bytes, so they can be swapped in place.
+    let mut document = empty_document();
+    document.header.produced_by = vec![
+        plugin_version(PrefixVersion::new(1, 2, 30)),
+        plugin_version(PrefixVersion::new(1, 10, 0)),
+    ];
+    let mut bytes = encode_document(&document).expect("encode");
+    let first = find(&bytes, b"@1.10.0").expect("1.10.0") + 1;
+    let second = find(&bytes, b"@1.2.30").expect("1.2.30") + 1;
+    let first_version = bytes[first..first + 6].to_vec();
+    let second_version = bytes[second..second + 6].to_vec();
+    bytes[first..first + 6].copy_from_slice(&second_version);
+    bytes[second..second + 6].copy_from_slice(&first_version);
+    assert!(matches!(decode_document(&bytes), Err(CborError::Malformed)));
+    assert!(decode_document(&encode_document(&document).expect("encode")).is_ok());
+}
+
+#[test]
+fn empty_ops_round_trip() {
+    let mut change_set = change_set();
+    change_set.ops.clear();
+    let bytes = encode_change_set(&change_set).expect("encode");
+    let ops_key = [0x63, b'o', b'p', b's'];
+    assert!(
+        find(&bytes, &ops_key).is_some(),
+        "the `ops` key must be emitted even when empty"
+    );
+    let decoded = decode_change_set(&bytes).expect("decode");
+    assert_eq!(decoded.ops, Vec::new());
+    assert_eq!(encode_change_set(&decoded).expect("encode"), bytes);
+}
+
+#[test]
+fn rich_document_round_trips() {
+    let document = rich_document();
+    let bytes = encode_document(&document).expect("encode");
+    let decoded = decode_document(&bytes).expect("decode");
+    assert_eq!(decoded, document);
+    assert_eq!(encode_document(&decoded).expect("encode"), bytes);
 }
 
 #[test]
@@ -564,4 +915,68 @@ fn undefined_unknown_kind_is_not_silently_dropped() {
         decode_change_set(&mutated),
         Err(CborError::Malformed)
     ));
+}
+
+// Frozen, independently checked fixtures. Regenerate only with an explicit
+// format change; `assert_canonical_with_cbor2` re-encodes them through cbor2 to
+// prove the bytes are canonical for an implementation other than this one.
+const DOCUMENT_CBOR: &[u8] = include_bytes!("fixtures/document.cbor");
+const DOCUMENT_CONTAINER: &[u8] = include_bytes!("fixtures/document.fastform");
+const CHANGE_SET_CBOR: &[u8] = include_bytes!("fixtures/change_set.cbor");
+
+fn assert_canonical_with_cbor2(bytes: &[u8]) {
+    let value: cbor2::Value = cbor2::from_slice(bytes).expect("cbor2 parses the fixture");
+    assert_eq!(
+        cbor2::to_canonical_vec(&value).expect("cbor2 encodes the fixture"),
+        bytes,
+        "the fixture must be canonical for an independent implementation"
+    );
+}
+
+#[test]
+fn frozen_document_fixture_matches_the_encoder() {
+    let document = fixture_document();
+    assert_eq!(
+        encode_document(&document).expect("encode"),
+        DOCUMENT_CBOR,
+        "the frozen document fixture drifted from the encoder"
+    );
+    let decoded = decode_document(DOCUMENT_CBOR).expect("decode");
+    assert_eq!(decoded, document);
+    assert_eq!(encode_document(&decoded).expect("encode"), DOCUMENT_CBOR);
+    assert_eq!(
+        hex(&document_digest(DOCUMENT_CBOR)),
+        "37b6c594247d77f9a433f087d84bcd13d389b3023f9072acb041625cc54c58ba"
+    );
+    assert_canonical_with_cbor2(DOCUMENT_CBOR);
+}
+
+#[test]
+fn frozen_container_fixture_matches_the_encoder() {
+    let document = fixture_document();
+    let resource = fixture_resource();
+    assert_eq!(
+        encode_container(&document, std::slice::from_ref(&resource)).expect("encode"),
+        DOCUMENT_CONTAINER,
+        "the frozen container fixture drifted from the encoder"
+    );
+    let decoded = decode_container(DOCUMENT_CONTAINER).expect("decode");
+    assert_eq!(decoded.document, document);
+    assert_eq!(decoded.resources, vec![resource]);
+}
+
+#[test]
+fn frozen_change_set_fixture_matches_the_encoder() {
+    let change_set = fixture_change_set();
+    assert_eq!(
+        encode_change_set(&change_set).expect("encode"),
+        CHANGE_SET_CBOR,
+        "the frozen change-set fixture drifted from the encoder"
+    );
+    let decoded = decode_change_set(CHANGE_SET_CBOR).expect("decode");
+    assert_eq!(
+        encode_change_set(&decoded).expect("encode"),
+        CHANGE_SET_CBOR
+    );
+    assert_canonical_with_cbor2(CHANGE_SET_CBOR);
 }

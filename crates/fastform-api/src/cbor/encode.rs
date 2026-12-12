@@ -440,22 +440,25 @@ fn write_header(writer: &mut Writer, header: &DocumentHeader) -> Result<(), Cbor
         Ok(())
     })?;
     map.put("produced_by", |writer| {
-        let mut plugins: Vec<&PluginRef> = header.produced_by.iter().collect();
-        plugins.sort();
+        // The wire order is the bytewise order of the emitted strings, not the
+        // derived `PluginRef` order: version `1.10.0` sorts before `1.2.3`.
+        let mut plugins: Vec<String> = header.produced_by.iter().map(plugin_ref_string).collect();
+        plugins.sort_unstable();
         plugins.dedup();
         writer.array(plugins.len())?;
-        for plugin in plugins {
-            writer.text(&plugin_ref_string(plugin));
+        for plugin in &plugins {
+            writer.text(plugin);
         }
         Ok(())
     })?;
     map.put("requires", |writer| {
-        let mut interfaces: Vec<&InterfaceRef> = header.requires.iter().collect();
-        interfaces.sort();
+        let mut interfaces: Vec<String> =
+            header.requires.iter().map(interface_ref_string).collect();
+        interfaces.sort_unstable();
         interfaces.dedup();
         writer.array(interfaces.len())?;
-        for interface in interfaces {
-            writer.text(&interface_ref_string(interface));
+        for interface in &interfaces {
+            writer.text(interface);
         }
         Ok(())
     })?;

@@ -392,11 +392,6 @@ fn entries<'a>(reader: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a [u8])>, Cbor
     Ok(entries)
 }
 
-/// True when every element is strictly greater than its predecessor.
-fn sorted_unique<T: Ord>(items: &[T]) -> bool {
-    items.windows(2).all(|pair| pair[0] < pair[1])
-}
-
 /// Reads a 16-byte object id, allowing the `ROOT`/`NONE` sentinels.
 fn read_obj_id(reader: &mut Reader<'_>) -> Result<ObjId, CborError> {
     let bytes = reader.bytes()?;
@@ -582,22 +577,28 @@ fn decode_header(reader: &mut Reader<'_>) -> Result<DocumentHeader, CborError> {
             "produced_by" => {
                 let count = reader.array_len()?;
                 let mut plugins = Vec::with_capacity(count);
+                let mut previous: Option<&str> = None;
                 for _ in 0..count {
-                    plugins.push(parse_plugin_ref(reader.text()?)?);
-                }
-                if !sorted_unique(&plugins) {
-                    return Err(CborError::Malformed);
+                    let text = reader.text()?;
+                    if previous.is_some_and(|previous| text.as_bytes() <= previous.as_bytes()) {
+                        return Err(CborError::Malformed);
+                    }
+                    previous = Some(text);
+                    plugins.push(parse_plugin_ref(text)?);
                 }
                 produced_by = Some(plugins);
             }
             "requires" => {
                 let count = reader.array_len()?;
                 let mut interfaces = Vec::with_capacity(count);
+                let mut previous: Option<&str> = None;
                 for _ in 0..count {
-                    interfaces.push(parse_interface_ref(reader.text()?)?);
-                }
-                if !sorted_unique(&interfaces) {
-                    return Err(CborError::Malformed);
+                    let text = reader.text()?;
+                    if previous.is_some_and(|previous| text.as_bytes() <= previous.as_bytes()) {
+                        return Err(CborError::Malformed);
+                    }
+                    previous = Some(text);
+                    interfaces.push(parse_interface_ref(text)?);
                 }
                 requires = Some(interfaces);
             }

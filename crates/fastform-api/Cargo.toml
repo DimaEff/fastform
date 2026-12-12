@@ -23,6 +23,10 @@ serde_bytes = { version = "0.11", default-features = false, features = [
 
 [dev-dependencies]
 blake3 = { version = "1.8", default-features = false }
+cbor2 = { version = "1.2", default-features = false, features = [
+  "alloc",
+  "derive",
+] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
