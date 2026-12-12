@@ -9,9 +9,10 @@ use anyhow::{Context, Result};
 use crate::checks::policy_digest;
 
 /// Build targets required by `design/42` §8.
-pub const TARGETS: [&str; 3] = [
+pub const TARGETS: [&str; 4] = [
     "aarch64-apple-ios-sim",
     "wasm32-wasip1",
+    "x86_64-apple-darwin",
     "thumbv7em-none-eabihf",
 ];
 
