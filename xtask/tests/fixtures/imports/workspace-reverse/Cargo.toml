@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/fastform-api",
-    "crates/fastform-core",
-    "crates/fastform-ffi",
-    "crates/fastform-math",
-    "crates/fastform-render",
+  "crates/fastform-api",
+  "crates/fastform-core",
+  "crates/fastform-ffi",
+  "crates/fastform-math",
+  "crates/fastform-render",
 ]
