@@ -1,0 +1,634 @@
+//! Atomic application of a [`ChangeSet`] and construction of its inverse.
+//!
+//! Every operation runs against an overlay of deltas, never against the
+//! document map directly (`design/46 §1.5`). A failure drops the overlay, so
+//! the document never sees a half-applied set. The inverse is captured from
+//! the before-values the overlay reads and is returned in reverse operation
+//! order: a parent comes back before its children.
+
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use fastform_api::{
+    ActorId, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, FieldPatch, MAX_OPAQUE_BYTES, MAX_OPS,
+    ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId,
+    Precondition, SampleMode,
+};
+
+use crate::document::{Document, MAX_DEPTH, validate_record};
+use crate::error::ApplyError;
+use crate::inverse::HistoryEntry;
+
+/// The sort key of a sibling: `(pos, actor, counter)`.
+type ChildKey = (OrderKey, u64, u64);
+
+/// The document overlay of one change set.
+struct Txn<'a> {
+    base: &'a Document,
+    objects: BTreeMap<ObjId, Option<ObjectRecord>>,
+    children: BTreeMap<ObjId, Vec<ObjId>>,
+    tombstones: BTreeMap<ObjId, Option<ObjStamp>>,
+    ext: BTreeMap<(ObjId, PluginId), Option<Vec<u8>>>,
+    inverse: Vec<Op>,
+}
+
+impl Document {
+    /// Applies a change set atomically and returns its inverse.
+    ///
+    /// The rules are those of `design/45 §5` and `design/46 §1.5`: the
+    /// envelope version and document id match, local sets carry the expected
+    /// `(seq, start_op)` and `base.rev`, `lamport` is one above the causal
+    /// parents, and an empty set is a no-op. The returned set is a template
+    /// for undo: its operations restore the before-values, its origin is
+    /// [`Origin::Undo`] of this transaction, and its envelope is the next
+    /// valid local set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError::AlreadyApplied`] when `(actor, seq)` was already
+    /// applied, [`ApplyError::Unsupported`] for a foreign origin or another
+    /// schema version, [`ApplyError::Conflict`] for a stale revision or a
+    /// structural clash, [`ApplyError::Protocol`] for an out-of-order local
+    /// set, [`ApplyError::LimitExceeded`] for a count or depth overflow, and
+    /// [`ApplyError::Malformed`] for an invalid record.
+    pub fn apply(&mut self, cs: &ChangeSet) -> Result<ChangeSet, ApplyError> {
+        if self.poisoned {
+            return Err(ApplyError::Poisoned);
+        }
+        if cs.schema != CHANGESET_SCHEMA_V1 {
+            return Err(ApplyError::Unsupported);
+        }
+        if cs.doc != self.header.document_id {
+            return Err(ApplyError::Conflict);
+        }
+        if cs.ops.len() > MAX_OPS {
+            return Err(ApplyError::LimitExceeded { limit: "ops" });
+        }
+        cs.validate().map_err(ApplyError::from)?;
+
+        // A repeated `(actor, seq)` is idempotent, not stale: report it before
+        // the revision check so applying a set twice is a no-op.
+        if self.applied.contains(&cs.tx) {
+            return Err(ApplyError::AlreadyApplied);
+        }
+
+        match &cs.origin {
+            Origin::Replay | Origin::Remote(_) => return Err(ApplyError::Unsupported),
+            Origin::User
+            | Origin::Plugin(_)
+            | Origin::Undo { .. }
+            | Origin::Redo { .. }
+            | Origin::Derived => {
+                if cs.base.rev != self.header.generation {
+                    return Err(ApplyError::Conflict);
+                }
+            }
+        }
+
+        let local = cs.tx.actor == self.local_actor;
+        if local && (cs.tx.seq != self.next_seq || cs.start_op != self.next_op) {
+            return Err(ApplyError::Protocol);
+        }
+
+        let expected_lamport = cs
+            .base
+            .deps
+            .iter()
+            .map(|leaf| leaf.lamport)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        if cs.lamport != expected_lamport {
+            return Err(ApplyError::Conflict);
+        }
+
+        for precondition in &cs.pre {
+            self.check_precondition(precondition)?;
+        }
+
+        if cs.ops.is_empty() {
+            return Ok(self.local_change_set(
+                Origin::Undo { of: cs.tx },
+                Vec::new(),
+                None,
+                Vec::new(),
+            ));
+        }
+
+        let mut txn = Txn::new(self);
+        for op in &cs.ops {
+            txn.apply(op, cs.lamport, cs.tx.actor, &cs.origin)?;
+        }
+        let Txn {
+            objects,
+            children,
+            tombstones,
+            ext,
+            mut inverse,
+            ..
+        } = txn;
+        inverse.reverse();
+        commit(self, objects, children, tombstones, ext);
+
+        let op_count =
+            u64::try_from(cs.ops.len()).map_err(|_| ApplyError::LimitExceeded { limit: "ops" })?;
+        self.header.generation = self.header.generation.saturating_add(1);
+        self.lamport = self.lamport.max(cs.lamport);
+        self.header.lamport = self.lamport;
+        self.header.frontier = alloc::vec![ChangeRef {
+            tx: cs.tx,
+            lamport: cs.lamport,
+        }];
+        if local {
+            self.next_seq = cs.tx.seq.saturating_add(1);
+            self.next_op = cs.start_op.saturating_add(op_count);
+        }
+        self.applied.insert(cs.tx);
+
+        if matches!(&cs.origin, Origin::User | Origin::Plugin(_)) {
+            self.record_history(HistoryEntry {
+                applied: cs.clone(),
+                inverse: inverse.clone(),
+                group: cs.gesture.unwrap_or(cs.tx),
+                of: cs.tx,
+            });
+        }
+
+        Ok(self.local_change_set(Origin::Undo { of: cs.tx }, inverse, None, Vec::new()))
+    }
+
+    /// Applies a set as the inverse of an earlier change.
+    ///
+    /// The envelope of `cs` is treated as a template: the operations are
+    /// re-issued as a fresh local `Undo`/`Redo` set, so counters and causal
+    /// clocks stay monotone. Undo and redo never touch the history stacks.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::apply`].
+    pub fn apply_inverse(&mut self, cs: &ChangeSet) -> Result<(), ApplyError> {
+        let origin = match &cs.origin {
+            Origin::Undo { .. } | Origin::Redo { .. } => cs.origin.clone(),
+            _ => Origin::Undo { of: cs.tx },
+        };
+        let set = self.local_change_set(origin, cs.ops.clone(), cs.gesture, Vec::new());
+        self.apply(&set)?;
+        Ok(())
+    }
+
+    /// Checks one precondition against the current document state.
+    fn check_precondition(&self, precondition: &Precondition) -> Result<(), ApplyError> {
+        match *precondition {
+            Precondition::DocRev { rev } => {
+                if self.header.generation == rev {
+                    Ok(())
+                } else {
+                    Err(ApplyError::Conflict)
+                }
+            }
+            Precondition::Exists { id } => {
+                if self.objects.contains_key(&id) {
+                    Ok(())
+                } else {
+                    Err(ApplyError::Conflict)
+                }
+            }
+            Precondition::Absent { id } => {
+                if self.objects.contains_key(&id) {
+                    Err(ApplyError::Conflict)
+                } else {
+                    Ok(())
+                }
+            }
+            Precondition::RecordAt { id, lamport, actor } => match self.objects.get(&id) {
+                Some(record) if record.at.lamport == lamport && record.at.actor == actor => Ok(()),
+                _ => Err(ApplyError::Conflict),
+            },
+            Precondition::Parent { id, parent } => match self.objects.get(&id) {
+                Some(record) if record.parent == parent => Ok(()),
+                _ => Err(ApplyError::Conflict),
+            },
+        }
+    }
+}
+
+impl<'a> Txn<'a> {
+    /// Creates an empty overlay over `base`.
+    fn new(base: &'a Document) -> Self {
+        Self {
+            base,
+            objects: BTreeMap::new(),
+            children: BTreeMap::new(),
+            tombstones: BTreeMap::new(),
+            ext: BTreeMap::new(),
+            inverse: Vec::new(),
+        }
+    }
+
+    /// Routes one operation to its handler.
+    fn apply(
+        &mut self,
+        op: &Op,
+        lamport: u64,
+        actor: ActorId,
+        origin: &Origin,
+    ) -> Result<(), ApplyError> {
+        match op {
+            Op::Add { object } => self.add(object, lamport, actor, origin),
+            Op::Remove { id } => self.remove(*id, lamport, actor),
+            Op::Modify { id, patch } => self.modify(*id, patch, lamport, actor),
+            Op::Move { id, parent, pos } => self.move_object(*id, *parent, pos, lamport, actor),
+            Op::Ext { id, ns, after, .. } => {
+                self.ext_update(*id, ns, after.as_ref(), lamport, actor)
+            }
+        }
+    }
+
+    /// Returns the current live object, including overlay changes.
+    fn object(&self, id: ObjId) -> Option<&ObjectRecord> {
+        match self.objects.get(&id) {
+            Some(Some(record)) => Some(record),
+            Some(None) => None,
+            None => self.base.objects.get(&id),
+        }
+    }
+
+    /// Returns the current tombstone stamp, including overlay changes.
+    fn tombstone(&self, id: ObjId) -> Option<ObjStamp> {
+        match self.tombstones.get(&id) {
+            Some(Some(stamp)) => Some(*stamp),
+            Some(None) => None,
+            None => self.base.tombstones.get(&id).copied(),
+        }
+    }
+
+    /// Returns the current child list, including overlay changes.
+    fn child_list(&self, parent: ObjId) -> &[ObjId] {
+        self.children
+            .get(&parent)
+            .map_or_else(|| self.base.children(parent), Vec::as_slice)
+    }
+
+    /// Returns the sort key of a live object.
+    fn key_of(&self, id: ObjId) -> Result<ChildKey, ApplyError> {
+        let record = self.object(id).ok_or(ApplyError::Conflict)?;
+        Ok((record.pos.clone(), id.actor().get(), id.counter()))
+    }
+
+    /// Returns the depth of `id` from `ROOT`, rejecting a cycle.
+    fn depth(&self, id: ObjId) -> Result<usize, ApplyError> {
+        let mut current = id;
+        let mut depth = 0;
+        while current != ObjId::ROOT {
+            if depth > MAX_DEPTH {
+                return Err(ApplyError::LimitExceeded { limit: "depth" });
+            }
+            let record = self.object(current).ok_or(ApplyError::Conflict)?;
+            if record.parent == current {
+                return Err(ApplyError::Conflict);
+            }
+            current = record.parent;
+            depth += 1;
+        }
+        Ok(depth)
+    }
+
+    /// Returns the height of the subtree under `id`.
+    fn height(&self, id: ObjId) -> usize {
+        let mut height = 0;
+        for child in self.child_list(id) {
+            height = height.max(1 + self.height(*child));
+        }
+        height
+    }
+
+    /// Inserts `child` into `parent`'s list at its sorted position.
+    fn insert_child(&mut self, parent: ObjId, child: ObjId) -> Result<(), ApplyError> {
+        let existing = self.child_list(parent).to_vec();
+        if existing.contains(&child) {
+            return Err(ApplyError::Conflict);
+        }
+        let mut keyed: Vec<(ChildKey, ObjId)> = existing
+            .iter()
+            .map(|id| Ok((self.key_of(*id)?, *id)))
+            .collect::<Result<_, ApplyError>>()?;
+        let child_key = self.key_of(child)?;
+        let index = keyed.partition_point(|(key, _)| key < &child_key);
+        keyed.insert(index, (child_key, child));
+        self.children
+            .insert(parent, keyed.into_iter().map(|(_, id)| id).collect());
+        Ok(())
+    }
+
+    /// Removes `child` from `parent`'s list if it is there.
+    fn remove_child(&mut self, parent: ObjId, child: ObjId) {
+        let mut list = self.child_list(parent).to_vec();
+        if let Some(index) = list.iter().position(|candidate| *candidate == child) {
+            list.remove(index);
+        }
+        self.children.insert(parent, list);
+    }
+
+    /// Inserts a live object and its derived index entries.
+    fn put_object(&mut self, record: ObjectRecord) -> Result<(), ApplyError> {
+        let id = record.id;
+        let parent = record.parent;
+        for (namespace, bytes) in &record.ext {
+            self.ext
+                .insert((id, namespace.clone()), Some(bytes.clone()));
+        }
+        self.objects.insert(id, Some(record));
+        self.tombstones.insert(id, None);
+        self.insert_child(parent, id)
+    }
+
+    /// Applies [`Op::Add`].
+    fn add(
+        &mut self,
+        object: &ObjectRecord,
+        lamport: u64,
+        actor: ActorId,
+        origin: &Origin,
+    ) -> Result<(), ApplyError> {
+        validate_record(object)?;
+        if object.id == ObjId::ROOT || object.id == ObjId::NONE {
+            return Err(ApplyError::Conflict);
+        }
+        if self.object(object.id).is_some() {
+            return Err(ApplyError::Conflict);
+        }
+        let restored = matches!(origin, Origin::Undo { .. } | Origin::Redo { .. });
+        if self.tombstone(object.id).is_some() && !restored {
+            return Err(ApplyError::Conflict);
+        }
+        if object.parent == ObjId::NONE || object.parent == object.id {
+            return Err(ApplyError::Conflict);
+        }
+        if object.parent != ObjId::ROOT && self.object(object.parent).is_none() {
+            return Err(ApplyError::Conflict);
+        }
+        if self.tombstone(object.parent).is_some() {
+            return Err(ApplyError::Conflict);
+        }
+        if self.depth(object.parent)? >= MAX_DEPTH {
+            return Err(ApplyError::LimitExceeded { limit: "depth" });
+        }
+
+        self.inverse.push(Op::Remove { id: object.id });
+        let mut record = object.clone();
+        if !restored {
+            record.at = ObjStamp { lamport, actor };
+        }
+        self.put_object(record)
+    }
+
+    /// Applies [`Op::Remove`].
+    fn remove(&mut self, id: ObjId, lamport: u64, actor: ActorId) -> Result<(), ApplyError> {
+        if id == ObjId::ROOT || id == ObjId::NONE {
+            return Err(ApplyError::Conflict);
+        }
+        let record = self.object(id).cloned().ok_or(ApplyError::NotFound)?;
+        if !self.child_list(id).is_empty() {
+            return Err(ApplyError::Conflict);
+        }
+
+        self.inverse.push(Op::Add {
+            object: record.clone(),
+        });
+        self.objects.insert(id, None);
+        self.tombstones
+            .insert(id, Some(ObjStamp { lamport, actor }));
+        self.remove_child(record.parent, id);
+        for namespace in record.ext.keys() {
+            self.ext.insert((id, namespace.clone()), None);
+        }
+        Ok(())
+    }
+
+    /// Applies [`Op::Modify`].
+    fn modify(
+        &mut self,
+        id: ObjId,
+        patch: &Patch,
+        lamport: u64,
+        actor: ActorId,
+    ) -> Result<(), ApplyError> {
+        let mut record = self.object(id).cloned().ok_or(ApplyError::NotFound)?;
+        let mut inverse_fields = Vec::new();
+        let mut reordered = false;
+        for field in &patch.fields {
+            match field {
+                FieldPatch::Transform(value) => {
+                    inverse_fields.push(FieldPatch::Transform(record.transform));
+                    record.transform = *value;
+                }
+                FieldPatch::Bounds(value) => {
+                    inverse_fields.push(FieldPatch::Bounds(record.bounds));
+                    record.bounds = *value;
+                }
+                FieldPatch::Pos(value) => {
+                    inverse_fields.push(FieldPatch::Pos(record.pos.clone()));
+                    record.pos = value.clone();
+                    reordered = true;
+                }
+                FieldPatch::StrokeStyle(value) => {
+                    let Payload::Stroke(stroke) = &mut record.payload else {
+                        return Err(ApplyError::Conflict);
+                    };
+                    inverse_fields.push(FieldPatch::StrokeStyle(stroke.style.clone()));
+                    stroke.style = value.clone();
+                }
+                FieldPatch::Payload(patch) => {
+                    let inverse = apply_payload_patch(&mut record.payload, patch)?;
+                    inverse_fields.push(FieldPatch::Payload(inverse));
+                }
+            }
+        }
+        record.at = ObjStamp { lamport, actor };
+        let parent = record.parent;
+        self.objects.insert(id, Some(record));
+        if reordered {
+            self.remove_child(parent, id);
+            self.insert_child(parent, id)?;
+        }
+        if !inverse_fields.is_empty() {
+            self.inverse.push(Op::Modify {
+                id,
+                patch: Patch {
+                    fields: inverse_fields,
+                },
+            });
+        }
+        Ok(())
+    }
+
+    /// Applies [`Op::Move`].
+    fn move_object(
+        &mut self,
+        id: ObjId,
+        parent: ObjId,
+        pos: &OrderKey,
+        lamport: u64,
+        actor: ActorId,
+    ) -> Result<(), ApplyError> {
+        if parent == ObjId::NONE || parent == id {
+            return Err(ApplyError::Conflict);
+        }
+        let record = self.object(id).cloned().ok_or(ApplyError::NotFound)?;
+        if parent != ObjId::ROOT && self.object(parent).is_none() {
+            return Err(ApplyError::Conflict);
+        }
+        if self.tombstone(parent).is_some() {
+            return Err(ApplyError::Conflict);
+        }
+
+        let mut cursor = parent;
+        let mut hops = 0;
+        while cursor != ObjId::ROOT {
+            if cursor == id {
+                return Err(ApplyError::Conflict);
+            }
+            let ancestor = self.object(cursor).ok_or(ApplyError::Conflict)?;
+            cursor = ancestor.parent;
+            hops += 1;
+            if hops > MAX_DEPTH {
+                return Err(ApplyError::LimitExceeded { limit: "depth" });
+            }
+        }
+        let new_depth = self.depth(parent)?.saturating_add(1);
+        if new_depth.saturating_add(self.height(id)) > MAX_DEPTH {
+            return Err(ApplyError::LimitExceeded { limit: "depth" });
+        }
+
+        self.inverse.push(Op::Move {
+            id,
+            parent: record.parent,
+            pos: record.pos.clone(),
+        });
+        self.remove_child(record.parent, id);
+        let mut moved = record;
+        moved.parent = parent;
+        moved.pos = pos.clone();
+        moved.at = ObjStamp { lamport, actor };
+        self.objects.insert(id, Some(moved));
+        self.insert_child(parent, id)
+    }
+
+    /// Applies [`Op::Ext`]; the before-value comes from the document, not the
+    /// caller, so the inverse always restores the real previous bytes.
+    fn ext_update(
+        &mut self,
+        id: ObjId,
+        namespace: &PluginId,
+        after: Option<&Vec<u8>>,
+        lamport: u64,
+        actor: ActorId,
+    ) -> Result<(), ApplyError> {
+        let mut record = self.object(id).cloned().ok_or(ApplyError::NotFound)?;
+        if let Some(bytes) = after
+            && bytes.len() > MAX_OPAQUE_BYTES
+        {
+            return Err(ApplyError::LimitExceeded { limit: "ext" });
+        }
+        let before = record.ext.get(namespace).cloned();
+        self.inverse.push(Op::Ext {
+            id,
+            ns: namespace.clone(),
+            before: after.cloned(),
+            after: before.clone(),
+        });
+        if let Some(bytes) = after {
+            record.ext.insert(namespace.clone(), bytes.clone());
+            self.ext
+                .insert((id, namespace.clone()), Some(bytes.clone()));
+        } else {
+            record.ext.remove(namespace);
+            self.ext.insert((id, namespace.clone()), None);
+        }
+        record.at = ObjStamp { lamport, actor };
+        self.objects.insert(id, Some(record));
+        Ok(())
+    }
+}
+
+/// Applies one payload patch and returns the patch that undoes it.
+fn apply_payload_patch(
+    payload: &mut Payload,
+    patch: &PayloadPatch,
+) -> Result<PayloadPatch, ApplyError> {
+    match patch {
+        PayloadPatch::StrokeSamples { samples, mode } => {
+            let Payload::Stroke(stroke) = payload else {
+                return Err(ApplyError::Conflict);
+            };
+            let before = stroke.samples.clone();
+            match mode {
+                SampleMode::Append => stroke.samples.extend(samples.iter().copied()),
+                SampleMode::Replace => stroke.samples.clone_from(samples),
+            }
+            Ok(PayloadPatch::StrokeSamples {
+                samples: before,
+                mode: SampleMode::Replace,
+            })
+        }
+        PayloadPatch::ImageSampling(sampling) => {
+            let Payload::Image(image) = payload else {
+                return Err(ApplyError::Conflict);
+            };
+            let before = image.sampling;
+            image.sampling = *sampling;
+            Ok(PayloadPatch::ImageSampling(before))
+        }
+        PayloadPatch::EmbeddedSettings(settings) => {
+            let Payload::Embedded(embedded) = payload else {
+                return Err(ApplyError::Conflict);
+            };
+            let before = core::mem::take(&mut embedded.settings);
+            embedded.settings.clone_from(settings);
+            Ok(PayloadPatch::EmbeddedSettings(before))
+        }
+    }
+}
+
+/// Commits the overlay deltas to the document.
+fn commit(
+    document: &mut Document,
+    objects: BTreeMap<ObjId, Option<ObjectRecord>>,
+    children: BTreeMap<ObjId, Vec<ObjId>>,
+    tombstones: BTreeMap<ObjId, Option<ObjStamp>>,
+    ext: BTreeMap<(ObjId, PluginId), Option<Vec<u8>>>,
+) {
+    for (id, value) in objects {
+        match value {
+            Some(record) => {
+                document.objects.insert(id, record);
+            }
+            None => {
+                document.objects.remove(&id);
+            }
+        }
+    }
+    for (parent, list) in children {
+        document.children.insert(parent, list);
+    }
+    for (id, value) in tombstones {
+        match value {
+            Some(stamp) => {
+                document.tombstones.insert(id, stamp);
+            }
+            None => {
+                document.tombstones.remove(&id);
+            }
+        }
+    }
+    for (key, value) in ext {
+        match value {
+            Some(bytes) => {
+                document.ext.insert(key, bytes);
+            }
+            None => {
+                document.ext.remove(&key);
+            }
+        }
+    }
+}
