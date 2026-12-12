@@ -178,25 +178,6 @@ fn record_contract(repo: &Repo, path: &str) {
     .unwrap();
 }
 
-/// Records one gate/conformance test as tooling (`not-applicable`).
-fn record_tooling(repo: &Repo, path: &str) {
-    let entry = Entry {
-        path: path.to_owned(),
-        sha256: sha256_file(&repo.path().join(path)).unwrap(),
-        kind: Kind::Integration,
-        invariant: file_stem(path),
-        red_commit: String::new(),
-        red_status: RedStatus::NotApplicable,
-        reason: "tooling: gate check".to_owned(),
-    };
-    Manifest {
-        version: 1,
-        tests: vec![entry],
-    }
-    .save(repo.path())
-    .unwrap();
-}
-
 /// Runs the guard against `base` in `repo` and returns the raw output.
 fn run_guard(repo: &Repo, base: &str) -> Output {
     xtask()

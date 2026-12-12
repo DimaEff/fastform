@@ -597,7 +597,8 @@ fn new_tests(
     }
 
     for recorded in &current.tests {
-        if discovered.contains_key(&recorded.path) || manifest::is_tooling_test_path(&recorded.path) {
+        if discovered.contains_key(&recorded.path) || manifest::is_tooling_test_path(&recorded.path)
+        {
             continue;
         }
         if base.tests.iter().any(|entry| entry.path == recorded.path) {
