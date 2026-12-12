@@ -83,11 +83,15 @@ pub struct StrokeStyle {
     pub color: Color,
     /// Opacity in `0.0..=1.0`.
     pub opacity: f32,
-    /// Brush-specific parameters encoded as opaque `CBOR`, at most 4 KiB.
+    /// Brush-specific parameters encoded as opaque `CBOR`.
+    ///
+    /// The 4 KiB cap is enforced at the `CBOR`/FFI boundary (Tasks 4 and 9),
+    /// not by this shape.
     pub extra: Vec<u8>,
 }
 
 /// Texture filtering used when an image payload is drawn.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sampling {
     /// Nearest-neighbour filtering.

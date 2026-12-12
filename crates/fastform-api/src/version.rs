@@ -150,8 +150,9 @@ impl MediaType {
     /// Parses a media type.
     ///
     /// Returns `None` unless the value is `type/subtype` with exactly one
-    /// slash, both parts non-empty and over the lowercase
-    /// `RFC 6838` restricted-name set, and the whole value at most 64 bytes.
+    /// slash, both parts non-empty and starting with an `ASCII` alphanumeric
+    /// byte, both over the lowercase `RFC 6838` restricted-name set, and the
+    /// whole value at most 64 bytes.
     #[must_use]
     pub fn new(media_type: &str) -> Option<Self> {
         let bytes = media_type.as_bytes();
@@ -160,6 +161,17 @@ impl MediaType {
         }
         let (kind, subtype) = media_type.split_once('/')?;
         if kind.is_empty() || subtype.is_empty() || subtype.contains('/') {
+            return None;
+        }
+        let kind_starts_alphanumeric = kind
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric);
+        let subtype_starts_alphanumeric = subtype
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric);
+        if !kind_starts_alphanumeric || !subtype_starts_alphanumeric {
             return None;
         }
         if !kind.bytes().all(is_media_type_byte) || !subtype.bytes().all(is_media_type_byte) {
@@ -256,6 +268,10 @@ mod tests {
         assert!(MediaType::new("/pdf").is_none());
         assert!(MediaType::new("application/pdf/extra").is_none());
         assert!(MediaType::new("application/p df").is_none());
+        assert!(MediaType::new(".application/pdf").is_none());
+        assert!(MediaType::new("application/.pdf").is_none());
+        assert!(MediaType::new("application/-pdf").is_none());
+        assert!(MediaType::new("application/x-1").is_some());
         let too_long = String::from("type/") + &"a".repeat(60);
         assert_eq!(too_long.len(), 65);
         assert!(MediaType::new(&too_long).is_none());

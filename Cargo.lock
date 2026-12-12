@@ -235,6 +235,7 @@ name = "fastform-api"
 version = "0.1.0"
 dependencies = [
  "fastform-math",
+ "proptest",
 ]
 
 [[package]]

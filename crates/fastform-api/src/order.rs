@@ -185,11 +185,25 @@ pub enum OrderKeyError {
 
 #[cfg(test)]
 mod tests {
-    use super::{OrderKey, OrderKeyError};
+    use super::{ALPHABET, OrderKey, OrderKeyError};
     use alloc::vec::Vec;
+    use proptest::prelude::*;
 
     fn key(bytes: &[u8]) -> OrderKey {
         OrderKey::parse(bytes).expect("valid fixture key")
+    }
+
+    /// Arbitrary valid keys: 1..=64 bytes from the `base-62` alphabet.
+    fn key_strategy() -> impl Strategy<Value = Vec<u8>> {
+        proptest::collection::vec(proptest::sample::select(ALPHABET.as_slice()), 1..=64)
+    }
+
+    /// True when no key of length `1..=5` over the seeded alphabet fits
+    /// strictly between `left` and `right`.
+    fn no_small_witness(left: &[u8], right: &[u8]) -> bool {
+        !keys_up_to(5)
+            .iter()
+            .any(|candidate| left < candidate.as_slice() && candidate.as_slice() < right)
     }
 
     /// Every non-empty key of length `1..=max_len` over the seeded alphabet
@@ -380,6 +394,44 @@ mod tests {
                 assert!(a < middle, "{a:?} < {middle:?}");
                 assert!(middle < b, "{middle:?} < {b:?}");
                 assert!(OrderKey::parse(middle.as_bytes()).is_some());
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn randomized_pairs_obey_the_between_contract(
+            left in key_strategy(),
+            right in key_strategy(),
+        ) {
+            let a = key(&left);
+            let b = key(&right);
+            match OrderKey::between(Some(&a), Some(&b)) {
+                Ok(middle) => {
+                    prop_assert!(a < middle, "{a:?} < {middle:?}");
+                    prop_assert!(middle < b, "{middle:?} < {b:?}");
+                    prop_assert!(middle.as_bytes().len() <= OrderKey::MAX_LEN);
+                }
+                Err(OrderKeyError::InvalidOrder) => prop_assert!(a >= b),
+                Err(OrderKeyError::Exhausted) => {
+                    prop_assert!(a < b);
+                    prop_assert!(no_small_witness(a.as_bytes(), b.as_bytes()));
+                }
+            }
+        }
+
+        #[test]
+        fn randomized_append_after_stays_above_and_bounded(previous in key_strategy()) {
+            let prev = key(&previous);
+            match OrderKey::append_after(Some(&prev)) {
+                Ok(next) => {
+                    prop_assert!(prev < next);
+                    prop_assert!(next.as_bytes().len() <= OrderKey::MAX_LEN);
+                }
+                Err(OrderKeyError::Exhausted) => {}
+                Err(OrderKeyError::InvalidOrder) => {
+                    prop_assert!(false, "append_after cannot report InvalidOrder");
+                }
             }
         }
     }

@@ -2,7 +2,7 @@ version = 1
 
 [[test]]
 path = "crates/fastform-api/src/geometry.rs"
-sha256 = "6a28963175b1c823dee62b99f4d9f5a3d54dc70ddf75614758a825ce9aac96ee"
+sha256 = "b51272e416524fd5264a197212443dd9cf38967c925abc551e6bb12d1ed4ea67"
 kind = "unit"
 invariant = "geometry"
 red_commit = ""
@@ -20,7 +20,7 @@ reason = "greenfield: M1 api scalars"
 
 [[test]]
 path = "crates/fastform-api/src/order.rs"
-sha256 = "3ed3b7cc4871a4138b04fc969884ec5b553b61d3acfeecf898ff4d8cd9de13e4"
+sha256 = "bc14f74842818811ee650860be36c2e4d386ee95f9ba03baa63b6b0a63076c33"
 kind = "unit"
 invariant = "order"
 red_commit = ""
@@ -29,7 +29,7 @@ reason = "greenfield: M1 api scalars"
 
 [[test]]
 path = "crates/fastform-api/src/version.rs"
-sha256 = "9865041a7c491e7fc98863613f177d40917568764e0b13d60e55384918d56a6f"
+sha256 = "1046bfdb5fd2ff91845d942437ccd26dee41fb67887d43b401f4ea49b945424c"
 kind = "unit"
 invariant = "version"
 red_commit = ""

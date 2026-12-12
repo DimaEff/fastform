@@ -9,5 +9,8 @@ publish = false
 [dependencies]
 fastform-math = { version = "0.1.0", path = "../fastform-math" }
 
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true
