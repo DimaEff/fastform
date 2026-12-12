@@ -9,6 +9,7 @@
 //! - `mise.toml`
 //! - `.config/supply-chain.toml`
 //! - `.config/nextest.toml`
+//! - `.config/tool-versions.toml`
 //! - `.cargo/**`
 //! - `.ast-grep/**`
 //! - `.github/workflows/**`
@@ -41,7 +42,7 @@ pub const POLICY_FILE: &str = ".config/policy.blake3";
 
 /// Files and directories covered by the digest; the module doc is the
 /// authoritative list.
-pub const PROTECTED: [&str; 12] = [
+pub const PROTECTED: [&str; 13] = [
     "Cargo.toml",
     "clippy.toml",
     "deny.toml",
@@ -49,6 +50,7 @@ pub const PROTECTED: [&str; 12] = [
     "mise.toml",
     ".config/supply-chain.toml",
     ".config/nextest.toml",
+    ".config/tool-versions.toml",
     ".cargo",
     ".ast-grep",
     ".github/workflows",

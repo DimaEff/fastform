@@ -235,6 +235,7 @@ fn mutable_manifests_are_outside_the_digest_and_hooks_are_inside() {
         ("Cargo.toml", "[workspace]\nresolver = \"3\"\n"),
         ("xtask/Cargo.toml", "[package]\nname = \"xtask\"\n"),
         (".config/nextest.toml", "[profile.default]\n"),
+        (".config/tool-versions.toml", "[tools]\n"),
         (".config/supply-chain.toml", "[policy]\n"),
         (".config/policy.blake3", "self\n"),
         (".githooks/pre-push", "#!/bin/sh\n"),
