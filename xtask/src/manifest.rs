@@ -1,0 +1,862 @@
+//! The test manifest: which product tests are protected, their hashes, and
+//! the red commit that proves each one failed before the implementation.
+//!
+//! Only product crates (`crates/*`) are governed. `xtask/tests` implements the
+//! gate itself, is exercised by `cargo test -p xtask`, and stays outside the
+//! manifest: M0 bootstraps the mechanism with an empty manifest and later
+//! tasks record their product tests as red evidence appears (plan/55 task 6,
+//! controller ruling 5).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+use std::process::Command as ProcessCommand;
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use walkdir::WalkDir;
+
+use crate::checks::Violation;
+use crate::git;
+
+/// Repository-relative path of the manifest.
+pub const MANIFEST_PATH: &str = ".config/test-manifest.toml";
+
+/// Manifest schema version understood by this binary.
+pub const VERSION: u32 = 1;
+
+/// Package name of the tooling crate; its tests are not protected product tests.
+const TOOLING_PACKAGE: &str = "xtask";
+
+/// One protected test.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    /// Repository-relative path, with `/` separators.
+    pub path: String,
+    /// SHA-256 of the file contents, lowercase hexadecimal.
+    pub sha256: String,
+    /// Whether the test lives in `src` or in `tests`.
+    pub kind: Kind,
+    /// Invariant the test protects; M0 accepts the file stem.
+    pub invariant: String,
+    /// Commit on which the test was proven red; filled by `record`.
+    #[serde(default)]
+    pub red_commit: String,
+}
+
+/// Where a protected test lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// A test inside a crate's `src` directory.
+    Unit,
+    /// A file directly under a crate's `tests` directory.
+    Integration,
+}
+
+/// The whole manifest file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    /// Schema version; must be [`VERSION`].
+    pub version: u32,
+    /// Protected tests, sorted by path.
+    #[serde(default, rename = "test", skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<Entry>,
+}
+
+impl Manifest {
+    /// An empty manifest at the current version.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            version: VERSION,
+            tests: Vec::new(),
+        }
+    }
+
+    /// Reads `.config/test-manifest.toml` from `root`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file is missing, unreadable, or is not valid TOML for
+    /// this schema.
+    pub fn load(root: &Path) -> Result<Self> {
+        let path = root.join(MANIFEST_PATH);
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("failed to parse {}", path.display()))
+    }
+
+    /// Writes the manifest to `root`, creating `.config` when needed.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the manifest cannot be serialized or written.
+    pub fn save(&self, root: &Path) -> Result<()> {
+        let mut text = toml::to_string_pretty(self).context("failed to serialize test manifest")?;
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let path = root.join(MANIFEST_PATH);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create {}", parent.display()))?;
+        }
+        std::fs::write(&path, text).with_context(|| format!("failed to write {}", path.display()))
+    }
+}
+
+/// SHA-256 of a file's bytes, lowercase hexadecimal.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read.
+pub fn sha256_file(path: &Path) -> Result<String> {
+    let bytes =
+        std::fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    Ok(sha256_bytes(&bytes))
+}
+
+/// SHA-256 of `bytes`, lowercase hexadecimal.
+#[must_use]
+pub fn sha256_bytes(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut encoded = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(encoded, "{byte:02x}");
+    }
+    encoded
+}
+
+/// True when `text` is exactly 40 lowercase hexadecimal characters.
+#[must_use]
+pub fn is_commit_sha(text: &str) -> bool {
+    text.len() == 40
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// True when `text` is exactly 64 lowercase hexadecimal characters.
+#[must_use]
+pub fn is_sha256(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Every product test file in the workspace, mapped to its kind.
+///
+/// Integration tests come from the test targets `cargo metadata` reports;
+/// unit tests are `src` files that carry a test marker, because cargo metadata
+/// names only the crate root, not every module holding `#[test]`.
+///
+/// # Errors
+///
+/// Fails when `cargo metadata` cannot run, exits non-zero, or prints output
+/// this binary cannot parse.
+pub fn discover(root: &Path) -> Result<BTreeMap<String, Kind>> {
+    let metadata = cargo_metadata(root)?;
+    let mut tests = BTreeMap::new();
+
+    for package in metadata
+        .packages
+        .iter()
+        .filter(|package| metadata.workspace_members.contains(&package.id))
+        .filter(|package| package.name != TOOLING_PACKAGE)
+    {
+        for target in &package.targets {
+            if target.kind.iter().any(|kind| kind == "test")
+                && let Some(path) =
+                    relative_path(&metadata.workspace_root, Path::new(&target.src_path))
+            {
+                tests.insert(path, Kind::Integration);
+            }
+        }
+
+        let Some(package_root) = Path::new(&package.manifest_path).parent() else {
+            continue;
+        };
+        let src = package_root.join("src");
+        if !src.is_dir() {
+            continue;
+        }
+        for entry in WalkDir::new(&src) {
+            let entry = entry.with_context(|| format!("failed to walk {}", src.display()))?;
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if path.extension().is_none_or(|extension| extension != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("failed to read {}", path.display()))?;
+            if has_test_markers(&text)
+                && let Some(relative) = relative_path(&metadata.workspace_root, path)
+            {
+                tests.insert(relative, Kind::Unit);
+            }
+        }
+    }
+
+    Ok(tests)
+}
+
+/// Package name that owns `test` in `root`'s workspace.
+///
+/// `red-check` scopes nextest to this package: `--test <stem>` alone is
+/// ambiguous when two crates use the same file name, and `--lib` without a
+/// package would run every crate's unit tests.
+///
+/// # Errors
+///
+/// Fails when `cargo metadata` cannot run or no workspace package contains the
+/// path.
+pub fn package_for(root: &Path, test: &str) -> Result<String> {
+    let metadata = cargo_metadata(root)?;
+    let absolute = Path::new(&metadata.workspace_root).join(test);
+    for package in metadata
+        .packages
+        .iter()
+        .filter(|package| metadata.workspace_members.contains(&package.id))
+    {
+        let Some(package_root) = Path::new(&package.manifest_path).parent() else {
+            continue;
+        };
+        if absolute.starts_with(package_root) {
+            return Ok(package.name.clone());
+        }
+    }
+    bail!("no workspace package owns `{test}`")
+}
+
+/// Builds a manifest for the current tree, preserving existing red evidence.
+///
+/// A new entry gets an empty `red_commit`: `record` fills it from red-phase
+/// evidence, and `check` refuses the entry until it is filled. Generation
+/// never invents provenance from `HEAD`.
+///
+/// # Errors
+///
+/// Fails when the existing manifest is unreadable or malformed, when the
+/// workspace cannot be enumerated, or when a test file cannot be hashed.
+pub fn generate(root: &Path) -> Result<Manifest> {
+    let existing = if root.join(MANIFEST_PATH).is_file() {
+        Manifest::load(root)?
+    } else {
+        Manifest::empty()
+    };
+    ensure!(
+        existing.version == VERSION,
+        "unsupported manifest version {}; expected {VERSION}",
+        existing.version
+    );
+
+    let mut tests = Vec::new();
+    for (path, kind) in discover(root)? {
+        let old = existing.tests.iter().find(|entry| entry.path == path);
+        tests.push(Entry {
+            sha256: sha256_file(&root.join(&path))?,
+            invariant: old
+                .filter(|entry| !entry.invariant.trim().is_empty())
+                .map_or_else(|| invariant_for(&path), |entry| entry.invariant.clone()),
+            red_commit: old.map_or_else(String::new, |entry| entry.red_commit.clone()),
+            path,
+            kind,
+        });
+    }
+
+    Ok(Manifest {
+        version: VERSION,
+        tests,
+    })
+}
+
+/// Checks the manifest, optionally restricting hash checks to the git index.
+///
+/// Without `staged`, every product test file must be recorded with its current
+/// hash. With `staged`, only test files staged in the index are compared, so
+/// the check can run in a pre-commit hook: every staged product test must be
+/// recorded with the hash of its index blob. Without `staged`, every recorded
+/// entry is verified against its file; unrecorded tests are left to the guard,
+/// which knows which files are genuinely new (M0 starts with an empty
+/// manifest, controller ruling 5).
+#[must_use]
+pub fn check(root: &Path, staged: bool) -> Vec<Violation> {
+    let manifest = match Manifest::load(root) {
+        Ok(manifest) => manifest,
+        Err(error) => return vec![violation("test-manifest", error.to_string())],
+    };
+    let mut violations = validate_entries(root, &manifest);
+
+    let discovered = match discover(root) {
+        Ok(discovered) => discovered,
+        Err(error) => {
+            violations.push(violation("test-manifest", error.to_string()));
+            return violations;
+        }
+    };
+
+    if staged {
+        let staged_paths = match staged_test_files(root) {
+            Ok(paths) => paths,
+            Err(error) => {
+                violations.push(violation("test-manifest", error.to_string()));
+                return violations;
+            }
+        };
+        for path in staged_paths {
+            let Some(kind) = discovered.get(&path) else {
+                continue;
+            };
+            let Some(entry) = manifest.tests.iter().find(|entry| entry.path == path) else {
+                violations.push(violation("test-unrecorded", path));
+                continue;
+            };
+            violations.extend(compare_kind(entry, *kind));
+            match sha256_index_file(root, &path) {
+                Ok(actual) if actual != entry.sha256 => violations.push(violation(
+                    "test-drift",
+                    format!("{path}: staged hash differs from the manifest"),
+                )),
+                Ok(_) => {}
+                Err(error) => violations.push(violation("test-manifest", error.to_string())),
+            }
+        }
+    } else {
+        for entry in &manifest.tests {
+            let Some(kind) = discovered.get(&entry.path) else {
+                violations.push(violation(
+                    "test-stale",
+                    format!("{}: manifest entry is not a current test file", entry.path),
+                ));
+                continue;
+            };
+            violations.extend(compare_kind(entry, *kind));
+            match sha256_file(&root.join(&entry.path)) {
+                Ok(actual) if actual != entry.sha256 => violations.push(violation(
+                    "test-drift",
+                    format!("{}: file hash differs from the manifest", entry.path),
+                )),
+                Ok(_) => {}
+                Err(error) => violations.push(violation("test-manifest", error.to_string())),
+            }
+        }
+    }
+
+    violations
+}
+
+/// Reports a manifest entry whose kind disagrees with the file's location.
+fn compare_kind(entry: &Entry, kind: Kind) -> Option<Violation> {
+    (entry.kind != kind).then(|| {
+        violation(
+            "test-entry",
+            format!(
+                "{}: manifest kind does not match the file's location",
+                entry.path
+            ),
+        )
+    })
+}
+
+/// Registry adapter for the L1 check: validate everything staged for commit.
+///
+/// # Errors
+///
+/// Never fails; findings are violations.
+pub fn run_staged(root: &Path) -> Result<Vec<Violation>> {
+    Ok(check(root, true))
+}
+
+/// Validates the manifest's own fields, independent of the working tree.
+fn validate_entries(root: &Path, manifest: &Manifest) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    if manifest.version != VERSION {
+        violations.push(violation(
+            "test-manifest",
+            format!(
+                "{}: unsupported version {}; expected {VERSION}",
+                MANIFEST_PATH, manifest.version
+            ),
+        ));
+    }
+
+    let mut seen = BTreeSet::new();
+    for entry in &manifest.tests {
+        if !seen.insert(entry.path.clone()) {
+            violations.push(violation(
+                "test-entry",
+                format!("{}: duplicate manifest entry", entry.path),
+            ));
+        }
+        if let Some(reason) = relative_path_problem(&entry.path) {
+            violations.push(violation("test-entry", format!("{}: {reason}", entry.path)));
+            continue;
+        }
+        if kind_for_path(&entry.path) != Some(entry.kind) {
+            violations.push(violation(
+                "test-entry",
+                format!("{}: kind does not match the file's location", entry.path),
+            ));
+        }
+        if !is_sha256(&entry.sha256) {
+            violations.push(violation(
+                "test-entry",
+                format!("{}: sha256 is not 64 lowercase hex characters", entry.path),
+            ));
+        }
+        if entry.invariant.trim().is_empty() {
+            violations.push(violation(
+                "test-entry",
+                format!("{}: invariant must not be empty", entry.path),
+            ));
+        }
+        violations.extend(validate_red_commit(root, entry));
+    }
+
+    violations
+}
+
+/// Validates that `red_commit` is present and resolves to a real commit.
+fn validate_red_commit(root: &Path, entry: &Entry) -> Option<Violation> {
+    if entry.red_commit.is_empty() {
+        return Some(violation(
+            "test-red-commit",
+            format!(
+                "{}: missing red_commit; run `test-manifest record`",
+                entry.path
+            ),
+        ));
+    }
+    if !is_commit_sha(&entry.red_commit) {
+        return Some(violation(
+            "test-red-commit",
+            format!(
+                "{}: red_commit {} is not a 40-character commit hash",
+                entry.path, entry.red_commit
+            ),
+        ));
+    }
+    match git::is_commit(root, &entry.red_commit) {
+        Ok(true) => None,
+        Ok(false) => Some(violation(
+            "test-red-commit",
+            format!(
+                "{}: red_commit {} is not a commit in this repository",
+                entry.path, entry.red_commit
+            ),
+        )),
+        Err(error) => Some(violation("test-manifest", error.to_string())),
+    }
+}
+
+/// Test files staged in the index, additions and modifications only.
+fn staged_test_files(root: &Path) -> Result<Vec<String>> {
+    let output = git::text(
+        root,
+        &[
+            "diff",
+            "--cached",
+            "--name-only",
+            "--diff-filter=ACMR",
+            "-z",
+        ],
+    )?;
+    Ok(output
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// SHA-256 of the index blob for `path`, i.e. what the next commit will hold.
+fn sha256_index_file(root: &Path, path: &str) -> Result<String> {
+    let output = git::output(root, &["show", &format!(":{path}")])?;
+    ensure!(
+        output.status.success(),
+        "failed to read staged `{path}`: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(sha256_bytes(&output.stdout))
+}
+
+/// The parts of `cargo metadata --no-deps` this module needs.
+#[derive(Debug, Deserialize)]
+struct Metadata {
+    packages: Vec<Package>,
+    workspace_members: Vec<String>,
+    workspace_root: String,
+}
+
+/// One workspace package.
+#[derive(Debug, Deserialize)]
+struct Package {
+    id: String,
+    name: String,
+    manifest_path: String,
+    targets: Vec<Target>,
+}
+
+/// One build target of a package.
+#[derive(Debug, Deserialize)]
+struct Target {
+    kind: Vec<String>,
+    src_path: String,
+}
+
+/// Runs `cargo metadata --no-deps` and parses it.
+fn cargo_metadata(root: &Path) -> Result<Metadata> {
+    let output = ProcessCommand::new("cargo")
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(root)
+        .output()
+        .with_context(|| format!("failed to run `cargo metadata` in {}", root.display()))?;
+    ensure!(
+        output.status.success(),
+        "`cargo metadata` exited with {}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    serde_json::from_slice(&output.stdout).context("failed to parse `cargo metadata` output")
+}
+
+/// Repository-relative path with `/` separators.
+fn relative_path(workspace_root: &str, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(workspace_root).ok()?;
+    let parts = relative
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => part.to_str().map(str::to_owned),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+/// Whether a source file contains test code.
+fn has_test_markers(text: &str) -> bool {
+    text.contains("#[test]") || text.contains("#[cfg(test)]")
+}
+
+/// The M0 invariant name: the file stem.
+fn invariant_for(path: &str) -> String {
+    Path::new(path)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or(path)
+        .to_owned()
+}
+
+/// Checks that a manifest path is relative, stays under `crates/`, and points
+/// at `src` or `tests`.
+fn relative_path_problem(path: &str) -> Option<&'static str> {
+    if path.is_empty() {
+        return Some("path is empty");
+    }
+    let path = Path::new(path);
+    if path.is_absolute() {
+        return Some("path must be relative to the repository root");
+    }
+    if path
+        .components()
+        .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Some("path must not contain `.` or `..`");
+    }
+    if !path.starts_with("crates") {
+        return Some("only product crates under `crates/` are protected");
+    }
+    if kind_for_path(path.to_str().unwrap_or_default()).is_none() {
+        return Some("path must be a crate `src` or `tests` file");
+    }
+    None
+}
+
+/// The kind implied by a path's location.
+fn kind_for_path(path: &str) -> Option<Kind> {
+    let path = Path::new(path);
+    if path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|parent| parent == "tests")
+    {
+        return Some(Kind::Integration);
+    }
+    if path
+        .components()
+        .any(|component| component.as_os_str() == "src")
+    {
+        return Some(Kind::Unit);
+    }
+    None
+}
+
+/// Command-wide or file-specific violation with no source line.
+fn violation(rule: &'static str, path: impl Into<PathBuf>) -> Violation {
+    Violation {
+        path: path.into(),
+        line: 0,
+        rule,
+    }
+}
+
+/// Arguments of `xtask test-manifest`.
+#[derive(Debug, clap::Args)]
+pub struct Args {
+    /// Repository root.
+    #[arg(long, global = true, value_name = "PATH", default_value = ".")]
+    root: PathBuf,
+    /// Operation to run.
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// `test-manifest` subcommands.
+#[derive(Debug, clap::Subcommand)]
+enum Command {
+    /// Rebuild the manifest from the workspace, keeping recorded evidence.
+    Generate,
+    /// Fail on a stale hash, an unrecorded test, or missing red evidence.
+    Check(CheckArgs),
+    /// Record the red commit from a `red-check` evidence file.
+    Record(RecordArgs),
+}
+
+/// Arguments of `test-manifest check`.
+#[derive(Debug, clap::Args)]
+struct CheckArgs {
+    /// Compare only test files staged in the index.
+    #[arg(long)]
+    staged: bool,
+}
+
+/// Arguments of `test-manifest record`.
+#[derive(Debug, clap::Args)]
+struct RecordArgs {
+    /// Repository-relative path of the test.
+    #[arg(long)]
+    test: String,
+    /// JSON evidence written by `xtask red-check`.
+    #[arg(long)]
+    evidence: PathBuf,
+}
+
+/// Runs `test-manifest generate|check|record`.
+///
+/// # Errors
+///
+/// Returns an error on a manifest violation or when the evidence or workspace
+/// cannot be read.
+pub fn run(args: &Args) -> Result<()> {
+    match &args.command {
+        Command::Generate => {
+            let manifest = generate(&args.root)?;
+            manifest.save(&args.root)?;
+            println!(
+                "test-manifest: wrote {} entries to {MANIFEST_PATH}",
+                manifest.tests.len()
+            );
+            Ok(())
+        }
+        Command::Check(check) => run_check(&args.root, check.staged),
+        Command::Record(record) => record_red(&args.root, &record.test, &record.evidence),
+    }
+}
+
+/// Runs the check and prints its violations.
+fn run_check(root: &Path, staged: bool) -> Result<()> {
+    let violations = check(root, staged);
+    for violation in &violations {
+        eprintln!(
+            "{}: {} (line {})",
+            violation.rule,
+            violation.path.display(),
+            violation.line
+        );
+    }
+    if violations.is_empty() {
+        let scope = if staged { "staged" } else { "working tree" };
+        println!("test-manifest: ok ({scope})");
+        return Ok(());
+    }
+    bail!("{} test-manifest violation(s)", violations.len())
+}
+
+/// Fields `red-check` writes into its evidence file.
+#[derive(Debug, Deserialize)]
+struct Evidence {
+    test: String,
+    parent_sha: String,
+    command: String,
+    exit_code: i32,
+    stderr_sha256: String,
+    assertion: String,
+    toolchain: String,
+    #[serde(default)]
+    accepted: bool,
+}
+
+/// Validates red evidence and copies its parent commit into the entry.
+fn record_red(root: &Path, test: &str, evidence_path: &Path) -> Result<()> {
+    let raw = std::fs::read_to_string(evidence_path)
+        .with_context(|| format!("failed to read {}", evidence_path.display()))?;
+    let evidence: Evidence = serde_json::from_str(&raw)
+        .with_context(|| format!("failed to parse {}", evidence_path.display()))?;
+
+    ensure!(
+        evidence.accepted,
+        "evidence was rejected by red-check; the test did not fail on the parent"
+    );
+    ensure!(
+        evidence.test == test,
+        "evidence is for `{}`, not `{test}`",
+        evidence.test
+    );
+    ensure!(
+        evidence.exit_code != 0,
+        "evidence exit_code must be non-zero"
+    );
+    ensure!(
+        !evidence.command.trim().is_empty(),
+        "evidence command is empty"
+    );
+    ensure!(
+        !evidence.assertion.trim().is_empty(),
+        "evidence assertion is empty"
+    );
+    ensure!(
+        !evidence.toolchain.trim().is_empty(),
+        "evidence toolchain is empty"
+    );
+    ensure!(
+        is_sha256(&evidence.stderr_sha256),
+        "evidence stderr_sha256 is not a SHA-256"
+    );
+    ensure!(
+        is_commit_sha(&evidence.parent_sha) && git::is_commit(root, &evidence.parent_sha)?,
+        "evidence parent_sha is not a commit in this repository"
+    );
+
+    let mut manifest = Manifest::load(root)?;
+    let entry = manifest
+        .tests
+        .iter_mut()
+        .find(|entry| entry.path == test)
+        .with_context(|| {
+            format!("no manifest entry for `{test}`; run `test-manifest generate` first")
+        })?;
+    entry.red_commit = evidence.parent_sha;
+    manifest.save(root)?;
+    println!("test-manifest: recorded red_commit for {test}");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Kind, MANIFEST_PATH, Manifest, kind_for_path, relative_path_problem, sha256_bytes,
+        sha256_file,
+    };
+
+    #[test]
+    fn sha256_matches_known_vectors() {
+        assert_eq!(
+            sha256_bytes(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_bytes(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn sha256_file_hashes_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x");
+        std::fs::write(&path, "abc").unwrap();
+        assert_eq!(sha256_file(&path).unwrap(), sha256_bytes(b"abc"));
+    }
+
+    #[test]
+    fn manifest_round_trips_through_toml() {
+        let text = r#"
+version = 1
+
+[[test]]
+path = "crates/demo/tests/red.rs"
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "integration"
+invariant = "red"
+red_commit = "0123456789abcdef0123456789abcdef01234567"
+"#;
+        let manifest: Manifest = toml::from_str(text).unwrap();
+        assert_eq!(manifest.tests.len(), 1);
+        assert_eq!(manifest.tests[0].kind, Kind::Integration);
+        assert_eq!(manifest.tests[0].invariant, "red");
+
+        let dir = tempfile::tempdir().unwrap();
+        manifest.save(dir.path()).unwrap();
+        let loaded = Manifest::load(dir.path()).unwrap();
+        assert_eq!(loaded.tests.len(), 1);
+        assert_eq!(loaded.tests[0].path, "crates/demo/tests/red.rs");
+        assert!(dir.path().join(MANIFEST_PATH).is_file());
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        assert!(toml::from_str::<Manifest>("version = 1\nbogus = true\n").is_err());
+        let entry = r#"
+version = 1
+[[test]]
+path = "crates/demo/tests/red.rs"
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "integration"
+invariant = "red"
+bogus = "x"
+"#;
+        assert!(toml::from_str::<Manifest>(entry).is_err());
+    }
+
+    #[test]
+    fn kind_follows_the_location() {
+        assert_eq!(
+            kind_for_path("crates/demo/tests/red.rs"),
+            Some(Kind::Integration)
+        );
+        assert_eq!(kind_for_path("crates/demo/src/lib.rs"), Some(Kind::Unit));
+        assert_eq!(
+            kind_for_path("crates/demo/src/deep/tests.rs"),
+            Some(Kind::Unit)
+        );
+        assert_eq!(kind_for_path("scripts/red.rs"), None);
+    }
+
+    #[test]
+    fn manifest_paths_fail_closed() {
+        assert!(relative_path_problem("crates/demo/tests/red.rs").is_none());
+        for bad in [
+            "",
+            "/abs/tests/red.rs",
+            "../crates/demo/tests/red.rs",
+            "crates/../demo/tests/red.rs",
+            "xtask/tests/red.rs",
+            "crates/demo/red.rs",
+        ] {
+            assert!(
+                relative_path_problem(bad).is_some(),
+                "`{bad}` must be rejected"
+            );
+        }
+    }
+}

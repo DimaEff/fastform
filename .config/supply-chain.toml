@@ -29,6 +29,9 @@ allow = [
   "cpufeatures",
   # Detects MemorySanitizer builds for `tempfile`'s unpredictable temp names.
   "getrandom",
+  # Probes rustc compatibility for the digest buffer `sha2` uses; the build
+  # script itself is driven by `version_check`.
+  "generic-array",
   # Detects target ABI, symbol versions, and cfg values for the platform libc.
   "libc",
   # Probes rustc with autocfg for `f64::total_cmp` support so the float trait

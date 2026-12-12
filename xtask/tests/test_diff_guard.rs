@@ -1,0 +1,393 @@
+//! `xtask test-diff-guard`: reviewed tests are immutable unless the head
+//! commit says `test-change`.
+//!
+//! Each fixture is a real git repository with a git history: the guard reads
+//! the manifest at `--base`, the manifest in the working tree, and the test
+//! files `cargo metadata` reports.
+
+use std::path::Path;
+use std::process::{Command as StdCommand, Output};
+
+use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
+use predicates::str::contains;
+use xtask::checks::{CHECKS, Level};
+use xtask::manifest::{Entry, Kind, Manifest, sha256_file};
+
+/// Returns a command for the compiled `xtask` binary.
+fn xtask() -> Command {
+    Command::cargo_bin("xtask").unwrap()
+}
+
+/// Runs git in `root` and fails the test on a non-zero exit.
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = StdCommand::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed in {}:\n{}",
+        root.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// Adds and commits everything in `root` with a fixed identity.
+fn commit_all(root: &Path, message: &str) -> String {
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=guard test",
+            "-c",
+            "user.email=guard@example.com",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+    );
+    git(root, &["rev-parse", "HEAD"])
+}
+
+/// A recorded test the fixtures can read, modify, or delete.
+const KEEP: &str = "crates/demo/tests/keep.rs";
+
+/// One recorded test to write into the manifest.
+struct Recorded<'a> {
+    path: &'a str,
+    kind: Kind,
+    red_commit: &'a str,
+}
+
+/// A throwaway workspace with one product crate.
+struct Repo {
+    dir: tempfile::TempDir,
+}
+
+impl Repo {
+    /// Builds a `crates/demo` workspace with an empty manifest and commits it.
+    fn plain() -> Self {
+        Self::plain_on("main")
+    }
+
+    /// Same as [`Repo::plain`] but on the given initial branch.
+    fn plain_on(branch: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("crates/demo/src")).unwrap();
+        std::fs::create_dir_all(root.join("crates/demo/tests")).unwrap();
+        std::fs::create_dir_all(root.join(".config")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("crates/demo/Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("crates/demo/src/lib.rs"), "").unwrap();
+        std::fs::write(root.join(".config/test-manifest.toml"), "version = 1\n").unwrap();
+        git(root, &["init", "-q", "-b", branch]);
+        Repo { dir }
+    }
+
+    /// Adds `crates/demo/tests/keep.rs`, records it, and returns the base
+    /// commit that contains the recorded test.
+    fn with_recorded_test() -> (Self, String) {
+        let repo = Self::plain();
+        std::fs::write(
+            repo.path().join(KEEP),
+            "#[test]\nfn keep() {\n    assert!(true);\n}\n",
+        )
+        .unwrap();
+        let seed = commit_all(repo.path(), "seed the protected test");
+        repo.record(&[Recorded {
+            path: KEEP,
+            kind: Kind::Integration,
+            red_commit: &seed,
+        }]);
+        let base = commit_all(repo.path(), "test: record keep");
+        (repo, base)
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Writes the manifest with one entry per recorded test.
+    fn record(&self, tests: &[Recorded<'_>]) {
+        let entries = tests
+            .iter()
+            .map(|recorded| Entry {
+                path: recorded.path.to_owned(),
+                sha256: sha256_file(&self.path().join(recorded.path)).unwrap(),
+                kind: recorded.kind,
+                invariant: file_stem(recorded.path),
+                red_commit: recorded.red_commit.to_owned(),
+            })
+            .collect();
+        Manifest {
+            version: 1,
+            tests: entries,
+        }
+        .save(self.path())
+        .unwrap();
+    }
+
+    fn commit(&self, message: &str) -> String {
+        commit_all(self.path(), message)
+    }
+}
+
+/// File stem without the `.rs` suffix, used as the M0 invariant name.
+fn file_stem(path: &str) -> String {
+    Path::new(path)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or(path)
+        .to_owned()
+}
+
+/// Runs the guard against `base` in `repo` and returns the raw output.
+fn run_guard(repo: &Repo, base: &str) -> Output {
+    xtask()
+        .args(["test-diff-guard", "--base", base, "--root"])
+        .arg(repo.path())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn added_test_is_allowed_when_recorded() {
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::write(
+        repo.path().join("crates/demo/tests/new.rs"),
+        "#[test]\nfn new_test() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: "crates/demo/tests/new.rs",
+        kind: Kind::Integration,
+        red_commit: &base,
+    }]);
+    repo.commit("test: add new test");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "a recorded new test must be allowed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn legacy_test_without_an_entry_is_allowed() {
+    // The base manifest exists but does not cover a test that already existed
+    // there. M0 does not invent red evidence for pre-mechanism tests.
+    let repo = Repo::plain();
+    std::fs::write(
+        repo.path().join("crates/demo/tests/legacy.rs"),
+        "#[test]\nfn legacy() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    let base = repo.commit("seed an unrecorded legacy test");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "a test that predates the manifest must not be forced into it:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn bootstrap_without_a_base_manifest_allows_new_tests() {
+    // `main` predates the manifest: M0 bootstraps the mechanism with an empty
+    // manifest, so the first comparison cannot demand recording.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("crates/demo/src")).unwrap();
+    std::fs::create_dir_all(root.join("crates/demo/tests")).unwrap();
+    std::fs::create_dir_all(root.join(".config")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("crates/demo/Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("crates/demo/src/lib.rs"), "").unwrap();
+    git(root, &["init", "-q", "-b", "main"]);
+    let base = commit_all(root, "seed before the manifest existed");
+    std::fs::write(
+        root.join("crates/demo/tests/new.rs"),
+        "#[test]\nfn new_test() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    std::fs::write(root.join(".config/test-manifest.toml"), "version = 1\n").unwrap();
+    commit_all(root, "test: add a first test");
+
+    let output = xtask()
+        .args(["test-diff-guard", "--base", &base, "--root"])
+        .arg(root)
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "the bootstrap comparison must not require recording:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn unrecorded_new_test_is_rejected() {
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::write(
+        repo.path().join("crates/demo/tests/new.rs"),
+        "#[test]\nfn new_test() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    repo.commit("test: add unrecorded test");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-unrecorded") && stderr.contains("crates/demo/tests/new.rs"),
+        "a new test missing from the manifest must be rejected: {stderr}"
+    );
+}
+
+#[test]
+fn modified_test_is_rejected() {
+    let (repo, base) = Repo::with_recorded_test();
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(false);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &base,
+    }]);
+    repo.commit("fix: weaken the protected test");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-modified") && stderr.contains(KEEP),
+        "a modified reviewed test must be rejected: {stderr}"
+    );
+}
+
+#[test]
+fn test_change_message_allows_modification() {
+    let (repo, base) = Repo::with_recorded_test();
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(false);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &base,
+    }]);
+    repo.commit("fix: correct keep (test-change)");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "an explicit `test-change` commit may modify a reviewed test:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn deleted_test_is_rejected() {
+    let (repo, base) = Repo::with_recorded_test();
+    std::fs::remove_file(repo.path().join(KEEP)).unwrap();
+    repo.record(&[]);
+    repo.commit("chore: delete the protected test");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-deleted") && stderr.contains(KEEP),
+        "a deleted reviewed test must be rejected: {stderr}"
+    );
+}
+
+#[test]
+fn unavailable_base_is_a_violation() {
+    let repo = Repo::plain_on("trunk");
+    repo.commit("seed the workspace");
+
+    let output = run_guard(&repo, "main");
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("main") && stderr.contains("revision"),
+        "an unavailable base must fail closed, not pass: {stderr}"
+    );
+}
+
+#[test]
+fn guard_is_registered_at_l2() {
+    let check = CHECKS
+        .iter()
+        .find(|check| check.name == "test_diff_guard")
+        .expect("`test_diff_guard` must be registered");
+    assert_eq!(check.level, Level::L2);
+}
+
+#[test]
+fn verify_wires_the_guard() {
+    let (repo, base) = Repo::with_recorded_test();
+    // The registry compares against `main`, so the unreviewed change must live
+    // on a branch; committing it on `main` would move the baseline itself.
+    git(repo.path(), &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(false);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &base,
+    }]);
+    repo.commit("fix: weaken the protected test");
+
+    xtask()
+        .args(["verify", "--only", "test_diff_guard", "--root"])
+        .arg(repo.path())
+        .assert()
+        .code(1)
+        .stderr(contains("test-modified").and(contains(KEEP)));
+}

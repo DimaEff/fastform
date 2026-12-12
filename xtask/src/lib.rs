@@ -7,4 +7,8 @@
 
 pub mod checks;
 pub mod doctor;
+mod git;
+pub mod manifest;
+pub mod red_check;
+pub mod test_diff_guard;
 pub mod verify;

@@ -11,6 +11,8 @@ use std::process::Command;
 use anyhow::Result;
 use serde::Serialize;
 
+use crate::{manifest, test_diff_guard};
+
 pub mod ast_grep;
 pub mod build_scripts;
 pub mod cfg;
@@ -104,6 +106,11 @@ pub const CHECKS: &[Check] = &[
         run: insta::run,
     },
     Check {
+        name: "test_manifest",
+        level: Level::L1,
+        run: manifest::run_staged,
+    },
+    Check {
         name: "compile",
         level: Level::L2,
         run: compile::check,
@@ -142,6 +149,11 @@ pub const CHECKS: &[Check] = &[
         name: "shear",
         level: Level::L2,
         run: shear::check,
+    },
+    Check {
+        name: "test_diff_guard",
+        level: Level::L2,
+        run: test_diff_guard::run_main,
     },
 ];
 

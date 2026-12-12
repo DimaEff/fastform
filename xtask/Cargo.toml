@@ -21,17 +21,19 @@ serde = { version = "1", default-features = false, features = [
   "std",
 ] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
+sha2 = { version = "0.10", default-features = false, features = ["std"] }
+tempfile = { version = "3", default-features = false, features = ["getrandom"] }
 toml = { version = "1", default-features = false, features = [
   "std",
   "serde",
   "parse",
+  "display",
 ] }
 walkdir = { version = "2", default-features = false }
 
 [dev-dependencies]
 assert_cmd = { version = "2", default-features = false }
 predicates = { version = "3", default-features = false, features = ["regex"] }
-tempfile = { version = "3", default-features = false, features = ["getrandom"] }
 
 # Fixture trees are deliberately standalone: they are inputs for the scanners,
 # not code linked into this crate, so `cargo shear --deny-warnings` must not

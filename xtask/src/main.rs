@@ -16,11 +16,20 @@ enum Command {
     Doctor,
     /// Run the static checks that gate the repository.
     Verify(xtask::verify::Args),
+    /// Build, check, and record the protected-test manifest.
+    TestManifest(xtask::manifest::Args),
+    /// Prove that a test fails on its parent revision.
+    RedCheck(xtask::red_check::Args),
+    /// Reject changes to reviewed tests without a `test-change` commit.
+    TestDiffGuard(xtask::test_diff_guard::Args),
 }
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Doctor => xtask::doctor::run(),
         Command::Verify(args) => xtask::verify::run(&args),
+        Command::TestManifest(args) => xtask::manifest::run(&args),
+        Command::RedCheck(args) => xtask::red_check::run(&args),
+        Command::TestDiffGuard(args) => xtask::test_diff_guard::run(&args),
     }
 }

@@ -1,0 +1,537 @@
+//! `xtask test-manifest`: generation, drift checks, staged checks, and
+//! recording red evidence.
+//!
+//! `generate` reads `cargo metadata`; every fixture is therefore a real
+//! workspace. `check` also reads git for `--staged` and for `red_commit`
+//! provenance, so the fixtures are git repositories with a commit.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command as StdCommand, Output};
+
+use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
+use predicates::str::contains;
+use xtask::checks::{CHECKS, Level};
+use xtask::manifest::{Entry, Kind, Manifest, sha256_file};
+
+/// Returns a command for the compiled `xtask` binary.
+fn xtask() -> Command {
+    Command::cargo_bin("xtask").unwrap()
+}
+
+/// Runs git in `root` and fails the test on a non-zero exit.
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = StdCommand::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed in {}:\n{}",
+        root.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// Adds and commits everything in `root` with a fixed identity.
+fn commit_all(root: &Path, message: &str) -> String {
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=manifest test",
+            "-c",
+            "user.email=manifest@example.com",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+    );
+    git(root, &["rev-parse", "HEAD"])
+}
+
+/// Writes a file, creating parent directories.
+fn write(path: &Path, contents: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, contents).unwrap();
+}
+
+/// A throwaway workspace with one product crate and a seed commit.
+struct Repo {
+    dir: tempfile::TempDir,
+    seed: String,
+}
+
+impl Repo {
+    fn new() -> Self {
+        Self::with_members("[\"crates/*\"]")
+    }
+
+    /// Builds a workspace whose member list is `members` (a TOML array).
+    fn with_members(members: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            &root.join("Cargo.toml"),
+            &format!("[workspace]\nresolver = \"3\"\nmembers = {members}\n"),
+        );
+        write(
+            &root.join("crates/demo/Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        );
+        write(&root.join("crates/demo/src/lib.rs"), "");
+        git(root, &["init", "-q", "-b", "main"]);
+        let seed = commit_all(root, "seed the workspace");
+        Repo { dir, seed }
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn seed(&self) -> &str {
+        &self.seed
+    }
+
+    fn write(&self, relative: &str, contents: &str) {
+        write(&self.path().join(relative), contents);
+    }
+
+    fn commit(&self, message: &str) -> String {
+        commit_all(self.path(), message)
+    }
+}
+
+/// Runs `xtask` with `args` and `--root <repo>` appended.
+fn run(repo: &Repo, args: &[&str]) -> Output {
+    xtask()
+        .args(args)
+        .arg("--root")
+        .arg(repo.path())
+        .output()
+        .unwrap()
+}
+
+/// Loads the manifest from the fixture.
+fn manifest(repo: &Repo) -> Manifest {
+    Manifest::load(repo.path()).unwrap()
+}
+
+/// The kind implied by the file's location.
+fn kind_of(path: &str) -> Kind {
+    if Path::new(path)
+        .components()
+        .any(|part| part.as_os_str() == "tests")
+    {
+        Kind::Integration
+    } else {
+        Kind::Unit
+    }
+}
+
+/// Builds a manifest entry with the file's current hash.
+fn entry(repo: &Repo, path: &str, red_commit: &str) -> Entry {
+    Entry {
+        path: path.to_owned(),
+        sha256: sha256_file(&repo.path().join(path)).unwrap(),
+        kind: kind_of(path),
+        invariant: Path::new(path)
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap()
+            .to_owned(),
+        red_commit: red_commit.to_owned(),
+    }
+}
+
+/// Writes a manifest with the given entries.
+fn write_manifest(repo: &Repo, tests: Vec<Entry>) {
+    Manifest { version: 1, tests }.save(repo.path()).unwrap();
+}
+
+/// Writes a complete red-phase evidence file and returns its path.
+fn write_evidence(repo: &Repo, test: &str, parent_sha: &str, accepted: bool) -> PathBuf {
+    let path = repo.path().join("red-evidence.json");
+    let evidence = serde_json::json!({
+        "test": test,
+        "parent_rev": "HEAD",
+        "parent_sha": parent_sha,
+        "command": "cargo nextest run --test red",
+        "exit_code": if accepted { 100 } else { 0 },
+        "stderr_sha256": "a".repeat(64),
+        "assertion": "demo::red red",
+        "toolchain": "rustc 1.100.0",
+        "accepted": accepted,
+        "reason": if accepted { "accepted" } else { "test passed on the parent" },
+    });
+    write(&path, &serde_json::to_string_pretty(&evidence).unwrap());
+    path
+}
+
+/// A committed, consistent fixture with one recorded integration test.
+fn recorded_repo() -> Repo {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false, \"seeded\");\n}\n",
+    );
+    write_manifest(
+        &repo,
+        vec![entry(&repo, "crates/demo/tests/red.rs", repo.seed())],
+    );
+    repo.commit("test: record red");
+    repo
+}
+
+#[test]
+fn generate_writes_kind_hash_and_empty_red_commit() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/src/lib.rs",
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn unit() {}\n}\n",
+    );
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+
+    let output = run(&repo, &["test-manifest", "generate"]);
+    assert!(
+        output.status.success(),
+        "generate failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let manifest = manifest(&repo);
+    assert_eq!(manifest.version, 1);
+    let paths = manifest
+        .tests
+        .iter()
+        .map(|entry| (entry.path.as_str(), entry.kind))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        [
+            ("crates/demo/src/lib.rs", Kind::Unit),
+            ("crates/demo/tests/red.rs", Kind::Integration),
+        ]
+    );
+
+    for recorded in &manifest.tests {
+        assert_eq!(
+            recorded.sha256,
+            sha256_file(&repo.path().join(&recorded.path)).unwrap()
+        );
+        assert_ne!(recorded.invariant.trim(), "");
+        assert_eq!(recorded.red_commit, "");
+    }
+}
+
+#[test]
+fn generate_excludes_the_tooling_package() {
+    let repo = Repo::with_members("[\"crates/*\", \"xtask\"]");
+    write(
+        &repo.path().join("xtask/Cargo.toml"),
+        "[package]\nname = \"xtask\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    );
+    write(&repo.path().join("xtask/src/main.rs"), "fn main() {}\n");
+    // A seeded error would make the fixture fail; `assert!(false)` is only
+    // here to prove the tooling test is visible to `cargo metadata`.
+    write(
+        &repo.path().join("xtask/tests/tool.rs"),
+        "#[test]\nfn tool_test() {\n    assert!(false);\n}\n",
+    );
+
+    let output = run(&repo, &["test-manifest", "generate"]);
+    assert!(
+        output.status.success(),
+        "generate failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    assert!(
+        manifest(&repo).tests.is_empty(),
+        "xtask tests implement the gate and are not protected product tests"
+    );
+}
+
+#[test]
+fn check_rejects_a_missing_red_commit() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-red-commit") && stderr.contains("crates/demo/tests/red.rs"),
+        "a generated entry without red evidence must fail: {stderr}"
+    );
+}
+
+#[test]
+fn record_fills_red_commit_from_evidence_and_check_passes() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let evidence = write_evidence(&repo, "crates/demo/tests/red.rs", repo.seed(), true);
+
+    let record = xtask()
+        .args([
+            "test-manifest",
+            "record",
+            "--test",
+            "crates/demo/tests/red.rs",
+            "--evidence",
+        ])
+        .arg(&evidence)
+        .arg("--root")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+    assert!(
+        record.status.success(),
+        "record failed:\n{}",
+        String::from_utf8_lossy(&record.stderr)
+    );
+
+    let recorded = manifest(&repo);
+    assert_eq!(recorded.tests[0].red_commit, repo.seed());
+
+    let check = run(&repo, &["test-manifest", "check"]);
+    assert!(
+        check.status.success(),
+        "a fully recorded manifest must pass:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn generate_preserves_recorded_red_commit() {
+    let repo = recorded_repo();
+    let before = manifest(&repo).tests[0].red_commit.clone();
+    assert_ne!(before, "");
+
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+
+    assert_eq!(
+        manifest(&repo).tests[0].red_commit,
+        before,
+        "regeneration must not invent or drop red evidence"
+    );
+}
+
+#[test]
+fn record_rejects_evidence_that_is_not_red() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(true);\n}\n",
+    );
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let evidence = write_evidence(&repo, "crates/demo/tests/red.rs", repo.seed(), false);
+
+    let output = xtask()
+        .args([
+            "test-manifest",
+            "record",
+            "--test",
+            "crates/demo/tests/red.rs",
+            "--evidence",
+        ])
+        .arg(&evidence)
+        .arg("--root")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("did not fail on the parent"),
+        "evidence from a passing test must be refused: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn record_rejects_evidence_for_another_test() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let evidence = write_evidence(&repo, "crates/demo/tests/other.rs", repo.seed(), true);
+
+    let output = xtask()
+        .args([
+            "test-manifest",
+            "record",
+            "--test",
+            "crates/demo/tests/red.rs",
+            "--evidence",
+        ])
+        .arg(&evidence)
+        .arg("--root")
+        .arg(repo.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("other.rs"),
+        "the evidence's own test path must match: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(manifest(&repo).tests[0].red_commit, "");
+}
+
+#[test]
+fn check_rejects_an_unresolvable_red_commit() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    let missing = "a".repeat(40);
+    write_manifest(
+        &repo,
+        vec![entry(&repo, "crates/demo/tests/red.rs", &missing)],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-red-commit") && stderr.contains(&missing),
+        "a red_commit that is not a commit must fail: {stderr}"
+    );
+}
+
+#[test]
+fn check_rejects_hash_drift() {
+    let repo = recorded_repo();
+    let mut recorded = manifest(&repo).tests;
+    recorded[0].sha256 = "0".repeat(64);
+    write_manifest(&repo, recorded);
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-drift") && stderr.contains("crates/demo/tests/red.rs"),
+        "a stale hash must fail: {stderr}"
+    );
+}
+
+#[test]
+fn staged_check_rejects_an_unrecorded_test_file() {
+    let repo = recorded_repo();
+    repo.write(
+        "crates/demo/tests/new.rs",
+        "#[test]\nfn new_test() {\n    assert!(true);\n}\n",
+    );
+    git(repo.path(), &["add", "crates/demo/tests/new.rs"]);
+
+    let output = run(&repo, &["test-manifest", "check", "--staged"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-unrecorded") && stderr.contains("crates/demo/tests/new.rs"),
+        "a staged product test must be recorded: {stderr}"
+    );
+}
+
+#[test]
+fn staged_check_rejects_a_test_changed_without_the_manifest() {
+    let repo = recorded_repo();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(true);\n}\n",
+    );
+    git(repo.path(), &["add", "crates/demo/tests/red.rs"]);
+
+    let output = run(&repo, &["test-manifest", "check", "--staged"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-drift") && stderr.contains("crates/demo/tests/red.rs"),
+        "a staged test without a manifest update must fail: {stderr}"
+    );
+
+    // Recording the new hash and staging the manifest makes the gate pass.
+    write_manifest(
+        &repo,
+        vec![entry(&repo, "crates/demo/tests/red.rs", repo.seed())],
+    );
+    git(repo.path(), &["add", ".config/test-manifest.toml"]);
+    let output = run(&repo, &["test-manifest", "check", "--staged"]);
+    assert!(
+        output.status.success(),
+        "a staged manifest matching the staged test must pass:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn staged_check_ignores_unstaged_edits() {
+    let repo = recorded_repo();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(true);\n}\n",
+    );
+
+    let output = run(&repo, &["test-manifest", "check", "--staged"]);
+
+    assert!(
+        output.status.success(),
+        "`--staged` must inspect the index, not the working tree:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn manifest_check_is_registered_at_l1() {
+    let check = CHECKS
+        .iter()
+        .find(|check| check.name == "test_manifest")
+        .expect("`test_manifest` must be registered");
+    assert_eq!(check.level, Level::L1);
+}
+
+#[test]
+fn verify_wires_the_staged_manifest_check() {
+    let repo = recorded_repo();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(true);\n}\n",
+    );
+    git(repo.path(), &["add", "crates/demo/tests/red.rs"]);
+
+    xtask()
+        .args(["verify", "--only", "test_manifest", "--root"])
+        .arg(repo.path())
+        .assert()
+        .code(1)
+        .stderr(contains("test-drift").and(contains("crates/demo/tests/red.rs")));
+}
