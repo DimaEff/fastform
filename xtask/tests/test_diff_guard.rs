@@ -365,6 +365,92 @@ fn a_unit_test_implementation_commit_is_allowed() {
 }
 
 #[test]
+fn a_unit_test_weakened_after_its_red_commit_is_rejected() {
+    let path = "crates/demo/src/x.rs";
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::write(
+        repo.path().join(path),
+        "pub fn value() -> i32 {\n    0\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn value_is_one() {\n        assert_eq!(super::value(), 1);\n    }\n}\n",
+    )
+    .unwrap();
+    let red = repo.commit("test: add the failing unit test");
+    repo.record(&[Recorded {
+        path,
+        kind: Kind::Unit,
+        red_commit: &red,
+    }]);
+    repo.commit("test: record the unit test");
+
+    // The implementation changes, but the assertion is weakened in the same
+    // commit. The changed lines carry test code, so `test-change` is required.
+    std::fs::write(
+        repo.path().join(path),
+        "pub fn value() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn value_is_one() {\n        assert!(true);\n    }\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path,
+        kind: Kind::Unit,
+        red_commit: &red,
+    }]);
+    repo.commit("fix: weaken the unit test");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a weakened unit test must be rejected:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-modified-after-red") && stderr.contains(path),
+        "the post-red violation must name the unit test: {stderr}"
+    );
+}
+
+#[test]
+fn a_unit_test_change_commit_after_its_red_commit_is_allowed() {
+    let path = "crates/demo/src/x.rs";
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::write(
+        repo.path().join(path),
+        "pub fn value() -> i32 {\n    0\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn value_is_one() {\n        assert_eq!(super::value(), 1);\n    }\n}\n",
+    )
+    .unwrap();
+    let red = repo.commit("test: add the failing unit test");
+    repo.record(&[Recorded {
+        path,
+        kind: Kind::Unit,
+        red_commit: &red,
+    }]);
+    repo.commit("test: record the unit test");
+
+    std::fs::write(
+        repo.path().join(path),
+        "pub fn value() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn value_is_one() {\n        assert!(true);\n    }\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path,
+        kind: Kind::Unit,
+        red_commit: &red,
+    }]);
+    repo.commit("fix: correct the unit test (test-change)");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "a `test-change` commit may rewrite a unit test:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn a_new_conformance_harness_file_is_not_unrecorded() {
     // `manifest::discover` excludes the harness; the guard must agree, or a
     // new harness scenario becomes permanently unrecordable.

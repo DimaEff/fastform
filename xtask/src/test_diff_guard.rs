@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 
 use crate::checks::Violation;
 use crate::git;
@@ -23,6 +23,23 @@ const GUARDED_REVISION: &str = "HEAD";
 
 /// Directory that holds the gate's own tests.
 const TOOLING_DIR: &str = "xtask/tests";
+
+/// Source markers that make a changed line a test edit.
+///
+/// A commit after the red commit may touch a unit test's file for the
+/// implementation; only a changed line that carries one of these markers is a
+/// test rewrite that needs `test-change`.
+const TEST_LINE_MARKERS: [&str; 9] = [
+    "#[test]",
+    "#[cfg(test)]",
+    "assert!",
+    "assert_eq!",
+    "assert_ne!",
+    "proptest!",
+    "prop_assume!",
+    "#[should_panic]",
+    "#[ignore]",
+];
 
 /// Arguments of `xtask test-diff-guard`.
 #[derive(Debug, clap::Args)]
@@ -281,6 +298,10 @@ fn resolve_base(root: &Path, base: &str) -> Result<String> {
 /// excluded by the `..HEAD` range, and commits before it cannot rewrite the
 /// red state. This closes the gap left by [`changed_entries`], which only
 /// sees tests present in the base manifest.
+///
+/// Unit tests share their file with the implementation, so a commit after the
+/// red commit is judged by its hunks: only changed lines that carry test code
+/// require `test-change`, while implementation-only edits pass.
 fn post_red_changes(root: &Path, current: &Manifest) -> Vec<Violation> {
     let mut violations = Vec::new();
     for entry in &current.tests {
@@ -342,15 +363,21 @@ fn post_red_changes(root: &Path, current: &Manifest) -> Vec<Violation> {
                 continue;
             };
             if !message.contains("test-change") {
-                violations.push(violation(
-                    "test-modified-after-red",
-                    format!(
-                        "{}: commit {} rewrote the test after red_commit {} without `test-change`",
-                        entry.path,
-                        commit.trim(),
-                        entry.red_commit
-                    ),
-                ));
+                let commit = commit.trim();
+                match commit_changes_test_lines(root, commit, &entry.path) {
+                    Ok(true) => violations.push(violation(
+                        "test-modified-after-red",
+                        format!(
+                            "{}: commit {commit} rewrote the test after red_commit {} without `test-change`",
+                            entry.path, entry.red_commit
+                        ),
+                    )),
+                    Ok(false) => {}
+                    Err(error) => violations.push(violation(
+                        "test-diff-guard",
+                        format!("{}: {error}", entry.path),
+                    )),
+                }
             }
         }
     }
@@ -359,12 +386,43 @@ fn post_red_changes(root: &Path, current: &Manifest) -> Vec<Violation> {
 
 /// True when post-red immutability can judge the entry.
 ///
-/// Unit tests share their file with the implementation, so the commit that
-/// follows the red commit is normally the implementation, not a test edit.
-/// Only integration targets and `src/bin` binaries have a test-only file that
-/// can be judged by the commit range (controller ruling R33).
+/// Every protected kind is judged. For a unit test the file also holds the
+/// implementation, so [`commit_changes_test_lines`] decides whether a commit
+/// actually rewrote test code; integration targets and `src/bin` binaries are
+/// judged the same way.
 fn post_red_applies(entry: &manifest::Entry) -> bool {
-    entry.kind == manifest::Kind::Integration || manifest::is_bin_path(&entry.path)
+    matches!(
+        entry.kind,
+        manifest::Kind::Integration | manifest::Kind::Unit
+    ) || manifest::is_bin_path(&entry.path)
+}
+
+/// True when `commit` changes a line of `path` that carries test code.
+///
+/// `--unified=0` suppresses context lines, so every line starting with `+` or
+/// `-` (except the `+++`/`---` file headers) is a real edit. An unreadable diff
+/// is an error, never a silent pass.
+fn commit_changes_test_lines(root: &Path, commit: &str, path: &str) -> Result<bool> {
+    let output = git::output(
+        root,
+        &["show", "--format=", "--unified=0", commit, "--", path],
+    )?;
+    ensure!(
+        output.status.success(),
+        "cannot read the diff of {commit} for {path}: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(is_changed_test_line))
+}
+
+/// True when a `--unified=0` diff line is a changed test line.
+fn is_changed_test_line(line: &str) -> bool {
+    let changed = (line.starts_with('+') || line.starts_with('-'))
+        && !line.starts_with("+++")
+        && !line.starts_with("---");
+    changed && TEST_LINE_MARKERS.iter().any(|marker| line.contains(marker))
 }
 
 /// True when `commit` is an ancestor of the guarded revision.
