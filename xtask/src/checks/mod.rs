@@ -135,6 +135,11 @@ pub const CHECKS: &[Check] = &[
         run: workspace_lints::run,
     },
     Check {
+        name: "workflows",
+        level: Level::L1,
+        run: workflows::run,
+    },
+    Check {
         name: "compile",
         level: Level::L2,
         run: compile::check,
@@ -183,11 +188,6 @@ pub const CHECKS: &[Check] = &[
         name: "golden",
         level: Level::L2,
         run: golden::run_check,
-    },
-    Check {
-        name: "workflows",
-        level: Level::L2,
-        run: workflows::run,
     },
     Check {
         name: "policy_digest",
