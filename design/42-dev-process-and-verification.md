@@ -333,7 +333,7 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 | Артефакт | Где | Кто пишет | Гейт |
 |---|---|---|---|
 | Red-run JSON | `red/<run>/<test>.json` | CI, не агент | Новый тест без красной фазы на родителе → отказ; поля: SHA родителя, команда, exit code, sha256 stderr, assertion, версия тулчейна |
-| Test manifest | `tests/manifest.sha256` + `tests/manifest.toml` | Агент в red-коммите | Хеш не совпал → отказ; правка теста — отдельный PR `test-change` |
+| Test manifest | `.config/test-manifest.sha256` + `.config/test-manifest.toml` | Агент в red-коммите | Хеш не совпал → отказ; правка теста — отдельный PR `test-change` |
 | Mutation report | `mutants/summary.json` + **[В]** `mutants/review.json` | CI; триаж — человек | `api`/`math` — 0 missed; `core` — 0 untriaged, каждый выживший с причиной и одобрением |
 | Golden registry | `golden/manifest.blake3` | `xtask golden bless` после подтверждения человека | Изменение golden в `feat`-коммите → отказ |
 | Conformance report | `reports/conformance.md` | CI | Плагин без сьюта не собирается |
@@ -357,7 +357,7 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 
 ### 5.1. `AGENTS.md` — карта, а не конституция
 
-`AGENTS.md` — обычный Markdown в корне; его читают Codex, Cursor, Copilot agent, Gemini CLI, Claude Code (последний — если рядом нет `CLAUDE.md`). **[В]** Он остаётся точкой входа, но не единственным источником правил. Политика самого Rust прямо запрещает делать агентский файл единственным источником правила: «Do not make an agent file the sole source of a rule». Исследование ETH по `AGENTS.md` не нашло выигрыша в успехе и зафиксировало > 20 % накладных расходов на инференс. Поэтому в `AGENTS.md` — карта команд и ссылки; сами правила живут в `deny.toml`, `clippy.toml`, `xtask`, `tests/manifest.*` и человеческих документах.
+`AGENTS.md` — обычный Markdown в корне; его читают Codex, Cursor, Copilot agent, Gemini CLI, Claude Code (последний — если рядом нет `CLAUDE.md`). **[В]** Он остаётся точкой входа, но не единственным источником правил. Политика самого Rust прямо запрещает делать агентский файл единственным источником правила: «Do not make an agent file the sole source of a rule». Исследование ETH по `AGENTS.md` не нашло выигрыша в успехе и зафиксировало > 20 % накладных расходов на инференс. Поэтому в `AGENTS.md` — карта команд и ссылки; сами правила живут в `deny.toml`, `clippy.toml`, `xtask`, `.config/test-manifest.*` и человеческих документах.
 
 `CLAUDE.md` оставляем из двух строк для совместимости:
 
@@ -380,7 +380,7 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 ## Границы
 - Пиши только в `crates/`, `plugins/`, `apps/ios/Sources/`, `xtask/`; тесты — в `tests/` внутри соответствующего крейта.
 - Не правь `deny.toml`, `clippy.toml`, `Cargo.toml` (линты), `rust-toolchain.toml`,
-  `golden/**`, `tests/manifest.*`, `Cargo.lock` без разрешения человека.
+  `golden/**`, `.config/test-manifest.*`, `Cargo.lock` без разрешения человека.
 - Документы (`plan/`, `design/`, `FINAL.md`) — отдельным коммитом `docs(...)`.
 - Тесты после ревью заморожены; не меняй их, чтобы «позеленить».
 
@@ -426,7 +426,7 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 
 Правило `plan/52` §3 сохраняется: проверяющий получает только артефакты (diff, логи, числа, отчёт), не рассуждения автора, и отвечает на пять вопросов. Для фазы P добавляется шестой:
 
-> **«Тестовый дифф ослабляет проверку?»** Сверь `tests/manifest.*`, `red.log`, удалённые `#[test]`/`proptest!`/`assert*`, добавленные `#[ignore]`/`should_panic`/`prop_assume`, уменьшенный `PROPTEST_CASES`, новые `#[mutants::skip]`. Затем семантически: не захардкожен ли ожидаемый ответ под конкретный вход; нет ли ветки «если тест — вернуть ожидаемое»; не перегружен ли оператор сравнения; не подменены ли реальные зависимости моками так, что тест проходит без продукта; не пустые ли `assert`; не удалены и не переименованы ли тесты; не «благословлены» ли снапшоты без человека.
+> **«Тестовый дифф ослабляет проверку?»** Сверь `.config/test-manifest.*`, `red.log`, удалённые `#[test]`/`proptest!`/`assert*`, добавленные `#[ignore]`/`should_panic`/`prop_assume`, уменьшенный `PROPTEST_CASES`, новые `#[mutants::skip]`. Затем семантически: не захардкожен ли ожидаемый ответ под конкретный вход; нет ли ветки «если тест — вернуть ожидаемое»; не перегружен ли оператор сравнения; не подменены ли реальные зависимости моками так, что тест проходит без продукта; не пустые ли `assert`; не удалены и не переименованы ли тесты; не «благословлены» ли снапшоты без человека.
 
 `xtask test-diff-guard` автоматизирует синтаксическую часть и требует метку `tests-reviewed` при любом срабатывании. Семантическая часть — вопрос V2; она не автоматизируется полностью.
 
@@ -493,7 +493,7 @@ fastform-core     fastform-store  fastform-render  fastform-compose
 |---|---|---|
 | 1 | Корневой `Cargo.toml`, `rust-toolchain.toml`, `rustfmt.toml`, `[workspace.lints]`, пустые `fastform-api`/`fastform-math`, `xtask` с `doctor` и `verify`, **[В]** `target/xtask-path` (предсобранный бинарь для хука), таргеты `aarch64-apple-ios-sim`, `wasm32-wasip1`, `thumbv7em-none-eabihf` | `mise run verify` зелёный на пустом дереве; `verify` падает, если в `api` добавить `unsafe` или `std::collections::HashMap`; хук не вызывает `cargo`; `api` собирается на no_std-таргете |
 | 2 | `clippy.toml` (`disallowed-*`), `deny.toml`, `cargo-shear`, `typos`, `taplo`, `.ast-grep/rules`, **[В]** политика фич (§2.6) и `allow-build-scripts` | Каждая засеянная ошибка валит `mise run verify`; чистое дерево проходит; зависимость с default features или незаявленным build-скриптом валит проверку |
-| 3 | `tests/manifest.*`, `xtask test-manifest`, `xtask red-check`, `xtask test-diff-guard` с self-test; **[В]** `test-diff-guard` вместо read-only песочницы (ADR-0001) | Подмена теста после ревью → отказ; тест, проходящий на родительском коммите, → отказ; правка теста после красного коммита → отказ |
+| 3 | `.config/test-manifest.*`, `xtask test-manifest`, `xtask red-check`, `xtask test-diff-guard` с self-test; **[В]** `test-diff-guard` вместо read-only песочницы (ADR-0001) | Подмена теста после ревью → отказ; тест, проходящий на родительском коммите, → отказ; правка теста после красного коммита → отказ |
 | 4 | `.config/nextest.toml`, `proptest`, `insta` с защитой, `fastform-conformance` (пустой harness) | `INSTA_UPDATE=no`; `*.snap.new` валит; `cargo insta accept` агенту запрещён |
 | 5 | `golden/`, `xtask golden compare/bless` (BLAKE3), кросс-таргетный прогон x86_64/aarch64/wasm32 | Расхождение хеша на одном таргете валит; `bless` отказывает при `CI=true` |
 | 6 | `cargo-mutants` конфиг с пином версии и операторов, `xtask mutants-gate`, `mutants/review.json`, `xtask codegen --check`, `.cargo/mutants.toml` | Засеянный выживший мутант валит; правка сгенерированного файла валит; неодобренный триаж валит |
