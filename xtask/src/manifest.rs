@@ -6,6 +6,11 @@
 //! manifest: M0 bootstraps the mechanism with an empty manifest and later
 //! tasks record their product tests as red evidence appears (plan/55 task 6,
 //! controller ruling 5).
+//!
+//! Every `.rs` file directly under `crates/*/tests/` is a Cargo integration
+//! target, so `discover` records it as a protected test. Shared helpers belong
+//! in a subdirectory (for example `crates/demo/tests/common/mod.rs`), which
+//! Cargo does not compile as its own target and the manifest does not protect.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -27,6 +32,10 @@ pub const VERSION: u32 = 1;
 
 /// Package name of the tooling crate; its tests are not protected product tests.
 const TOOLING_PACKAGE: &str = "xtask";
+
+/// Package name of the shared conformance harness. Its `#[cfg(test)]` code is
+/// test tooling, reviewed as such, not a product test that needs red evidence.
+const HARNESS_PACKAGE: &str = "fastform-conformance";
 
 /// One protected test.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -184,7 +193,7 @@ pub fn discover(root: &Path) -> Result<BTreeMap<String, Kind>> {
         .packages
         .iter()
         .filter(|package| metadata.workspace_members.contains(&package.id))
-        .filter(|package| package.name != TOOLING_PACKAGE)
+        .filter(|package| package.name != TOOLING_PACKAGE && package.name != HARNESS_PACKAGE)
     {
         for target in &package.targets {
             if target.kind.iter().any(|kind| kind == "test")
@@ -715,9 +724,18 @@ fn run_check(root: &Path, staged: bool) -> Result<()> {
 }
 
 /// Fields `red-check` writes into its evidence file.
+///
+/// Unknown fields are rejected: the evidence schema is pinned to the tool that
+/// writes it, so a hand-edited or future-version file fails closed.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Evidence {
     test: String,
+    #[expect(
+        dead_code,
+        reason = "deserialized to pin the evidence schema; only parent_sha is recorded"
+    )]
+    parent_rev: String,
     parent_sha: String,
     command: String,
     exit_code: i32,
@@ -726,9 +744,18 @@ struct Evidence {
     toolchain: String,
     #[serde(default)]
     accepted: bool,
+    #[expect(
+        dead_code,
+        reason = "deserialized to pin the evidence schema; the reason is not recorded"
+    )]
+    reason: String,
 }
 
 /// Validates red evidence and copies its parent commit into the entry.
+///
+/// The evidence must be bound to the manifest entry, not merely plausible: the
+/// parent commit has to contain exactly the recorded test blob and be an
+/// ancestor of `HEAD`, and the command and assertion must name the test.
 fn record_red(root: &Path, test: &str, evidence_path: &Path) -> Result<()> {
     let raw = std::fs::read_to_string(evidence_path)
         .with_context(|| format!("failed to read {}", evidence_path.display()))?;
@@ -768,6 +795,11 @@ fn record_red(root: &Path, test: &str, evidence_path: &Path) -> Result<()> {
         is_commit_sha(&evidence.parent_sha) && git::is_commit(root, &evidence.parent_sha)?,
         "evidence parent_sha is not a commit in this repository"
     );
+    ensure!(
+        is_ancestor(root, &evidence.parent_sha)?,
+        "test-evidence-ancestor: parent {} is not an ancestor of HEAD",
+        evidence.parent_sha
+    );
 
     let mut manifest = Manifest::load(root)?;
     let entry = manifest
@@ -777,9 +809,50 @@ fn record_red(root: &Path, test: &str, evidence_path: &Path) -> Result<()> {
         .with_context(|| {
             format!("no manifest entry for `{test}`; run `test-manifest generate` first")
         })?;
+    evidence_blob(root, &evidence.parent_sha, test, &entry.sha256)?;
+
+    let stem = Path::new(test)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .with_context(|| format!("`{test}` has no file stem"))?;
+    ensure!(
+        evidence.command.contains(stem),
+        "test-evidence-command: evidence command `{}` does not name `{stem}`",
+        evidence.command
+    );
+    let package = package_for(root, test)
+        .with_context(|| format!("cannot identify the package that owns `{test}`"))?;
+    ensure!(
+        evidence.assertion.contains(&package) || evidence.assertion.contains(stem),
+        "test-evidence-assertion: evidence assertion `{}` names neither `{package}` nor `{stem}`",
+        evidence.assertion
+    );
+
     entry.red_commit = evidence.parent_sha;
     manifest.save(root)?;
     println!("test-manifest: recorded red_commit for {test}");
+    Ok(())
+}
+
+/// True when `commit` is an ancestor of `HEAD`.
+fn is_ancestor(root: &Path, commit: &str) -> Result<bool> {
+    let output = git::output(root, &["merge-base", "--is-ancestor", commit, "HEAD"])?;
+    Ok(output.status.success())
+}
+
+/// Requires `parent_sha` to contain `test` with exactly `expected`'s bytes.
+fn evidence_blob(root: &Path, parent_sha: &str, test: &str, expected: &str) -> Result<()> {
+    let output = git::output(root, &["show", &format!("{parent_sha}:{test}")])?;
+    ensure!(
+        output.status.success(),
+        "test-evidence-blob: `{test}` does not exist at parent {parent_sha}: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    let actual = sha256_bytes(&output.stdout);
+    ensure!(
+        actual == expected,
+        "test-evidence-blob: `{test}` at parent {parent_sha} hashes to {actual}, manifest records {expected}"
+    );
     Ok(())
 }
 

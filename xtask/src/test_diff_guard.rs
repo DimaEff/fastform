@@ -134,6 +134,7 @@ pub fn check(root: &Path, base: &str) -> Vec<Violation> {
     };
 
     let mut violations = changed_entries(root, &head_files, &base_manifest, &current, test_change);
+    violations.extend(post_red_changes(root, &current));
     violations.extend(new_tests(
         root,
         &base_sha,
@@ -142,6 +143,69 @@ pub fn check(root: &Path, base: &str) -> Vec<Violation> {
         &discovered,
         bootstrap,
     ));
+    violations
+}
+
+/// Rejects commits that touch a test after the test's red commit.
+///
+/// A test recorded in the manifest is immutable from its red commit onward
+/// unless the offending commit says `test-change`. The red commit itself is
+/// excluded by the `..HEAD` range, and commits before it cannot rewrite the
+/// red state. This closes the gap left by [`changed_entries`], which only
+/// sees tests present in the base manifest.
+fn post_red_changes(root: &Path, current: &Manifest) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for entry in &current.tests {
+        if entry.red_commit.is_empty() {
+            continue;
+        }
+        let range = format!("{}..{GUARDED_REVISION}", entry.red_commit);
+        let output = match git::output(
+            root,
+            &["log", "-z", "--format=%H%n%B", &range, "--", &entry.path],
+        ) {
+            Ok(output) => output,
+            Err(error) => {
+                violations.push(violation("test-diff-guard", error.to_string()));
+                continue;
+            }
+        };
+        if !output.status.success() {
+            violations.push(violation(
+                "test-diff-guard",
+                format!(
+                    "{}: cannot list commits after red_commit {}: {}",
+                    entry.path,
+                    entry.red_commit,
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+            ));
+            continue;
+        }
+        for record in String::from_utf8_lossy(&output.stdout)
+            .split('\0')
+            .filter(|record| !record.trim().is_empty())
+        {
+            let Some((commit, message)) = record.split_once('\n') else {
+                violations.push(violation(
+                    "test-diff-guard",
+                    format!("{}: unparsable git log record", entry.path),
+                ));
+                continue;
+            };
+            if !message.contains("test-change") {
+                violations.push(violation(
+                    "test-modified-after-red",
+                    format!(
+                        "{}: commit {} rewrote the test after red_commit {} without `test-change`",
+                        entry.path,
+                        commit.trim(),
+                        entry.red_commit
+                    ),
+                ));
+            }
+        }
+    }
     violations
 }
 

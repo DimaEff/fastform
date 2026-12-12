@@ -45,15 +45,7 @@ struct Report {
     timeout: usize,
     unviable: usize,
     success: usize,
-    #[expect(
-        dead_code,
-        reason = "deserialized to pin the report schema; the timestamps are not classified"
-    )]
     start_time: String,
-    #[expect(
-        dead_code,
-        reason = "deserialized to pin the report schema; the timestamps are not classified"
-    )]
     end_time: Option<String>,
     cargo_mutants_version: String,
 }
@@ -64,15 +56,7 @@ struct Report {
 struct Outcome {
     scenario: Scenario,
     summary: Summary,
-    #[expect(
-        dead_code,
-        reason = "deserialized to pin the report schema; only the summary classifies a mutant"
-    )]
     log_path: String,
-    #[expect(
-        dead_code,
-        reason = "deserialized to pin the report schema; only the summary classifies a mutant"
-    )]
     diff_path: Option<String>,
     #[expect(
         dead_code,
@@ -239,7 +223,7 @@ pub fn check(report_path: &Path, review_path: &Path) -> Vec<Violation> {
         }];
     }
 
-    if let Err(error) = validate_report(&report) {
+    if let Err(error) = validate_report(&report, report_path) {
         return vec![report_finding(report_path, &error)];
     }
 
@@ -286,7 +270,14 @@ pub fn check(report_path: &Path, review_path: &Path) -> Vec<Violation> {
                     rule: "mutants-timeout",
                 });
             }
-            Summary::Success | Summary::CaughtMutant | Summary::Unviable | Summary::Failure => {}
+            Summary::Failure => {
+                violations.push(Violation {
+                    path: finding.into(),
+                    line: 0,
+                    rule: "mutants-failure",
+                });
+            }
+            Summary::Success | Summary::CaughtMutant | Summary::Unviable => {}
         }
     }
     violations
@@ -322,14 +313,64 @@ fn load_review(path: &Path) -> Result<Option<Vec<ReviewEntry>>> {
     }
 }
 
-/// Validates counters and the baseline before classifying mutants.
-fn validate_report(report: &Report) -> Result<()> {
+/// Validates the report's provenance, baseline, timestamps, and counters.
+///
+/// A report is a claim about a run, so the gate requires the run's footprint:
+/// one successful baseline, ordered timestamps, and the log (and, for tested
+/// mutants, diff) file every mutant outcome points at. Counters must match the
+/// outcomes. A hand-written report with no artifacts therefore fails closed.
+fn validate_report(report: &Report, report_path: &Path) -> Result<()> {
+    let baselines = report
+        .outcomes
+        .iter()
+        .filter(|outcome| matches!(&outcome.scenario, Scenario::Baseline))
+        .count();
+    ensure!(
+        baselines == 1,
+        "expected exactly one baseline outcome, found {baselines}"
+    );
     for outcome in &report.outcomes {
         if matches!(&outcome.scenario, Scenario::Baseline) && outcome.summary != Summary::Success {
             bail!(
                 "baseline outcome is {:?}, not Success; the mutants were not measured",
                 outcome.summary
             );
+        }
+    }
+
+    ensure!(
+        !report.start_time.trim().is_empty(),
+        "report start_time is empty"
+    );
+    let end_time = report
+        .end_time
+        .as_deref()
+        .filter(|end| !end.trim().is_empty())
+        .context("report end_time is empty")?;
+    ensure!(
+        report.start_time.as_str() <= end_time,
+        "report start_time `{}` is after end_time `{end_time}`",
+        report.start_time
+    );
+
+    let output_dir = report_path.parent().unwrap_or_else(|| Path::new("."));
+    for outcome in &report.outcomes {
+        if !matches!(&outcome.scenario, Scenario::Mutant(_)) {
+            continue;
+        }
+        match outcome.summary {
+            Summary::CaughtMutant | Summary::MissedMutant | Summary::Timeout => {
+                require_artifact(output_dir, &outcome.log_path, "log_path")?;
+                let diff = outcome
+                    .diff_path
+                    .as_deref()
+                    .with_context(|| format!("{:?} outcome has no diff_path", outcome.summary))?;
+                require_artifact(output_dir, diff, "diff_path")?;
+            }
+            Summary::Unviable | Summary::Failure => {
+                require_artifact(output_dir, &outcome.log_path, "log_path")?;
+            }
+            Summary::Success => {}
         }
     }
 
@@ -363,6 +404,21 @@ fn validate_report(report: &Report) -> Result<()> {
             count(summary)
         );
     }
+    Ok(())
+}
+
+/// Requires `relative` to name a non-empty file under `output_dir`.
+///
+/// cargo-mutants writes report paths relative to the `mutants.out` directory,
+/// so a path is resolved against the report's own directory. An absolute path
+/// is used as-is by [`Path::join`].
+fn require_artifact(output_dir: &Path, relative: &str, label: &str) -> Result<()> {
+    ensure!(!relative.trim().is_empty(), "{label} is empty");
+    let path = output_dir.join(relative);
+    let metadata =
+        std::fs::metadata(&path).with_context(|| format!("{label} `{relative}` does not exist"))?;
+    ensure!(metadata.is_file(), "{label} `{relative}` is not a file");
+    ensure!(metadata.len() > 0, "{label} `{relative}` is empty");
     Ok(())
 }
 

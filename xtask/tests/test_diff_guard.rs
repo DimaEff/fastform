@@ -175,18 +175,129 @@ fn added_test_is_allowed_when_recorded() {
         "#[test]\nfn new_test() {\n    assert!(true);\n}\n",
     )
     .unwrap();
+    // `record` binds `red_commit` to a commit that contains the test, so the
+    // addition itself is the red commit and lies outside the range.
+    let red = repo.commit("test: add new test");
     repo.record(&[Recorded {
         path: "crates/demo/tests/new.rs",
         kind: Kind::Integration,
-        red_commit: &base,
+        red_commit: &red,
     }]);
-    repo.commit("test: add new test");
+    repo.commit("test: record new test");
 
     let output = run_guard(&repo, &base);
 
     assert!(
         output.status.success(),
         "a recorded new test must be allowed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_test_weakened_after_its_red_commit_is_rejected() {
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(false, \"seeded\");\n}\n",
+    )
+    .unwrap();
+    let red = repo.commit("test: add the protected test");
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &red,
+    }]);
+    repo.commit("test: record keep");
+
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &red,
+    }]);
+    repo.commit("fix: weaken the protected test");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a test rewritten after its red commit must be rejected:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-modified-after-red") && stderr.contains(KEEP),
+        "the post-red violation must name the test: {stderr}"
+    );
+}
+
+#[test]
+fn a_test_change_commit_after_the_red_commit_is_allowed() {
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(false, \"seeded\");\n}\n",
+    )
+    .unwrap();
+    let red = repo.commit("test: add the protected test");
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &red,
+    }]);
+    repo.commit("test: record keep");
+
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &red,
+    }]);
+    repo.commit("fix: correct the protected test (test-change)");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "a `test-change` commit may rewrite a test after its red commit:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_test_untouched_after_its_red_commit_passes() {
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::write(
+        repo.path().join(KEEP),
+        "#[test]\nfn keep() {\n    assert!(false, \"seeded\");\n}\n",
+    )
+    .unwrap();
+    let red = repo.commit("test: add the protected test");
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &red,
+    }]);
+    repo.commit("test: record keep");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "the red commit and later non-touching commits must not fail:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
 }

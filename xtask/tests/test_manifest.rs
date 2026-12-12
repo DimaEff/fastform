@@ -157,10 +157,9 @@ fn write_manifest(repo: &Repo, tests: Vec<Entry>) {
     Manifest { version: 1, tests }.save(repo.path()).unwrap();
 }
 
-/// Writes a complete red-phase evidence file and returns its path.
-fn write_evidence(repo: &Repo, test: &str, parent_sha: &str, accepted: bool) -> PathBuf {
-    let path = repo.path().join("red-evidence.json");
-    let evidence = serde_json::json!({
+/// A complete red-phase evidence value, mirroring `xtask red-check` output.
+fn evidence_value(test: &str, parent_sha: &str, accepted: bool) -> serde_json::Value {
+    serde_json::json!({
         "test": test,
         "parent_rev": "HEAD",
         "parent_sha": parent_sha,
@@ -171,9 +170,30 @@ fn write_evidence(repo: &Repo, test: &str, parent_sha: &str, accepted: bool) -> 
         "toolchain": "rustc 1.100.0",
         "accepted": accepted,
         "reason": if accepted { "accepted" } else { "test passed on the parent" },
-    });
-    write(&path, &serde_json::to_string_pretty(&evidence).unwrap());
+    })
+}
+
+/// Writes an evidence value and returns its path.
+fn write_evidence_value(repo: &Repo, evidence: &serde_json::Value) -> PathBuf {
+    let path = repo.path().join("red-evidence.json");
+    write(&path, &serde_json::to_string_pretty(evidence).unwrap());
     path
+}
+
+/// Writes a complete red-phase evidence file and returns its path.
+fn write_evidence(repo: &Repo, test: &str, parent_sha: &str, accepted: bool) -> PathBuf {
+    write_evidence_value(repo, &evidence_value(test, parent_sha, accepted))
+}
+
+/// Runs `test-manifest record` for `test` with `evidence`.
+fn record(repo: &Repo, test: &str, evidence: &Path) -> Output {
+    xtask()
+        .args(["test-manifest", "record", "--test", test, "--evidence"])
+        .arg(evidence)
+        .arg("--root")
+        .arg(repo.path())
+        .output()
+        .unwrap()
 }
 
 /// A committed, consistent fixture with one recorded integration test.
@@ -236,6 +256,33 @@ fn generate_writes_kind_hash_and_empty_red_commit() {
 }
 
 #[test]
+fn generate_excludes_the_conformance_harness() {
+    // `fastform-conformance` is the shared test harness, not a product crate:
+    // its `#[cfg(test)]` code is tooling and must not demand red evidence.
+    let repo = Repo::new();
+    write(
+        &repo.path().join("crates/fastform-conformance/Cargo.toml"),
+        "[package]\nname = \"fastform-conformance\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    write(
+        &repo.path().join("crates/fastform-conformance/src/lib.rs"),
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn harness() {}\n}\n",
+    );
+
+    let output = run(&repo, &["test-manifest", "generate"]);
+    assert!(
+        output.status.success(),
+        "generate failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    assert!(
+        manifest(&repo).tests.is_empty(),
+        "the conformance harness is tooling and must stay outside the manifest"
+    );
+}
+
+#[test]
 fn generate_excludes_the_tooling_package() {
     let repo = Repo::with_members("[\"crates/*\", \"xtask\"]");
     write(
@@ -289,36 +336,100 @@ fn record_fills_red_commit_from_evidence_and_check_passes() {
         "crates/demo/tests/red.rs",
         "#[test]\nfn red() {\n    assert!(false);\n}\n",
     );
+    // The red commit contains the test blob the manifest records.
+    let red = repo.commit("test: add the red test");
     assert!(run(&repo, &["test-manifest", "generate"]).status.success());
-    let evidence = write_evidence(&repo, "crates/demo/tests/red.rs", repo.seed(), true);
+    let evidence = write_evidence(&repo, "crates/demo/tests/red.rs", &red, true);
 
-    let record = xtask()
-        .args([
-            "test-manifest",
-            "record",
-            "--test",
-            "crates/demo/tests/red.rs",
-            "--evidence",
-        ])
-        .arg(&evidence)
-        .arg("--root")
-        .arg(repo.path())
-        .output()
-        .unwrap();
+    let recorded = record(&repo, "crates/demo/tests/red.rs", &evidence);
     assert!(
-        record.status.success(),
+        recorded.status.success(),
         "record failed:\n{}",
-        String::from_utf8_lossy(&record.stderr)
+        String::from_utf8_lossy(&recorded.stderr)
     );
 
-    let recorded = manifest(&repo);
-    assert_eq!(recorded.tests[0].red_commit, repo.seed());
+    let after = manifest(&repo);
+    assert_eq!(after.tests[0].red_commit, red);
 
     let check = run(&repo, &["test-manifest", "check"]);
     assert!(
         check.status.success(),
         "a fully recorded manifest must pass:\n{}",
         String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn record_rejects_a_parent_without_the_test_blob() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    // The seed commit predates the test file, so it cannot prove redness.
+    let evidence = write_evidence(&repo, "crates/demo/tests/red.rs", repo.seed(), true);
+
+    let output = record(&repo, "crates/demo/tests/red.rs", &evidence);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-evidence-blob") && stderr.contains("crates/demo/tests/red.rs"),
+        "a parent that does not contain the test must be refused: {stderr}"
+    );
+    assert_eq!(manifest(&repo).tests[0].red_commit, "");
+}
+
+#[test]
+fn record_rejects_a_parent_with_a_different_blob() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false, \"first\");\n}\n",
+    );
+    // The manifest records this blob...
+    repo.commit("test: add the red test");
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    // ...but the evidence names a later commit whose blob differs.
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false, \"second\");\n}\n",
+    );
+    let later = repo.commit("test: rewrite the red test");
+    let evidence = write_evidence(&repo, "crates/demo/tests/red.rs", &later, true);
+
+    let output = record(&repo, "crates/demo/tests/red.rs", &evidence);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-evidence-blob"),
+        "evidence for a different blob must be refused: {stderr}"
+    );
+    assert_eq!(manifest(&repo).tests[0].red_commit, "");
+}
+
+#[test]
+fn record_rejects_evidence_with_an_unknown_field() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    let red = repo.commit("test: add the red test");
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let mut value = evidence_value("crates/demo/tests/red.rs", &red, true);
+    value["unexpected"] = serde_json::json!(true);
+    let evidence = write_evidence_value(&repo, &value);
+
+    let output = record(&repo, "crates/demo/tests/red.rs", &evidence);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unknown field"),
+        "an unknown evidence field must fail closed: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

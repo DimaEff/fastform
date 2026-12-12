@@ -4,6 +4,11 @@ run = "cargo run -q -p xtask -- verify --level l1"
 [tasks.verify-l2]
 run = "cargo run -q -p xtask -- verify --level l2"
 
+# Unit and integration suite. Deliberately not registered as an L1/L2 check:
+# `verify` would then run the tests, whose fixtures run `verify`, recursing.
+[tasks.test]
+run = "cargo nextest run --workspace --locked"
+
 [tasks.fmt]
 run = "cargo fmt --all"
 
@@ -22,6 +27,14 @@ run = "cargo run -q -p xtask -- golden compare"
 [tasks.mutants]
 run = """
 set +e
+mutants_version=$(cargo mutants --version 2>&1)
+case "$mutants_version" in
+    *27.1.0*) ;;
+    *)
+        echo "mutants: expected cargo-mutants 27.1.0, found: $mutants_version" >&2
+        exit 1
+        ;;
+esac
 rm -f mutants.out/outcomes.json
 mkdir -p target
 base=main

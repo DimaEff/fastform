@@ -115,11 +115,37 @@ fn report(outcomes: Vec<Value>) -> Value {
     })
 }
 
-/// Writes a report and returns its path.
-fn write_report(dir: &Path, report: &Value) -> PathBuf {
+/// Writes the report JSON and nothing else.
+fn write_report_raw(dir: &Path, report: &Value) -> PathBuf {
     let path = dir.join("mutants.out/outcomes.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, serde_json::to_string_pretty(report).unwrap()).unwrap();
+    path
+}
+
+/// Creates the log and diff files the report references, relative to the
+/// report's `mutants.out` directory.
+fn write_artifacts(dir: &Path, report: &Value) {
+    let output = dir.join("mutants.out");
+    let Some(outcomes) = report["outcomes"].as_array() else {
+        return;
+    };
+    for outcome in outcomes {
+        for key in ["log_path", "diff_path"] {
+            let Some(relative) = outcome[key].as_str() else {
+                continue;
+            };
+            let path = output.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "artifact\n").unwrap();
+        }
+    }
+}
+
+/// Writes a report and the artifacts it references, returning the report path.
+fn write_report(dir: &Path, report: &Value) -> PathBuf {
+    let path = write_report_raw(dir, report);
+    write_artifacts(dir, report);
     path
 }
 
@@ -342,6 +368,120 @@ fn timeout_fails_even_in_core() {
     );
 
     assert_eq!(rules(&path, &no_review(dir.path())), ["mutants-timeout"]);
+}
+
+#[test]
+fn a_report_without_a_baseline_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_report(dir.path(), &report(vec![]));
+
+    assert_eq!(rules(&path, &no_review(dir.path())), ["mutants-report"]);
+}
+
+#[test]
+fn a_second_baseline_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_report(
+        dir.path(),
+        &report(vec![
+            baseline(),
+            baseline(),
+            mutant(
+                "fastform-api",
+                "src/lib.rs:2:5: replace add with 0",
+                "CaughtMutant",
+            ),
+        ]),
+    );
+
+    assert_eq!(rules(&path, &no_review(dir.path())), ["mutants-report"]);
+}
+
+#[test]
+fn reversed_timestamps_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut value = report(vec![baseline()]);
+    value["start_time"] = json!("2026-12-12T18:00:00Z");
+    value["end_time"] = json!("2026-12-12T17:00:00Z");
+    let path = write_report(dir.path(), &value);
+
+    assert_eq!(rules(&path, &no_review(dir.path())), ["mutants-report"]);
+}
+
+#[test]
+fn fabricated_caught_report_without_artifacts_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    // A hand-written report that hedges nothing: every mutant "caught", but
+    // no log or diff exists to back it.
+    let value = report(vec![
+        baseline(),
+        mutant(
+            "fastform-api",
+            "src/lib.rs:2:5: replace add with 0",
+            "CaughtMutant",
+        ),
+    ]);
+    let path = write_report_raw(dir.path(), &value);
+
+    assert_eq!(rules(&path, &no_review(dir.path())), ["mutants-report"]);
+}
+
+#[test]
+fn missing_diff_for_a_caught_mutant_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let value = report(vec![
+        baseline(),
+        mutant(
+            "fastform-api",
+            "src/lib.rs:2:5: replace add with 0",
+            "CaughtMutant",
+        ),
+    ]);
+    let path = write_report_raw(dir.path(), &value);
+    // Only the log exists; the diff the report references was never written.
+    let log = dir
+        .path()
+        .join("mutants.out/log/src__lib.rs_line_2_col_5.log");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "log\n").unwrap();
+
+    assert_eq!(rules(&path, &no_review(dir.path())), ["mutants-report"]);
+}
+
+#[test]
+fn a_report_with_real_artifacts_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_report(
+        dir.path(),
+        &report(vec![
+            baseline(),
+            mutant(
+                "fastform-api",
+                "src/lib.rs:2:5: replace add with 0",
+                "CaughtMutant",
+            ),
+        ]),
+    );
+
+    assert!(xtask::mutants::check(&path, &no_review(dir.path())).is_empty());
+}
+
+#[test]
+fn failure_in_api_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_report(
+        dir.path(),
+        &report(vec![
+            baseline(),
+            mutant(
+                "fastform-api",
+                "src/lib.rs:2:5: replace add with 0",
+                "Failure",
+            ),
+        ]),
+    );
+
+    assert_eq!(rules(&path, &no_review(dir.path())), ["mutants-failure"]);
 }
 
 #[test]
