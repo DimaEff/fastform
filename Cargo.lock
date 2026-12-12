@@ -356,6 +356,7 @@ dependencies = [
  "blake3",
  "cbor2",
  "fastform-api",
+ "fastform-plugin-brush-pencil",
  "jsonschema",
  "schemars",
  "serde",
@@ -395,6 +396,23 @@ name = "fastform-math"
 version = "0.1.0"
 dependencies = [
  "libm",
+]
+
+[[package]]
+name = "fastform-plugin-brush-pencil"
+version = "0.1.0"
+dependencies = [
+ "cbor2",
+ "fastform-api",
+ "fastform-math",
+]
+
+[[package]]
+name = "fastform-render"
+version = "0.1.0"
+dependencies = [
+ "fastform-api",
+ "fastform-math",
 ]
 
 [[package]]

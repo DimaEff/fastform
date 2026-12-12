@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "plugins/*", "xtask"]
 default-members = ["crates/fastform-api"]
-exclude = ["apps/ios", "plugins", "spike"]
+exclude = ["apps/ios", "spike"]
 
 [workspace.package]
 edition = "2024"

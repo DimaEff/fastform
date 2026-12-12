@@ -21,4 +21,8 @@ disallowed-methods = [
   { path = "f64::powi", reason = "powi rounds differently across targets; use exact arithmetic" },
   { path = "f64::sin", reason = "transcendental results differ across libm implementations (D1-D3)" },
   { path = "f64::cos", reason = "transcendental results differ across libm implementations (D1-D3)" },
+  { path = "f32::mul_add", reason = "FMA contraction is banned: geometry must be bit-identical across x86_64/aarch64 (design/46 §3.4)" },
+  { path = "f64::mul_add", reason = "FMA contraction is banned: geometry must be bit-identical across x86_64/aarch64 (design/46 §3.4)" },
+  { path = "f32::sqrt", reason = "use fastform_math::sqrt so every target takes the same libm path (design/46 §3.4)" },
+  { path = "f64::sqrt", reason = "use fastform_math::sqrt so every target takes the same libm path (design/46 §3.4)" },
 ]

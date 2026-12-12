@@ -30,6 +30,25 @@ pub mod schema;
 
 use std::path::Path;
 
+use fastform_api::{BrushEngine, PluginIdRef};
+use fastform_plugin_brush_pencil::Pencil;
+
+/// The single static brush registry (`design/46 §7.1`).
+static PENCIL: Pencil = Pencil;
+
+/// Returns the brush registered under `id`.
+///
+/// The registry lives in `compose` so `ffi` never depends on a plugin crate
+/// directly; `id` and the returned trait object are the whole surface.
+#[must_use]
+pub fn brush_engine(id: PluginIdRef<'_>) -> Option<&'static dyn BrushEngine> {
+    if id == PENCIL.id() {
+        Some(&PENCIL)
+    } else {
+        None
+    }
+}
+
 pub use config::{
     BUILTIN_PRESETS, Config, ConfigError, ResolvedConfig, config_hash, config_hash_string,
     resolve_config,

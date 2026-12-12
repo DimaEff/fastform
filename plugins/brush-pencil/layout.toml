@@ -1,0 +1,4 @@
+# T0 brush: contract adapts the API traits, domain is pure geometry.
+[layers]
+contract = "contract"
+domain = "domain"

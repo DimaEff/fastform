@@ -217,6 +217,51 @@ red_status = "not-applicable"
 reason = "greenfield: M1 math surface"
 
 [[test]]
+path = "plugins/brush-pencil/src/domain/mod.rs"
+sha256 = "2a678c5711a2f77bccf5832561f708dcfb7f483aef70767a704bf8d529c792ff"
+kind = "unit"
+invariant = "mod"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
+path = "plugins/brush-pencil/src/domain/tests.rs"
+sha256 = "debcfa463e9be5e205238bd28e89c5c7858430cea4ef567974dd2ebaa6973251"
+kind = "unit"
+invariant = "tests"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
+path = "plugins/brush-pencil/tests/batch_invariance.rs"
+sha256 = "1f7f9dda2e5d6d178146cba4c4dc7fccb0c385ee2f190deb063813dad037d585"
+kind = "integration"
+invariant = "batch_invariance"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
+path = "plugins/brush-pencil/tests/contract.rs"
+sha256 = "c1200b8404246b885bbcd0b0f0a3548369fede1dfe59d8847a3f8266fccf8652"
+kind = "integration"
+invariant = "contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
+path = "plugins/brush-pencil/tests/no_alloc.rs"
+sha256 = "6769b9f703526932442e0e885f865f5e5fba9eff8acb1f8e6380a997ceef3673"
+kind = "integration"
+invariant = "no_alloc"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
 path = "xtask/tests/wit.rs"
 sha256 = "19029880acf5231bcedee72a416e0a9cef1dbf56b46f62a3387eb0456be774a2"
 kind = "integration"

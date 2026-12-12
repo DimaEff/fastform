@@ -1,0 +1,65 @@
+schema = 1
+
+[plugin]
+id = "com.fastform.brush.pencil"
+name = "Pencil"
+version = "0.1.0"
+api_level = 1
+min_host = "0.1.0"
+license = "MIT OR Apache-2.0"
+authors = ["FastForm"]
+description = "The T0 pressure-sensitive pencil brush."
+tier = "core"
+
+[entry]
+kind = "static-rust"
+path = "libfastform_plugin_brush_pencil.a"
+component_hash = "blake3:0000000000000000000000000000000000000000000000000000000000000000"
+wit_hash = "blake3:0000000000000000000000000000000000000000000000000000000000000000"
+api_section = "fastform:api-level"
+
+[interfaces]
+provides = ["fastform:brush@1"]
+requires = []
+
+[services]
+provides = []
+requires = []
+
+[activation]
+on_tool = ["brush"]
+on_selection_kind = []
+on_uri = []
+on_media_type = []
+
+[capabilities]
+document.read = "none"
+document.write = "own-layer"
+document.history = false
+document.resources = "none"
+storage.own = false
+ui.panel = "none"
+ai.invoke = false
+interop.other_plugin = []
+embedded = []
+
+[permissions]
+network = []
+filesystem = "none"
+clipboard = "none"
+
+[limits]
+memory_mb = 16
+frame_budget_us = 1000
+cpu_ms_per_sec = 50
+wall_ms_per_op = 1000
+storage_mb = 0
+
+[dependencies]
+
+[optional_dependencies]
+
+[signature]
+scheme = "minisign"
+public_key = "RWQf1x3rB9k2mN7pQ4sT6vW8yZ0aC5dE1gH3jL6nR2uX4bV7cF9hK"
+file = "plugin.minisig"
