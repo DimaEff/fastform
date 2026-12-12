@@ -246,7 +246,7 @@ fn task_checks_are_registered() {
         ("tasks", Level::L1),
         ("codegen", Level::L1),
         ("agents", Level::L1),
-        ("workflows", Level::L2),
+        ("workflows", Level::L1),
     ] {
         let check = CHECKS
             .iter()
