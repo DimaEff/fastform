@@ -1,0 +1,84 @@
+package fastform:api@1.0.0;
+
+// Brush engine contract (design/41 §6.1, design/45 §6).
+//
+// `push` is batched, never per point. The host owns the geometry buffer; the
+// plugin only appends to it, so a full buffer degrades the stroke instead of
+// panicking or allocating. `cpu-micros` is filled by the host after `push`
+// returns: the plugin must return 0 and never reads a clock.
+interface brush {
+  use types.{common-brush-params, plugin-id, rect, sample, vertex};
+
+  record brush-params {
+    common: common-brush-params,
+    extra: list<u8>,
+  }
+
+  record brush-info {
+    name: string,
+    /// PNG 128×128.
+    icon: list<u8>,
+    /// JSON Schema of `brush-params.extra`; the core never reads it.
+    params-schema: string,
+  }
+
+  record cost-hint {
+    ns-per-sample: u32,
+    max-samples-per-call: u32,
+    restyle-is-cheap: bool,
+    allocates-in-push: bool,
+  }
+
+  record frame-stats {
+    vertices-appended: u32,
+    cpu-micros: u32,
+  }
+
+  record brush-result {
+    bounds: rect,
+    sample-count: u32,
+    vertex-count: u32,
+  }
+
+  record bad-params-detail {
+    field: string,
+    message: string,
+  }
+
+  variant brush-error {
+    unsupported,
+    buffer-full(u32),
+    bad-params(bad-params-detail),
+    internal(u32),
+  }
+
+  enum buffer-full {
+    full,
+  }
+
+  /// Host-owned, append-only geometry sink. `push-vertex` and `push-index`
+  /// report a full buffer instead of failing the frame.
+  resource geometry-buf {
+    push-vertex: func(v: vertex) -> result<_, buffer-full>;
+    push-index: func(i: u32) -> result<_, buffer-full>;
+    capacity: func() -> u32;
+    used: func() -> u32;
+  }
+
+  resource stroke {
+    /// `out` already holds the stroke's previous geometry; the plugin appends.
+    push: func(samples: list<sample>, out: borrow<geometry-buf>) -> result<frame-stats, brush-error>;
+    /// Recomputes the whole geometry (colour, width, texture). Not hot path.
+    restyle: func(out: borrow<geometry-buf>) -> result<_, brush-error>;
+    /// The host must flush with `push([], out)` before calling `finish`.
+    finish: func() -> result<brush-result, brush-error>;
+    abort: func();
+  }
+
+  resource brush-engine {
+    id: func() -> plugin-id;
+    info: func() -> brush-info;
+    cost-hint: func() -> cost-hint;
+    create: func(params: brush-params, seed: u64) -> result<stroke, brush-error>;
+  }
+}

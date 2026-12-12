@@ -1,0 +1,350 @@
+package fastform:api@1.0.0;
+
+// Shared scalar, geometry, and identity shapes for the v0 plugin contracts.
+//
+// WIT is the schema of the contract, not the canonical ABI: wire encoding is
+// canonical CBOR on the document boundary and the C ABI in `fastform-ffi`.
+// Records here mirror `fastform-api` (design/45 §2–§3), so a Rust shape and its
+// WIT counterpart cannot drift without the gate noticing.
+//
+// The pinned `wasm-tools` requires a full semantic version in the package
+// declaration. `fastform:api@1.0.0` is the WIT encoding of the logical
+// `fastform:api@1` interface set referenced by `InterfaceRef` in a document.
+interface types {
+  /// RGBA8, bytes R,G,B,A; `u32` on both sides of the boundary.
+  type color = u32;
+
+  /// UUIDv7-compatible 16 bytes; bstr in CBOR, opaque here.
+  type document-id = list<u8>;
+
+  /// Reverse-DNS plugin identifier, `[a-z0-9.-]`, at most 96 bytes.
+  type plugin-id = string;
+
+  /// ASCII base-62 sibling order key, 1..=64 bytes (design/46 §1.2).
+  type order-key = string;
+
+  /// BLAKE3 of the uncompressed resource bytes; 32 bytes in the document.
+  type resource-id = list<u8>;
+
+  /// Unknown CBOR fields kept for forward compatibility: key plus raw value.
+  type unknown = list<tuple<string, list<u8>>>;
+
+  record vec2 {
+    x: f32,
+    y: f32,
+  }
+
+  record rect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+  }
+
+  /// `[a, b, tx, c, d, ty]`; 6 × f32, little-endian on the wire.
+  record mat2x3 {
+    m: list<f32, 6>,
+  }
+
+  /// One input sample. `reserved` must be 0.0; `t-micros` is host time.
+  record sample {
+    x: f32,
+    y: f32,
+    pressure: f32,
+    tilt-x: f32,
+    tilt-y: f32,
+    reserved: f32,
+    t-micros: u64,
+  }
+
+  /// One output vertex; opacity lives in the alpha byte of `color`.
+  record vertex {
+    pos: vec2,
+    width: f32,
+    uv: vec2,
+    color: color,
+  }
+
+  /// 128-bit object identity: actor plus monotone counter.
+  record obj-id {
+    actor: u64,
+    counter: u64,
+  }
+
+  /// Identity of one `ChangeSet`.
+  record tx-id {
+    actor: u64,
+    seq: u64,
+  }
+
+  /// Lamport clock plus actor of the last modification.
+  record stamp {
+    lamport: u64,
+    actor: u64,
+  }
+
+  record plugin-ref {
+    id: plugin-id,
+    major: u16,
+    minor: u16,
+    patch: u16,
+  }
+
+  record stroke-style {
+    size: f32,
+    color: color,
+    opacity: f32,
+    extra: list<u8>,
+  }
+
+  record common-brush-params {
+    size: f32,
+    opacity: f32,
+    color: color,
+    reserved: u32,
+  }
+}
+
+/// Read-only document access (design/45 §4.4). Plugins never receive a
+/// mutable document; every consumer sees the same `document-view` resource.
+interface document {
+  use types.{
+    color, document-id, mat2x3, obj-id, order-key, plugin-id, plugin-ref, rect,
+    resource-id, sample, stamp, stroke-style, tx-id, unknown,
+  };
+
+  record actor-record {
+    id: u64,
+    name: option<string>,
+    color: option<color>,
+    next-counter: u64,
+  }
+
+  record change-ref {
+    tx: tx-id,
+    lamport: u64,
+  }
+
+  record header {
+    format-version: u16,
+    data-schema: u16,
+    document-id: document-id,
+    generation: u64,
+    lamport: u64,
+    frontier: list<change-ref>,
+    actors: list<actor-record>,
+    produced-by: list<plugin-ref>,
+    requires: list<string>,
+    unknown: unknown,
+  }
+
+  record stroke-payload {
+    brush: plugin-ref,
+    seed: u64,
+    samples: list<sample>,
+    style: stroke-style,
+    unknown: unknown,
+  }
+
+  enum sampling {
+    nearest,
+    linear,
+    mipmap,
+  }
+
+  record image-payload {
+    resource-id: resource-id,
+    natural: tuple<u32, u32>,
+    sampling: sampling,
+    unknown: unknown,
+  }
+
+  record group-payload {
+    unknown: unknown,
+  }
+
+  record embedded-payload {
+    media-type: string,
+    provider: option<plugin-ref>,
+    resource-id: resource-id,
+    natural: tuple<u32, u32>,
+    poster: option<resource-id>,
+    settings: list<u8>,
+    unknown: unknown,
+  }
+
+  enum unavailable-reason {
+    unknown-type,
+    provider-missing,
+    schema-mismatch,
+  }
+
+  record unavailable-payload {
+    original-type: string,
+    original-bytes: list<u8>,
+    reason: unavailable-reason,
+    unknown: unknown,
+  }
+
+  variant payload {
+    stroke(stroke-payload),
+    image(image-payload),
+    group(group-payload),
+    embedded(embedded-payload),
+    unavailable(unavailable-payload),
+  }
+
+  record object-record {
+    id: obj-id,
+    parent: obj-id,
+    pos: order-key,
+    at: stamp,
+    transform: mat2x3,
+    bounds: rect,
+    payload: payload,
+    ext: list<tuple<plugin-id, list<u8>>>,
+    unknown: unknown,
+  }
+
+  enum resource-error {
+    missing,
+    out-of-range,
+    io,
+  }
+
+  record resource-meta {
+    id: resource-id,
+    media-type: string,
+    size: u64,
+    unknown: unknown,
+  }
+
+  /// Chunked resource reads: a 1 GiB PDF must never be loaded whole.
+  resource resource-view {
+    len: func(id: resource-id) -> option<u64>;
+    read: func(id: resource-id, offset: u64, max-len: u32) -> result<list<u8>, resource-error>;
+  }
+
+  resource document-view {
+    header: func() -> header;
+    root: func() -> obj-id;
+    object: func(id: obj-id) -> option<object-record>;
+    children: func(parent: obj-id) -> list<obj-id>;
+    parent: func(id: obj-id) -> option<obj-id>;
+    generation: func() -> u64;
+    resources: func() -> resource-view;
+  }
+}
+
+/// Canonical change sets (design/45 §5). A plugin proposes a change set; the
+/// host validates it, fills host-owned fields, and applies it atomically.
+interface changes {
+  use types.{
+    document-id, mat2x3, obj-id, order-key, plugin-id, rect, sample,
+    stroke-style, tx-id, unknown,
+  };
+  use document.{change-ref, object-record, sampling};
+
+  variant origin {
+    user,
+    plugin(plugin-id),
+    remote(u64),
+    replay,
+    derived,
+    undo(tx-id),
+    redo(tx-id),
+  }
+
+  record base {
+    rev: u64,
+    deps: list<change-ref>,
+  }
+
+  record at-check {
+    id: obj-id,
+    lamport: u64,
+    actor: u64,
+  }
+
+  record parent-check {
+    id: obj-id,
+    parent: obj-id,
+  }
+
+  variant precondition {
+    doc-rev(u64),
+    exists(obj-id),
+    absent(obj-id),
+    record-at(at-check),
+    parent(parent-check),
+  }
+
+  enum sample-mode {
+    append,
+    replace,
+  }
+
+  record stroke-samples-patch {
+    samples: list<sample>,
+    mode: sample-mode,
+  }
+
+  variant payload-patch {
+    stroke-samples(stroke-samples-patch),
+    image-sampling(sampling),
+    embedded-settings(list<u8>),
+  }
+
+  variant field-patch {
+    transform(mat2x3),
+    bounds(rect),
+    pos(order-key),
+    stroke-style(stroke-style),
+    payload(payload-patch),
+  }
+
+  /// Closed map: only the declared fields, at most 16 per object.
+  record patch {
+    fields: list<field-patch>,
+  }
+
+  record modify-op {
+    id: obj-id,
+    patch: patch,
+  }
+
+  record move-op {
+    id: obj-id,
+    parent: obj-id,
+    pos: order-key,
+  }
+
+  record ext-op {
+    id: obj-id,
+    ns: plugin-id,
+    before: option<list<u8>>,
+    after: option<list<u8>>,
+  }
+
+  variant op {
+    add(object-record),
+    remove(obj-id),
+    modify(modify-op),
+    move(move-op),
+    ext(ext-op),
+  }
+
+  record change-set {
+    schema: u16,
+    doc: document-id,
+    tx: tx-id,
+    lamport: u64,
+    base: base,
+    start-op: u64,
+    origin: origin,
+    gesture: option<tx-id>,
+    pre: list<precondition>,
+    ops: list<op>,
+    unknown: unknown,
+  }
+}

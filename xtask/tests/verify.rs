@@ -54,7 +54,7 @@ fn verify_lists_checks_in_stable_order() {
         .assert()
         .success()
         .stdout(
-            "fmt\ntaplo\ntypos\nunsafe\ncfg\nimports\nforbidden_api\nno_alloc\ninsta\ntest_manifest\nagents\ntasks\ncodegen\nworkspace_lints\nworkflows\ncompile\nclippy\nno_std\nast_grep\nfeatures\nbuild_scripts\ndeny\nshear\ntest_diff_guard\ngolden\npolicy_digest\n",
+            "fmt\ntaplo\ntypos\nunsafe\ncfg\nimports\nforbidden_api\nno_alloc\ninsta\ntest_manifest\nagents\ntasks\ncodegen\nworkspace_lints\nworkflows\ncompile\nclippy\nno_std\nast_grep\nfeatures\nbuild_scripts\ndeny\nshear\ntest_diff_guard\ngolden\npolicy_digest\nwit\n",
         );
 }
 

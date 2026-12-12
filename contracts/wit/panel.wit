@@ -1,0 +1,49 @@
+package fastform:api@1.0.0;
+
+// Declarative UI panel contract (design/41 §6.6).
+//
+// The panel tree is an open JSON schema (`fastform.panel/1`), not a WIT enum:
+// an enum would make every new widget a major-version bump. WIT carries only
+// the closed parts — zone and event kind — plus the JSON payload as text.
+// Limits: 32 KiB, 200 nodes, depth 8. An unknown `kind` becomes a placeholder
+// subtree; a broken panel never takes the canvas down.
+interface panel {
+  enum zone {
+    tool-options,
+    inspector,
+    contextual,
+    status,
+  }
+
+  enum event-kind {
+    change,
+    submit,
+  }
+
+  record panel-descriptor {
+    /// Always `fastform.panel/1` in v0.
+    schema: string,
+    title: string,
+    zone: zone,
+    /// JSON document describing the tree; the host diffs whole trees.
+    root: string,
+  }
+
+  /// `value` is JSON so a slider, a colour, and a button click share a shape.
+  record panel-event {
+    panel: string,
+    id: string,
+    kind: event-kind,
+    value: string,
+  }
+
+  variant panel-error {
+    limit-exceeded,
+    malformed(string),
+  }
+
+  resource panel {
+    tree: func() -> panel-descriptor;
+    update: func(tree-json: string) -> result<_, panel-error>;
+  }
+}

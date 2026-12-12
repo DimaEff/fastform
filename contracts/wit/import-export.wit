@@ -1,0 +1,81 @@
+package fastform:api@1.0.0;
+
+// Import/export codec contract (design/41 §6.5).
+//
+// Everything is chunked: a 1 GiB PDF cannot be read into memory on an iPad.
+// `probe` inspects only the first 4 KiB. An importer inserts through the
+// host-owned `import-sink`, so it never invents object identities; `handle` is
+// an opaque host handle, not an `ObjId`.
+interface import-export {
+  use types.{rect, sample, vec2};
+  use brush.{brush-params};
+  use document.{document-view};
+
+  /// 0.0 = not ours, 1.0 = certainly ours.
+  type confidence = f32;
+
+  /// Opaque host handle for an object created by the sink.
+  type handle = u32;
+
+  record text-style {
+    size: f32,
+    color: u32,
+  }
+
+  record warning {
+    code: string,
+    message: string,
+  }
+
+  record import-report {
+    objects: u32,
+    warnings: list<warning>,
+  }
+
+  record export-report {
+    bytes-written: u64,
+  }
+
+  record export-opts {
+    media-type: string,
+  }
+
+  variant codec-error {
+    unsupported,
+    malformed(string),
+    io(string),
+    limit-exceeded,
+  }
+
+  resource byte-source {
+    read: func(max-len: u32) -> result<list<u8>, codec-error>;
+    size-hint: func() -> option<u64>;
+  }
+
+  resource byte-writer {
+    write: func(bytes: list<u8>) -> result<u32, codec-error>;
+    flush: func() -> result<_, codec-error>;
+  }
+
+  resource import-sink {
+    add-stroke: func(samples: list<sample>, style: brush-params) -> result<handle, codec-error>;
+    add-image: func(data: list<u8>, bounds: rect) -> result<handle, codec-error>;
+    add-text: func(text: string, bounds: rect, style: text-style) -> result<handle, codec-error>;
+    set-page: func(size: vec2) -> result<_, codec-error>;
+    progress: func(p: f32);
+  }
+
+  resource importer {
+    id: func() -> string;
+    extensions: func() -> list<string>;
+    probe: func(head: list<u8>) -> confidence;
+    // Rust `Importer::import`; WIT reserves `import` as a keyword.
+    decode: func(src: borrow<byte-source>, sink: borrow<import-sink>) -> result<import-report, codec-error>;
+  }
+
+  resource exporter {
+    id: func() -> string;
+    // Rust `Exporter::export`; WIT reserves `export` as a keyword.
+    encode: func(doc: borrow<document-view>, dst: borrow<byte-writer>, opts: export-opts) -> result<export-report, codec-error>;
+  }
+}

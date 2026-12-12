@@ -1,0 +1,70 @@
+package fastform:api@1.0.0;
+
+// Eraser contract (design/41 §6.2).
+//
+// The eraser never deletes or splits on its own: it returns an `edit-plan` and
+// the host applies it. `hit-test` is pure and receives a read-only
+// `document-view`, so an eraser cannot become a second source of truth.
+interface eraser {
+  use types.{obj-id, sample};
+  use document.{document-view};
+
+  record probe {
+    points: list<sample, 8>,
+    count: u32,
+    radius: f32,
+    pad: u32,
+  }
+
+  record hit {
+    id: obj-id,
+    distance: f32,
+  }
+
+  variant erase-mode {
+    delete,
+    split,
+    mask(f32),
+    object,
+  }
+
+  record cut {
+    /// Normalised position along the affected geometry.
+    at: f32,
+  }
+
+  record range {
+    start: f32,
+    end: f32,
+  }
+
+  record split-op {
+    id: obj-id,
+    cuts: list<cut>,
+  }
+
+  record mask-op {
+    id: obj-id,
+    ranges: list<range>,
+  }
+
+  variant erase-op {
+    delete(list<obj-id>),
+    split(split-op),
+    mask(mask-op),
+  }
+
+  /// `confidence` below 0.5 lets the host ask the user to confirm.
+  record edit-plan {
+    ops: list<erase-op>,
+    confidence: f32,
+  }
+
+  resource eraser {
+    id: func() -> string;
+    /// Pure: safe to call on every pointer move.
+    hit-test: func(doc: borrow<document-view>, probe: probe) -> list<hit>;
+    /// No mutable document: the host validates and applies the plan.
+    plan: func(hits: list<hit>, mode: erase-mode) -> edit-plan;
+  }
+}

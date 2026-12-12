@@ -34,6 +34,7 @@ pub mod taplo;
 pub mod typos;
 pub mod unsafe_rules;
 mod walk;
+pub mod wit;
 pub mod workflows;
 pub mod workspace_lints;
 
@@ -193,6 +194,11 @@ pub const CHECKS: &[Check] = &[
         name: "policy_digest",
         level: Level::L2,
         run: policy_digest::run,
+    },
+    Check {
+        name: "wit",
+        level: Level::L2,
+        run: wit::run,
     },
 ];
 

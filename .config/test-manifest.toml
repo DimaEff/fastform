@@ -107,3 +107,12 @@ invariant = "lib"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M1 math surface"
+
+[[test]]
+path = "xtask/tests/wit.rs"
+sha256 = "19029880acf5231bcedee72a416e0a9cef1dbf56b46f62a3387eb0456be774a2"
+kind = "integration"
+invariant = "wit"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: gate check"

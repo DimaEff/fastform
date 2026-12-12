@@ -1,0 +1,48 @@
+package fastform:api@1.0.0;
+
+// Selection tool contract (design/41 §6.3).
+//
+// A preview is produced per frame, not per point: the tool reports geometry
+// and the host's renderer draws the frame. The host context (`ToolCtx`) is
+// host-owned and deliberately absent from the schema; only the sample that
+// begins the gesture crosses the boundary.
+interface selection {
+  use types.{mat2x3, obj-id, rect, sample};
+
+  record handle {
+    x: f32,
+    y: f32,
+  }
+
+  record selection {
+    objects: list<obj-id>,
+    bounds: rect,
+    handles: list<handle>,
+    transform: mat2x3,
+  }
+
+  record selection-preview {
+    /// Outline geometry for the current frame; `none` when the gesture has no
+    /// drawable path yet.
+    path: option<list<sample>>,
+    count: u32,
+    valid: bool,
+  }
+
+  variant tool-error {
+    unsupported,
+    bad-params(string),
+    internal(u32),
+  }
+
+  resource selection-session {
+    update: func(samples: list<sample>) -> selection-preview;
+    commit: func() -> result<selection, tool-error>;
+    cancel: func();
+  }
+
+  resource selection-tool {
+    id: func() -> string;
+    begin: func(at: sample) -> result<selection-session, tool-error>;
+  }
+}
