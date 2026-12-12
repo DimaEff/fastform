@@ -15,6 +15,15 @@ fastform-core = { version = "0.1.0", path = "../fastform-core" }
 fastform-plugin-brush-pencil = { version = "0.1.0", path = "../../plugins/brush-pencil" }
 fastform-render = { version = "0.1.0", path = "../fastform-render" }
 proptest = { version = "1", default-features = false, features = ["std"] }
+serde = { version = "1", default-features = false, features = [
+  "derive",
+  "std",
+] }
+toml = { version = "1", default-features = false, features = [
+  "parse",
+  "serde",
+  "std",
+] }
 
 [lints]
 workspace = true

@@ -136,6 +136,15 @@ red_status = "not-applicable"
 reason = "tooling: conformance harness"
 
 [[test]]
+path = "crates/fastform-conformance/tests/push_bench.rs"
+sha256 = "28ba4fe7e66a42fd26391c2b94d6851bdea78a3ba81b13bc88e031d8b1e4a3a8"
+kind = "integration"
+invariant = "push_bench"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: conformance harness"
+
+[[test]]
 path = "crates/fastform-conformance/tests/z_order.rs"
 sha256 = "fdad1afaecfa509d9d22ebf7ba15f1ec8d6343c8ef44d0ac86d2a7418d387ada"
 kind = "integration"

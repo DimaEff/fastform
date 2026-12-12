@@ -30,6 +30,21 @@ run = "cargo nextest run --workspace --locked"
 [tasks.fmt]
 run = "cargo fmt --all"
 
+# Push benchmark (`design/46 §4.2–4.3`). The measurement lives in an
+# `#[ignore]` conformance test; these tasks only orchestrate it. The host
+# numbers are a proxy, the M2 gate is the device run.
+[tasks.bench-push]
+run = "cargo test --release -q -p fastform-conformance --test push_bench -- --ignored --nocapture --exact push_bench"
+
+# Compares the last run with `reports/bench/push_baseline.csv`. A p99 over the
+# 0.8 ms proxy budget fails; a baseline regression is advisory.
+[tasks.bench-compare]
+run = "cargo test --release -q -p fastform-conformance --test push_bench -- --ignored --nocapture --exact bench_compare"
+
+# Rewrites the baseline from the last run (`--write-baseline`).
+[tasks.bench-baseline]
+run = "BENCH_WRITE_BASELINE=1 cargo test --release -q -p fastform-conformance --test push_bench -- --ignored --nocapture --exact bench_compare"
+
 # M2 demo (plan/57 Task 7): the iPad slice of the C ABI. `apps/ios` is outside
 # the Cargo workspace, so the static library is copied into the Xcode project
 # by this task; Xcode never invokes cargo itself (AGENTS.md).

@@ -1,0 +1,12 @@
+# Push budget and baseline metadata (`design/46 §4.2`, `design/44 §10`).
+#
+# The p99 budget comes from `design/41 §2`; the host measurement is a proxy.
+# The M2 gate is the device run; `mise run bench-push` writes the host CSVs and
+# `mise run bench-baseline` refreshes the machine-readable snapshot in
+# `reports/bench/push_baseline.csv`.
+[push]
+target = "aarch64-apple-darwin"
+p99_ns = 800_000
+n = 10_000
+note = "proxy"
+modes = [120, 240, 480]
