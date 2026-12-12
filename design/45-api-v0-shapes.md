@@ -677,6 +677,7 @@ pub struct CostHint {
 pub enum BrushError {
     Unsupported,
     BufferFull(u32),
+    LimitExceeded { limit: &'static str },
     BadParams(&'static str),
     Internal(u32),
 }
@@ -1129,8 +1130,9 @@ pub enum Cap {
 `ApplyError`, `ResourceError`, `BrushError`) обязаны отображаться в
 `ErrorCode` одной
 функцией `code()`; собственные номера они не вводят. `BadParams` →
-`InvalidArgument`, `Stale` → `Conflict`, повторный `(actor, seq)` →
-`AlreadyApplied` (no-op, не ошибка применения).
+`InvalidArgument`, `LimitExceeded { limit }` → `LimitExceeded` (ключ
+`error.limit` несёт имя лимита), `Stale` → `Conflict`, повторный
+`(actor, seq)` → `AlreadyApplied` (no-op, не ошибка применения).
 
 ## 12. Совместимость и версии
 

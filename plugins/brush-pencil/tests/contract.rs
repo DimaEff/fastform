@@ -216,7 +216,7 @@ fn every_validated_parameter_rejects_out_of_range_values() {
         ("taper_out", float(-0.1)),
         ("max_width", float(0.1)),
         ("cap_segments", integer(1)),
-        ("cap_segments", integer(33)),
+        ("cap_segments", integer(9)),
     ];
     for (key, value) in cases {
         let bytes = encoded(&[(key, value.clone())]);
@@ -357,7 +357,9 @@ fn sample_limit_is_reported_with_the_limit_name() {
     let mut out = GeometryBuf::new(&mut vertices, &mut indices);
     assert_eq!(
         stroke.push(&samples, &mut out),
-        Err(BrushError::BadParams("stroke_samples"))
+        Err(BrushError::LimitExceeded {
+            limit: "stroke_samples"
+        })
     );
 }
 
@@ -372,7 +374,9 @@ fn point_limit_is_reported_with_the_limit_name() {
     let mut out = GeometryBuf::new(&mut vertices, &mut indices);
     assert_eq!(
         stroke.push(&samples, &mut out),
-        Err(BrushError::BadParams("stroke_length"))
+        Err(BrushError::LimitExceeded {
+            limit: "stroke_length"
+        })
     );
 }
 

@@ -357,8 +357,7 @@ fn validate_sample(sample: &Sample) -> Result<(), BrushError> {
     Ok(())
 }
 
-/// The frozen M1 `BrushError` has no `LimitExceeded`; the limit name travels in
-/// `BadParams`, matching `ErrorCode::LimitExceeded`'s `error.limit` key.
+/// Names the exceeded stroke limit (`design/46 §3.5`).
 fn limit(name: &'static str) -> BrushError {
-    BrushError::BadParams(name)
+    BrushError::LimitExceeded { limit: name }
 }

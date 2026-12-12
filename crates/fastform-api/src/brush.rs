@@ -208,7 +208,8 @@ pub trait BrushStroke: Send {
     ///
     /// # Errors
     ///
-    /// Returns [`BrushError::BufferFull`] when `out` has no room and
+    /// Returns [`BrushError::BufferFull`] when `out` has no room,
+    /// [`BrushError::LimitExceeded`] when a stroke limit is exceeded and
     /// [`BrushError::BadParams`] for invalid parameters.
     fn push(
         &mut self,
@@ -246,6 +247,9 @@ pub enum BrushError {
     Unsupported,
     /// The host buffer is full; the value is the missing vertex count.
     BufferFull(u32),
+    /// A stroke or brush limit is exceeded; the message names the limit, for
+    /// example `stroke_samples` or `stroke_length`.
+    LimitExceeded { limit: &'static str },
     /// A parameter is invalid; the message names it.
     BadParams(&'static str),
     /// An internal brush invariant failed; the value is a brush-defined code.

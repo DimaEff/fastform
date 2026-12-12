@@ -281,7 +281,7 @@ reason = "greenfield: M2 brush"
 
 [[test]]
 path = "plugins/brush-pencil/tests/contract.rs"
-sha256 = "c1200b8404246b885bbcd0b0f0a3548369fede1dfe59d8847a3f8266fccf8652"
+sha256 = "62575f11d4d687493e465e91ed600a4f54dcf805a013305aba44928862a3df94"
 kind = "integration"
 invariant = "contract"
 red_commit = ""

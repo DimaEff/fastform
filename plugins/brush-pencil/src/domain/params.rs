@@ -124,7 +124,7 @@ impl Params {
         if self.max_width < MIN_WIDTH {
             return Err(BrushError::BadParams("max_width"));
         }
-        if !(2..=32).contains(&self.cap_segments) {
+        if !(2..=8).contains(&self.cap_segments) {
             return Err(BrushError::BadParams("cap_segments"));
         }
         finite(self.w_min_ratio, "w_min_ratio")?;

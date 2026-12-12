@@ -33,7 +33,7 @@ const PARAMS_SCHEMA: &str = r#"{
     "taper_out": { "type": "number", "minimum": 0, "default": 2 },
     "max_width": { "type": "number", "minimum": 0.25, "default": 4096 },
     "tilt_gain": { "type": "number", "default": 0 },
-    "cap_segments": { "type": "integer", "minimum": 2, "maximum": 32, "default": 8 }
+    "cap_segments": { "type": "integer", "minimum": 2, "maximum": 8, "default": 8 }
   }
 }"#;
 

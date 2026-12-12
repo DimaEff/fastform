@@ -7,8 +7,8 @@ use fastform_math::{Rect, Vec2};
 /// Unit semicircle samples at `i * PI / 8`, `i` in `0..=8`.
 ///
 /// The table is spelled out so no `sin`/`cos` reaches the geometry path. The
-/// validated `cap_segments` range is `2..=32`; the fan uses at most the eight
-/// segments the table provides (`design/46 §3.2–3.3`).
+/// validated `cap_segments` range is `2..=8`, exactly the segments the table
+/// provides (`design/46 §3.1–3.3`).
 const CAP_UNIT: [(f32, f32); 9] = [
     (1.0, 0.0),
     (0.923_879_5, 0.382_683_43),
@@ -262,9 +262,10 @@ pub(crate) fn emit_disc(
     Ok(count)
 }
 
-/// The number of fan triangles, capped by the unit table.
+/// The number of fan triangles; `create` validated it into `2..=8`.
 fn fan_segments(cap_segments: u32) -> usize {
-    usize::try_from(cap_segments.clamp(2, 8)).unwrap_or(2)
+    debug_assert!((2..=8).contains(&cap_segments));
+    cap_segments as usize
 }
 
 /// Looks up the unit semicircle at `step` of `segments`.
