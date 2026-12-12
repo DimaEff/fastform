@@ -298,6 +298,15 @@ red_status = "not-applicable"
 reason = "greenfield: M2 brush"
 
 [[test]]
+path = "xtask/tests/forbidden_api_plugins.rs"
+sha256 = "5ae4d55b5d6e512642b65d489e4e8182cf9090b0448c33987a851f1154728ba2"
+kind = "integration"
+invariant = "forbidden_api_plugins"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: gate check"
+
+[[test]]
 path = "xtask/tests/wit.rs"
 sha256 = "19029880acf5231bcedee72a416e0a9cef1dbf56b46f62a3387eb0456be774a2"
 kind = "integration"

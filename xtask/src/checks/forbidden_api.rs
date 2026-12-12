@@ -17,32 +17,46 @@ use super::walk::{
 /// Crates that must stay deterministic and allocation-free: no hash maps.
 ///
 /// Only crates that exist today are listed; a future crate is added when its
-/// no-allocation rule is confirmed, not pre-emptively.
+/// no-allocation rule is confirmed, not pre-emptively. Plugin package names
+/// are listed too: plugin directories under `plugins/` are geometry-scoped
+/// wholesale, and the name keeps the rule explicit if a plugin ever moves
+/// under `crates/`.
 const GEOMETRY_CRATES: &[&str] = &[
     "fastform-math",
     "fastform-api",
     "fastform-core",
     "fastform-render",
+    "fastform-plugin-brush-pencil",
 ];
 
-/// Scans `<root>/crates/*/src` and reports the forbidden APIs it finds.
+/// Scans `<root>/crates/*/src` and `<root>/plugins/*/src` for banned APIs.
 ///
-/// Only product crates are scanned; content under `xtask` is allowed to print
-/// and to spawn processes by design.
+/// Only product and plugin crates are scanned; content under `xtask` is
+/// allowed to print and to spawn processes by design. Every plugin is a
+/// geometry crate: `HashMap`/`HashSet` are banned there as well.
 #[must_use]
 pub fn check(root: &Path) -> Vec<Violation> {
-    let crates = root.join("crates");
-    match directory_exists(&crates) {
+    let mut violations = Vec::new();
+    for (base, plugin_scope) in [("crates", false), ("plugins", true)] {
+        violations.extend(scan_base(root, base, plugin_scope));
+    }
+    violations
+}
+
+/// Scans one `<root>/<base>/*/src` tree and returns its violations.
+fn scan_base(root: &Path, base: &str, plugin_scope: bool) -> Vec<Violation> {
+    let base_dir = root.join(base);
+    match directory_exists(&base_dir) {
         Ok(true) => {}
         Ok(false) => return Vec::new(),
         Err(error) => return violations_from_errors("forbidden_api", vec![error]),
     }
-    let entries = match std::fs::read_dir(&crates) {
+    let entries = match std::fs::read_dir(&base_dir) {
         Ok(entries) => entries,
         Err(error) => {
             return violations_from_errors(
                 "forbidden_api",
-                vec![format!("failed to read {}: {error}", crates.display())],
+                vec![format!("failed to read {}: {error}", base_dir.display())],
             );
         }
     };
@@ -60,53 +74,58 @@ pub fn check(root: &Path) -> Vec<Violation> {
             }
             Err(error) => violations.extend(violations_from_errors(
                 "forbidden_api",
-                vec![format!("failed to read {}: {error}", crates.display())],
+                vec![format!("failed to read {}: {error}", base_dir.display())],
             )),
         }
     }
     crate_dirs.sort();
 
     for crate_dir in crate_dirs {
-        let src = crate_dir.join("src");
-        match directory_exists(&src) {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(error) => {
-                violations.extend(violations_from_errors("forbidden_api", vec![error]));
-                continue;
-            }
-        }
-        let crate_name = crate_dir
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .unwrap_or_default();
-        let geometry = GEOMETRY_CRATES.contains(&crate_name);
-        let scan = rs_files(&src);
-        violations.extend(violations_from_errors("forbidden_api", scan.errors));
-        for file in scan.files {
-            let Ok(text) = std::fs::read_to_string(&file) else {
+        violations.extend(scan_source(&crate_dir, plugin_scope));
+    }
+    violations
+}
+
+/// Scans one crate's `src` tree.
+fn scan_source(crate_dir: &Path, plugin_scope: bool) -> Vec<Violation> {
+    let src = crate_dir.join("src");
+    match directory_exists(&src) {
+        Ok(true) => {}
+        Ok(false) => return Vec::new(),
+        Err(error) => return violations_from_errors("forbidden_api", vec![error]),
+    }
+    let crate_name = crate_dir
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default();
+    let geometry = plugin_scope || GEOMETRY_CRATES.contains(&crate_name);
+
+    let mut violations = Vec::new();
+    let scan = rs_files(&src);
+    violations.extend(violations_from_errors("forbidden_api", scan.errors));
+    for file in scan.files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            violations.push(Violation {
+                path: file,
+                line: 0,
+                rule: "forbidden_api",
+            });
+            continue;
+        };
+        for (index, line) in text.lines().enumerate() {
+            let code = mask_code(line);
+            let forbidden = contains_macro(&code, "println")
+                || contains_macro(&code, "eprintln")
+                || code.contains("std::process::Command")
+                || (code.contains("std::process::{") && contains_word(&code, "Command"))
+                || (geometry
+                    && (contains_word(&code, "HashMap") || contains_word(&code, "HashSet")));
+            if forbidden {
                 violations.push(Violation {
-                    path: file,
-                    line: 0,
+                    path: file.clone(),
+                    line: line_number(index),
                     rule: "forbidden_api",
                 });
-                continue;
-            };
-            for (index, line) in text.lines().enumerate() {
-                let code = mask_code(line);
-                let forbidden = contains_macro(&code, "println")
-                    || contains_macro(&code, "eprintln")
-                    || code.contains("std::process::Command")
-                    || (code.contains("std::process::{") && contains_word(&code, "Command"))
-                    || (geometry
-                        && (contains_word(&code, "HashMap") || contains_word(&code, "HashSet")));
-                if forbidden {
-                    violations.push(Violation {
-                        path: file.clone(),
-                        line: line_number(index),
-                        rule: "forbidden_api",
-                    });
-                }
             }
         }
     }
