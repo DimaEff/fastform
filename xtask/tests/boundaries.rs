@@ -207,6 +207,54 @@ fn valid_imports_pass() {
 }
 
 #[test]
+fn reversed_crate_edge_is_a_violation() {
+    // plan/56 Review Focus #1: `cargo metadata` edges, not just `use crate`.
+    let violations = imports::check(Path::new("tests/fixtures/imports/workspace-reverse"));
+    for crate_name in [
+        "fastform-api",
+        "fastform-core",
+        "fastform-math",
+        "fastform-render",
+    ] {
+        assert!(
+            points_at(&violations, &format!("{crate_name}/Cargo.toml")),
+            "the forbidden {crate_name} edge must be reported, got: {violations:?}"
+        );
+    }
+    assert!(
+        violations
+            .iter()
+            .all(|violation| violation.rule == "imports")
+    );
+}
+
+#[test]
+fn allowed_crate_edges_pass() {
+    let violations = imports::check(Path::new("tests/fixtures/imports/workspace-ok"));
+    assert!(
+        violations.is_empty(),
+        "allowed crate edges must pass, got: {violations:?}"
+    );
+}
+
+#[test]
+fn crate_edge_check_fails_closed_on_bad_metadata() {
+    let directory = tempfile::tempdir().unwrap();
+    write(&directory.path().join("Cargo.toml"), "this is not TOML\n");
+
+    let violations = imports::check(directory.path());
+    assert!(
+        !violations.is_empty(),
+        "a workspace whose metadata cannot be read must fail closed"
+    );
+    assert!(
+        violations
+            .iter()
+            .all(|violation| violation.rule == "imports")
+    );
+}
+
+#[test]
 fn missing_plugins_directory_is_not_a_violation() {
     let directory = tempfile::tempdir().unwrap();
     let violations = imports::check(directory.path());

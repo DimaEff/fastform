@@ -1,0 +1,8 @@
+[package]
+name = "fastform-render"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fastform-api = { path = "../fastform-api" }
+fastform-math = { path = "../fastform-math" }

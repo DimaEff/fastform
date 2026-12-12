@@ -1,0 +1,7 @@
+[package]
+name = "fastform-api"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fastform-core = { path = "../fastform-core" }

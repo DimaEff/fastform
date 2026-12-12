@@ -1,12 +1,18 @@
-//! Import-direction scanner for plugin layers.
+//! Import-direction scanner for plugin layers and workspace crates.
 //!
 //! `design/44 §3` fixes the allowed edges between plugin layers. The scanner
 //! reads the plugin's `layout.toml`, maps a module stem to its layer, and
 //! rejects a `use crate::...` edge the layer may not cross. A layout that
 //! cannot describe the tree (empty, typo'd, or without `src`) fails closed.
+//!
+//! `plan/56` Review Focus #1 fixes the crate graph too. When `root` is a Cargo
+//! workspace, `cargo metadata` is read and first-party dependency edges are
+//! checked against the same boundary. A metadata failure is a violation: a
+//! check that cannot see the graph must not report it clean.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 
 use anyhow::Result;
 use serde::Deserialize;
@@ -21,12 +27,21 @@ struct Layout {
     layers: BTreeMap<String, String>,
 }
 
-/// Scans one plugin root, or every plugin under `<root>/plugins`.
+/// Scans one plugin root, or every plugin under `<root>/plugins`, and the
+/// workspace crate graph when `root` is a Cargo workspace.
 ///
 /// A tree without a `layout.toml` and without a `plugins/` directory has no
-/// plugins to check, which is an empty result rather than a violation.
+/// plugins to check, which is an empty result rather than a violation. A tree
+/// without a `Cargo.toml` has no crate graph to check either.
 #[must_use]
 pub fn check(root: &Path) -> Vec<Violation> {
+    let mut violations = check_plugins(root);
+    violations.extend(check_crate_edges(root));
+    violations
+}
+
+/// Scans the plugin layer trees under `root`.
+fn check_plugins(root: &Path) -> Vec<Violation> {
     if root.join("layout.toml").is_file() {
         return check_plugin(root);
     }
@@ -323,6 +338,169 @@ fn edge_allowed(source: &str, target: &str, path: &[String]) -> bool {
                 || target == "tokens"
         }
         _ => true,
+    }
+}
+
+/// The subset of `cargo metadata --no-deps` this check reads.
+#[derive(Debug, Deserialize)]
+struct CargoMetadata {
+    /// Every workspace member; `--no-deps` omits third-party packages.
+    packages: Vec<CargoPackage>,
+    /// The package ids that belong to the workspace.
+    workspace_members: Vec<String>,
+}
+
+/// One workspace package.
+#[derive(Debug, Deserialize)]
+struct CargoPackage {
+    /// The package id used by `workspace_members`.
+    id: String,
+    /// The package name, as written in a dependency table.
+    name: String,
+    /// The `Cargo.toml` that declares the dependency edges.
+    manifest_path: PathBuf,
+    /// Normal, build and dev dependencies.
+    dependencies: Vec<CargoDependency>,
+}
+
+/// One dependency entry.
+#[derive(Debug, Deserialize)]
+struct CargoDependency {
+    /// The depended-on package name.
+    name: String,
+}
+
+/// Crates allowed to depend on the C ABI or a WASM crate.
+///
+/// No application facade exists in the M1 workspace. The list is explicit so
+/// adding one is a reviewed gate change rather than an accidental edge.
+const FACADE_PACKAGES: [&str; 1] = ["fastform"];
+
+/// Rejects a workspace dependency edge the crate boundaries forbid.
+fn check_crate_edges(root: &Path) -> Vec<Violation> {
+    if !root.join("Cargo.toml").is_file() {
+        return Vec::new();
+    }
+    match read_metadata(root) {
+        Ok(metadata) => edge_violations(&metadata),
+        // Fail closed: a boundary check that cannot read the graph must not
+        // report the repository clean.
+        Err(error) => violations_from_errors("imports", vec![error]),
+    }
+}
+
+/// Reads the workspace metadata needed for the edge table.
+fn read_metadata(root: &Path) -> Result<CargoMetadata, String> {
+    let output = Command::new("cargo")
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(root)
+        .output()
+        .map_err(|error| format!("failed to run cargo metadata: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("failed to parse cargo metadata: {error}"))
+}
+
+/// Checks every first-party edge in one metadata snapshot.
+fn edge_violations(metadata: &CargoMetadata) -> Vec<Violation> {
+    let members: BTreeSet<&str> = metadata
+        .workspace_members
+        .iter()
+        .filter_map(|id| {
+            metadata
+                .packages
+                .iter()
+                .find(|package| &package.id == id)
+                .map(|package| package.name.as_str())
+        })
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut violations = Vec::new();
+    for package in &metadata.packages {
+        if !members.contains(package.name.as_str()) {
+            continue;
+        }
+        for dependency in &package.dependencies {
+            if dependency.name == package.name || !members.contains(dependency.name.as_str()) {
+                continue;
+            }
+            if !edge_forbidden(&package.name, &dependency.name) {
+                continue;
+            }
+            if !seen.insert((package.manifest_path.clone(), dependency.name.clone())) {
+                continue;
+            }
+            violations.push(Violation {
+                path: package.manifest_path.clone(),
+                line: 0,
+                rule: "imports",
+            });
+        }
+    }
+    violations
+}
+
+/// The forbidden-edge table from `plan/56` Review Focus #1.
+fn edge_forbidden(source: &str, target: &str) -> bool {
+    let source_layer = layer(source);
+    let target_layer = layer(target);
+    let forbidden = match source_layer {
+        Some("api") => {
+            matches!(
+                target_layer,
+                Some("core" | "store" | "render" | "compose" | "plugins")
+            )
+        }
+        // `math` is the bottom of the graph; it depends on no workspace crate.
+        Some("math") => target_layer.is_some(),
+        Some("core") => matches!(
+            target_layer,
+            Some("store" | "render" | "compose" | "plugins" | "ffi" | "wasm")
+        ),
+        Some("store") => {
+            matches!(
+                target_layer,
+                Some("core" | "render" | "compose" | "ffi" | "wasm")
+            )
+        }
+        Some("render") => matches!(
+            target_layer,
+            Some("core" | "compose" | "plugins" | "ffi" | "wasm")
+        ),
+        Some("compose") => {
+            matches!(
+                target_layer,
+                Some("core" | "store" | "render" | "ffi" | "wasm")
+            )
+        }
+        Some("plugins") => matches!(
+            target_layer,
+            Some("core" | "store" | "render" | "compose" | "ffi" | "wasm")
+        ),
+        _ => false,
+    };
+    forbidden
+        || (!FACADE_PACKAGES.contains(&source) && matches!(target_layer, Some("ffi" | "wasm")))
+}
+
+/// Maps a package name onto its boundary layer.
+fn layer(name: &str) -> Option<&'static str> {
+    match name {
+        "fastform-api" => Some("api"),
+        "fastform-math" => Some("math"),
+        "fastform-core" => Some("core"),
+        "fastform-store" => Some("store"),
+        "fastform-render" => Some("render"),
+        "fastform-compose" => Some("compose"),
+        "fastform-ffi" => Some("ffi"),
+        "fastform-wasm" => Some("wasm"),
+        _ if name.starts_with("fastform-plugin-") => Some("plugins"),
+        _ => None,
     }
 }
 
