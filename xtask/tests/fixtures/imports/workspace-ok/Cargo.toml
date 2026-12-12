@@ -2,8 +2,14 @@
 resolver = "2"
 members = [
   "crates/fastform-api",
+  "crates/fastform-compose",
+  "crates/fastform-conformance",
   "crates/fastform-core",
   "crates/fastform-ffi",
   "crates/fastform-math",
   "crates/fastform-render",
+  "crates/fastform-store",
+  "crates/fastform-wasm",
+  "plugins/demo",
+  "xtask",
 ]

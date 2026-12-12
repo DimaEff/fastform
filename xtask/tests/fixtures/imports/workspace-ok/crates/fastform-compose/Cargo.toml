@@ -1,0 +1,8 @@
+[package]
+name = "fastform-compose"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fastform-api = { path = "../fastform-api" }
+fastform-plugin-demo = { path = "../../plugins/demo" }

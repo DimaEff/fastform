@@ -370,11 +370,9 @@ struct CargoDependency {
     name: String,
 }
 
-/// Crates allowed to depend on the C ABI or a WASM crate.
-///
-/// No application facade exists in the M1 workspace. The list is explicit so
-/// adding one is a reviewed gate change rather than an accidental edge.
-const FACADE_PACKAGES: [&str; 1] = ["fastform"];
+/// Packages that may depend on any workspace crate because they never ship:
+/// the dev-only conformance harness and the build tool (`design/42 §2.3`).
+const DEV_ONLY_PACKAGES: [&str; 2] = ["fastform-conformance", "xtask"];
 
 /// Rejects a workspace dependency edge the crate boundaries forbid.
 fn check_crate_edges(root: &Path) -> Vec<Violation> {
@@ -429,7 +427,7 @@ fn edge_violations(metadata: &CargoMetadata) -> Vec<Violation> {
             if dependency.name == package.name || !members.contains(dependency.name.as_str()) {
                 continue;
             }
-            if !edge_forbidden(&package.name, &dependency.name) {
+            if crate_edge_allowed(&package.name, &dependency.name) {
                 continue;
             }
             if !seen.insert((package.manifest_path.clone(), dependency.name.clone())) {
@@ -445,47 +443,35 @@ fn edge_violations(metadata: &CargoMetadata) -> Vec<Violation> {
     violations
 }
 
-/// The forbidden-edge table from `plan/56` Review Focus #1.
-fn edge_forbidden(source: &str, target: &str) -> bool {
-    let source_layer = layer(source);
-    let target_layer = layer(target);
-    let forbidden = match source_layer {
-        Some("api") => {
-            matches!(
-                target_layer,
-                Some("core" | "store" | "render" | "compose" | "plugins")
-            )
-        }
-        // `math` is the bottom of the graph; it depends on no workspace crate.
-        Some("math") => target_layer.is_some(),
-        Some("core") => matches!(
-            target_layer,
-            Some("store" | "render" | "compose" | "plugins" | "ffi" | "wasm")
-        ),
-        Some("store") => {
-            matches!(
-                target_layer,
-                Some("core" | "render" | "compose" | "ffi" | "wasm")
-            )
-        }
-        Some("render") => matches!(
-            target_layer,
-            Some("core" | "compose" | "plugins" | "ffi" | "wasm")
-        ),
-        Some("compose") => {
-            matches!(
-                target_layer,
-                Some("core" | "store" | "render" | "ffi" | "wasm")
-            )
-        }
-        Some("plugins") => matches!(
-            target_layer,
-            Some("core" | "store" | "render" | "compose" | "ffi" | "wasm")
-        ),
-        _ => false,
+/// The allowed-edge table from `design/42 §2.3`.
+///
+/// This is an allowlist: only the edges named by the design table may exist,
+/// so a new crate or an unlisted edge is a violation rather than a silent
+/// default. `conformance` and `xtask` are dev-only and may reach every crate;
+/// the two facades may reach the composition layer and everything below it,
+/// but nothing may reach a facade (`ffi`/`wasm` are terminal).
+fn crate_edge_allowed(source: &str, target: &str) -> bool {
+    if DEV_ONLY_PACKAGES.contains(&source) {
+        return true;
+    }
+    let (Some(source_layer), Some(target_layer)) = (layer(source), layer(target)) else {
+        return false;
     };
-    forbidden
-        || (!FACADE_PACKAGES.contains(&source) && matches!(target_layer, Some("ffi" | "wasm")))
+    match source_layer {
+        "api" => target_layer == "math",
+        "core" => matches!(target_layer, "api" | "math"),
+        "store" => target_layer == "api",
+        "render" => matches!(target_layer, "api" | "math"),
+        "compose" => matches!(target_layer, "api" | "plugins"),
+        "plugins" => matches!(target_layer, "api" | "math"),
+        "ffi" | "wasm" => matches!(
+            target_layer,
+            "api" | "core" | "store" | "render" | "compose"
+        ),
+        // `math` is the bottom of the graph and depends on no workspace crate;
+        // a layer this table does not name may depend on nothing either.
+        _ => false,
+    }
 }
 
 /// Maps a package name onto its boundary layer.

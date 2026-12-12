@@ -1,0 +1,16 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fastform-api = { path = "../crates/fastform-api" }
+fastform-compose = { path = "../crates/fastform-compose" }
+fastform-conformance = { path = "../crates/fastform-conformance" }
+fastform-core = { path = "../crates/fastform-core" }
+fastform-ffi = { path = "../crates/fastform-ffi" }
+fastform-math = { path = "../crates/fastform-math" }
+fastform-plugin-demo = { path = "../plugins/demo" }
+fastform-render = { path = "../crates/fastform-render" }
+fastform-store = { path = "../crates/fastform-store" }
+fastform-wasm = { path = "../crates/fastform-wasm" }

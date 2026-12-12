@@ -209,12 +209,18 @@ fn valid_imports_pass() {
 #[test]
 fn reversed_crate_edge_is_a_violation() {
     // plan/56 Review Focus #1: `cargo metadata` edges, not just `use crate`.
+    // The fixture seeds every unlisted edge shape from `design/42 §2.3`,
+    // including a layer reaching a non-layer crate (`core -> conformance`)
+    // and a layer reaching a terminal facade (`api -> wasm`).
     let violations = imports::check(Path::new("tests/fixtures/imports/workspace-reverse"));
     for crate_name in [
         "fastform-api",
+        "fastform-compose",
         "fastform-core",
         "fastform-math",
+        "plugins/demo",
         "fastform-render",
+        "fastform-store",
     ] {
         assert!(
             points_at(&violations, &format!("{crate_name}/Cargo.toml")),

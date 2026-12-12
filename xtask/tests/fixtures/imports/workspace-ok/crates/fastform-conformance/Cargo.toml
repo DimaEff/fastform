@@ -1,0 +1,17 @@
+[package]
+name = "fastform-conformance"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fastform-api = { path = "../fastform-api" }
+
+[dev-dependencies]
+fastform-compose = { path = "../fastform-compose" }
+fastform-core = { path = "../fastform-core" }
+fastform-ffi = { path = "../fastform-ffi" }
+fastform-math = { path = "../fastform-math" }
+fastform-plugin-demo = { path = "../../plugins/demo" }
+fastform-render = { path = "../fastform-render" }
+fastform-store = { path = "../fastform-store" }
+fastform-wasm = { path = "../fastform-wasm" }

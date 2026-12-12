@@ -1,0 +1,8 @@
+[package]
+name = "fastform-plugin-demo"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fastform-api = { path = "../../crates/fastform-api" }
+fastform-math = { path = "../../crates/fastform-math" }

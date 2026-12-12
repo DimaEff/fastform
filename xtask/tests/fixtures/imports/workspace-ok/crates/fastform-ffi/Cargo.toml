@@ -5,4 +5,7 @@ edition = "2021"
 
 [dependencies]
 fastform-api = { path = "../fastform-api" }
+fastform-compose = { path = "../fastform-compose" }
 fastform-core = { path = "../fastform-core" }
+fastform-render = { path = "../fastform-render" }
+fastform-store = { path = "../fastform-store" }

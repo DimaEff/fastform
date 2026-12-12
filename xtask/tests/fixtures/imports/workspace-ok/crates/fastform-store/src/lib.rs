@@ -1,0 +1,1 @@
+//! Allowed edge: `store -> api`.
