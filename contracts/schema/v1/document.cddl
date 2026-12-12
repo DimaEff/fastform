@@ -1,0 +1,69 @@
+; Canonical CBOR document v1 — human-review oracle.
+; Source of truth: fastform-api Rust types + design/45 §8.1.
+; JSON Schema describes TOML manifests; this file describes CBOR.
+
+document = {
+  "header": header,
+  "objects": [* object],          ; sorted by (actor, counter)
+  "tombstones": [* tombstone],    ; sorted by id
+  "resources": [* resource],      ; sorted by id
+  ? "unknown": unknown-map,
+}
+
+header = {
+  "format_version": uint,         ; 1
+  "data_schema": uint,
+  "document_id": bstr .size 16,
+  "generation": uint,
+  "lamport": uint,
+  "frontier": [* change-ref],
+  "actors": [* actor],
+  "produced_by": [* plugin-ref],
+  "requires": [* interface-ref],
+  ? "unknown": unknown-map,
+}
+
+actor = { "id": uint, ? "name": tstr, ? "color": uint, "next_counter": uint }
+plugin-ref = tstr
+interface-ref = tstr
+change-ref = [bstr .size 16, uint]  ; [tx, lamport]
+
+object = {
+  "id": bstr .size 16,
+  "parent": bstr .size 16,
+  "pos": tstr,                    ; OrderKey
+  "at": stamp,
+  "transform": bstr .size 24,     ; 6 * f32 LE
+  "bounds": bstr .size 16,        ; 4 * f32 LE
+  "payload": payload,
+  ? "ext": { * tstr => bstr },
+  ? "unknown": unknown-map,
+}
+
+stamp = { "lamport": uint, "actor": uint }
+tombstone = { "id": bstr .size 16, "at": stamp }
+
+payload = stroke / image / group / embedded / unavailable
+
+stroke = { "kind": "stroke", "brush": plugin-ref, "seed": uint,
+           "samples": bstr, "style": stroke-style,
+           ? "unknown": unknown-map }
+stroke-style = { "size": float32, "color": uint, "opacity": float32,
+                 "extra": bstr }
+image = { "kind": "image", "resource": bstr .size 32, "natural": [2*2 uint],
+          "sampling": "nearest" / "linear" / "mipmap",
+          ? "unknown": unknown-map }
+group = { "kind": "group", ? "unknown": unknown-map }
+embedded = { "kind": "embedded", "media_type": tstr, ? "provider": plugin-ref,
+             "resource": bstr .size 32, "natural": [2*2 uint],
+             ? "poster": bstr .size 32, "settings": bstr,
+             ? "unknown": unknown-map }
+unavailable = { "kind": "unavailable", "original_type": tstr,
+                "original_bytes": bstr,
+                "reason": "unknown-type" / "provider-missing" / "schema-mismatch",
+                ? "unknown": unknown-map }
+
+resource = { "id": bstr .size 32, "media_type": tstr, "size": uint,
+             ? "unknown": unknown-map }
+
+unknown-map = { * tstr => any }

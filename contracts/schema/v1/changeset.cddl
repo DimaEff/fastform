@@ -1,0 +1,57 @@
+; Canonical CBOR ChangeSet v1 — human-review oracle.
+; Source of truth: fastform-api Rust types + design/45 §5/§8.1.
+
+changeset = {
+  "schema": 1,
+  "doc": bstr .size 16,
+  "tx": bstr .size 16,            ; actor.to_be || seq.to_be
+  "lamport": uint,
+  "base": { "rev": uint, "deps": [* change-ref] },
+  "start_op": uint,
+  "origin": origin,
+  ? "gesture": bstr .size 16,
+  "pre": [* precondition],
+  "ops": [* op],                  ; 0..4096; empty = no-op
+  ? "unknown": unknown-map,
+}
+
+change-ref = [bstr .size 16, uint]
+unknown-map = { * tstr => any }
+
+origin = { "k": "user" } /
+         { "k": "plugin", "id": tstr } /
+         { "k": "remote", "actor": uint } /
+         { "k": "replay" } /
+         { "k": "derived" } /
+         { "k": "undo", "of": bstr .size 16 } /
+         { "k": "redo", "of": bstr .size 16 }
+
+precondition = { "k": "doc_rev", "rev": uint } /
+               { "k": "exists", "id": bstr .size 16 } /
+               { "k": "absent", "id": bstr .size 16 } /
+               { "k": "record_at", "id": bstr .size 16,
+                 "lamport": uint, "actor": uint } /
+               { "k": "parent", "id": bstr .size 16,
+                 "parent": bstr .size 16 }
+
+op = add / remove / modify / move / ext
+add = { "k": "add", "object": any }
+remove = { "k": "remove", "id": bstr .size 16 }
+modify = { "k": "modify", "id": bstr .size 16, "patch": patch }
+move = { "k": "move", "id": bstr .size 16, "parent": bstr .size 16,
+         "pos": tstr }
+ext = { "k": "ext", "id": bstr .size 16, "ns": tstr,
+        ? "before": bstr, ? "after": bstr }
+
+patch = {
+  ? "transform": bstr .size 24,
+  ? "bounds": bstr .size 16,
+  ? "pos": tstr,
+  ? "stroke_style": any,
+  ? "payload": payload-patch,
+}
+payload-patch = { "k": "stroke-samples", "mode": "append" / "replace",
+                  "samples": bstr } /
+                { "k": "image-sampling",
+                  "sampling": "nearest" / "linear" / "mipmap" } /
+                { "k": "embedded-settings", "settings": bstr }
