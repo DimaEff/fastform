@@ -12,7 +12,7 @@
 //! between releases (design/42 §8).
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
@@ -409,12 +409,23 @@ fn validate_report(report: &Report, report_path: &Path) -> Result<()> {
 
 /// Requires `relative` to name a non-empty file under `output_dir`.
 ///
-/// cargo-mutants writes report paths relative to the `mutants.out` directory,
-/// so a path is resolved against the report's own directory. An absolute path
-/// is used as-is by [`Path::join`].
+/// cargo-mutants writes report paths relative to the `mutants.out` directory.
+/// Absolute paths, `.` and `..` are rejected so a fabricated report cannot
+/// point the gate at a file outside that directory.
 fn require_artifact(output_dir: &Path, relative: &str, label: &str) -> Result<()> {
     ensure!(!relative.trim().is_empty(), "{label} is empty");
-    let path = output_dir.join(relative);
+    let relative_path = Path::new(relative);
+    ensure!(
+        !relative_path.is_absolute(),
+        "{label} `{relative}` must be relative to mutants.out"
+    );
+    ensure!(
+        relative_path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_))),
+        "{label} `{relative}` must stay inside mutants.out"
+    );
+    let path = output_dir.join(relative_path);
     let metadata =
         std::fs::metadata(&path).with_context(|| format!("{label} `{relative}` does not exist"))?;
     ensure!(metadata.is_file(), "{label} `{relative}` is not a file");

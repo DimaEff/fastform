@@ -449,6 +449,44 @@ fn missing_diff_for_a_caught_mutant_fails() {
 }
 
 #[test]
+fn an_artifact_path_escaping_mutants_out_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut caught = mutant(
+        "fastform-api",
+        "src/lib.rs:2:5: replace add with 0",
+        "CaughtMutant",
+    );
+    // Both files exist, but outside `mutants.out`: a fabricated report must not
+    // be able to point the gate at an arbitrary file.
+    caught["log_path"] = json!("../outside.log");
+    caught["diff_path"] = json!("../outside.diff");
+    let path = write_report_raw(dir.path(), &report(vec![baseline(), caught]));
+    std::fs::write(dir.path().join("outside.log"), "log\n").unwrap();
+    std::fs::write(dir.path().join("outside.diff"), "diff\n").unwrap();
+
+    assert_eq!(rules(&path, &no_review(dir.path())), ["mutants-report"]);
+}
+
+#[test]
+fn an_absolute_artifact_path_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("outside.log");
+    let diff = dir.path().join("outside.diff");
+    std::fs::write(&log, "log\n").unwrap();
+    std::fs::write(&diff, "diff\n").unwrap();
+    let mut caught = mutant(
+        "fastform-api",
+        "src/lib.rs:2:5: replace add with 0",
+        "CaughtMutant",
+    );
+    caught["log_path"] = json!(log.to_string_lossy());
+    caught["diff_path"] = json!(diff.to_string_lossy());
+    let path = write_report_raw(dir.path(), &report(vec![baseline(), caught]));
+
+    assert_eq!(rules(&path, &no_review(dir.path())), ["mutants-report"]);
+}
+
+#[test]
 fn a_report_with_real_artifacts_passes() {
     let dir = tempfile::tempdir().unwrap();
     let path = write_report(

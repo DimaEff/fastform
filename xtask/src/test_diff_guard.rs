@@ -159,6 +159,26 @@ fn post_red_changes(root: &Path, current: &Manifest) -> Vec<Violation> {
         if entry.red_commit.is_empty() {
             continue;
         }
+        if !post_red_applies(entry) {
+            continue;
+        }
+        match is_ancestor(root, &entry.red_commit) {
+            Ok(true) => {}
+            Ok(false) => {
+                violations.push(violation(
+                    "test-red-ancestor",
+                    format!(
+                        "{}: red_commit {} is not an ancestor of {GUARDED_REVISION}",
+                        entry.path, entry.red_commit
+                    ),
+                ));
+                continue;
+            }
+            Err(error) => {
+                violations.push(violation("test-diff-guard", error.to_string()));
+                continue;
+            }
+        }
         let range = format!("{}..{GUARDED_REVISION}", entry.red_commit);
         let output = match git::output(
             root,
@@ -209,6 +229,25 @@ fn post_red_changes(root: &Path, current: &Manifest) -> Vec<Violation> {
     violations
 }
 
+/// True when post-red immutability can judge the entry.
+///
+/// Unit tests share their file with the implementation, so the commit that
+/// follows the red commit is normally the implementation, not a test edit.
+/// Only integration targets and `src/bin` binaries have a test-only file that
+/// can be judged by the commit range (controller ruling R33).
+fn post_red_applies(entry: &manifest::Entry) -> bool {
+    entry.kind == manifest::Kind::Integration || manifest::is_bin_path(&entry.path)
+}
+
+/// True when `commit` is an ancestor of the guarded revision.
+fn is_ancestor(root: &Path, commit: &str) -> Result<bool> {
+    let output = git::output(
+        root,
+        &["merge-base", "--is-ancestor", commit, GUARDED_REVISION],
+    )?;
+    Ok(output.status.success())
+}
+
 /// Reads a manifest blob from a revision.
 fn load_manifest_at(root: &Path, revision: &str) -> Result<Manifest> {
     let bytes = git::bytes(root, &["show", &format!("{revision}:{MANIFEST_PATH}")])?;
@@ -233,6 +272,9 @@ fn discover_at(root: &Path, files: &BTreeSet<String>) -> Result<BTreeMap<String,
             .extension()
             .is_none_or(|extension| extension != "rs")
         {
+            continue;
+        }
+        if manifest::is_harness_path(path) {
             continue;
         }
         let Some(kind) = manifest::kind_for_path(path) else {

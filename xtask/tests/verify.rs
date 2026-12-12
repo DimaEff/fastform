@@ -120,6 +120,15 @@ fn typos_check_catches_typo() {
 #[test]
 fn insta_check_catches_a_pending_snapshot() {
     let dir = tempfile::tempdir().unwrap();
+    // The insta gate requires the pinned default, so the fixture carries it;
+    // the seeded finding is the pending snapshot, not a missing config.
+    let cargo = dir.path().join(".cargo");
+    std::fs::create_dir_all(&cargo).unwrap();
+    std::fs::write(
+        cargo.join("config.toml"),
+        "[env]\nINSTA_UPDATE = { value = \"no\", force = false }\n",
+    )
+    .unwrap();
     std::fs::write(dir.path().join("x.snap.new"), "pending").unwrap();
 
     xtask()

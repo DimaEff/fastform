@@ -514,6 +514,120 @@ fn record_rejects_evidence_for_another_test() {
 }
 
 #[test]
+fn record_accepts_unit_evidence_that_selects_the_library() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/src/value.rs",
+        "pub fn value() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn value_is_one() {\n        assert_eq!(super::value(), 1);\n    }\n}\n",
+    );
+    let red = repo.commit("test: add the unit test");
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let mut value = evidence_value("crates/demo/src/value.rs", &red, true);
+    // `red-check` selects a library unit file with `--lib`, not the file stem.
+    value["command"] = serde_json::json!("cargo nextest run -p demo --lib");
+    value["assertion"] = serde_json::json!("demo tests::value_is_one");
+    let evidence = write_evidence_value(&repo, &value);
+
+    let output = record(&repo, "crates/demo/src/value.rs", &evidence);
+
+    assert!(
+        output.status.success(),
+        "`--lib` evidence for a unit file must be accepted:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(manifest(&repo).tests[0].red_commit, red);
+}
+
+#[test]
+fn record_rejects_a_command_for_another_test() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    let red = repo.commit("test: add the red test");
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let mut value = evidence_value("crates/demo/tests/red.rs", &red, true);
+    // `red_herring` contains the stem `red`, but it is not this test target.
+    value["command"] = serde_json::json!("cargo nextest run -p demo --test red_herring");
+    let evidence = write_evidence_value(&repo, &value);
+
+    let output = record(&repo, "crates/demo/tests/red.rs", &evidence);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-evidence-command"),
+        "a command for another target must be refused: {stderr}"
+    );
+    assert_eq!(manifest(&repo).tests[0].red_commit, "");
+}
+
+#[test]
+fn record_rejects_a_non_ancestor_parent() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    repo.commit("test: add the red test");
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    // Build a sibling commit with the same test blob. It is not an ancestor of
+    // HEAD, so it cannot prove this test was red on the branch.
+    let tree = git(repo.path(), &["write-tree"]);
+    let side = git(
+        repo.path(),
+        &[
+            "-c",
+            "user.name=manifest test",
+            "-c",
+            "user.email=manifest@example.com",
+            "commit-tree",
+            &tree,
+            "-p",
+            repo.seed(),
+            "-m",
+            "side commit",
+        ],
+    );
+    let evidence = write_evidence(&repo, "crates/demo/tests/red.rs", &side, true);
+
+    let output = record(&repo, "crates/demo/tests/red.rs", &evidence);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-evidence-ancestor"),
+        "a parent outside HEAD's history must be refused: {stderr}"
+    );
+    assert_eq!(manifest(&repo).tests[0].red_commit, "");
+}
+
+#[test]
+fn record_rejects_an_assertion_that_names_neither_the_test_nor_the_package() {
+    let repo = Repo::new();
+    repo.write(
+        "crates/demo/tests/red.rs",
+        "#[test]\nfn red() {\n    assert!(false);\n}\n",
+    );
+    let red = repo.commit("test: add the red test");
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let mut value = evidence_value("crates/demo/tests/red.rs", &red, true);
+    value["assertion"] = serde_json::json!("unrelated failure");
+    let evidence = write_evidence_value(&repo, &value);
+
+    let output = record(&repo, "crates/demo/tests/red.rs", &evidence);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-evidence-assertion"),
+        "an assertion that names neither the package nor the stem must be refused: {stderr}"
+    );
+    assert_eq!(manifest(&repo).tests[0].red_commit, "");
+}
+
+#[test]
 fn check_rejects_an_unresolvable_red_commit() {
     let repo = Repo::new();
     repo.write(

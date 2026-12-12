@@ -37,6 +37,9 @@ const TOOLING_PACKAGE: &str = "xtask";
 /// test tooling, reviewed as such, not a product test that needs red evidence.
 const HARNESS_PACKAGE: &str = "fastform-conformance";
 
+/// Repository-relative directory of the conformance harness.
+const HARNESS_PACKAGE_DIR: &str = "crates/fastform-conformance";
+
 /// One protected test.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -613,6 +616,25 @@ fn relative_path_problem(path: &str) -> Option<&'static str> {
     None
 }
 
+/// True when `path` is a conformance-harness file.
+///
+/// The harness is tooling for every gate that walks `crates/`, so discovery
+/// and the diff guard must agree on the exclusion.
+pub(crate) fn is_harness_path(path: &str) -> bool {
+    Path::new(path).starts_with(HARNESS_PACKAGE_DIR)
+}
+
+/// True when `path` is a binary target under `src/bin/`.
+pub(crate) fn is_bin_path(path: &str) -> bool {
+    let path = Path::new(path);
+    path.components()
+        .any(|component| component.as_os_str() == "src")
+        && path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|parent| parent == "bin")
+}
+
 /// The kind implied by a path's location.
 pub(crate) fn kind_for_path(path: &str) -> Option<Kind> {
     let path = Path::new(path);
@@ -816,8 +838,8 @@ fn record_red(root: &Path, test: &str, evidence_path: &Path) -> Result<()> {
         .and_then(std::ffi::OsStr::to_str)
         .with_context(|| format!("`{test}` has no file stem"))?;
     ensure!(
-        evidence.command.contains(stem),
-        "test-evidence-command: evidence command `{}` does not name `{stem}`",
+        command_names_test(&evidence.command, test),
+        "test-evidence-command: evidence command `{}` does not select `{test}`",
         evidence.command
     );
     let package = package_for(root, test)
@@ -832,6 +854,36 @@ fn record_red(root: &Path, test: &str, evidence_path: &Path) -> Result<()> {
     manifest.save(root)?;
     println!("test-manifest: recorded red_commit for {test}");
     Ok(())
+}
+
+/// True when `command` selects `test` the way `red-check` does.
+///
+/// `red-check` emits `--test <stem>` for `tests/<stem>.rs`, `--bin <stem>` for
+/// `src/bin/<stem>.rs`, and `--lib` for every other `src` file. Matching the
+/// selector instead of the stem keeps a unit test whose stem never appears in
+/// its command recordable, while a command naming another target is refused.
+fn command_names_test(command: &str, test: &str) -> bool {
+    let Some(stem) = Path::new(test)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+    else {
+        return false;
+    };
+    let tokens = command.split_whitespace().collect::<Vec<_>>();
+    if is_bin_path(test) {
+        has_argument(&tokens, "--bin", stem)
+    } else if kind_for_path(test) == Some(Kind::Integration) {
+        has_argument(&tokens, "--test", stem)
+    } else {
+        tokens.contains(&"--lib")
+    }
+}
+
+/// True when `tokens` contains `flag` immediately followed by `value`.
+fn has_argument(tokens: &[&str], flag: &str, value: &str) -> bool {
+    tokens
+        .windows(2)
+        .any(|pair| pair[0] == flag && pair[1] == value)
 }
 
 /// True when `commit` is an ancestor of `HEAD`.

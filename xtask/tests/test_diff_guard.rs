@@ -303,6 +303,112 @@ fn a_test_untouched_after_its_red_commit_passes() {
 }
 
 #[test]
+fn a_unit_test_implementation_commit_is_allowed() {
+    // A unit test shares its file with the implementation, so the commit after
+    // the red commit is normally the implementation. R25 does not apply to it.
+    let path = "crates/demo/src/x.rs";
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::write(
+        repo.path().join(path),
+        "pub fn value() -> i32 {\n    0\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn value_is_one() {\n        assert_eq!(super::value(), 1);\n    }\n}\n",
+    )
+    .unwrap();
+    let red = repo.commit("test: add the failing unit test");
+    repo.record(&[Recorded {
+        path,
+        kind: Kind::Unit,
+        red_commit: &red,
+    }]);
+    repo.commit("test: record the unit test");
+
+    std::fs::write(
+        repo.path().join(path),
+        "pub fn value() -> i32 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn value_is_one() {\n        assert_eq!(super::value(), 1);\n    }\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path,
+        kind: Kind::Unit,
+        red_commit: &red,
+    }]);
+    repo.commit("feat: implement value");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "an implementation commit for a co-located unit test must be allowed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_new_conformance_harness_file_is_not_unrecorded() {
+    // `manifest::discover` excludes the harness; the guard must agree, or a
+    // new harness scenario becomes permanently unrecordable.
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::create_dir_all(repo.path().join("crates/fastform-conformance/src")).unwrap();
+    std::fs::write(
+        repo.path().join("crates/fastform-conformance/Cargo.toml"),
+        "[package]\nname = \"fastform-conformance\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.path()
+            .join("crates/fastform-conformance/src/scenario.rs"),
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn scenario() {}\n}\n",
+    )
+    .unwrap();
+    repo.commit("test: add a harness scenario");
+
+    let output = run_guard(&repo, &base);
+
+    assert!(
+        output.status.success(),
+        "the conformance harness is tooling and must not be recorded:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_non_ancestor_red_commit_is_rejected() {
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    let body = "#[test]\nfn keep() {\n    assert!(false, \"seeded\");\n}\n";
+    std::fs::write(repo.path().join(KEEP), body).unwrap();
+    let red = repo.commit("test: add the protected test");
+
+    // Record the red commit on a side branch that does not contain it. The
+    // `test-change` marker would satisfy the range check, so only the missing
+    // ancestry can reject this.
+    git(repo.path(), &["checkout", "-q", "-b", "side", &base]);
+    std::fs::create_dir_all(repo.path().join("crates/demo/tests")).unwrap();
+    std::fs::write(repo.path().join(KEEP), body).unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &red,
+    }]);
+    repo.commit("test: record keep on a side branch (test-change)");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a non-ancestor red_commit must fail closed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-red-ancestor") && stderr.contains(KEEP),
+        "the violation must name the red-commit ancestry: {stderr}"
+    );
+}
+
+#[test]
 fn legacy_test_without_an_entry_is_allowed() {
     // The base manifest exists but does not cover a test that already existed
     // there. M0 does not invent red evidence for pre-mechanism tests.
