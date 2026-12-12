@@ -97,7 +97,7 @@ kind = "integration"
 invariant = "geometry_buf"
 red_commit = ""
 red_status = "not-applicable"
-reason = "greenfield: host GeometryBuf accessors for M2"
+reason = "greenfield: M2 render"
 
 [[test]]
 path = "crates/fastform-api/tests/order_key.rs"
