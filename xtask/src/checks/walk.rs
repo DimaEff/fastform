@@ -86,6 +86,11 @@ fn crate_roots(crates: &Path, errors: &mut Vec<String>) -> Vec<SourceRoot> {
         match entry {
             Ok(entry) => {
                 let crate_dir = entry.path();
+                // Entries inside `crates/` are not expected roots: ignore a
+                // stray file such as `.DS_Store` instead of failing on it.
+                if !is_directory(&crate_dir) {
+                    continue;
+                }
                 let src = crate_dir.join("src");
                 match directory_exists(&src) {
                     Ok(true) => roots.push(SourceRoot {
@@ -104,6 +109,15 @@ fn crate_roots(crates: &Path, errors: &mut Vec<String>) -> Vec<SourceRoot> {
     }
     roots.sort_by(|left, right| left.dir.cmp(&right.dir));
     roots
+}
+
+/// True when `path` is a directory, treating any error as "no".
+///
+/// Use this only for entries enumerated *inside* an expected root: a stray
+/// file must be skipped there, not reported. Expected roots themselves go
+/// through [`directory_exists`], which fails closed.
+pub(crate) fn is_directory(path: &Path) -> bool {
+    path.is_dir()
 }
 
 /// Tells whether `path` is a directory, distinguishing "absent" from

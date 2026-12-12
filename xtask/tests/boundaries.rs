@@ -217,6 +217,69 @@ fn missing_plugins_directory_is_not_a_violation() {
 }
 
 #[test]
+fn stray_files_inside_roots_are_ignored() {
+    // Entries inside `plugins/` and `crates/` are enumerated, not expected
+    // roots: a README or `.DS_Store` must not become a violation.
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    write(&root.join("plugins/README.md"), "# plugins\n");
+    write(&root.join("plugins/.DS_Store"), "stray\n");
+    write(&root.join("crates/.DS_Store"), "stray\n");
+
+    assert!(
+        imports::check(root).is_empty(),
+        "stray files inside `plugins/` are not plugins"
+    );
+    assert!(
+        unsafe_rules::check(root).is_empty(),
+        "stray files inside `crates/` are not crates"
+    );
+    assert!(
+        forbidden_api::check(root).is_empty(),
+        "stray files inside `crates/` are not crates"
+    );
+}
+
+#[test]
+fn plugins_path_as_a_regular_file_is_a_violation() {
+    let directory = tempfile::tempdir().unwrap();
+    write(
+        &directory.path().join("plugins"),
+        "this path must be a directory\n",
+    );
+
+    let violations = imports::check(directory.path());
+    assert_eq!(
+        violations.len(),
+        1,
+        "a non-directory `plugins/` must fail closed: {violations:?}"
+    );
+    assert!(
+        violations[0]
+            .path
+            .to_string_lossy()
+            .contains("is not a directory")
+    );
+}
+
+#[test]
+fn plugin_directory_without_src_is_a_violation() {
+    let directory = tempfile::tempdir().unwrap();
+    write(
+        &directory.path().join("plugins/example/layout.toml"),
+        "[layers]\nhost = \"host\"\n",
+    );
+
+    let violations = imports::check(directory.path());
+    assert_eq!(
+        violations.len(),
+        1,
+        "a real plugin directory without `src/` must fail closed: {violations:?}"
+    );
+    assert!(violations[0].path.ends_with("layout.toml"));
+}
+
+#[test]
 fn imports_fail_closed_on_empty_layers() {
     let directory = tempfile::tempdir().unwrap();
     write(&directory.path().join("layout.toml"), "[layers]\n");

@@ -12,7 +12,7 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use super::Violation;
-use super::walk::{directory_exists, line_number, rs_files, violations_from_errors};
+use super::walk::{directory_exists, is_directory, line_number, rs_files, violations_from_errors};
 
 /// Parsed `layout.toml`: layer name to the module stem that implements it.
 #[derive(Debug, Deserialize)]
@@ -52,10 +52,10 @@ pub fn check(root: &Path) -> Vec<Violation> {
         match entry {
             Ok(entry) => {
                 let path = entry.path();
-                match directory_exists(&path) {
-                    Ok(true) if path.join("layout.toml").is_file() => plugin_dirs.push(path),
-                    Ok(_) => {}
-                    Err(error) => violations.extend(violations_from_errors("imports", vec![error])),
+                // A stray file inside `plugins/` (README.md, .DS_Store) is not
+                // a plugin; only real directories can declare a layout.
+                if is_directory(&path) && path.join("layout.toml").is_file() {
+                    plugin_dirs.push(path);
                 }
             }
             Err(error) => violations.extend(violations_from_errors(

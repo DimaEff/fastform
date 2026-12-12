@@ -10,7 +10,8 @@ use anyhow::Result;
 
 use super::Violation;
 use super::walk::{
-    contains_word, directory_exists, line_number, mask_code, rs_files, violations_from_errors,
+    contains_word, directory_exists, is_directory, line_number, mask_code, rs_files,
+    violations_from_errors,
 };
 
 /// Crates that must stay deterministic and allocation-free: no hash maps.
@@ -45,7 +46,13 @@ pub fn check(root: &Path) -> Vec<Violation> {
     let mut crate_dirs = Vec::new();
     for entry in entries {
         match entry {
-            Ok(entry) => crate_dirs.push(entry.path()),
+            Ok(entry) => {
+                let path = entry.path();
+                // Ignore stray files inside `crates/` such as `.DS_Store`.
+                if is_directory(&path) {
+                    crate_dirs.push(path);
+                }
+            }
             Err(error) => violations.extend(violations_from_errors(
                 "forbidden_api",
                 vec![format!("failed to read {}: {error}", crates.display())],
