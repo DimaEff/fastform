@@ -827,7 +827,7 @@ dev-dependencies» (`design/42 §2.3`).
 
 `wasm32-wasip1` — std-таргет; `.cargo/config.toml` получает
 `[target.wasm32-wasip1] runner = "wasmtime"`, версия `wasmtime` пинится в
-`mise.lock`. `x86_64-apple-darwin` добавляется в `rust-toolchain.toml`
+`.config/tool-versions.toml` и проверяется `xtask doctor`. `x86_64-apple-darwin` добавляется в `rust-toolchain.toml`
 (защищённый путь; изменение — часть M2, не ослабление гейта). Rosetta
 ставится человеком (`softwareupdate --install-rosetta`), если её нет.
 
