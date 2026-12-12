@@ -9,11 +9,12 @@ use std::collections::BTreeMap;
 use fastform_api::{
     ActorId, Base, BrushEngine, BrushResult, BrushStroke, BufferFull, CborError, ChangeRef,
     ChangeSet, CostHint, DocView, DocumentHeader, DocumentId, EmbeddedPayload, ErrorCode,
-    FieldPatch, FrameStats, GeometryBuf, GroupPayload, ImagePayload, MAX_CHANGESET_BYTES, Mat2x3,
-    MediaType, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch,
-    PluginId, PluginRef, Precondition, PrefixVersion, Rect, ResourceError, ResourceId,
-    ResourceMeta, ResourceView, Sample, SampleMode, Sampling, StrokePayload, StrokeStyle,
-    Tombstone, TxId, UnavailablePayload, UnavailableReason, decode_change_set, encode_change_set,
+    FieldPatch, FrameStats, GeometryBuf, GroupPayload, ImagePayload, MAX_CHANGESET_BYTES,
+    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op,
+    OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, Precondition,
+    PrefixVersion, Rect, ResourceError, ResourceId, ResourceMeta, ResourceView, Sample, SampleMode,
+    Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload, UnavailableReason,
+    decode_change_set, encode_change_set,
 };
 
 fn actor(value: u64) -> ActorId {
@@ -311,7 +312,10 @@ fn remove_of_a_parent_with_a_live_child_is_a_conflict() {
 
 #[test]
 fn sample_and_unavailable_limits_are_enforced() {
-    let limit = 1_048_576 / size_of::<Sample>();
+    // The payload caps the encoded stroke, so the sample block must leave
+    // room for the framing fields (`MAX_PAYLOAD_OVERHEAD`).
+    let limit = (MAX_PAYLOAD_BYTES - MAX_PAYLOAD_OVERHEAD) / size_of::<Sample>();
+    assert_eq!(limit, 32_736, "the exact sample boundary");
     let samples = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); limit];
     let mut object = empty_object(oid(7, 2), ObjId::ROOT);
     object.payload = Payload::Stroke(StrokePayload {
@@ -378,6 +382,80 @@ fn plugin_origin_may_write_only_its_own_ext_namespace() {
     assert_eq!(cs.validate(), Err(ErrorCode::Denied));
 
     let cs = change_set(Origin::User, vec![ext(&other)]);
+    assert_eq!(cs.validate(), Ok(()));
+}
+
+#[test]
+fn a_plugin_add_may_write_only_its_own_ext_namespace() {
+    // `design/45 §5`: the namespace rule covers the `ext` inline in an `Add`,
+    // not just `Op::Ext`.
+    let own = PluginId::new("com.example.a").expect("a plugin id");
+    let other = PluginId::new("com.example.b").expect("a plugin id");
+    let object = |counter: u64, namespaces: &[&PluginId]| {
+        let mut object = empty_object(oid(7, counter), ObjId::ROOT);
+        for namespace in namespaces {
+            object.ext.insert((*namespace).clone(), vec![1, 2, 3]);
+        }
+        object
+    };
+
+    let cs = change_set(
+        Origin::Plugin(own.clone()),
+        vec![Op::Add {
+            object: object(2, &[&own]),
+        }],
+    );
+    assert_eq!(cs.validate(), Ok(()));
+
+    let cs = change_set(
+        Origin::Plugin(own.clone()),
+        vec![Op::Add {
+            object: object(3, &[&other]),
+        }],
+    );
+    assert_eq!(cs.validate(), Err(ErrorCode::Denied));
+
+    let cs = change_set(
+        Origin::Plugin(own.clone()),
+        vec![Op::Add {
+            object: object(4, &[&own, &other]),
+        }],
+    );
+    assert_eq!(
+        cs.validate(),
+        Err(ErrorCode::Denied),
+        "one foreign key rejects the whole record"
+    );
+
+    // `User` may write any namespace; undo/redo and remote sets keep their
+    // existing rules (no namespace restriction).
+    let cs = change_set(
+        Origin::User,
+        vec![Op::Add {
+            object: object(5, &[&other]),
+        }],
+    );
+    assert_eq!(cs.validate(), Ok(()));
+
+    let cs = change_set(
+        Origin::Undo {
+            of: TxId {
+                actor: actor(7),
+                seq: 1,
+            },
+        },
+        vec![Op::Add {
+            object: object(6, &[&other]),
+        }],
+    );
+    assert_eq!(cs.validate(), Ok(()));
+
+    let cs = change_set(
+        Origin::Remote(actor(7)),
+        vec![Op::Add {
+            object: object(7, &[&other]),
+        }],
+    );
     assert_eq!(cs.validate(), Ok(()));
 }
 

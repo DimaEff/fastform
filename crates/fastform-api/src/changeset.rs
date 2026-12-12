@@ -12,9 +12,12 @@ use alloc::vec::Vec;
 use crate::Unknown;
 use crate::document::{ObjectRecord, Payload};
 use crate::error::ErrorCode;
+use crate::geometry::Sample;
 use crate::id::{ActorId, DocumentId, ObjId, TxId};
 use crate::order::OrderKey;
-use crate::patch::{MAX_PAYLOAD_BYTES, Patch, validate_opaque, validate_samples};
+use crate::patch::{
+    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Patch, validate_opaque, validate_samples,
+};
 use crate::version::PluginId;
 
 /// The change set envelope version understood by this build.
@@ -73,9 +76,9 @@ impl ChangeSet {
     /// [`ErrorCode::Protocol`] for `seq == 0`, [`ErrorCode::LimitExceeded`]
     /// for a count or size above the limit, [`ErrorCode::Malformed`] for an
     /// invalid field combination, [`ErrorCode::Denied`] when an `Add` id
-    /// belongs to another actor or a plugin writes a foreign `Ext` namespace,
-    /// and [`ErrorCode::Conflict`] when a removal leaves a live child inside
-    /// the set.
+    /// belongs to another actor or a plugin writes a foreign `Ext` or
+    /// `Add.ext` namespace, and [`ErrorCode::Conflict`] when a removal leaves
+    /// a live child inside the set.
     pub fn validate(&self) -> Result<(), ErrorCode> {
         if self.schema != CHANGESET_SCHEMA_V1 {
             return Err(ErrorCode::Unsupported);
@@ -263,6 +266,14 @@ impl Op {
                 {
                     return Err(ErrorCode::Denied);
                 }
+                // `design/45 §5`: a plugin may write only its own namespace.
+                // An `Add` carries its `ext` entries inline, so the same rule
+                // applies to every key there, not only to `Op::Ext`.
+                if let Origin::Plugin(owner) = origin
+                    && object.ext.keys().any(|namespace| namespace != owner)
+                {
+                    return Err(ErrorCode::Denied);
+                }
                 validate_payload(&object.payload)?;
                 for bytes in object.ext.values() {
                     validate_opaque(bytes)?;
@@ -331,7 +342,19 @@ fn validate_payload(payload: &Payload) -> Result<(), ErrorCode> {
     match payload {
         Payload::Stroke(stroke) => {
             validate_samples(&stroke.samples)?;
-            validate_opaque(&stroke.style.extra)
+            validate_opaque(&stroke.style.extra)?;
+            // The encoder caps the whole payload, so the style extras share
+            // the sample budget rather than sitting outside it.
+            let encoded = stroke
+                .samples
+                .len()
+                .saturating_mul(core::mem::size_of::<Sample>())
+                .saturating_add(MAX_PAYLOAD_OVERHEAD)
+                .saturating_add(stroke.style.extra.len());
+            if encoded > MAX_PAYLOAD_BYTES {
+                return Err(ErrorCode::LimitExceeded);
+            }
+            Ok(())
         }
         Payload::Embedded(embedded) => validate_opaque(&embedded.settings),
         Payload::Unavailable(unavailable) => {

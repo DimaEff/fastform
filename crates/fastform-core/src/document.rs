@@ -10,9 +10,9 @@ use alloc::vec::Vec;
 
 use fastform_api::{
     ActorId, ChangeSet, DecodedDocument, DocView, DocumentHeader, MAX_OPAQUE_BYTES,
-    MAX_PAYLOAD_BYTES, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Payload,
-    PluginId, PluginRef, Precondition, ResourceBytes, ResourceError, ResourceId, ResourceMeta,
-    ResourceView, Sample, StrokePayload, StrokeStyle, Tombstone, TxId, Unknown,
+    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
+    Origin, Payload, PluginId, PluginRef, Precondition, ResourceBytes, ResourceError, ResourceId,
+    ResourceMeta, ResourceView, Sample, StrokePayload, StrokeStyle, Tombstone, TxId, Unknown,
 };
 use fastform_math::{Rect, max, min};
 
@@ -376,16 +376,22 @@ impl Document {
         if self.poisoned {
             return Err(ApplyError::Poisoned);
         }
+        // `MAX_PAYLOAD_BYTES` caps the encoded payload, not the sample block:
+        // reserve the framing fields and count the style extras (`I2`).
         let sample_bytes = commit
             .samples
             .len()
             .checked_mul(core::mem::size_of::<Sample>())
+            .and_then(|bytes| bytes.checked_add(MAX_PAYLOAD_OVERHEAD))
             .ok_or(ApplyError::LimitExceeded { limit: "samples" })?;
         if sample_bytes > MAX_PAYLOAD_BYTES {
             return Err(ApplyError::LimitExceeded { limit: "samples" });
         }
         if commit.style.extra.len() > MAX_OPAQUE_BYTES {
             return Err(ApplyError::LimitExceeded { limit: "style" });
+        }
+        if sample_bytes.saturating_add(commit.style.extra.len()) > MAX_PAYLOAD_BYTES {
+            return Err(ApplyError::LimitExceeded { limit: "samples" });
         }
 
         let id = self.alloc_id()?;
@@ -635,12 +641,7 @@ fn check_record(record: &ObjectRecord) -> Result<(), InvariantError> {
         return Err(InvariantError::OpaqueTooLarge);
     }
     if let Payload::Stroke(stroke) = &record.payload {
-        if stroke
-            .samples
-            .len()
-            .saturating_mul(core::mem::size_of::<Sample>())
-            > MAX_PAYLOAD_BYTES
-        {
+        if stroke_payload_bytes(stroke).is_none_or(|bytes| bytes > MAX_PAYLOAD_BYTES) {
             return Err(InvariantError::SamplesTooLarge);
         }
         if stroke.samples.iter().any(|sample| sample._reserved != 0.0) {
@@ -721,16 +722,27 @@ pub(crate) fn validate_record(record: &ObjectRecord) -> Result<(), ApplyError> {
     validate_record_payload(&record.payload)
 }
 
+/// The conservative encoded size of one stroke payload: the sample block, the
+/// framing fields ([`MAX_PAYLOAD_OVERHEAD`]) and the style extras.
+///
+/// `None` when the arithmetic overflows. This is the only size `Add`,
+/// `Modify` and `debug_check` compare against [`MAX_PAYLOAD_BYTES`], so a
+/// record the core accepts is one [`encode_document`](fastform_api::encode_document)
+/// can write (`I2`).
+fn stroke_payload_bytes(stroke: &StrokePayload) -> Option<usize> {
+    stroke
+        .samples
+        .len()
+        .checked_mul(core::mem::size_of::<Sample>())
+        .and_then(|bytes| bytes.checked_add(MAX_PAYLOAD_OVERHEAD))
+        .and_then(|bytes| bytes.checked_add(stroke.style.extra.len()))
+}
+
 /// Checks the payload limits and numeric invariants of one record.
 fn validate_record_payload(payload: &Payload) -> Result<(), ApplyError> {
     match payload {
         Payload::Stroke(stroke) => {
-            if stroke
-                .samples
-                .len()
-                .saturating_mul(core::mem::size_of::<Sample>())
-                > MAX_PAYLOAD_BYTES
-            {
+            if stroke_payload_bytes(stroke).is_none_or(|bytes| bytes > MAX_PAYLOAD_BYTES) {
                 return Err(ApplyError::LimitExceeded { limit: "payload" });
             }
             if !stroke.style.size.is_finite() || !stroke.style.opacity.is_finite() {

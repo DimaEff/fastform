@@ -22,6 +22,18 @@ pub const MAX_OPAQUE_BYTES: usize = 4096;
 /// The maximum encoded size of one payload, including stroke samples.
 pub const MAX_PAYLOAD_BYTES: usize = 1_048_576;
 
+/// The conservative budget reserved for the fields that frame a stroke's
+/// sample block in the encoded payload: the `kind` tag, the `brush` reference,
+/// `seed`, the `style` map and the surrounding CBOR map/byte-string headers.
+///
+/// [`MAX_PAYLOAD_BYTES`] caps the whole encoded payload, not the samples
+/// alone. With an empty `style.extra` those fields take roughly 128 bytes, so
+/// reserving 1 KiB guarantees that the largest sample block accepted here —
+/// `(MAX_PAYLOAD_BYTES - MAX_PAYLOAD_OVERHEAD) / 32 = 32_736` samples — still
+/// encodes. Without the reserve the core would accept `32_768` samples, which
+/// [`encode_document`](crate::encode_document) must reject.
+pub const MAX_PAYLOAD_OVERHEAD: usize = 1024;
+
 /// A set of field changes applied together.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Patch {
@@ -127,16 +139,20 @@ pub enum SampleMode {
     Replace,
 }
 
-/// Rejects samples whose encoded size exceeds [`MAX_PAYLOAD_BYTES`].
+/// Rejects samples whose encoded size plus [`MAX_PAYLOAD_OVERHEAD`] exceeds
+/// [`MAX_PAYLOAD_BYTES`].
 ///
 /// # Errors
 ///
 /// Returns [`ErrorCode::LimitExceeded`] when `samples` is too large.
 pub(crate) fn validate_samples(samples: &[Sample]) -> Result<(), ErrorCode> {
-    if samples.len().saturating_mul(core::mem::size_of::<Sample>()) > MAX_PAYLOAD_BYTES {
-        Err(ErrorCode::LimitExceeded)
-    } else {
-        Ok(())
+    let encoded = samples
+        .len()
+        .checked_mul(core::mem::size_of::<Sample>())
+        .and_then(|bytes| bytes.checked_add(MAX_PAYLOAD_OVERHEAD));
+    match encoded {
+        Some(bytes) if bytes <= MAX_PAYLOAD_BYTES => Ok(()),
+        _ => Err(ErrorCode::LimitExceeded),
     }
 }
 

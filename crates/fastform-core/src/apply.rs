@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 
 use fastform_api::{
     ActorId, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, FieldPatch, MAX_OPAQUE_BYTES, MAX_OPS,
-    MAX_PAYLOAD_BYTES, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload,
-    PayloadPatch, PluginId, Precondition, Sample, SampleMode,
+    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin,
+    Patch, Payload, PayloadPatch, PluginId, Precondition, Sample, SampleMode,
 };
 
 use crate::document::{Document, MAX_DEPTH, validate_record};
@@ -366,6 +366,14 @@ impl<'a> Txn<'a> {
         actor: ActorId,
         origin: &Origin,
     ) -> Result<(), ApplyError> {
+        // Defense in depth: `ChangeSet::validate` already rejects this, but
+        // `apply` must not trust a set it did not validate. A plugin may write
+        // only its own namespace, including the `ext` inline in an `Add`.
+        if let Origin::Plugin(owner) = origin
+            && object.ext.keys().any(|namespace| namespace != owner)
+        {
+            return Err(ApplyError::Denied);
+        }
         validate_record(object)?;
         if object.id == ObjId::ROOT || object.id == ObjId::NONE {
             return Err(ApplyError::Conflict);
@@ -601,8 +609,17 @@ fn apply_payload_patch(
             let Some(result_len) = result_len else {
                 return Err(ApplyError::LimitExceeded { limit: "payload" });
             };
-            if result_len.saturating_mul(core::mem::size_of::<Sample>()) > MAX_PAYLOAD_BYTES {
-                return Err(ApplyError::LimitExceeded { limit: "payload" });
+            // `MAX_PAYLOAD_BYTES` caps the whole encoded payload; the framing
+            // fields and the style extras are part of it (`I2`). Counting
+            // only `samples * 32` would let `apply` produce a stroke that
+            // `encode_document` then refuses.
+            let encoded = result_len
+                .checked_mul(core::mem::size_of::<Sample>())
+                .and_then(|bytes| bytes.checked_add(MAX_PAYLOAD_OVERHEAD))
+                .and_then(|bytes| bytes.checked_add(stroke.style.extra.len()));
+            match encoded {
+                Some(bytes) if bytes <= MAX_PAYLOAD_BYTES => {}
+                _ => return Err(ApplyError::LimitExceeded { limit: "payload" }),
             }
             let before = core::mem::take(&mut stroke.samples);
             stroke.samples.clone_from(samples);

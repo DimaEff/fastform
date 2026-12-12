@@ -487,12 +487,26 @@ fn samples_patch(samples: Vec<Sample>, mode: SampleMode) -> Patch {
 #[test]
 fn a_stroke_samples_patch_cannot_grow_past_the_payload_limit() {
     let mut doc = empty_doc();
-    let limit = fastform_api::MAX_PAYLOAD_BYTES / core::mem::size_of::<Sample>();
+    // The payload caps the encoded stroke: samples plus the framing fields
+    // (`MAX_PAYLOAD_OVERHEAD`). This is the largest block the encoder accepts.
+    let limit = (fastform_api::MAX_PAYLOAD_BYTES - fastform_api::MAX_PAYLOAD_OVERHEAD)
+        / core::mem::size_of::<Sample>();
+    assert_eq!(limit, 32_736, "the exact sample boundary");
     let full = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); limit];
     let record = stroke_record(2, "A", full.clone());
     let id = record.id;
     let add = change_set(&doc, 1, 2, vec![Op::Add { object: record }]);
-    doc.apply(&add).expect("a stroke of exactly 1 MiB adds");
+    doc.apply(&add).expect("a stroke at the sample budget adds");
+
+    // The accepted maximum must round-trip through the document codec: the
+    // core must not accept a record the encoder would refuse (`I2`).
+    let decoded = doc.to_decoded().0;
+    let bytes = encode_document(&decoded).expect("the largest accepted stroke encodes");
+    assert_eq!(
+        decode_document(&bytes).expect("the largest accepted stroke decodes"),
+        decoded
+    );
+
     let before = canonical(&doc);
     let generation = doc.generation();
 
@@ -513,7 +527,7 @@ fn a_stroke_samples_patch_cannot_grow_past_the_payload_limit() {
             doc.apply(&append_one),
             Err(ApplyError::LimitExceeded { limit: "payload" })
         ),
-        "appending one sample must exceed the 1 MiB payload limit"
+        "appending one sample must exceed the payload budget"
     );
     assert_eq!(canonical(&doc), before);
     assert_eq!(doc.generation(), generation);
@@ -527,7 +541,8 @@ fn a_stroke_samples_patch_cannot_grow_past_the_payload_limit() {
             patch: samples_patch(full, SampleMode::Replace),
         }],
     );
-    doc.apply(&replace).expect("exactly 1 MiB still applies");
+    doc.apply(&replace)
+        .expect("the sample budget still applies");
 
     let over = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); limit + 1];
     let replace_over = change_set(
@@ -634,6 +649,57 @@ fn a_plugin_cannot_write_a_foreign_ext_namespace() {
     );
     doc.apply(&user_write)
         .expect("a user set may write any namespace");
+}
+
+#[test]
+fn a_plugin_cannot_add_an_object_with_a_foreign_ext_namespace() {
+    // `design/45 §5`: an `Add` carries its `ext` entries inline, so the
+    // namespace rule covers them too. The denied set must leave every bit of
+    // state (content, generation, counters, history) untouched.
+    let mut doc = empty_doc();
+    let seed = change_set(
+        &doc,
+        1,
+        2,
+        vec![Op::Add {
+            object: object(2, ObjId::ROOT, "A"),
+        }],
+    );
+    doc.apply(&seed).expect("seed set applies");
+    let before = canonical(&doc);
+    let generation = doc.generation();
+    let frontier = doc.header().frontier.clone();
+
+    let own = PluginId::new("com.example.own").expect("a plugin id");
+    let other = PluginId::new("com.example.other").expect("a plugin id");
+
+    let mut foreign = object(3, ObjId::ROOT, "B");
+    foreign.ext.insert(other, vec![1, 2, 3]);
+    let denied = change_set_with_origin(
+        &doc,
+        2,
+        3,
+        Origin::Plugin(own.clone()),
+        vec![Op::Add { object: foreign }],
+    );
+    assert_eq!(doc.apply(&denied), Err(ApplyError::Denied));
+    assert_eq!(canonical(&doc), before);
+    assert_eq!(doc.generation(), generation);
+    assert_eq!(doc.header().frontier, frontier);
+
+    // The failed set consumed neither `(seq, start_op)` nor history: the same
+    // envelope now carries an allowed write and applies cleanly.
+    let mut allowed = object(4, ObjId::ROOT, "C");
+    allowed.ext.insert(own.clone(), vec![4, 5, 6]);
+    let accepted = change_set_with_origin(
+        &doc,
+        2,
+        3,
+        Origin::Plugin(own),
+        vec![Op::Add { object: allowed }],
+    );
+    doc.apply(&accepted)
+        .expect("a plugin may add an object with its own ext namespace");
 }
 
 /// Builds a valid base-62 key from a number, so random operations always carry
