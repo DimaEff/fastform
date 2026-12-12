@@ -2,7 +2,7 @@ version = 1
 
 [[test]]
 path = "crates/fastform-math/src/lib.rs"
-sha256 = "f9d80f476305c11665d6a148fc1e90c7c8bafcae97c0c4634afd11eb53ebf4c0"
+sha256 = "371673ead4ad5f0559aa5ba434db6228214a1b983dc22f0871b14f43af8339fd"
 kind = "unit"
 invariant = "lib"
 red_commit = ""

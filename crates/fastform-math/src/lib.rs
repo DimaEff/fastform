@@ -5,9 +5,11 @@
 //!
 //! Every transcendental function wraps the soft-float implementation from
 //! `libm` (built without the `arch` feature), so the result bits do not depend
-//! on the target architecture. Direct `f32::sin`/`cos`/`sqrt`/`powf` calls in
-//! `api`, `math` and `core` are forbidden by `design/41 §7.3`; those crates
-//! call the wrappers here instead.
+//! on the target architecture. Direct `f32::sin`/`f32::cos`/`f32::powf`/
+//! `f32::powi` calls in `api`, `math` and `core` are forbidden by
+//! `design/41 §7.3` and `clippy.toml`; those crates call the wrappers here
+//! instead. `sqrt` is correctly rounded by IEEE 754, but it still goes through
+//! this module so there is one path to audit.
 
 use core::ops::{Add, Div, Mul, Sub};
 
