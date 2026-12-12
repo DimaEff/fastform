@@ -40,6 +40,20 @@ const HARNESS_PACKAGE: &str = "fastform-conformance";
 /// Repository-relative directory of the conformance harness.
 const HARNESS_PACKAGE_DIR: &str = "crates/fastform-conformance";
 
+/// M1 base revision that predates the greenfield tests.
+///
+/// A contract test may be exempt from red evidence only when it lives in a
+/// crate that did not exist at this revision, or in an `api`/`math` file whose
+/// base blob was absent or carried no test markers: no red test could have
+/// existed there.
+pub const GREENFIELD_BASE: &str = "4ac577a";
+
+/// Reason prefix that marks a greenfield contract test.
+const GREENFIELD_REASON_PREFIX: &str = "greenfield:";
+
+/// Crates whose new tests may be exempt from red evidence in M1.
+const GREENFIELD_CRATES: [&str; 2] = ["crates/fastform-api", "crates/fastform-math"];
+
 /// One protected test.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +69,25 @@ pub struct Entry {
     /// Commit on which the test was proven red; filled by `record`.
     #[serde(default)]
     pub red_commit: String,
+    /// Whether red evidence is required or inapplicable.
+    #[serde(default)]
+    pub red_status: RedStatus,
+    /// Why red evidence is inapplicable; `greenfield:`-prefixed and empty for
+    /// [`RedStatus::Commit`].
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// Whether a protected test carries red evidence.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RedStatus {
+    /// The test must have failed on its recorded parent commit.
+    #[default]
+    Commit,
+    /// A greenfield contract test: the parent lacks the type it exercises, so
+    /// red evidence is inapplicable.
+    NotApplicable,
 }
 
 /// Where a protected test lives.
@@ -295,6 +328,8 @@ pub fn generate(root: &Path) -> Result<Manifest> {
                 .filter(|entry| !entry.invariant.trim().is_empty())
                 .map_or_else(|| invariant_for(&path), |entry| entry.invariant.clone()),
             red_commit: old.map_or_else(String::new, |entry| entry.red_commit.clone()),
+            red_status: old.map_or(RedStatus::Commit, |entry| entry.red_status),
+            reason: old.map_or_else(String::new, |entry| entry.reason.clone()),
             path,
             kind,
         });
@@ -451,10 +486,131 @@ fn validate_entries(root: &Path, manifest: &Manifest) -> Vec<Violation> {
                 format!("{}: invariant must not be empty", entry.path),
             ));
         }
-        violations.extend(validate_red_commit(root, entry));
+        violations.extend(validate_red_evidence(root, entry));
     }
 
     violations
+}
+
+/// Validates the red evidence an entry carries, according to its status.
+fn validate_red_evidence(root: &Path, entry: &Entry) -> Vec<Violation> {
+    match entry.red_status {
+        RedStatus::Commit => validate_red_commit(root, entry).into_iter().collect(),
+        RedStatus::NotApplicable => {
+            exemption_problem(root, &entry.path, &entry.reason, &entry.red_commit).map_or_else(
+                Vec::new,
+                |problem| {
+                    vec![violation(
+                        problem.rule,
+                        format!("{}: {}", entry.path, problem.message),
+                    )]
+                },
+            )
+        }
+    }
+}
+
+/// A rejected `not-applicable` entry and the rule it violates.
+struct ExemptionProblem {
+    rule: &'static str,
+    message: String,
+}
+
+/// Checks the greenfield exemption: path, reason, base content, no evidence.
+///
+/// The exemption is deliberately narrow. A behavioural test in `api` or `math`
+/// is still red-capable unless it is genuinely greenfield, so a path under
+/// those crates is not enough: at [`GREENFIELD_BASE`] the file must be absent
+/// or carry no test markers. A test in a crate whose directory did not exist
+/// at the base is greenfield too: no red test could have lived there. In both
+/// cases the author must state a `greenfield:` reason.
+fn exemption_problem(
+    root: &Path,
+    path: &str,
+    reason: &str,
+    red_commit: &str,
+) -> Option<ExemptionProblem> {
+    let Some(crate_dir) = crate_dir(path) else {
+        return Some(ExemptionProblem {
+            rule: "test-not-applicable-path",
+            message: "path must live under `crates/<crate>/`".to_owned(),
+        });
+    };
+    if !reason.starts_with(GREENFIELD_REASON_PREFIX) {
+        return Some(ExemptionProblem {
+            rule: "test-not-applicable-reason",
+            message: format!("reason must start with `{GREENFIELD_REASON_PREFIX}`"),
+        });
+    }
+    match greenfield_at_base(root, &crate_dir, path) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Some(ExemptionProblem {
+                rule: "test-contract-not-greenfield",
+                message: format!(
+                    "neither `{path}` nor its crate is greenfield at the M1 base {GREENFIELD_BASE}"
+                ),
+            });
+        }
+        Err(error) => {
+            return Some(ExemptionProblem {
+                rule: "test-contract-not-greenfield",
+                message: format!("cannot prove `{path}` is greenfield: {error}"),
+            });
+        }
+    }
+    if !red_commit.is_empty() {
+        return Some(ExemptionProblem {
+            rule: "test-not-applicable-red-commit",
+            message: "red_commit must be empty for a not-applicable entry".to_owned(),
+        });
+    }
+    None
+}
+
+/// `crates/<crate>` for a repository-relative product path.
+fn crate_dir(path: &str) -> Option<PathBuf> {
+    let mut parts = path.split('/');
+    match (parts.next(), parts.next()) {
+        (Some("crates"), Some(name)) if !name.is_empty() => Some(Path::new("crates").join(name)),
+        _ => None,
+    }
+}
+
+/// True when `path` lies in one of the contract crates.
+fn is_api_or_math_path(path: &str) -> bool {
+    let path = Path::new(path);
+    GREENFIELD_CRATES
+        .iter()
+        .any(|crate_dir| path.starts_with(crate_dir))
+}
+
+/// True when the crate, or the file inside it, is greenfield at the base.
+///
+/// A crate directory that is absent at [`GREENFIELD_BASE`] is new in M1, so it
+/// cannot contain a test that was red on the parent. For an existing crate
+/// only `api`/`math` files qualify, and only when the base blob is absent or
+/// has no `#[test]` / `#[cfg(test)]`. A base revision that does not resolve is
+/// an error, not a greenfield pass: without it the exemption cannot be proven
+/// and the entry must fail closed.
+fn greenfield_at_base(root: &Path, crate_dir: &Path, path: &str) -> Result<bool> {
+    ensure!(
+        git::is_commit(root, GREENFIELD_BASE)?,
+        "{GREENFIELD_BASE} is not a commit in this repository"
+    );
+    let crate_ref = format!("{GREENFIELD_BASE}:{}", crate_dir.display());
+    let crate_at_base = git::output(root, &["cat-file", "-e", &crate_ref])?;
+    if !crate_at_base.status.success() {
+        return Ok(true);
+    }
+    if !is_api_or_math_path(path) {
+        return Ok(false);
+    }
+    let output = git::output(root, &["show", &format!("{GREENFIELD_BASE}:{path}")])?;
+    if !output.status.success() {
+        return Ok(true);
+    }
+    Ok(!has_test_markers(&String::from_utf8_lossy(&output.stdout)))
 }
 
 /// Validates that `red_commit` is present and resolves to a real commit.
@@ -683,6 +839,8 @@ enum Command {
     Check(CheckArgs),
     /// Record the red commit from a `red-check` evidence file.
     Record(RecordArgs),
+    /// Mark a greenfield contract test as not requiring red evidence.
+    MarkContract(MarkContractArgs),
 }
 
 /// Arguments of `test-manifest check`.
@@ -704,6 +862,17 @@ struct RecordArgs {
     evidence: PathBuf,
 }
 
+/// Arguments of `test-manifest mark-contract`.
+#[derive(Debug, clap::Args)]
+struct MarkContractArgs {
+    /// Repository-relative path of the contract test.
+    #[arg(long)]
+    test: String,
+    /// Why red evidence is inapplicable; must start with `greenfield:`.
+    #[arg(long)]
+    reason: String,
+}
+
 /// Runs `test-manifest generate|check|record`.
 ///
 /// # Errors
@@ -723,7 +892,31 @@ pub fn run(args: &Args) -> Result<()> {
         }
         Command::Check(check) => run_check(&args.root, check.staged),
         Command::Record(record) => record_red(&args.root, &record.test, &record.evidence),
+        Command::MarkContract(mark) => mark_contract(&args.root, &mark.test, &mark.reason),
     }
+}
+
+/// Marks an existing entry as a greenfield contract test.
+///
+/// The same rule that `check` enforces is applied up front, so a behavioural
+/// test cannot be exempted even by hand.
+fn mark_contract(root: &Path, test: &str, reason: &str) -> Result<()> {
+    let mut manifest = Manifest::load(root)?;
+    let entry = manifest
+        .tests
+        .iter_mut()
+        .find(|entry| entry.path == test)
+        .with_context(|| {
+            format!("no manifest entry for `{test}`; run `test-manifest generate` first")
+        })?;
+    if let Some(problem) = exemption_problem(root, test, reason, &entry.red_commit) {
+        bail!("{}: {test}: {}", problem.rule, problem.message);
+    }
+    entry.red_status = RedStatus::NotApplicable;
+    reason.clone_into(&mut entry.reason);
+    manifest.save(root)?;
+    println!("test-manifest: marked {test} as not-applicable");
+    Ok(())
 }
 
 /// Runs the check and prints its violations.
@@ -831,6 +1024,10 @@ fn record_red(root: &Path, test: &str, evidence_path: &Path) -> Result<()> {
         .with_context(|| {
             format!("no manifest entry for `{test}`; run `test-manifest generate` first")
         })?;
+    ensure!(
+        entry.red_status == RedStatus::Commit,
+        "test-not-applicable-record: `{test}` is marked not-applicable and cannot carry red evidence"
+    );
     evidence_blob(root, &evidence.parent_sha, test, &entry.sha256)?;
 
     let stem = Path::new(test)

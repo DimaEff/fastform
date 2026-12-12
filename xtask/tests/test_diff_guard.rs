@@ -12,7 +12,7 @@ use assert_cmd::Command;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use xtask::checks::{CHECKS, Level};
-use xtask::manifest::{Entry, Kind, Manifest, sha256_file};
+use xtask::manifest::{Entry, Kind, Manifest, RedStatus, sha256_file};
 
 /// Returns a command for the compiled `xtask` binary.
 fn xtask() -> Command {
@@ -133,6 +133,8 @@ impl Repo {
                 kind: recorded.kind,
                 invariant: file_stem(recorded.path),
                 red_commit: recorded.red_commit.to_owned(),
+                red_status: RedStatus::Commit,
+                reason: String::new(),
             })
             .collect();
         Manifest {
@@ -155,6 +157,25 @@ fn file_stem(path: &str) -> String {
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or(path)
         .to_owned()
+}
+
+/// Records one greenfield contract test as `not-applicable`.
+fn record_contract(repo: &Repo, path: &str) {
+    let entry = Entry {
+        path: path.to_owned(),
+        sha256: sha256_file(&repo.path().join(path)).unwrap(),
+        kind: Kind::Integration,
+        invariant: file_stem(path),
+        red_commit: String::new(),
+        red_status: RedStatus::NotApplicable,
+        reason: "greenfield: size_of contract".to_owned(),
+    };
+    Manifest {
+        version: 1,
+        tests: vec![entry],
+    }
+    .save(repo.path())
+    .unwrap();
 }
 
 /// Runs the guard against `base` in `repo` and returns the raw output.
@@ -651,6 +672,52 @@ fn unavailable_base_is_a_violation() {
     assert!(
         stderr.contains("main") && stderr.contains("revision"),
         "an unavailable base must fail closed, not pass: {stderr}"
+    );
+}
+
+#[test]
+fn a_not_applicable_contract_test_is_still_protected() {
+    // The exemption waives red evidence, not immutability: once reviewed, a
+    // contract test must not change without a `test-change` commit.
+    let path = "crates/fastform-api/tests/size_contract.rs";
+    let repo = Repo::plain();
+    std::fs::create_dir_all(repo.path().join("crates/fastform-api/src")).unwrap();
+    std::fs::write(
+        repo.path().join("crates/fastform-api/Cargo.toml"),
+        "[package]\nname = \"fastform-api\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(repo.path().join("crates/fastform-api/src/lib.rs"), "").unwrap();
+    std::fs::create_dir_all(repo.path().join("crates/fastform-api/tests")).unwrap();
+    std::fs::write(
+        repo.path().join(path),
+        "#[test]\nfn size_of_contract() {\n    assert_eq!(core::mem::size_of::<u64>(), 8);\n}\n",
+    )
+    .unwrap();
+    repo.commit("test: add the greenfield contract test");
+    record_contract(&repo, path);
+    let base = repo.commit("test: record the contract test");
+
+    std::fs::write(
+        repo.path().join(path),
+        "#[test]\nfn size_of_contract() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    record_contract(&repo, path);
+    repo.commit("fix: weaken the contract test");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a rewritten contract test must be rejected:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-modified") && stderr.contains(path),
+        "the guard must protect a not-applicable entry: {stderr}"
     );
 }
 

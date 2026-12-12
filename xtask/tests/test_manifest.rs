@@ -12,7 +12,13 @@ use assert_cmd::Command;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use xtask::checks::{CHECKS, Level};
-use xtask::manifest::{Entry, Kind, Manifest, sha256_file};
+use xtask::manifest::{Entry, GREENFIELD_BASE, Kind, Manifest, RedStatus, sha256_file};
+
+/// A valid integration-test body for fixture files.
+const TEST_BODY: &str = "#[test]\nfn shape() {\n    assert!(true);\n}\n";
+
+/// Repository-relative path of a greenfield contract test.
+const API_CONTRACT: &str = "crates/fastform-api/tests/size_contract.rs";
 
 /// Returns a command for the compiled `xtask` binary.
 fn xtask() -> Command {
@@ -105,9 +111,23 @@ impl Repo {
         write(&self.path().join(relative), contents);
     }
 
+    /// Adds an empty product crate named `name`.
+    fn add_crate(&self, name: &str) {
+        write(
+            &self.path().join(format!("crates/{name}/Cargo.toml")),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        );
+        write(&self.path().join(format!("crates/{name}/src/lib.rs")), "");
+    }
+
     fn commit(&self, message: &str) -> String {
         commit_all(self.path(), message)
     }
+}
+
+/// Points the M1 greenfield base at `commit` in a fixture repository.
+fn tag_greenfield_base(repo: &Repo, commit: &str) {
+    git(repo.path(), &["tag", GREENFIELD_BASE, commit]);
 }
 
 /// Runs `xtask` with `args` and `--root <repo>` appended.
@@ -149,7 +169,17 @@ fn entry(repo: &Repo, path: &str, red_commit: &str) -> Entry {
             .unwrap()
             .to_owned(),
         red_commit: red_commit.to_owned(),
+        red_status: RedStatus::Commit,
+        reason: String::new(),
     }
+}
+
+/// Builds a `not-applicable` entry for a greenfield contract test.
+fn exempt_entry(repo: &Repo, path: &str, reason: &str) -> Entry {
+    let mut entry = entry(repo, path, "");
+    entry.red_status = RedStatus::NotApplicable;
+    reason.clone_into(&mut entry.reason);
+    entry
 }
 
 /// Writes a manifest with the given entries.
@@ -807,4 +837,414 @@ fn verify_wires_the_staged_manifest_check() {
         .assert()
         .code(1)
         .stderr(contains("test-drift").and(contains("crates/demo/tests/red.rs")));
+}
+
+#[test]
+fn manifest_without_the_new_fields_reads_as_commit() {
+    let text = r#"
+version = 1
+
+[[test]]
+path = "crates/demo/tests/red.rs"
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+kind = "integration"
+invariant = "red"
+"#;
+    let parsed: Manifest = toml::from_str(text).unwrap();
+    assert_eq!(parsed.tests[0].red_status, RedStatus::Commit);
+    assert_eq!(parsed.tests[0].reason, "");
+}
+
+#[test]
+fn not_applicable_requires_a_greenfield_reason() {
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    tag_greenfield_base(&repo, repo.seed());
+    repo.write(API_CONTRACT, TEST_BODY);
+
+    for reason in ["", "contract test", "Greenfield: wrong case"] {
+        write_manifest(&repo, vec![exempt_entry(&repo, API_CONTRACT, reason)]);
+        let output = run(&repo, &["test-manifest", "check"]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "reason `{reason}` must be refused"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("test-not-applicable-reason"),
+            "reason `{reason}` must fail the reason rule: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn not_applicable_rejects_an_existing_crate_outside_api_and_math() {
+    let repo = Repo::new();
+    repo.write("crates/demo/tests/shape.rs", TEST_BODY);
+    tag_greenfield_base(&repo, repo.seed());
+    write_manifest(
+        &repo,
+        vec![exempt_entry(
+            &repo,
+            "crates/demo/tests/shape.rs",
+            "greenfield: shape",
+        )],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-contract-not-greenfield"),
+        "a behavioural test in an existing non-contract crate must be refused: {stderr}"
+    );
+}
+
+#[test]
+fn not_applicable_allows_a_test_in_a_new_m1_crate() {
+    for name in ["fastform-core", "fastform-compose", "fastform-ffi"] {
+        let repo = Repo::new();
+        tag_greenfield_base(&repo, repo.seed());
+        repo.add_crate(name);
+        let path = format!("crates/{name}/tests/apply_inverse.rs");
+        repo.write(&path, TEST_BODY);
+        write_manifest(
+            &repo,
+            vec![exempt_entry(&repo, &path, "greenfield: new M1 crate")],
+        );
+
+        let output = run(&repo, &["test-manifest", "check"]);
+
+        assert!(
+            output.status.success(),
+            "a test in the new crate `{name}` must be exempt:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn not_applicable_rejects_a_new_test_in_a_crate_that_existed_at_base() {
+    let repo = Repo::new();
+    repo.add_crate("fastform-core");
+    let base = repo.commit("chore: the crate exists at the M1 base");
+    tag_greenfield_base(&repo, &base);
+    let path = "crates/fastform-core/tests/apply_inverse.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(&repo, vec![exempt_entry(&repo, path, "greenfield: core")]);
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-contract-not-greenfield"),
+        "a test in a crate that existed at the M1 base is not greenfield: {stderr}"
+    );
+}
+
+#[test]
+fn not_applicable_is_rejected_when_the_base_blob_has_test_markers() {
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    repo.write(API_CONTRACT, TEST_BODY);
+    let base = repo.commit("test: the contract test exists at the M1 base");
+    tag_greenfield_base(&repo, &base);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(
+            &repo,
+            API_CONTRACT,
+            "greenfield: size_of contract",
+        )],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-contract-not-greenfield"),
+        "a test that already existed at the M1 base is not greenfield: {stderr}"
+    );
+}
+
+#[test]
+fn not_applicable_allows_a_base_blob_without_test_markers() {
+    // The file existed at the M1 base but carried no test: a contract test
+    // added to it is still greenfield, even though the path is not new.
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    repo.write(API_CONTRACT, "// no tests here yet\n");
+    let base = repo.commit("chore: create the untested contract file");
+    tag_greenfield_base(&repo, &base);
+    repo.write(API_CONTRACT, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(
+            &repo,
+            API_CONTRACT,
+            "greenfield: size_of contract",
+        )],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert!(
+        output.status.success(),
+        "a base blob without test markers must be greenfield:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn not_applicable_requires_an_empty_red_commit() {
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    tag_greenfield_base(&repo, repo.seed());
+    repo.write(API_CONTRACT, TEST_BODY);
+    let mut exempt = exempt_entry(&repo, API_CONTRACT, "greenfield: size_of contract");
+    exempt.red_commit = repo.seed().to_owned();
+    write_manifest(&repo, vec![exempt]);
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-not-applicable-red-commit"),
+        "a not-applicable entry must not carry red evidence: {stderr}"
+    );
+}
+
+#[test]
+fn not_applicable_allows_a_greenfield_contract_test() {
+    for name in ["fastform-api", "fastform-math"] {
+        let repo = Repo::new();
+        repo.add_crate(name);
+        tag_greenfield_base(&repo, repo.seed());
+        let path = format!("crates/{name}/tests/size_contract.rs");
+        repo.write(&path, TEST_BODY);
+        write_manifest(
+            &repo,
+            vec![exempt_entry(&repo, &path, "greenfield: size_of contract")],
+        );
+
+        let output = run(&repo, &["test-manifest", "check"]);
+
+        assert!(
+            output.status.success(),
+            "a greenfield contract test in `{name}` must pass:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn mark_contract_marks_a_greenfield_test() {
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    tag_greenfield_base(&repo, repo.seed());
+    repo.write(API_CONTRACT, TEST_BODY);
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+
+    let output = run(
+        &repo,
+        &[
+            "test-manifest",
+            "mark-contract",
+            "--test",
+            API_CONTRACT,
+            "--reason",
+            "greenfield: size_of contract",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "mark-contract failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let after = manifest(&repo);
+    assert_eq!(after.tests[0].path, API_CONTRACT);
+    assert_eq!(after.tests[0].red_status, RedStatus::NotApplicable);
+    assert_eq!(after.tests[0].reason, "greenfield: size_of contract");
+    assert_eq!(after.tests[0].red_commit, "");
+
+    let check = run(&repo, &["test-manifest", "check"]);
+    assert!(
+        check.status.success(),
+        "a marked greenfield test must pass the check:\n{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn mark_contract_refuses_tests_outside_the_greenfield_rule() {
+    // A behavioural test in a crate that is not greenfield.
+    let repo = Repo::new();
+    repo.write("crates/demo/tests/shape.rs", TEST_BODY);
+    tag_greenfield_base(&repo, repo.seed());
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let output = run(
+        &repo,
+        &[
+            "test-manifest",
+            "mark-contract",
+            "--test",
+            "crates/demo/tests/shape.rs",
+            "--reason",
+            "greenfield: shape",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("test-contract-not-greenfield"),
+        "a non-greenfield crate must be refused: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // A reason without the `greenfield:` prefix.
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    tag_greenfield_base(&repo, repo.seed());
+    repo.write(API_CONTRACT, TEST_BODY);
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let output = run(
+        &repo,
+        &[
+            "test-manifest",
+            "mark-contract",
+            "--test",
+            API_CONTRACT,
+            "--reason",
+            "because",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("test-not-applicable-reason"),
+        "a reason without the prefix must be refused: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // A base blob that already contains test markers.
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    repo.write(API_CONTRACT, TEST_BODY);
+    let base = repo.commit("test: the contract test exists at the M1 base");
+    tag_greenfield_base(&repo, &base);
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+    let output = run(
+        &repo,
+        &[
+            "test-manifest",
+            "mark-contract",
+            "--test",
+            API_CONTRACT,
+            "--reason",
+            "greenfield: size_of contract",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("test-contract-not-greenfield"),
+        "a base blob with test markers must be refused: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // An entry that already carries red evidence.
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    tag_greenfield_base(&repo, repo.seed());
+    repo.write(API_CONTRACT, TEST_BODY);
+    write_manifest(&repo, vec![entry(&repo, API_CONTRACT, repo.seed())]);
+    let output = run(
+        &repo,
+        &[
+            "test-manifest",
+            "mark-contract",
+            "--test",
+            API_CONTRACT,
+            "--reason",
+            "greenfield: size_of contract",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("test-not-applicable-red-commit"),
+        "an entry with red evidence must be refused: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn record_refuses_a_not_applicable_entry() {
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    tag_greenfield_base(&repo, repo.seed());
+    repo.write(API_CONTRACT, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(
+            &repo,
+            API_CONTRACT,
+            "greenfield: size_of contract",
+        )],
+    );
+    let evidence = write_evidence(&repo, API_CONTRACT, repo.seed(), true);
+
+    let output = record(&repo, API_CONTRACT, &evidence);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("not-applicable"),
+        "an exempt entry must not record red evidence: {stderr}"
+    );
+    let after = manifest(&repo);
+    assert_eq!(after.tests[0].red_status, RedStatus::NotApplicable);
+    assert_eq!(after.tests[0].red_commit, "");
+}
+
+#[test]
+fn generate_preserves_red_status_and_reason() {
+    let repo = Repo::new();
+    repo.add_crate("fastform-api");
+    tag_greenfield_base(&repo, repo.seed());
+    repo.write(API_CONTRACT, TEST_BODY);
+    repo.write("crates/demo/tests/behaviour.rs", TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(
+            &repo,
+            API_CONTRACT,
+            "greenfield: size_of contract",
+        )],
+    );
+
+    assert!(run(&repo, &["test-manifest", "generate"]).status.success());
+
+    let after = manifest(&repo);
+    let contract = after
+        .tests
+        .iter()
+        .find(|entry| entry.path == API_CONTRACT)
+        .expect("the contract test must survive regeneration");
+    assert_eq!(contract.red_status, RedStatus::NotApplicable);
+    assert_eq!(contract.reason, "greenfield: size_of contract");
+
+    let behaviour = after
+        .tests
+        .iter()
+        .find(|entry| entry.path == "crates/demo/tests/behaviour.rs")
+        .expect("the new test must be generated");
+    assert_eq!(
+        behaviour.red_status,
+        RedStatus::Commit,
+        "generation must never invent an exemption"
+    );
+    assert_eq!(behaviour.reason, "");
 }
