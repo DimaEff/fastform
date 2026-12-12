@@ -1,0 +1,6 @@
+id: unsafe-code
+language: Rust
+severity: error
+message: unsafe code is allowed only inside fastform-ffi
+rule:
+  pattern: unsafe

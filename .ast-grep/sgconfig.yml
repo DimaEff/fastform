@@ -1,0 +1,5 @@
+# Defense-in-depth syntax rules for the boundary checks that have an
+# authoritative text scanner in `xtask/src/checks`. ast-grep is L2: it parses
+# the tree but is not the source of truth.
+ruleDirs:
+  - rules

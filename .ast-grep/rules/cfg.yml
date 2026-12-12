@@ -1,0 +1,12 @@
+id: target-cfg
+language: Rust
+severity: error
+message: target cfg is allowed only in the platform crates
+ignores:
+  - "crates/fastform-ffi/**"
+  - "crates/fastform-wasm/**"
+  - "crates/fastform-store/**"
+rule:
+  pattern: "#[cfg($$$ARGS)]"
+  has:
+    regex: "target_(os|arch|feature|pointer_width)"

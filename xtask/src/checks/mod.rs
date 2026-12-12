@@ -11,9 +11,16 @@ use std::process::Command;
 use anyhow::Result;
 use serde::Serialize;
 
+pub mod ast_grep;
+pub mod cfg;
 pub mod fmt;
+pub mod forbidden_api;
+pub mod imports;
+pub mod no_std;
 pub mod taplo;
 pub mod typos;
+pub mod unsafe_rules;
+mod walk;
 
 /// The gate level a check belongs to.
 ///
@@ -57,6 +64,36 @@ pub const CHECKS: &[Check] = &[
         level: Level::L1,
         run: typos::check,
     },
+    Check {
+        name: "unsafe",
+        level: Level::L1,
+        run: unsafe_rules::run,
+    },
+    Check {
+        name: "cfg",
+        level: Level::L1,
+        run: cfg::run,
+    },
+    Check {
+        name: "imports",
+        level: Level::L1,
+        run: imports::run,
+    },
+    Check {
+        name: "forbidden_api",
+        level: Level::L1,
+        run: forbidden_api::run,
+    },
+    Check {
+        name: "no_std",
+        level: Level::L2,
+        run: no_std::run,
+    },
+    Check {
+        name: "ast_grep",
+        level: Level::L2,
+        run: ast_grep::run,
+    },
 ];
 
 /// A single problem found by a check.
@@ -84,19 +121,27 @@ pub struct Violation {
 /// Never fails today; the `Result` leaves room for checks that must abort the
 /// whole run instead of reporting a violation.
 pub fn run_tool(rule: &'static str, root: &Path, command: &mut Command) -> Result<Vec<Violation>> {
+    Ok(tool_violations(rule, root, command))
+}
+
+/// Runs an external command in `root` and maps its outcome to violations.
+///
+/// Unlike [`run_tool`], this variant cannot fail and is meant for checks whose
+/// signature returns violations directly.
+pub fn tool_violations(rule: &'static str, root: &Path, command: &mut Command) -> Vec<Violation> {
     let program = command.get_program().to_string_lossy().into_owned();
     match command.current_dir(root).output() {
-        Ok(output) if output.status.success() => Ok(Vec::new()),
-        Ok(output) => Ok(vec![Violation {
+        Ok(output) if output.status.success() => Vec::new(),
+        Ok(output) => vec![Violation {
             path: PathBuf::from(command_output(&output)),
             line: 0,
             rule,
-        }]),
-        Err(error) => Ok(vec![Violation {
+        }],
+        Err(error) => vec![Violation {
             path: PathBuf::from(format!("failed to run `{program}`: {error}")),
             line: 0,
             rule,
-        }]),
+        }],
     }
 }
 

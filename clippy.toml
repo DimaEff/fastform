@@ -1,0 +1,10 @@
+# Path-scoped rules (println!, Command, HashMap) live in the `forbidden_api`
+# xtask check: clippy.toml cannot express "outside xtask" or "in geometry
+# crates". Only genuinely global macros are banned here.
+msrv = "1.100"
+
+disallowed-macros = [
+  { path = "std::dbg", reason = "debug output does not belong in committed code" },
+  { path = "std::todo", reason = "a todo! is a silent unfinished path" },
+  { path = "std::unimplemented", reason = "an unimplemented! is a silent unfinished path" },
+]
