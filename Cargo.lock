@@ -233,6 +233,9 @@ dependencies = [
 [[package]]
 name = "fastform-api"
 version = "0.1.0"
+dependencies = [
+ "fastform-math",
+]
 
 [[package]]
 name = "fastform-conformance"

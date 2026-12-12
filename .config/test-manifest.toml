@@ -1,6 +1,51 @@
 version = 1
 
 [[test]]
+path = "crates/fastform-api/src/geometry.rs"
+sha256 = "6a28963175b1c823dee62b99f4d9f5a3d54dc70ddf75614758a825ce9aac96ee"
+kind = "unit"
+invariant = "geometry"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
+path = "crates/fastform-api/src/id.rs"
+sha256 = "8cac4c2825b5f5a9ad2eeb7bebc4c31d79fe1e4e1f8d2852edc434a6b07d8518"
+kind = "unit"
+invariant = "id"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
+path = "crates/fastform-api/src/order.rs"
+sha256 = "ced930983f85cbe0ed3abe61bebfdd3b7bc2024bc57fedb32b884e40d717f4bd"
+kind = "unit"
+invariant = "order"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
+path = "crates/fastform-api/src/version.rs"
+sha256 = "9865041a7c491e7fc98863613f177d40917568764e0b13d60e55384918d56a6f"
+kind = "unit"
+invariant = "version"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
+path = "crates/fastform-api/tests/size_contract.rs"
+sha256 = "47b031e4eb7651ffb67b0cfa01d38f160e225a978dc378e72c4226d9450824ee"
+kind = "integration"
+invariant = "size_contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
 path = "crates/fastform-math/src/lib.rs"
 sha256 = "371673ead4ad5f0559aa5ba434db6228214a1b983dc22f0871b14f43af8339fd"
 kind = "unit"
