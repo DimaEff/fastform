@@ -10,10 +10,18 @@ run = "cargo fmt --all"
 [tasks.golden]
 run = "cargo run -q -p xtask -- golden compare"
 
-# Expensive L3/L4 step: it writes mutants.out/outcomes.json, which
-# `mise run mutants-gate` then triages. Never part of verify/verify-l2.
+# Expensive L3/L4 step. `--in-diff` takes a diff file, not a ref, so the diff
+# is written first. Commands are separated by newlines, not `&&`: cargo-mutants
+# exits non-zero when it finds missed mutants, and the gate must still run to
+# triage them (or to fail closed when no report was produced). Never part of
+# verify/verify-l2.
 [tasks.mutants]
-run = "cargo mutants --in-diff main"
+run = """
+mkdir -p target
+git diff main > target/mutants.diff
+cargo mutants --in-diff target/mutants.diff
+cargo run -q -p xtask -- mutants-gate
+"""
 
 [tasks.mutants-gate]
 run = "cargo run -q -p xtask -- mutants-gate"
