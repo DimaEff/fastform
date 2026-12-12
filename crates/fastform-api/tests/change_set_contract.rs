@@ -174,10 +174,30 @@ fn add_actor_is_checked_against_the_origin() {
 
     let wrong_remote = change_set(Origin::Remote(actor(9)), vec![Op::Add { object: foreign }]);
     assert_eq!(wrong_remote.validate(), Err(ErrorCode::Denied));
+
+    let plugin = PluginId::new("com.example.plugin").expect("a reverse-DNS plugin id");
+    let plugin_match = change_set(
+        Origin::Plugin(plugin.clone()),
+        vec![Op::Add {
+            object: empty_object(oid(7, 4), ObjId::ROOT),
+        }],
+    );
+    assert_eq!(plugin_match.validate(), Ok(()));
+
+    let plugin_mismatch = change_set(
+        Origin::Plugin(plugin),
+        vec![Op::Add {
+            object: empty_object(oid(8, 3), ObjId::ROOT),
+        }],
+    );
+    assert_eq!(plugin_mismatch.validate(), Err(ErrorCode::Denied));
 }
 
 #[test]
-fn undo_may_restore_a_foreign_actor_id_and_the_original_stamp() {
+fn undo_add_shape_accepts_a_foreign_actor_and_the_original_stamp() {
+    // Shape-level check only: `validate` cannot see the tombstone. `apply`
+    // (Task 5) owns the rule that an `Add` over a tombstone is allowed only
+    // for `Undo`/`Redo` and restores the original record and stamp.
     let original = ObjStamp {
         lamport: 3,
         actor: actor(8),
@@ -228,6 +248,31 @@ fn add_of_a_sentinel_id_is_malformed() {
         }],
     );
     assert_eq!(cs.validate(), Err(ErrorCode::Malformed));
+}
+
+#[test]
+fn add_with_a_none_parent_is_malformed() {
+    let cs = change_set(
+        Origin::User,
+        vec![Op::Add {
+            object: empty_object(oid(7, 2), ObjId::NONE),
+        }],
+    );
+    assert_eq!(cs.validate(), Err(ErrorCode::Malformed));
+}
+
+#[test]
+fn ext_values_are_limited_per_namespace() {
+    let namespace = PluginId::new("com.example.data").expect("a reverse-DNS plugin id");
+    let mut object = empty_object(oid(7, 2), ObjId::ROOT);
+    object.ext.insert(namespace.clone(), vec![0; 4096]);
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Ok(()));
+
+    let mut object = empty_object(oid(7, 3), ObjId::ROOT);
+    object.ext.insert(namespace, vec![0; 4097]);
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
 }
 
 #[test]

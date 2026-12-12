@@ -246,7 +246,7 @@ impl Op {
         match self {
             Self::Add { object } => {
                 validate_object_id(object.id)?;
-                if object.parent == object.id {
+                if object.parent == ObjId::NONE || object.parent == object.id {
                     return Err(ErrorCode::Malformed);
                 }
                 if let Some(expected) = expected_add_actor(origin, tx_actor)
@@ -254,7 +254,11 @@ impl Op {
                 {
                     return Err(ErrorCode::Denied);
                 }
-                validate_payload(&object.payload)
+                validate_payload(&object.payload)?;
+                for bytes in object.ext.values() {
+                    validate_opaque(bytes)?;
+                }
+                Ok(())
             }
             Self::Remove { id } => validate_object_id(*id),
             Self::Modify { id, patch } => {
