@@ -20,8 +20,26 @@ header = """/*
  * --output contracts/ffi/fastform.h`.
  */"""
 
+# Layout contract (`design/45 §3`, `design/46 §7.3`). cbindgen writes the
+# trailer after the include guard, so every type below is already defined.
+trailer = """/*
+ * Layout contract (`design/45 §3`, `design/46 §7.3`).
+ */
+_Static_assert(sizeof(FfSample) == 32, \"FfSample must be 32 bytes\");
+_Static_assert(sizeof(FfVertex) == 24, \"FfVertex must be 24 bytes\");
+_Static_assert(sizeof(FfObjId) == 16, \"FfObjId must be 16 bytes\");
+_Static_assert(sizeof(FfBrushParams) == 16, \"FfBrushParams must be 16 bytes\");
+_Static_assert(sizeof(FfDrawBatch) == 16, \"FfDrawBatch must be 16 bytes\");
+"""
+
 [export]
-exclude = ["FixtureDoc", "FF_API_VERSION"]
+# `Sample` and `Vertex` are the frozen `api` shapes: cbindgen exports them
+# with the `Ff` prefix instead of duplicating the structs in `ffi`. `ObjId` is
+# replaced by the explicit 16-byte `FfObjId` POD, because exporting the Rust
+# type also emits sentinel macros cbindgen renders as invalid C.
+exclude = ["FixtureDoc", "FF_API_VERSION", "ObjId", "ActorId", "ALL"]
+rename = { "Sample" = "FfSample", "Vertex" = "FfVertex" }
 
 [parse]
-parse_deps = false
+parse_deps = true
+include = ["fastform-api"]

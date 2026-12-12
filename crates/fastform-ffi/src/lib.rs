@@ -62,6 +62,17 @@ use fastform_api::{
 };
 use fastform_core::{ApplyError, Document};
 
+mod query;
+mod scene;
+mod stroke;
+
+pub use query::{FfObjId, ff_doc_new, ff_doc_query};
+pub use scene::{FfDrawBatch, FfGeometryView, ff_scene_build, ff_scene_invalidate};
+pub use stroke::{
+    FfBrushParams, FfStroke, ff_stroke_abort, ff_stroke_begin, ff_stroke_finish, ff_stroke_flush,
+    ff_stroke_free, ff_stroke_geometry, ff_stroke_last_push_ns, ff_stroke_push,
+};
+
 /// The ABI version returned by [`ff_api_version`].
 pub const FF_API_VERSION: u32 = 1;
 
@@ -93,6 +104,8 @@ impl std::fmt::Debug for FfDoc {
 struct DocHandle {
     /// The core document.
     document: Document,
+    /// The derived scene cache (`design/46 §4.1`).
+    scene: scene::SceneCache,
     /// Set when a panic was caught on the boundary.
     poisoned: bool,
     /// The thread that created the handle.
@@ -180,6 +193,7 @@ pub unsafe extern "C" fn ff_doc_create(
             .map_err(ApplyError::code)?;
         let handle = Box::new(DocHandle {
             document,
+            scene: scene::SceneCache::new(),
             poisoned: false,
             owner: thread::current().id(),
         });

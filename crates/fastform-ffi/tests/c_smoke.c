@@ -20,6 +20,8 @@
 #define FF_BUFFER_FULL 11
 /* `ErrorCode::Malformed`. */
 #define FF_MALFORMED 10
+/* `ErrorCode::InvalidArgument`. */
+#define FF_INVALID_ARGUMENT 2
 
 static int fail(const char *what, FfStatus status) {
     fprintf(stderr, "%s: status %d (%s)\n", what, status, ff_status_key(status));
@@ -190,6 +192,129 @@ int main(int argc, char **argv) {
         fprintf(stderr, "null handle did not report zero\n");
         return 1;
     }
+
+    /* T0 path: a fresh document, one stroke, the scene, undo and redo. */
+    uint8_t document_id[16] = {0};
+    document_id[0] = 0x42u;
+    FfDoc *fresh = NULL;
+    status = ff_doc_new(document_id, 1, 1, 2, &fresh);
+    if (status != 0 || fresh == NULL) {
+        return fail("doc_new", status);
+    }
+
+    /* A bad brush parameter is a code, not a crash. */
+    FfBrushParams bad_params = {0.0f, 1.0f, 0xFF000000u, 0u};
+    FfStroke *bad_stroke = NULL;
+    status = ff_stroke_begin(&bad_params, NULL, 0, 1u, &bad_stroke);
+    if (status != FF_INVALID_ARGUMENT || bad_stroke != NULL) {
+        return fail("stroke_begin(zero size)", status);
+    }
+
+    FfBrushParams params = {4.0f, 1.0f, 0xFF000000u, 0u};
+    FfStroke *stroke = NULL;
+    status = ff_stroke_begin(&params, NULL, 0, 42u, &stroke);
+    if (status != 0 || stroke == NULL) {
+        return fail("stroke_begin", status);
+    }
+
+    FfSample samples[2] = {
+        {10.0f, 10.0f, 0.5f, 0.0f, 0.0f, 0.0f, (uint64_t)1000},
+        {40.0f, 40.0f, 1.0f, 0.0f, 0.0f, 0.0f, (uint64_t)2000},
+    };
+    status = ff_stroke_push(stroke, samples, 2);
+    if (status != 0) {
+        return fail("stroke_push", status);
+    }
+    status = ff_stroke_flush(stroke);
+    if (status != 0) {
+        return fail("stroke_flush", status);
+    }
+
+    FfGeometryView active;
+    memset(&active, 0, sizeof active);
+    status = ff_stroke_geometry(stroke, &active);
+    if (status != 0 || active.vertex_count == 0 || active.index_count == 0 ||
+        active.batch_count != 1) {
+        return fail("stroke_geometry", status);
+    }
+    if (ff_stroke_last_push_ns(stroke) == 0) {
+        fprintf(stderr, "push duration was not measured\n");
+        return 1;
+    }
+
+    /* Keep the active geometry: the scene must rebuild the same bytes. */
+    size_t active_vertices_size = active.vertex_count * sizeof(FfVertex);
+    size_t active_indices_size = active.index_count * sizeof(uint32_t);
+    FfVertex *active_vertices = malloc(active_vertices_size);
+    uint32_t *active_indices = malloc(active_indices_size);
+    if (active_vertices == NULL || active_indices == NULL) {
+        return 1;
+    }
+    memcpy(active_vertices, active.vertices, active_vertices_size);
+    memcpy(active_indices, active.indices, active_indices_size);
+
+    /* The change set is built once; an undersized buffer only reports the size. */
+    size_t cs_needed = 0;
+    status = ff_stroke_finish(fresh, stroke, NULL, 0, &cs_needed);
+    if (status != FF_BUFFER_FULL || cs_needed == 0) {
+        return fail("stroke_finish(size query)", status);
+    }
+    uint8_t *cs = malloc(cs_needed);
+    if (cs == NULL) {
+        return 1;
+    }
+    size_t cs_written = 0;
+    status = ff_stroke_finish(fresh, stroke, cs, cs_needed, &cs_written);
+    if (status != 0 || cs_written != cs_needed) {
+        return fail("stroke_finish", status);
+    }
+    status = ff_doc_apply(fresh, cs, cs_written);
+    if (status != 0 || ff_doc_object_count(fresh) != 1) {
+        return fail("doc_apply(stroke)", status);
+    }
+    free(cs);
+
+    float viewport[4] = {0.0f, 0.0f, 1000.0f, 1000.0f};
+    FfGeometryView scene;
+    memset(&scene, 0, sizeof scene);
+    status = ff_scene_build(fresh, viewport, &scene);
+    if (status != 0 || scene.vertex_count != active.vertex_count ||
+        scene.index_count != active.index_count || scene.batch_count != 1) {
+        return fail("scene_build", status);
+    }
+    if (memcmp(scene.vertices, active_vertices, active_vertices_size) != 0 ||
+        memcmp(scene.indices, active_indices, active_indices_size) != 0) {
+        fprintf(stderr, "scene geometry differs from the active stroke\n");
+        return 1;
+    }
+
+    size_t count = 0;
+    status = ff_doc_query(fresh, viewport, NULL, 0, &count);
+    if (status != FF_BUFFER_FULL || count != 1) {
+        return fail("doc_query(size query)", status);
+    }
+    FfObjId ids[2];
+    status = ff_doc_query(fresh, viewport, ids, 2, &count);
+    if (status != 0 || count != 1 || ids[0].actor != 1 || ids[0].counter < 2) {
+        return fail("doc_query", status);
+    }
+
+    status = ff_doc_undo(fresh);
+    if (status != 0 || ff_doc_object_count(fresh) != 0) {
+        return fail("doc_undo(stroke)", status);
+    }
+    status = ff_doc_redo(fresh);
+    if (status != 0 || ff_doc_object_count(fresh) != 1) {
+        return fail("doc_redo(stroke)", status);
+    }
+    ff_scene_invalidate(fresh);
+
+    free(active_vertices);
+    free(active_indices);
+    ff_stroke_abort(stroke);
+    ff_stroke_free(stroke);
+    ff_stroke_free(NULL);
+    ff_doc_free(fresh);
 
     ff_doc_free(doc);
     ff_doc_free(NULL);

@@ -133,6 +133,15 @@ impl MeshCache {
             .mesh
     }
 
+    /// Returns the cached mesh of `id` without touching its recency.
+    ///
+    /// This is the read-only side of [`Self::get_or_build`]; the scene builder
+    /// needs it to expose the cache as a [`MeshSource`](crate::MeshSource).
+    #[must_use]
+    pub fn get(&self, id: ObjId) -> Option<&Mesh> {
+        self.entries.get(&id).map(|entry| &entry.mesh)
+    }
+
     /// Returns the number of cached meshes.
     #[must_use]
     pub fn len(&self) -> usize {

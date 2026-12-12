@@ -391,7 +391,9 @@ name = "fastform-ffi"
 version = "0.1.0"
 dependencies = [
  "fastform-api",
+ "fastform-compose",
  "fastform-core",
+ "fastform-render",
  "serde_json",
  "tempfile",
 ]

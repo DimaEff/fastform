@@ -17,6 +17,93 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+// A right a plugin can hold.
+//
+// The discriminants are explicit so the set can grow without renumbering;
+// like [`crate::ErrorCode`], the numbers are stable once released.
+enum Cap
+#if __STDC_VERSION__ >= 202311L
+  : int32_t
+#endif // __STDC_VERSION__ >= 202311L
+ {
+    // Read the current selection.
+    DocumentReadSelection = 0,
+    // Read the current page.
+    DocumentReadPage = 1,
+    // Read the whole document.
+    DocumentReadAll = 2,
+    // Write inside the plugin's own layer.
+    DocumentWriteOwnLayer = 3,
+    // Write the shared scene.
+    DocumentWriteScene = 4,
+    // Read embedded document resources (PDF, 3D, images).
+    DocumentResourcesRead = 5,
+    // Use the plugin's own storage namespace.
+    StorageOwn = 6,
+    // Open network connections through the host broker.
+    Network = 7,
+    // Read the clipboard.
+    ClipboardRead = 8,
+    // Invoke an AI service through the host.
+    AiInvoke = 9,
+    // Talk to another plugin.
+    InteropOtherPlugin = 10,
+    // Display an embedded media type.
+    EmbeddedMedia = 11,
+};
+#if __STDC_VERSION__ >= 202311L
+typedef enum Cap Cap;
+#else
+typedef int32_t Cap;
+#endif // __STDC_VERSION__ >= 202311L
+
+// A stable, numeric error code.
+//
+// Module-level errors (`ResourceError`, `BrushError`, a future `CborError`)
+// expose their own variants and map to this enum; the numbers themselves are
+// part of the C ABI and never change.
+enum ErrorCode
+#if __STDC_VERSION__ >= 202311L
+  : int32_t
+#endif // __STDC_VERSION__ >= 202311L
+ {
+    // The operation succeeded.
+    Ok = 0,
+    // The caller lacks a capability or a namespace.
+    Denied = 1,
+    // An argument is outside its documented range.
+    InvalidArgument = 2,
+    // The version or the variant is not supported.
+    Unsupported = 3,
+    // A documented size or count limit was exceeded.
+    LimitExceeded = 4,
+    // An invariant failed inside the implementation.
+    Internal = 5,
+    // The operation was cancelled.
+    Cancelled = 6,
+    // A handle was poisoned by an earlier panic.
+    Poisoned = 7,
+    // The requested object or resource does not exist.
+    NotFound = 8,
+    // The operation conflicts with the current state.
+    Conflict = 9,
+    // The input is structurally invalid.
+    Malformed = 10,
+    // A host-owned buffer is full.
+    BufferFull = 11,
+    // The document or container format is newer than this build.
+    FormatTooNew = 12,
+    // The operation violates the protocol sequence.
+    Protocol = 13,
+    // The change set was already applied and was skipped.
+    AlreadyApplied = 14,
+};
+#if __STDC_VERSION__ >= 202311L
+typedef enum ErrorCode ErrorCode;
+#else
+typedef int32_t ErrorCode;
+#endif // __STDC_VERSION__ >= 202311L
+
 // The opaque document handle.
 //
 // The pointed-to value is a Rust [`Document`] plus FFI bookkeeping; the C
@@ -26,11 +113,118 @@
 // declaration instead of a zero-sized C struct.
 typedef struct FfDoc FfDoc;
 
+// The opaque stroke handle.
+//
+// Like [`FfDoc`] it has no `#[repr(C)]`: it only crosses the ABI behind a
+// pointer, so cbindgen emits a forward declaration.
+typedef struct FfStroke FfStroke;
+
 // A stable status code (`design/45 §11.2`).
 //
 // `0` is success; positive values are the frozen [`ErrorCode`] numbers;
 // negative values are reserved for future system errors.
 typedef int32_t FfStatus;
+
+// A document object id in the C ABI: `(actor, counter)`, 16 bytes.
+//
+// The pair is the frozen layout of [`fastform_api::ObjId`]; the explicit POD
+// keeps the generated header free of the sentinel macros cbindgen would emit
+// for the Rust type. The size equality is asserted by the C header and by
+// [`ff_doc_query`]'s tests.
+typedef struct FfObjId {
+    // The actor that issued the id.
+    uint64_t actor;
+    // The per-actor counter.
+    uint64_t counter;
+} FfObjId;
+
+// A rendered vertex: 24 bytes, with opacity inside the color's alpha byte.
+typedef struct FfVertex {
+    // Position in document space.
+    float pos[2];
+    // Half-width of the stroke at this vertex.
+    float width;
+    // Texture coordinate.
+    float uv[2];
+    // `RGBA8` color; the alpha byte carries opacity.
+    uint32_t color;
+} FfVertex;
+
+// One contiguous draw call in the C ABI (`design/46 §7.3`).
+typedef struct FfDrawBatch {
+    // The first index of the batch.
+    uint32_t index_start;
+    // The number of indices in the batch.
+    uint32_t index_count;
+    // The draw order.
+    uint32_t z;
+    // The pipeline discriminator; `0` is `Solid`.
+    uint32_t pipeline;
+} FfDrawBatch;
+
+// A borrowed view of prepared geometry (`design/46 §7.3`).
+//
+// Every pointer borrows memory owned by the document or stroke handle. The
+// view is valid until the next mutation of that handle (or the next
+// `ff_scene_build` for the scene) and must never be freed by the caller.
+typedef struct FfGeometryView {
+    // The vertex array.
+    const struct FfVertex *vertices;
+    // The number of vertices.
+    size_t vertex_count;
+    // The index array.
+    const uint32_t *indices;
+    // The number of indices.
+    size_t index_count;
+    // The draw batches.
+    const struct FfDrawBatch *batches;
+    // The number of draw batches.
+    size_t batch_count;
+    // The axis-aligned bounds as `[x, y, w, h]`.
+    float bounds_xywh[4];
+} FfGeometryView;
+
+// The common stroke parameters in the C ABI (`design/46 §7.3`).
+typedef struct FfBrushParams {
+    // Stroke width in document units.
+    float size;
+    // Opacity in `0.0..=1.0`.
+    float opacity;
+    // `RGBA8` color.
+    uint32_t color;
+    // Reserved; must be zero.
+    uint32_t reserved;
+} FfBrushParams;
+
+// One pen sample in its raw, pre-geometry form.
+//
+// The layout is frozen by `design/45 §3`: it is stored as a 32-byte record in
+// the document and crosses the C ABI, so field order and size are contract.
+typedef struct FfSample {
+    // Horizontal coordinate in document space.
+    float x;
+    // Vertical coordinate in document space.
+    float y;
+    // Pen pressure in `0.0..=1.0`.
+    float pressure;
+    // Tilt along the x axis.
+    float tilt_x;
+    // Tilt along the y axis.
+    float tilt_y;
+    // Reserved; must read as `0.0`. [`Sample::new`] always writes `0.0`.
+    float _reserved;
+    // Timestamp in microseconds.
+    uint64_t t_micros;
+} FfSample;
+
+// Every right, in numeric order.
+#define Cap_ALL { DocumentReadSelection, DocumentReadPage, DocumentReadAll, DocumentWriteOwnLayer, DocumentWriteScene, DocumentResourcesRead, StorageOwn, Network, ClipboardRead, AiInvoke, InteropOtherPlugin, EmbeddedMedia, }
+
+// Every stable code, in numeric order.
+//
+// The array is exhaustive by construction: a new variant is added here
+// and in [`Self::key`], and the tests reject a duplicate key or number.
+#define ErrorCode_ALL { Ok, Denied, InvalidArgument, Unsupported, LimitExceeded, Internal, Cancelled, Poisoned, NotFound, Conflict, Malformed, BufferFull, FormatTooNew, Protocol, AlreadyApplied, }
 
 // Returns the ABI version; always [`FF_API_VERSION`] in this build.
 uint32_t ff_api_version(void);
@@ -135,4 +329,162 @@ FfStatus ff_doc_undo(struct FfDoc *doc);
 // `doc` must be a live handle.
 FfStatus ff_doc_redo(struct FfDoc *doc);
 
+// Creates an empty document owned by `actor`.
+//
+// `document_id`, `actor`, `next_seq` and `next_op` come from the replica
+// sidecar (`design/45 §4.1`). On success `*out` holds the new handle; on any
+// failure it is null. The caller owns the handle and must release it with
+// [`crate::ff_doc_free`].
+//
+// # Safety
+//
+// `document_id` must point to 16 readable bytes, and `out` must be a valid
+// writable pointer.
+FfStatus ff_doc_new(const uint8_t *document_id,
+                    uint64_t actor,
+                    uint64_t next_seq,
+                    uint64_t next_op,
+                    struct FfDoc **out);
+
+// Writes the live object ids that intersect `rect_xywh` into `out`.
+//
+// The result is sorted by id. `*count` always receives the number of matches,
+// including on [`ErrorCode::BufferFull`]: when `out` is null or `cap` is too
+// small nothing is written and the host can retry with the reported size.
+//
+// # Safety
+//
+// `doc` must be a live handle; `rect_xywh` must point to four readable
+// `float`s; `out` must be null or point to `cap` writable [`FfObjId`]s; and
+// `count` must be writable.
+FfStatus ff_doc_query(struct FfDoc *doc,
+                      const float *rect_xywh,
+                      struct FfObjId *out,
+                      size_t cap,
+                      size_t *count);
+
+// Builds or returns the cached frame for the viewport `view_xywh`.
+//
+// The frame is rebuilt only when the document generation or the viewport
+// changed since the last call (or after [`ff_scene_invalidate`]). The
+// returned view borrows the document handle.
+//
+// # Safety
+//
+// `doc` must be a live handle, `view_xywh` must point to four readable
+// `float`s, and `out` must be writable.
+FfStatus ff_scene_build(struct FfDoc *doc, const float *view_xywh, struct FfGeometryView *out);
+
+// Drops the cached frame so the next [`ff_scene_build`] rebuilds it.
+//
+// The mesh cache is kept: rebuilding still compares each [`MeshKey`], so an
+// unchanged object does not rerun the brush.
+//
+// # Safety
+//
+// `doc` must be a live handle or null.
+void ff_scene_invalidate(struct FfDoc *doc);
+
+// Starts one stroke.
+//
+// `params` carries the common appearance; `extra` is the opaque brush
+// parameter map. The brush is the registered T0 pencil (`design/46 §3.1`).
+// On success `*out` holds the new handle; on failure it is null.
+//
+// # Safety
+//
+// `params` must point to a readable [`FfBrushParams`]; `extra` must point to
+// `extra_len` readable bytes (or be null when the length is zero); `out` must
+// be writable.
+FfStatus ff_stroke_begin(const struct FfBrushParams *params,
+                         const uint8_t *extra,
+                         size_t extra_len,
+                         uint64_t seed,
+                         struct FfStroke **out);
+
+// Pushes one batch of samples into the stroke.
+//
+// The samples are copied into the document payload only after the brush
+// accepted them. A zero length is the same as [`ff_stroke_flush`].
+//
+// # Safety
+//
+// `stroke` must be a live handle; `samples` must point to `count` readable
+// [`Sample`]s (or be null when `count` is zero).
+FfStatus ff_stroke_push(struct FfStroke *stroke, const struct FfSample *samples, size_t count);
+
+// Flushes the stroke tail (`push(&[])`) before [`ff_stroke_finish`].
+//
+// # Safety
+//
+// `stroke` must be a live handle.
+FfStatus ff_stroke_flush(struct FfStroke *stroke);
+
+// Returns the borrowed geometry of the active stroke.
+//
+// The view is valid until the next `push`, `flush`, `finish` or `free` of the
+// same stroke. The caller never frees it.
+//
+// # Safety
+//
+// `stroke` must be a live handle and `out` must be writable.
+FfStatus ff_stroke_geometry(const struct FfStroke *stroke, struct FfGeometryView *out);
+
+// Returns the duration of the last `push` in nanoseconds.
+//
+// Returns zero for a null handle and for a stroke that has not pushed yet.
+//
+// # Safety
+//
+// `stroke` must be null or a live handle.
+uint64_t ff_stroke_last_push_ns(const struct FfStroke *stroke);
+
+// Finishes the stroke and writes its canonical-CBOR `ChangeSet`.
+//
+// The change set is built and cached on the first call. When `cs_buf` is null
+// or `cap` is too small the function returns [`ErrorCode::BufferFull`],
+// writes the required size to `*written` and writes no bytes; a retry with a
+// large enough buffer returns the same change set without recomputing the
+// object id, the transaction or the lamport time.
+//
+// # Safety
+//
+// `doc` and `stroke` must be live handles, `cs_buf` must be null or point to
+// `cap` writable bytes, and `written` must be writable.
+FfStatus ff_stroke_finish(struct FfDoc *doc,
+                          struct FfStroke *stroke,
+                          uint8_t *cs_buf,
+                          size_t cap,
+                          size_t *written);
+
+// Abandons the stroke without producing a change set.
+//
+// The handle stays valid and must still be released with
+// [`ff_stroke_free`]. Passing null is a no-op.
+//
+// # Safety
+//
+// `stroke` must be null or a live handle.
+void ff_stroke_abort(struct FfStroke *stroke);
+
+// Frees a stroke handle.
+//
+// Passing null is a no-op. The handle must not be used after this call,
+// including after a successful [`ff_stroke_finish`].
+//
+// # Safety
+//
+// `stroke` must be a handle returned by [`ff_stroke_begin`] that has not been
+// freed yet.
+void ff_stroke_free(struct FfStroke *stroke);
+
 #endif  /* FASTFORM_FFI_H */
+
+/*
+ * Layout contract (`design/45 §3`, `design/46 §7.3`).
+ */
+_Static_assert(sizeof(FfSample) == 32, "FfSample must be 32 bytes");
+_Static_assert(sizeof(FfVertex) == 24, "FfVertex must be 24 bytes");
+_Static_assert(sizeof(FfObjId) == 16, "FfObjId must be 16 bytes");
+_Static_assert(sizeof(FfBrushParams) == 16, "FfBrushParams must be 16 bytes");
+_Static_assert(sizeof(FfDrawBatch) == 16, "FfDrawBatch must be 16 bytes");

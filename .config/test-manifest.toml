@@ -218,12 +218,48 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-ffi/src/lib.rs"
-sha256 = "8d6cef5962ed10b7e40830b962bca23282cb8f4da4c25408b2fb41c48d1534e8"
+sha256 = "602e387997407ab58a6949f8376db23b9e6aca758f77ffe2c64eb86be1448964"
 kind = "unit"
 invariant = "lib"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M1 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/src/query.rs"
+sha256 = "c440142d7d0438e8d9a09c8d420cb12addfbba9e3e3b8181ab3530ccdba92bc0"
+kind = "unit"
+invariant = "query"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/src/scene.rs"
+sha256 = "b940cb27976732b39ea3ecd0c75ce8071aeba0bf15dab82f027660d4cb711e1a"
+kind = "unit"
+invariant = "scene"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/src/stroke.rs"
+sha256 = "52c13221b1e58fd7dda88034c8ae89a3781bfe5d924b2f7661088c70392b7127"
+kind = "unit"
+invariant = "stroke"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_scene.rs"
+sha256 = "3d18a70d559004efbafcbcc19f1e1126e95c40728b0d6e41399257e593e3a928"
+kind = "integration"
+invariant = "ffi_scene"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_smoke.rs"
@@ -233,6 +269,15 @@ invariant = "ffi_smoke"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M1 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_stroke.rs"
+sha256 = "5a0c8c1995b9f04d94911ab60872b46e42206f0d9fdfa7a9301c70f27ad011ec"
+kind = "integration"
+invariant = "ffi_stroke"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
 
 [[test]]
 path = "crates/fastform-math/src/lib.rs"
