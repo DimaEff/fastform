@@ -38,7 +38,7 @@ reason = "greenfield: M1 api scalars"
 
 [[test]]
 path = "crates/fastform-api/tests/change_set_contract.rs"
-sha256 = "e3fdb7a8f0efd23fa5cf8f71a116985f96214fb9a28b0da5b75001077aa7ed01"
+sha256 = "cffa18aaf4c4ed882e013b3ae9f96cbe36a54cf04e13e14d34c733d89273cb50"
 kind = "integration"
 invariant = "change_set_contract"
 red_commit = ""

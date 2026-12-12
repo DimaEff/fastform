@@ -120,11 +120,18 @@ pub enum Payload {
     /// A raster image backed by an immutable resource.
     Image(ImagePayload),
     /// A grouping marker; children come from `parent` and `pos`.
-    Group,
+    Group(GroupPayload),
     /// Embedded bytes such as a PDF or a 3D model.
     Embedded(EmbeddedPayload),
     /// An object whose type or provider is unavailable.
     Unavailable(UnavailablePayload),
+}
+
+/// A grouping marker: children come from `parent` and `pos`, not from here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupPayload {
+    /// Unknown payload fields preserved across a read/write cycle.
+    pub unknown: Unknown,
 }
 
 /// A brush stroke: the user's input, not the rendered geometry.

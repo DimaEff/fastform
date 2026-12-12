@@ -72,8 +72,8 @@ pub use changeset::{
     Base, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, MAX_OPS, Op, Origin, Precondition,
 };
 pub use document::{
-    ActorRecord, DocumentHeader, EmbeddedPayload, ImagePayload, ObjStamp, ObjectRecord, Payload,
-    StrokePayload, Tombstone, UnavailablePayload, UnavailableReason,
+    ActorRecord, DocumentHeader, EmbeddedPayload, GroupPayload, ImagePayload, ObjStamp,
+    ObjectRecord, Payload, StrokePayload, Tombstone, UnavailablePayload, UnavailableReason,
 };
 pub use docview::DocView;
 pub use error::ErrorCode;

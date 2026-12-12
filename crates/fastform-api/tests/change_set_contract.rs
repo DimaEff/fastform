@@ -9,10 +9,11 @@ use std::collections::BTreeMap;
 use fastform_api::{
     ActorId, Base, BrushEngine, BrushResult, BrushStroke, BufferFull, ChangeRef, ChangeSet,
     CostHint, DocView, DocumentHeader, DocumentId, EmbeddedPayload, ErrorCode, FieldPatch,
-    FrameStats, GeometryBuf, ImagePayload, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op,
-    OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, Precondition,
-    PrefixVersion, Rect, ResourceError, ResourceId, ResourceMeta, ResourceView, Sample, SampleMode,
-    Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload, UnavailableReason,
+    FrameStats, GeometryBuf, GroupPayload, ImagePayload, Mat2x3, MediaType, ObjId, ObjStamp,
+    ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef,
+    Precondition, PrefixVersion, Rect, ResourceError, ResourceId, ResourceMeta, ResourceView,
+    Sample, SampleMode, Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload,
+    UnavailableReason,
 };
 
 fn actor(value: u64) -> ActorId {
@@ -52,7 +53,9 @@ fn empty_object(id: ObjId, parent: ObjId) -> ObjectRecord {
             w: 0.0,
             h: 0.0,
         },
-        payload: Payload::Group,
+        payload: Payload::Group(GroupPayload {
+            unknown: Vec::new(),
+        }),
         ext: BTreeMap::new(),
         unknown: Vec::new(),
     }
@@ -381,7 +384,13 @@ fn every_payload_variant_is_constructible() {
     });
     assert!(matches!(embedded, Payload::Embedded(_)));
 
-    assert!(matches!(Payload::Group, Payload::Group));
+    let group = Payload::Group(GroupPayload {
+        unknown: vec![(String::from("future"), vec![0xa0])],
+    });
+    let Payload::Group(group) = group else {
+        panic!("the group payload must stay a group");
+    };
+    assert_eq!(group.unknown[0].0, "future");
 }
 
 #[test]

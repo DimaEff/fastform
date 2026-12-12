@@ -318,6 +318,6 @@ fn validate_payload(payload: &Payload) -> Result<(), ErrorCode> {
                 Ok(())
             }
         }
-        Payload::Image(_) | Payload::Group => Ok(()),
+        Payload::Image(_) | Payload::Group(_) => Ok(()),
     }
 }
