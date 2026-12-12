@@ -20,7 +20,9 @@ fn actor_record(actor: ActorId) -> ActorRecord {
         id: actor,
         name: None,
         color: None,
-        next_counter: 2,
+        // `apply` rejects `id.counter() >= next_counter` (`design/46 §1.5`);
+        // this fixture issues dense ids from `2`, so reserve a wide range.
+        next_counter: 1_000_000,
     }
 }
 
@@ -561,6 +563,70 @@ fn a_stroke_samples_patch_cannot_grow_past_the_payload_limit() {
         ),
         "one sample above the limit must be rejected"
     );
+}
+
+#[test]
+fn a_change_set_over_the_envelope_limit_is_rejected_atomically() {
+    let mut doc = empty_doc();
+    // Two individually valid payloads whose canonical envelope together
+    // exceeds `MAX_CHANGESET_BYTES` (`design/46 §1.5` step 1).
+    let samples = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); 18_750];
+    let first = stroke_record(2, "A", samples.clone());
+    let second = stroke_record(3, "B", samples);
+    let over = change_set(
+        &doc,
+        1,
+        2,
+        vec![Op::Add { object: first }, Op::Add { object: second }],
+    );
+    let before = canonical(&doc);
+    let generation = doc.generation();
+
+    assert_eq!(
+        doc.apply(&over),
+        Err(ApplyError::LimitExceeded { limit: "bytes" })
+    );
+    assert_eq!(canonical(&doc), before);
+    assert_eq!(doc.generation(), generation);
+    assert_eq!(doc.object_count(), 0);
+}
+
+#[test]
+fn an_add_at_or_above_the_actor_counter_is_rejected() {
+    let mut doc = Document::new(
+        header(vec![ActorRecord {
+            id: local(),
+            name: None,
+            color: None,
+            next_counter: 3,
+        }]),
+        local(),
+        1,
+        2,
+    )
+    .expect("valid fixture header");
+
+    let beyond = change_set(
+        &doc,
+        1,
+        2,
+        vec![Op::Add {
+            object: object(3, ObjId::ROOT, "A"),
+        }],
+    );
+    assert_eq!(doc.apply(&beyond), Err(ApplyError::Malformed));
+    assert_eq!(doc.object_count(), 0);
+
+    let within = change_set(
+        &doc,
+        1,
+        2,
+        vec![Op::Add {
+            object: object(2, ObjId::ROOT, "A"),
+        }],
+    );
+    doc.apply(&within).expect("an issued counter applies");
+    assert_eq!(doc.object_count(), 1);
 }
 
 #[test]

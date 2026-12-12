@@ -11,9 +11,14 @@
 //! mutation returns the cached pointers, and undo drops the object from both
 //! the scene and the query.
 
+use std::collections::BTreeMap;
 use std::ptr;
 
-use fastform_api::{Sample, Vertex};
+use fastform_api::{
+    ActorRecord, Color, DecodedDocument, DocumentHeader, DocumentId, GroupPayload, Mat2x3, ObjId,
+    ObjStamp, ObjectRecord, OrderKey, Payload, PluginId, PluginRef, PrefixVersion, Rect, Sample,
+    StrokePayload, StrokeStyle, Vec2, Vertex, encode_container,
+};
 use fastform_ffi as ffi;
 use ffi::{FfBrushParams, FfGeometryView, FfObjId};
 
@@ -30,6 +35,16 @@ impl Doc {
         let mut pointer = ptr::null_mut();
         // SAFETY: the buffers are valid for the duration of the call.
         let status = unsafe { ffi::ff_doc_new(document_id.as_ptr(), 1, 1, 2, &raw mut pointer) };
+        assert_eq!(status, OK);
+        assert!(!pointer.is_null());
+        Self(pointer)
+    }
+
+    /// Creates a document from encoded `.fastform` container bytes.
+    fn from_bytes(bytes: &[u8]) -> Self {
+        let mut pointer = ptr::null_mut();
+        // SAFETY: the buffer is valid for the duration of the call.
+        let status = unsafe { ffi::ff_doc_create(bytes.as_ptr(), bytes.len(), &raw mut pointer) };
         assert_eq!(status, OK);
         assert!(!pointer.is_null());
         Self(pointer)
@@ -111,8 +126,12 @@ fn scene(doc: &Doc) -> FfGeometryView {
     view
 }
 
-/// Commits one two-sample stroke into `doc` and returns the active geometry.
-fn commit_one_stroke(doc: &Doc) -> FfGeometryView {
+/// Commits one two-sample stroke into `doc` and returns the handle that owns
+/// the active geometry together with its view.
+///
+/// The caller must keep the handle alive while it reads the view: `finish`
+/// leaves the buffers in place, but dropping the stroke frees them.
+fn commit_one_stroke(doc: &Doc) -> (Stroke, FfGeometryView) {
     let stroke = begin_stroke();
     let samples = two_samples();
     // SAFETY: the handles are live and the sample array is valid.
@@ -158,13 +177,13 @@ fn commit_one_stroke(doc: &Doc) -> FfGeometryView {
         unsafe { ffi::ff_doc_apply(doc.as_mut(), change_set.as_ptr(), written) },
         OK
     );
-    active
+    (stroke, active)
 }
 
 #[test]
 fn scene_matches_the_active_stroke_geometry() {
     let doc = Doc::new();
-    let active = commit_one_stroke(&doc);
+    let (_active_stroke, active) = commit_one_stroke(&doc);
     let (active_vertices, active_indices) = copied(&active);
 
     let built = scene(&doc);
@@ -175,6 +194,110 @@ fn scene_matches_the_active_stroke_geometry() {
     assert_eq!(built.index_count, active.index_count);
     assert_eq!(built.batch_count, 1);
     assert_eq!(built.bounds_xywh, active.bounds_xywh);
+}
+
+/// Builds a container whose stroke child sits under a group with
+/// `parent_transform`.
+fn transformed_stroke_doc(parent_transform: Mat2x3) -> Doc {
+    let actor = fastform_api::ActorId::new(1).expect("1 is a valid actor");
+    let parent = ObjId::new(actor, 2).expect("valid id");
+    let stroke = ObjId::new(actor, 3).expect("valid id");
+    let key = OrderKey::parse(b"A").expect("valid order key");
+    let stamp = ObjStamp { lamport: 1, actor };
+    let header = DocumentHeader {
+        format_version: 1,
+        data_schema: 1,
+        document_id: DocumentId::new([9; 16]),
+        generation: 0,
+        lamport: 1,
+        frontier: Vec::new(),
+        actors: vec![ActorRecord {
+            id: actor,
+            name: None,
+            color: None,
+            next_counter: 100,
+        }],
+        produced_by: Vec::new(),
+        requires: Vec::new(),
+        unknown: Vec::new(),
+    };
+    let objects = vec![
+        ObjectRecord {
+            id: parent,
+            parent: ObjId::ROOT,
+            pos: key.clone(),
+            at: stamp,
+            transform: parent_transform,
+            bounds: Rect::new(0.0, 0.0, 200.0, 200.0),
+            payload: Payload::Group(GroupPayload {
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        },
+        ObjectRecord {
+            id: stroke,
+            parent,
+            pos: key,
+            at: stamp,
+            transform: Mat2x3::IDENTITY,
+            bounds: Rect::new(0.0, 0.0, 100.0, 100.0),
+            payload: Payload::Stroke(StrokePayload {
+                brush: PluginRef {
+                    id: PluginId::new("com.fastform.brush.pencil").expect("valid plugin id"),
+                    version: PrefixVersion::new(0, 1, 0),
+                },
+                seed: 7,
+                samples: two_samples().to_vec(),
+                style: StrokeStyle {
+                    size: 4.0,
+                    color: Color(0xff00_0000),
+                    opacity: 1.0,
+                    extra: Vec::new(),
+                },
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        },
+    ];
+    let decoded = DecodedDocument {
+        header,
+        objects,
+        tombstones: Vec::new(),
+        resources: Vec::new(),
+        unknown: Vec::new(),
+    };
+    let bytes = encode_container(&decoded, &[]).expect("fixture container encodes");
+    Doc::from_bytes(&bytes)
+}
+
+#[test]
+fn a_parent_transform_is_baked_into_the_scene_vertices() {
+    let identity = transformed_stroke_doc(Mat2x3::IDENTITY);
+    let (identity_vertices, identity_indices) = copied(&scene(&identity));
+
+    let active_doc = Doc::new();
+    let (_active_stroke, active) = commit_one_stroke(&active_doc);
+    let (active_vertices, active_indices) = copied(&active);
+    assert_eq!(
+        identity_vertices, active_vertices,
+        "the identity path keeps the brush bytes"
+    );
+    assert_eq!(identity_indices, active_indices);
+
+    let transform = Mat2x3::new([2.0, 0.0, 100.0, 0.0, 2.0, 50.0]);
+    let transformed = transformed_stroke_doc(transform);
+    let (vertices, indices) = copied(&scene(&transformed));
+    assert_eq!(indices, identity_indices);
+    assert_eq!(vertices.len(), identity_vertices.len());
+    for (actual, expected) in vertices.iter().zip(&identity_vertices) {
+        let point = transform.transform_point(Vec2::new(expected.pos[0], expected.pos[1]));
+        assert_eq!(actual.pos, [point.x, point.y]);
+        assert_eq!(actual.width, expected.width);
+        assert_eq!(actual.uv, expected.uv);
+        assert_eq!(actual.color, expected.color);
+    }
 }
 
 #[test]

@@ -1,0 +1,4 @@
+mode,target,p50_ns,p95_ns,p99_ns,count
+120hz,aarch64-apple-darwin,6916,7375,9041,10000
+240hz,aarch64-apple-darwin,13791,14625,19417,10000
+480hz,aarch64-apple-darwin,28000,30542,34625,10000

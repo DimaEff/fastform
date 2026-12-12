@@ -3,8 +3,8 @@
 //! A fixture is one scenario replayed through a brush: the input samples, the
 //! style and the brush parameters, plus the exact vertices and indices the
 //! brush produced. The format and digest are frozen by `design/46 §5.1–5.2`;
-//! the `name` and full [`StrokeStyle`] fields are part of this version because
-//! `replay` is ambiguous without the style (`design/46 §5` task brief).
+//! the `name` and full [`StrokeStyle`] fields are part of v1 there, because
+//! `replay` is ambiguous without the style.
 //!
 //! All integers are little-endian on every platform. `Sample` is written as
 //! six `f32` fields and one `u64`, and `Vertex` as five `f32` fields and one

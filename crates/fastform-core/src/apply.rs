@@ -10,9 +10,10 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use fastform_api::{
-    ActorId, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, FieldPatch, MAX_OPAQUE_BYTES, MAX_OPS,
-    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin,
-    Patch, Payload, PayloadPatch, PluginId, Precondition, Sample, SampleMode,
+    ActorId, CHANGESET_SCHEMA_V1, CborError, ChangeRef, ChangeSet, FieldPatch, MAX_CHANGESET_BYTES,
+    MAX_OPAQUE_BYTES, MAX_OPS, MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, ObjId, ObjStamp,
+    ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, Precondition,
+    Sample, SampleMode, encode_change_set,
 };
 
 use crate::document::{Document, MAX_DEPTH, validate_record};
@@ -21,6 +22,22 @@ use crate::history::HistoryEntry;
 
 /// The sort key of a sibling: `(pos, actor, counter)`.
 type ChildKey = (OrderKey, u64, u64);
+
+/// Rejects a set whose canonical encoding exceeds [`MAX_CHANGESET_BYTES`].
+///
+/// `design/46 §1.5` step 1 makes the wire envelope a core rule too, so a
+/// direct caller cannot apply a set the encoder or the reader would refuse.
+/// The check runs before the overlay, which keeps the rejection atomic.
+fn check_envelope_size(cs: &ChangeSet) -> Result<(), ApplyError> {
+    match encode_change_set(cs) {
+        Ok(bytes) if bytes.len() > MAX_CHANGESET_BYTES => {
+            Err(ApplyError::LimitExceeded { limit: "bytes" })
+        }
+        Ok(_) => Ok(()),
+        Err(CborError::LimitExceeded) => Err(ApplyError::LimitExceeded { limit: "bytes" }),
+        Err(_) => Err(ApplyError::Malformed),
+    }
+}
 
 /// The document overlay of one change set.
 struct Txn<'a> {
@@ -64,6 +81,7 @@ impl Document {
         if cs.ops.len() > MAX_OPS {
             return Err(ApplyError::LimitExceeded { limit: "ops" });
         }
+        check_envelope_size(cs)?;
         cs.validate().map_err(ApplyError::from)?;
 
         // A repeated `(actor, seq)` is idempotent, not stale: report it before
@@ -378,14 +396,20 @@ impl<'a> Txn<'a> {
         if object.id == ObjId::ROOT || object.id == ObjId::NONE {
             return Err(ApplyError::Conflict);
         }
-        if !self
+        // `design/46 §1.5` Add row: the actor must be known and the id must be
+        // one it has already issued (`counter < next_counter`); otherwise a
+        // later `alloc_id` could hand out the same counter.
+        let Some(actor_record) = self
             .base
             .header
             .actors
             .iter()
-            .any(|record| record.id == object.id.actor())
-        {
-            return Err(ApplyError::Conflict);
+            .find(|record| record.id == object.id.actor())
+        else {
+            return Err(ApplyError::Malformed);
+        };
+        if object.id.counter() >= actor_record.next_counter {
+            return Err(ApplyError::Malformed);
         }
         if self.object(object.id).is_some() {
             return Err(ApplyError::Conflict);

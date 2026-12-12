@@ -44,7 +44,7 @@ struct ToolPin {
 }
 
 /// Every external tool the gates invoke (Rust is pinned by `rust-toolchain`).
-const TOOL_PINS: [ToolPin; 12] = [
+const TOOL_PINS: [ToolPin; 13] = [
     ToolPin {
         key: "rust",
         program: "rustc",
@@ -93,6 +93,11 @@ const TOOL_PINS: [ToolPin; 12] = [
     ToolPin {
         key: "wasm-tools",
         program: "wasm-tools",
+        args: &["--version"],
+    },
+    ToolPin {
+        key: "wasmtime",
+        program: "wasmtime",
         args: &["--version"],
     },
     ToolPin {

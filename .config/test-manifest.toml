@@ -155,7 +155,7 @@ reason = "tooling: conformance harness"
 
 [[test]]
 path = "crates/fastform-core/tests/apply_inverse.rs"
-sha256 = "62065f0b3c7719ae32a600bd8e49758854db3767fc3b90f60d08f15c4592089e"
+sha256 = "5a71173a6886e3e9996943f20935090de3118e0e8e5af38f97ac0c66ff6037dc"
 kind = "integration"
 invariant = "apply_inverse"
 red_commit = ""
@@ -245,7 +245,7 @@ reason = "greenfield: M2 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/src/scene.rs"
-sha256 = "b940cb27976732b39ea3ecd0c75ce8071aeba0bf15dab82f027660d4cb711e1a"
+sha256 = "e04928ac43160718127a6856df9a8d5b475a8ab84c31776049cf0341cda63571"
 kind = "unit"
 invariant = "scene"
 red_commit = ""
@@ -263,7 +263,7 @@ reason = "greenfield: M2 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_scene.rs"
-sha256 = "3d18a70d559004efbafcbcc19f1e1126e95c40728b0d6e41399257e593e3a928"
+sha256 = "0295586572b4259b39565ea67e2465cfa4b4f490dd57b07cedabe50065099503"
 kind = "integration"
 invariant = "ffi_scene"
 red_commit = ""

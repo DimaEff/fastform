@@ -412,9 +412,10 @@ pub fn build(frame: &mut Frame, doc: &dyn DocView, meshes: &dyn MeshSource,
   порядке `children` (то есть `(pos, actor, counter)`), и включает объект,
   если он есть в `visible` (бинарный поиск). Родитель рисуется раньше
   детей.
-- Трансформации запекаются в вершины при построении меша (кэш-ключ
-  включает `transform`), поэтому `DrawBatch` не несёт матрицы и батчи
-  склеиваются.
+- Трансформации запекаются в позиции вершин при построении меша: мировая
+  матрица — это композиция `transform` по цепочке родителей от `ROOT`, и
+  кэш-ключ включает именно её. Identity-путь не трогает байты кисти.
+  Поэтому `DrawBatch` не несёт матрицы и батчи склеиваются.
 - Соседние по z-order объекты с одинаковыми `pipeline` и `texture`
   сливаются в один `DrawBatch`; `z` — индекс первого объекта в порядке
   обхода. `batches` упорядочены по `z`, Metal рисует их в этом порядке.
@@ -771,15 +772,26 @@ padding. `indices_le` — u32 LE. Явная сериализация, а не `
 
 ```
 magic             [8]   = "FFGEOM" 0x00 0x01
+name_len          u32le, name bytes (UTF-8)      // сценарий, не brush id
 brush_id_len      u32le, brush_id bytes (UTF-8)
 brush_version     u16le × 3 (major, minor, patch)
-params_len        u32le, params CBOR bytes
+style.size        f32le                          // StrokeStyle целиком:
+style.color       u32le                          // без него replay
+style.opacity     f32le                          // неоднозначен
+extra_len         u32le, extra bytes              // StrokeStyle.extra
+params_len        u32le, params CBOR bytes        // BrushParams.extra
 batch_size        u32le                 // как резать samples при прогоне
-sample_count      u32le, samples[32]    // repr(C) Sample, LE
-vertex_count      u32le, vertices[24]
+sample_count      u32le, samples[32]    // 6 × f32le + u64le, без padding
+vertex_count      u32le, vertices[24]   // 5 × f32le + u32le, без padding
 index_count       u32le, indices[u32le]
 digest            [32]                  // BLAKE3 по §5.1
 ```
+
+`name` и полный `StrokeStyle` — часть v1: сценарий нужен для диагностики, а
+без стиля `replay` не может восстановить кисть. Это зафиксировано здесь,
+чтобы байты, которые подпишет человек, совпадали с описанием. `Sample` и
+`Vertex` пишутся полями, а не `memcpy` `repr(C)`, поэтому padding в формат не
+попадает.
 
 Все целые — LE на любой платформе. Фикстуры лежат в
 `golden/inputs/geometry/*.ffgeom`, вкомпилированы через `include_bytes!`
@@ -1100,7 +1112,8 @@ GPU/Metal/WebGPU/`CAMetalLayer`, `DrawBatch`, `Mesh`, `Frame`, кэш,
 | `design/45 §6`: `finish` не пишет геометрию | Хвост выходной фаски некуда вывести | Хост зовёт `push(&[], out)` перед `finish`; `finish` без flush — `Internal` |
 | `design/45 §10`: ABI знает только документ | Демо требует штрих и сцену | Функции добавляются по правилам §10; сигнатуры M1 не меняются |
 | `design/42 §2.3`: `conformance` зависит от всего только в dev | Кросс-таргетному golden нужен исполняемый бинарь | Golden — интеграционный тест `conformance/tests`, dev-deps; bin нет |
-| `design/43 §3`: M2 включает golden на `x86_64` | `rust-toolchain.toml` M0 не содержит `x86_64-apple-darwin`, `mise` — `wasmtime` | M2 добавляет target и пин `wasmtime`; это не ослабление гейтов |
+| `design/43 §3`: M2 включает golden на `x86_64` | `rust-toolchain.toml` M0 не содержит `x86_64-apple-darwin`, `mise` — `wasmtime` | M2 добавляет target и пин `wasmtime = 50.0.1` в `.config/tool-versions.toml`, который сверяет `xtask doctor`; это не ослабление гейтов |
+| `design/46 §5.2` (ранняя редакция): формат без `name` и `StrokeStyle` | `replay` неоднозначен без стиля, а сценарий не идентифицируется | v1 пишет `name` и полный `StrokeStyle` перед `params`; §5.2 обновлён, байты фиксируются по нему |
 
 ### 8.2 Решения, принятые здесь
 

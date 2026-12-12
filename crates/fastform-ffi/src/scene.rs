@@ -11,8 +11,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 use fastform_api::{
-    BrushParams, CommonBrushParams, DocView, ErrorCode, GeometryBuf, ObjId, ObjectRecord, Payload,
-    PluginIdRef, Rect, StrokePayload, Vertex,
+    BrushParams, CommonBrushParams, DocView, ErrorCode, GeometryBuf, Mat2x3, ObjId, Payload,
+    PluginIdRef, Rect, StrokePayload, Vec2, Vertex,
 };
 use fastform_compose::brush_engine;
 use fastform_render::{
@@ -167,9 +167,12 @@ pub unsafe extern "C" fn ff_scene_build(
             let Payload::Stroke(stroke) = &record.payload else {
                 continue;
             };
-            let key = mesh_key(record, stroke);
+            // `design/46 §2.3`: the mesh is keyed and baked by the world
+            // transform, so a `DrawBatch` never carries a matrix.
+            let transform = world_transform(document, *id);
+            let key = mesh_key(transform, stroke);
             let _ = scene.cache.get_or_build(*id, key, |builder| {
-                build_stroke_mesh(stroke, builder, &mut vertices, &mut indices);
+                build_stroke_mesh(stroke, transform, builder, &mut vertices, &mut indices);
             });
         }
 
@@ -266,10 +269,35 @@ const EMPTY_VERTEX: Vertex = Vertex {
     color: 0,
 };
 
-/// The cache key of a stroke object (`design/46 §2.3`).
-fn mesh_key(record: &ObjectRecord, stroke: &StrokePayload) -> MeshKey {
+/// Composes the transform from `id`'s object space to document space.
+///
+/// Every record stores the transform to its parent, so the world transform is
+/// the parent chain composed from the root down (`design/46 §2.3`). `ROOT`
+/// carries no record and contributes nothing.
+fn world_transform(document: &dyn DocView, id: ObjId) -> Mat2x3 {
+    let mut chain = Vec::new();
+    let mut current = id;
+    while current != document.root() {
+        let Some(record) = document.object(current) else {
+            break;
+        };
+        chain.push(record.transform);
+        match document.parent(current) {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    let mut world = Mat2x3::IDENTITY;
+    for transform in chain.iter().rev() {
+        world = world.compose(*transform);
+    }
+    world
+}
+
+/// The cache key of a stroke object, in document space (`design/46 §2.3`).
+fn mesh_key(transform: Mat2x3, stroke: &StrokePayload) -> MeshKey {
     MeshKey {
-        transform: record.transform.m.map(f32::to_bits),
+        transform: transform.m.map(f32::to_bits),
         style: StyleKey {
             size_bits: stroke.style.size.to_bits(),
             color: stroke.style.color.0,
@@ -280,12 +308,15 @@ fn mesh_key(record: &ObjectRecord, stroke: &StrokePayload) -> MeshKey {
     }
 }
 
-/// Rebuilds one stroke mesh through the registered brush.
+/// Rebuilds one stroke mesh through the registered brush and bakes
+/// `transform` into every emitted vertex position.
 ///
 /// A brush failure leaves the builder empty: a broken stroke disappears from
-/// the frame instead of poisoning it.
+/// the frame instead of poisoning it. The identity transform skips the bake so
+/// its bytes stay exactly what the brush emitted.
 fn build_stroke_mesh(
     stroke: &StrokePayload,
+    transform: Mat2x3,
     builder: &mut MeshBuilder,
     vertices: &mut [Vertex],
     indices: &mut [u32],
@@ -319,6 +350,13 @@ fn build_stroke_mesh(
     }
     if brush.finish().is_err() {
         return;
+    }
+    if transform != Mat2x3::IDENTITY {
+        let used = geometry.used();
+        for vertex in &mut geometry.vertices_mut()[..used] {
+            let point = transform.transform_point(Vec2::new(vertex.pos[0], vertex.pos[1]));
+            vertex.pos = [point.x, point.y];
+        }
     }
     let _ = builder.append_geometry(&geometry);
 }

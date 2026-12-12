@@ -35,14 +35,25 @@ pub fn remote() -> ActorId {
     ActorId::new(2).expect("2 is a valid actor")
 }
 
-/// One header actor record.
-pub fn actor_record(actor: ActorId) -> ActorRecord {
+/// The remote counter the `Driver` ids stay below.
+///
+/// `apply` requires `id.counter() < actor.next_counter` (`design/46 §1.5`);
+/// the driver issues dense ids from `2`, so the header reserves a wide range.
+const REMOTE_NEXT_COUNTER: u64 = 1_000_000;
+
+/// One header actor record with its next free counter.
+pub fn actor_record_with(actor: ActorId, next_counter: u64) -> ActorRecord {
     ActorRecord {
         id: actor,
         name: None,
         color: None,
-        next_counter: 2,
+        next_counter,
     }
+}
+
+/// One header actor record at the smallest valid counter.
+pub fn actor_record(actor: ActorId) -> ActorRecord {
+    actor_record_with(actor, 2)
 }
 
 /// A header with both fixture actors.
@@ -54,7 +65,10 @@ pub fn header() -> DocumentHeader {
         generation: 0,
         lamport: 0,
         frontier: Vec::new(),
-        actors: vec![actor_record(local()), actor_record(remote())],
+        actors: vec![
+            actor_record(local()),
+            actor_record_with(remote(), REMOTE_NEXT_COUNTER),
+        ],
         produced_by: Vec::new(),
         requires: Vec::new(),
         unknown: Vec::new(),
