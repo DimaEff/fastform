@@ -1,0 +1,565 @@
+//! Contract tests for the document model, `DocView` and `ChangeSet`.
+//!
+//! The shapes are frozen by `design/45 §4–§6` and `§8.1`; the sizes and the
+//! validation rules are checked here instead of being asserted in comments.
+
+use core::mem::size_of;
+use std::collections::BTreeMap;
+
+use fastform_api::{
+    ActorId, Base, BrushEngine, BrushResult, BrushStroke, BufferFull, ChangeRef, ChangeSet,
+    CostHint, DocView, DocumentHeader, DocumentId, EmbeddedPayload, ErrorCode, FieldPatch,
+    FrameStats, GeometryBuf, ImagePayload, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op,
+    OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, Precondition,
+    PrefixVersion, Rect, ResourceError, ResourceId, ResourceMeta, ResourceView, Sample, SampleMode,
+    Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload, UnavailableReason,
+};
+
+fn actor(value: u64) -> ActorId {
+    ActorId::new(value).expect("a non-zero actor")
+}
+
+fn oid(actor_value: u64, counter: u64) -> ObjId {
+    ObjId::new(actor(actor_value), counter).expect("an object id above the sentinels")
+}
+
+fn brush() -> PluginRef {
+    PluginRef {
+        id: PluginId::new("com.example.brush").expect("a reverse-DNS plugin id"),
+        version: PrefixVersion::new(1, 0, 0),
+    }
+}
+
+fn identity() -> Mat2x3 {
+    Mat2x3 {
+        m: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+    }
+}
+
+fn empty_object(id: ObjId, parent: ObjId) -> ObjectRecord {
+    ObjectRecord {
+        id,
+        parent,
+        pos: OrderKey::parse(b"V").expect("a valid order key"),
+        at: ObjStamp {
+            lamport: 1,
+            actor: actor(7),
+        },
+        transform: identity(),
+        bounds: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        },
+        payload: Payload::Group,
+        ext: BTreeMap::new(),
+        unknown: Vec::new(),
+    }
+}
+
+fn change_set(origin: Origin, ops: Vec<Op>) -> ChangeSet {
+    ChangeSet {
+        schema: 1,
+        doc: DocumentId::new([0x01; 16]),
+        tx: TxId {
+            actor: actor(7),
+            seq: 1,
+        },
+        lamport: 1,
+        base: Base {
+            rev: 0,
+            deps: Vec::new(),
+        },
+        start_op: 2,
+        origin,
+        gesture: None,
+        pre: Vec::new(),
+        ops,
+        unknown: Vec::new(),
+    }
+}
+
+#[test]
+fn change_set_limits_are_enforced() {
+    let ops = (0..=4096).map(|_| Op::Remove { id: oid(7, 2) }).collect();
+    let cs = change_set(Origin::User, ops);
+    assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+}
+
+#[test]
+fn patch_field_limits_and_duplicates_are_rejected() {
+    let id = oid(7, 2);
+    let bounds = FieldPatch::Bounds(Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    });
+    let too_many = Patch {
+        fields: (0..=16).map(|_| bounds.clone()).collect(),
+    };
+    let cs = change_set(
+        Origin::User,
+        vec![Op::Modify {
+            id,
+            patch: too_many,
+        }],
+    );
+    assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+
+    let duplicate = Patch {
+        fields: vec![bounds.clone(), bounds],
+    };
+    let cs = change_set(
+        Origin::User,
+        vec![Op::Modify {
+            id,
+            patch: duplicate,
+        }],
+    );
+    assert_eq!(cs.validate(), Err(ErrorCode::Malformed));
+}
+
+#[test]
+fn zero_sequence_and_unknown_schema_are_rejected() {
+    let mut cs = change_set(Origin::User, Vec::new());
+    cs.tx.seq = 0;
+    assert_eq!(cs.validate(), Err(ErrorCode::Protocol));
+
+    let mut cs = change_set(Origin::User, Vec::new());
+    cs.schema = 2;
+    assert_eq!(cs.validate(), Err(ErrorCode::Unsupported));
+}
+
+#[test]
+fn an_empty_change_set_is_a_valid_no_op() {
+    let cs = change_set(Origin::User, Vec::new());
+    assert_eq!(cs.validate(), Ok(()));
+}
+
+#[test]
+fn add_actor_is_checked_against_the_origin() {
+    let mut foreign = empty_object(oid(8, 2), ObjId::ROOT);
+    foreign.at = ObjStamp {
+        lamport: 1,
+        actor: actor(8),
+    };
+    let user = change_set(
+        Origin::User,
+        vec![Op::Add {
+            object: foreign.clone(),
+        }],
+    );
+    assert_eq!(user.validate(), Err(ErrorCode::Denied));
+
+    let local = change_set(
+        Origin::User,
+        vec![Op::Add {
+            object: empty_object(oid(7, 3), ObjId::ROOT),
+        }],
+    );
+    assert_eq!(local.validate(), Ok(()));
+
+    let remote = change_set(
+        Origin::Remote(actor(8)),
+        vec![Op::Add {
+            object: foreign.clone(),
+        }],
+    );
+    assert_eq!(remote.validate(), Ok(()));
+
+    let wrong_remote = change_set(Origin::Remote(actor(9)), vec![Op::Add { object: foreign }]);
+    assert_eq!(wrong_remote.validate(), Err(ErrorCode::Denied));
+}
+
+#[test]
+fn undo_may_restore_a_foreign_actor_id_and_the_original_stamp() {
+    let original = ObjStamp {
+        lamport: 3,
+        actor: actor(8),
+    };
+    let deletion = ObjStamp {
+        lamport: 9,
+        actor: actor(7),
+    };
+    let id = oid(8, 2);
+    let tombstone = Tombstone { id, at: deletion };
+    assert_eq!(tombstone.at, deletion);
+    assert_ne!(tombstone.at, original);
+
+    let mut object = empty_object(id, ObjId::ROOT);
+    object.at = original;
+    let cs = change_set(
+        Origin::Undo {
+            of: TxId {
+                actor: actor(7),
+                seq: 1,
+            },
+        },
+        vec![Op::Add { object }],
+    );
+    assert_eq!(cs.validate(), Ok(()));
+    match &cs.ops[0] {
+        Op::Add { object } => {
+            assert_eq!(object.at, original);
+            assert_ne!(object.at, tombstone.at);
+        }
+        other => panic!("expected an Add, got {other:?}"),
+    }
+}
+
+#[test]
+fn add_of_a_sentinel_id_is_malformed() {
+    let cs = change_set(
+        Origin::User,
+        vec![Op::Add {
+            object: empty_object(ObjId::ROOT, ObjId::ROOT),
+        }],
+    );
+    assert_eq!(cs.validate(), Err(ErrorCode::Malformed));
+    let cs = change_set(
+        Origin::User,
+        vec![Op::Add {
+            object: empty_object(ObjId::NONE, ObjId::ROOT),
+        }],
+    );
+    assert_eq!(cs.validate(), Err(ErrorCode::Malformed));
+}
+
+#[test]
+fn remove_of_a_parent_with_a_live_child_is_a_conflict() {
+    let parent = oid(7, 2);
+    let child = oid(7, 3);
+    let add_child = Op::Add {
+        object: empty_object(child, parent),
+    };
+    let cs = change_set(Origin::User, vec![add_child, Op::Remove { id: parent }]);
+    assert_eq!(cs.validate(), Err(ErrorCode::Conflict));
+
+    let cs = change_set(
+        Origin::User,
+        vec![Op::Remove { id: child }, Op::Remove { id: parent }],
+    );
+    assert_eq!(cs.validate(), Ok(()));
+
+    let moved_out = Op::Move {
+        id: child,
+        parent: ObjId::ROOT,
+        pos: OrderKey::parse(b"W").expect("a valid order key"),
+    };
+    let cs = change_set(
+        Origin::User,
+        vec![
+            Op::Add {
+                object: empty_object(child, parent),
+            },
+            moved_out,
+            Op::Remove { id: parent },
+        ],
+    );
+    assert_eq!(cs.validate(), Ok(()));
+}
+
+#[test]
+fn sample_and_unavailable_limits_are_enforced() {
+    let limit = 1_048_576 / size_of::<Sample>();
+    let samples = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); limit];
+    let mut object = empty_object(oid(7, 2), ObjId::ROOT);
+    object.payload = Payload::Stroke(StrokePayload {
+        brush: brush(),
+        seed: 1,
+        samples,
+        style: StrokeStyle {
+            size: 1.0,
+            color: fastform_api::Color(0x1122_3344),
+            opacity: 1.0,
+            extra: Vec::new(),
+        },
+        unknown: Vec::new(),
+    });
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Ok(()));
+
+    let over_limit = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); limit + 1];
+    let mut object = empty_object(oid(7, 3), ObjId::ROOT);
+    object.payload = Payload::Stroke(StrokePayload {
+        brush: brush(),
+        seed: 1,
+        samples: over_limit,
+        style: StrokeStyle {
+            size: 1.0,
+            color: fastform_api::Color(0x1122_3344),
+            opacity: 1.0,
+            extra: Vec::new(),
+        },
+        unknown: Vec::new(),
+    });
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+
+    let mut object = empty_object(oid(7, 4), ObjId::ROOT);
+    object.payload = Payload::Unavailable(UnavailablePayload {
+        original_type: "com.example.3d".into(),
+        original_bytes: vec![0; 1_048_577],
+        reason: UnavailableReason::UnknownType,
+        unknown: Vec::new(),
+    });
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+}
+
+#[test]
+fn payload_patches_respect_their_limits() {
+    let limits = 1_048_576 / size_of::<Sample>();
+    let samples = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); limits + 1];
+    let patch = Patch {
+        fields: vec![FieldPatch::Payload(PayloadPatch::StrokeSamples {
+            samples,
+            mode: SampleMode::Append,
+        })],
+    };
+    let cs = change_set(
+        Origin::User,
+        vec![Op::Modify {
+            id: oid(7, 2),
+            patch,
+        }],
+    );
+    assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+
+    let patch = Patch {
+        fields: vec![FieldPatch::Payload(PayloadPatch::EmbeddedSettings(vec![
+            0;
+            4097
+        ]))],
+    };
+    let cs = change_set(
+        Origin::User,
+        vec![Op::Modify {
+            id: oid(7, 2),
+            patch,
+        }],
+    );
+    assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+}
+
+#[test]
+fn unknown_payload_is_preserved() {
+    let payload = Payload::Unavailable(UnavailablePayload {
+        original_type: "com.example.3d".into(),
+        original_bytes: vec![1, 2, 3],
+        reason: UnavailableReason::UnknownType,
+        unknown: Vec::new(),
+    });
+    let Payload::Unavailable(preserved) = &payload else {
+        panic!("the payload must stay unavailable");
+    };
+    assert_eq!(preserved.original_type, "com.example.3d");
+    assert_eq!(preserved.original_bytes, vec![1, 2, 3]);
+    assert_eq!(preserved.reason, UnavailableReason::UnknownType);
+}
+
+#[test]
+fn every_payload_variant_is_constructible() {
+    let image = Payload::Image(ImagePayload {
+        resource: ResourceId::new([0x11; 32]),
+        natural: [640, 480],
+        sampling: Sampling::Linear,
+        unknown: Vec::new(),
+    });
+    assert!(matches!(image, Payload::Image(_)));
+
+    let embedded = Payload::Embedded(EmbeddedPayload {
+        media_type: MediaType::new("application/pdf").expect("a valid media type"),
+        provider: None,
+        resource: ResourceId::new([0x22; 32]),
+        natural: [595, 842],
+        poster: Some(ResourceId::new([0x33; 32])),
+        settings: vec![1, 2, 3],
+        unknown: Vec::new(),
+    });
+    assert!(matches!(embedded, Payload::Embedded(_)));
+
+    assert!(matches!(Payload::Group, Payload::Group));
+}
+
+#[test]
+fn document_header_and_change_set_carry_unknown_fields() {
+    let header = DocumentHeader {
+        format_version: 1,
+        data_schema: 1,
+        document_id: DocumentId::new([0x01; 16]),
+        generation: 0,
+        lamport: 0,
+        frontier: vec![ChangeRef {
+            tx: TxId {
+                actor: actor(7),
+                seq: 1,
+            },
+            lamport: 1,
+        }],
+        actors: Vec::new(),
+        produced_by: Vec::new(),
+        requires: Vec::new(),
+        unknown: vec![(String::from("future"), vec![0xa0])],
+    };
+    assert_eq!(header.frontier.len(), 1);
+    assert_eq!(header.unknown[0].0, "future");
+
+    let mut cs = change_set(
+        Origin::User,
+        vec![Op::Modify {
+            id: oid(7, 2),
+            patch: Patch {
+                fields: vec![FieldPatch::Transform(identity())],
+            },
+        }],
+    );
+    cs.pre = vec![Precondition::Exists { id: oid(7, 2) }];
+    cs.gesture = Some(TxId {
+        actor: actor(7),
+        seq: 1,
+    });
+    cs.unknown = vec![(String::from("future"), vec![0xa0])];
+    assert_eq!(cs.validate(), Ok(()));
+    assert_eq!(cs.unknown[0].0, "future");
+}
+
+#[test]
+fn resource_types_expose_a_read_only_view() {
+    let meta = ResourceMeta {
+        id: ResourceId::new([0x44; 32]),
+        media_type: MediaType::new("image/png").expect("a valid media type"),
+        size: 12,
+        unknown: Vec::new(),
+    };
+    assert_eq!(size_of::<ResourceId>(), 32);
+    assert_eq!(meta.size, 12);
+}
+
+#[test]
+fn brush_traits_are_object_safe_and_metadata_sizes_hold() {
+    fn takes_engine(_: &dyn BrushEngine) {}
+    fn takes_stroke(_: &mut dyn BrushStroke) {}
+    let _ = takes_engine;
+    let _ = takes_stroke;
+    assert_eq!(size_of::<CostHint>(), 12);
+    assert_eq!(size_of::<FrameStats>(), 8);
+    assert_eq!(size_of::<BrushResult>(), 24);
+}
+
+#[test]
+fn geometry_buffer_reports_full_instead_of_panicking() {
+    let mut vertices = [fastform_api::Vertex {
+        pos: [0.0, 0.0],
+        width: 1.0,
+        uv: [0.0, 0.0],
+        color: 0,
+    }; 1];
+    let mut indices = [0u32; 1];
+    let mut buffer = GeometryBuf::new(&mut vertices, &mut indices);
+    assert_eq!(buffer.capacity(), 1);
+    let vertex = fastform_api::Vertex {
+        pos: [1.0, 2.0],
+        width: 3.0,
+        uv: [0.0, 1.0],
+        color: 0x1122_3344,
+    };
+    assert_eq!(buffer.push_vertex(vertex), Ok(()));
+    assert_eq!(buffer.push_vertex(vertex), Err(BufferFull));
+    assert_eq!(buffer.used(), 1);
+    assert_eq!(buffer.push_index(0), Ok(()));
+    assert_eq!(buffer.push_index(1), Err(BufferFull));
+}
+
+#[test]
+fn docview_is_read_only() {
+    struct EmptyResources;
+
+    impl ResourceView for EmptyResources {
+        fn len(&self, _id: ResourceId) -> Option<u64> {
+            None
+        }
+
+        fn read(
+            &self,
+            _id: ResourceId,
+            _offset: u64,
+            _dst: &mut [u8],
+        ) -> Result<usize, ResourceError> {
+            Err(ResourceError::Missing)
+        }
+    }
+
+    struct ReadOnlyDoc {
+        header: DocumentHeader,
+        object: ObjectRecord,
+        children: [ObjId; 1],
+        resources: EmptyResources,
+    }
+
+    impl DocView for ReadOnlyDoc {
+        fn header(&self) -> &DocumentHeader {
+            &self.header
+        }
+
+        fn root(&self) -> ObjId {
+            ObjId::ROOT
+        }
+
+        fn object(&self, id: ObjId) -> Option<&ObjectRecord> {
+            (id == self.object.id).then_some(&self.object)
+        }
+
+        fn children(&self, _parent: ObjId) -> &[ObjId] {
+            &self.children
+        }
+
+        fn parent(&self, id: ObjId) -> Option<ObjId> {
+            (id == self.object.id).then_some(ObjId::ROOT)
+        }
+
+        fn generation(&self) -> u64 {
+            self.header.generation
+        }
+
+        fn resources(&self) -> &dyn ResourceView {
+            &self.resources
+        }
+    }
+
+    fn read_through_shared_view(view: &dyn DocView) -> u64 {
+        let id = oid(7, 2);
+        assert_eq!(view.root(), ObjId::ROOT);
+        assert_eq!(view.parent(id), Some(ObjId::ROOT));
+        assert_eq!(view.children(ObjId::ROOT).len(), 1);
+        assert!(view.resources().len(ResourceId::new([0; 32])).is_none());
+        assert_eq!(
+            view.resources()
+                .read(ResourceId::new([0; 32]), 0, &mut [0; 1]),
+            Err(ResourceError::Missing)
+        );
+        view.object(id).map_or(0, |_| view.header().generation)
+    }
+
+    let object = empty_object(oid(7, 2), ObjId::ROOT);
+    let view = ReadOnlyDoc {
+        header: DocumentHeader {
+            format_version: 1,
+            data_schema: 1,
+            document_id: DocumentId::new([0x01; 16]),
+            generation: 3,
+            lamport: 3,
+            frontier: Vec::new(),
+            actors: Vec::new(),
+            produced_by: Vec::new(),
+            requires: Vec::new(),
+            unknown: Vec::new(),
+        },
+        object,
+        children: [oid(7, 2)],
+        resources: EmptyResources,
+    };
+    assert_eq!(read_through_shared_view(&view), 3);
+}

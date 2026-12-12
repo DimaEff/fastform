@@ -37,6 +37,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 api scalars"
 
 [[test]]
+path = "crates/fastform-api/tests/change_set_contract.rs"
+sha256 = "e3fdb7a8f0efd23fa5cf8f71a116985f96214fb9a28b0da5b75001077aa7ed01"
+kind = "integration"
+invariant = "change_set_contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api document"
+
+[[test]]
 path = "crates/fastform-api/tests/size_contract.rs"
 sha256 = "47b031e4eb7651ffb67b0cfa01d38f160e225a978dc378e72c4226d9450824ee"
 kind = "integration"

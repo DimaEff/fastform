@@ -1,0 +1,154 @@
+//! Field-level patches: a closed set of declared fields, never a whole object.
+//!
+//! A patch changes only the fields it names, so two actors that touch
+//! different fields do not overwrite each other at the field level. The wire
+//! form of [`Patch`] is a closed map: one key per field variant, and a
+//! repeated variant is malformed.
+
+use alloc::vec::Vec;
+
+use fastform_math::{Mat2x3, Rect};
+
+use crate::error::ErrorCode;
+use crate::geometry::{Sample, Sampling, StrokeStyle};
+use crate::order::OrderKey;
+
+/// The maximum number of field patches in one [`Patch`].
+pub const MAX_PATCH_FIELDS: usize = 16;
+
+/// The maximum encoded size of brush parameters or embedded settings.
+pub const MAX_OPAQUE_BYTES: usize = 4096;
+
+/// The maximum encoded size of one payload, including stroke samples.
+pub const MAX_PAYLOAD_BYTES: usize = 1_048_576;
+
+/// A set of field changes applied together.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Patch {
+    /// The changed fields; at most [`MAX_PATCH_FIELDS`], one per variant.
+    pub fields: Vec<FieldPatch>,
+}
+
+impl Patch {
+    /// Validates the count, duplicate variants and per-field limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorCode::LimitExceeded`] for more than 16 fields or an
+    /// oversized value, and [`ErrorCode::Malformed`] when the same field
+    /// variant appears twice.
+    pub fn validate(&self) -> Result<(), ErrorCode> {
+        if self.fields.len() > MAX_PATCH_FIELDS {
+            return Err(ErrorCode::LimitExceeded);
+        }
+        let mut seen = 0_u8;
+        for field in &self.fields {
+            let bit = field.variant_bit();
+            if seen & bit != 0 {
+                return Err(ErrorCode::Malformed);
+            }
+            seen |= bit;
+            field.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// One changed field.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldPatch {
+    /// Replace the object transform.
+    Transform(Mat2x3),
+    /// Replace the object bounds.
+    Bounds(Rect),
+    /// Reorder the object inside its current parent.
+    Pos(OrderKey),
+    /// Replace the stroke appearance.
+    StrokeStyle(StrokeStyle),
+    /// Change part of the payload instead of replacing the object.
+    Payload(PayloadPatch),
+}
+
+impl FieldPatch {
+    /// The bit that identifies this variant for duplicate detection.
+    fn variant_bit(&self) -> u8 {
+        match self {
+            Self::Transform(_) => 1,
+            Self::Bounds(_) => 2,
+            Self::Pos(_) => 4,
+            Self::StrokeStyle(_) => 8,
+            Self::Payload(_) => 16,
+        }
+    }
+
+    /// Validates the per-field size limits.
+    fn validate(&self) -> Result<(), ErrorCode> {
+        match self {
+            Self::Transform(_) | Self::Bounds(_) | Self::Pos(_) => Ok(()),
+            Self::StrokeStyle(style) => validate_opaque(&style.extra),
+            Self::Payload(patch) => patch.validate(),
+        }
+    }
+}
+
+/// A change to one part of a payload.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PayloadPatch {
+    /// Append or replace the stroke samples.
+    StrokeSamples {
+        /// The incoming samples.
+        samples: Vec<Sample>,
+        /// Whether the samples extend or replace the existing ones.
+        mode: SampleMode,
+    },
+    /// Change the image filtering mode.
+    ImageSampling(Sampling),
+    /// Replace embedded viewing settings; at most 4 KiB.
+    EmbeddedSettings(Vec<u8>),
+}
+
+impl PayloadPatch {
+    /// Validates the sample and settings size limits.
+    fn validate(&self) -> Result<(), ErrorCode> {
+        match self {
+            Self::StrokeSamples { samples, .. } => validate_samples(samples),
+            Self::ImageSampling(_) => Ok(()),
+            Self::EmbeddedSettings(settings) => validate_opaque(settings),
+        }
+    }
+}
+
+/// How incoming samples combine with the existing stroke.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SampleMode {
+    /// Extend the stroke with the incoming samples.
+    Append,
+    /// Replace the stroke samples.
+    Replace,
+}
+
+/// Rejects samples whose encoded size exceeds [`MAX_PAYLOAD_BYTES`].
+///
+/// # Errors
+///
+/// Returns [`ErrorCode::LimitExceeded`] when `samples` is too large.
+pub(crate) fn validate_samples(samples: &[Sample]) -> Result<(), ErrorCode> {
+    if samples.len().saturating_mul(core::mem::size_of::<Sample>()) > MAX_PAYLOAD_BYTES {
+        Err(ErrorCode::LimitExceeded)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rejects opaque bytes larger than [`MAX_OPAQUE_BYTES`].
+///
+/// # Errors
+///
+/// Returns [`ErrorCode::LimitExceeded`] when `bytes` is too large.
+pub(crate) fn validate_opaque(bytes: &[u8]) -> Result<(), ErrorCode> {
+    if bytes.len() > MAX_OPAQUE_BYTES {
+        Err(ErrorCode::LimitExceeded)
+    } else {
+        Ok(())
+    }
+}
