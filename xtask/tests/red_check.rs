@@ -91,6 +91,34 @@ impl Fixture {
         Fixture { dir }
     }
 
+    /// Builds a crate with a `src/lib.rs` test and a sibling `src/a.rs` test,
+    /// each of which can be made to fail independently.
+    fn with_root_and_module(root_fails: bool, module_fails: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"red-check-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        let root_test = if root_fails {
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn root_fails() {\n        assert!(false, \"seeded at root\");\n    }\n}\n"
+        } else {
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn root_passes() {\n        assert!(true);\n    }\n}\n"
+        };
+        std::fs::write(root.join("src/lib.rs"), format!("mod a;\n{root_test}")).unwrap();
+        let module_test = if module_fails {
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn a_fails() {\n        assert!(false, \"seeded in a\");\n    }\n}\n"
+        } else {
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn a_passes() {\n        assert!(true);\n    }\n}\n"
+        };
+        std::fs::write(root.join("src/a.rs"), module_test).unwrap();
+        git(root, &["init", "-q", "-b", "main"]);
+        commit_all(root, "seed red-check fixture");
+        Fixture { dir }
+    }
+
     /// Builds a crate with two unit-test modules: `a` fails, `b` passes.
     fn with_failing_module_a() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -291,6 +319,55 @@ fn unit_failure_in_another_module_is_rejected() {
         output.status.code(),
         Some(1),
         "a failure in `a` is not evidence for `b`:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("matching test failure"),
+        "the rejection must say no selected failure matched: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let evidence = evidence(&fixture);
+    assert_eq!(evidence["accepted"], false);
+    assert_eq!(evidence["assertion"], "");
+}
+
+#[test]
+fn root_selector_accepts_only_the_root_failure() {
+    // Both `src/lib.rs` and `src/a.rs` fail. The root file owns only its own
+    // test, so the recorded assertion must not be `a`'s failure.
+    let fixture = Fixture::with_root_and_module(true, true);
+
+    let output = run_red_check(&fixture, "src/lib.rs", "HEAD");
+
+    assert!(
+        output.status.success(),
+        "the root test itself failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let evidence = evidence(&fixture);
+    assert_eq!(evidence["accepted"], true);
+    let assertion = evidence["assertion"].as_str().unwrap();
+    assert!(
+        assertion.contains("tests::root_fails"),
+        "the root failure must be recorded: {assertion}"
+    );
+    assert!(
+        !assertion.contains("a::"),
+        "a sibling module's failure is not root evidence: {assertion}"
+    );
+}
+
+#[test]
+fn root_selector_rejects_a_sibling_module_failure() {
+    // Force the sibling `src/a.rs` failure while the root test passes.
+    let fixture = Fixture::with_root_and_module(false, true);
+
+    let output = run_red_check(&fixture, "src/lib.rs", "HEAD");
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "`src/lib.rs` must not accept `src/a.rs`'s failure:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(

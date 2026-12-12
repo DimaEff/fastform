@@ -4,6 +4,7 @@
 //! The test runs in a detached `git worktree`, so the main checkout is never
 //! mutated. The worktree is removed on every path, including rejection.
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -68,14 +69,27 @@ impl Selector {
     }
 
     /// The shape a matching `FAIL` line must have.
-    fn expectation<'a>(&'a self, package: &'a str) -> Expectation<'a> {
-        match self {
+    ///
+    /// A root library file needs the worktree to know which sibling modules
+    /// exist: a failure under `a::` belongs to `src/a.rs`, not to `src/lib.rs`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a root file's `src` directory cannot be read.
+    fn expectation(&self, package: &str, worktree: &Path, test: &str) -> Result<Expectation<'_>> {
+        Ok(match self {
             Selector::Integration(name) | Selector::Bin(name) => Expectation::Target(name),
-            Selector::Lib(module) => Expectation::Unit {
-                package,
-                module: module.as_deref(),
-            },
-        }
+            Selector::Lib(module) => {
+                let scope = match module {
+                    Some(module) => UnitScope::Module(module.clone()),
+                    None => UnitScope::Root(sibling_modules(worktree, test)?),
+                };
+                Expectation::Unit {
+                    package: package.to_owned(),
+                    scope,
+                }
+            }
+        })
     }
 }
 
@@ -84,13 +98,19 @@ impl Selector {
 enum Expectation<'a> {
     /// Integration or binary target: nextest names the target in the id.
     Target(&'a str),
-    /// Library target: the id is `<package> <test path>`. The test path must
-    /// live under the selected file's module, so a failure in `src/a.rs` is
-    /// not evidence for `src/b.rs`.
-    Unit {
-        package: &'a str,
-        module: Option<&'a str>,
-    },
+    /// Library target: the id is `<package> <test path>`. Only tests inside
+    /// the selected file's module count.
+    Unit { package: String, scope: UnitScope },
+}
+
+/// Which library tests belong to the selected file.
+#[derive(Debug)]
+enum UnitScope {
+    /// A non-root module: the test path must be `module` or under `module::`.
+    Module(String),
+    /// The crate root (`src/lib.rs`/`src/main.rs`): tests under a sibling
+    /// `src` module come from another file and are not evidence for the root.
+    Root(BTreeSet<String>),
 }
 
 impl Expectation<'_> {
@@ -98,17 +118,57 @@ impl Expectation<'_> {
     fn matches(&self, id: &str) -> bool {
         match self {
             Expectation::Target(needle) => matches_target(id, needle),
-            Expectation::Unit { package, module } => {
+            Expectation::Unit { package, scope } => {
                 let Some((binary, test)) = id.split_once(' ') else {
                     return false;
                 };
-                binary == *package
-                    && module.is_none_or(|module| {
+                if binary != package {
+                    return false;
+                }
+                match scope {
+                    UnitScope::Module(module) => {
                         test == module || test.starts_with(&format!("{module}::"))
-                    })
+                    }
+                    UnitScope::Root(siblings) => {
+                        let first = test.split("::").next().unwrap_or(test);
+                        !siblings.contains(first)
+                    }
+                }
             }
         }
     }
+}
+
+/// Module names under the selected root file's `src` directory.
+///
+/// A sibling `src/<name>.rs` file or a `src/<name>/mod.rs` directory owns the
+/// test path `name::...`; those tests are not evidence for `src/lib.rs`.
+fn sibling_modules(worktree: &Path, test: &str) -> Result<BTreeSet<String>> {
+    let file = worktree.join(test);
+    let src = file
+        .parent()
+        .with_context(|| format!("`{test}` has no parent directory"))?;
+    let entries =
+        std::fs::read_dir(src).with_context(|| format!("failed to read {}", src.display()))?;
+    let mut modules = BTreeSet::new();
+    for entry in entries {
+        let entry = entry.with_context(|| format!("failed to read {}", src.display()))?;
+        let path = entry.path();
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if path.is_dir() {
+            if name != "lib" && name != "main" && path.join("mod.rs").is_file() {
+                modules.insert(name);
+            }
+        } else if let Some(stem) = name.strip_suffix(".rs")
+            && stem != "lib"
+            && stem != "main"
+        {
+            modules.insert(stem.to_owned());
+        }
+    }
+    Ok(modules)
 }
 
 /// Runs `red-check`, writes evidence, and fails unless the test went red.
@@ -226,7 +286,13 @@ fn run_on_parent(
             return Ok(());
         }
     };
-    let expectation = selector.expectation(&package);
+    let expectation = match selector.expectation(&package, &worktree, test) {
+        Ok(expectation) => expectation,
+        Err(error) => {
+            evidence.reason = error.to_string();
+            return Ok(());
+        }
+    };
     let mut nextest_args = vec!["run".to_owned(), "-p".to_owned(), package.clone()];
     nextest_args.extend(selector.args());
     evidence.command = format!("cargo nextest {}", nextest_args.join(" "));
@@ -365,7 +431,7 @@ fn module_for(test: &str) -> Option<String> {
     let src = parts.iter().position(|part| *part == "src")?;
     let (file, dirs) = parts[src + 1..].split_last()?;
     let stem = file.strip_suffix(".rs")?;
-    if stem == "lib" || stem == "main" {
+    if (stem == "lib" || stem == "main") && dirs.is_empty() {
         return None;
     }
     let mut module = dirs.to_vec();
@@ -432,9 +498,11 @@ fn write_evidence(path: &Path, evidence: &Evidence) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{
-        Expectation, Selector, failure_line, matches_target, module_for, selector_for,
-        strip_progress, test_path,
+        Expectation, Selector, UnitScope, failure_line, matches_target, module_for, selector_for,
+        sibling_modules, strip_progress, test_path,
     };
 
     #[test]
@@ -457,6 +525,9 @@ mod tests {
             matches!(selector_for("crates/demo/src/foo/bar.rs").unwrap(), Selector::Lib(Some(ref module)) if module == "foo::bar")
         );
         assert!(
+            matches!(selector_for("crates/demo/src/foo/lib.rs").unwrap(), Selector::Lib(Some(ref module)) if module == "foo::lib")
+        );
+        assert!(
             matches!(selector_for("crates/demo/src/bin/tool.rs").unwrap(), Selector::Bin(ref name) if name == "tool")
         );
         assert!(selector_for("README.md").is_err());
@@ -475,6 +546,28 @@ mod tests {
             module_for("crates/demo/src/foo/mod.rs").as_deref(),
             Some("foo")
         );
+        assert_eq!(
+            module_for("crates/demo/src/foo/lib.rs").as_deref(),
+            Some("foo::lib")
+        );
+        assert_eq!(
+            module_for("crates/demo/src/foo/main.rs").as_deref(),
+            Some("foo::main")
+        );
+    }
+
+    #[test]
+    fn sibling_modules_come_from_files_and_mod_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("lib.rs"), "").unwrap();
+        std::fs::write(src.join("main.rs"), "").unwrap();
+        std::fs::write(src.join("a.rs"), "").unwrap();
+        std::fs::write(src.join("sub/mod.rs"), "").unwrap();
+
+        let modules = sibling_modules(dir.path(), "src/lib.rs").unwrap();
+        assert_eq!(modules, BTreeSet::from(["a".to_owned(), "sub".to_owned()]));
     }
 
     #[test]
@@ -509,21 +602,29 @@ mod tests {
     #[test]
     fn unit_expectations_require_the_selected_module() {
         let module_a = Expectation::Unit {
-            package: "demo",
-            module: Some("a"),
+            package: "demo".to_owned(),
+            scope: UnitScope::Module("a".to_owned()),
         };
         assert!(module_a.matches("demo a::tests::a_fails"));
         assert!(!module_a.matches("demo b::tests::b_fails"));
         assert!(!module_a.matches("demo a_extra::tests::other"));
         assert!(!module_a.matches("other a::tests::a_fails"));
 
-        let root = Expectation::Unit {
-            package: "demo",
-            module: None,
+        let root_any = Expectation::Unit {
+            package: "demo".to_owned(),
+            scope: UnitScope::Root(BTreeSet::new()),
         };
-        assert!(root.matches("demo tests::red"));
-        assert!(root.matches("demo b::tests::b_fails"));
-        assert!(!root.matches("other tests::red"));
+        assert!(root_any.matches("demo tests::red"));
+        assert!(root_any.matches("demo b::tests::b_fails"));
+        assert!(!root_any.matches("other tests::red"));
+
+        let root_with_sibling = Expectation::Unit {
+            package: "demo".to_owned(),
+            scope: UnitScope::Root(BTreeSet::from(["a".to_owned()])),
+        };
+        assert!(root_with_sibling.matches("demo tests::red"));
+        assert!(!root_with_sibling.matches("demo a::tests::a_fails"));
+        assert!(root_with_sibling.matches("demo inline::tests::other"));
     }
 
     #[test]
