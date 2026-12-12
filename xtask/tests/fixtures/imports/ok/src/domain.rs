@@ -1,6 +1,7 @@
-use crate::api::Value;
-use crate::math::sin;
+pub struct Engine;
 
-pub fn evaluate(value: Value) -> Value {
-    Value::from(sin(value.into()))
+impl Engine {
+    pub fn new() -> Self {
+        Self
+    }
 }

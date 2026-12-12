@@ -1,4 +1,5 @@
+# Natural stems. `src/host.rs` implements the `host` layer and imports
+# `crate::domain`; design/44 §3 allows `host -> domain`.
 [layers]
-api = "api"
 domain = "domain"
 host = "host"

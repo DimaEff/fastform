@@ -1,5 +1,5 @@
-use crate::domain::Engine;
+pub struct Service;
 
-pub fn engine() -> Engine {
-    Engine::new()
+impl Service {
+    pub fn call(&self) {}
 }

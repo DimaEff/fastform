@@ -1,7 +1,6 @@
-# The stems are swapped on purpose: `src/host.rs` implements the `domain`
-# layer, while the module `domain` is declared as the `host` layer. The import
-# in `host.rs` is therefore a reversed `domain -> host` edge.
+# Natural stems. `src/domain.rs` implements the `domain` layer and imports
+# `crate::host`; design/44 §3 allows `host -> domain` but forbids
+# `domain -> host`, so that import is a reverse edge.
 [layers]
-api = "api"
-domain = "host"
-host = "domain"
+domain = "domain"
+host = "host"

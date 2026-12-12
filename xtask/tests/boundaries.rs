@@ -69,25 +69,28 @@ fn cfg_inside_allowlist_is_allowed() {
 
 #[test]
 fn reverse_import_is_a_violation() {
+    // design/44 §3: `host -> domain` is allowed, `domain -> host` is not.
+    // The reverse fixture therefore seeds `domain.rs` importing `crate::host`.
     let violations = imports::check(Path::new("tests/fixtures/imports/reverse"));
     assert!(
         !violations.is_empty(),
         "a domain module importing the host layer is a reverse edge"
     );
     assert!(
-        points_at(&violations, "host.rs"),
+        points_at(&violations, "domain.rs"),
         "the violation must point at the importing file, got: {violations:?}"
     );
-    assert_eq!(violations[0].line, 1);
+    assert_eq!(violations[0].line, 2);
     assert_eq!(violations[0].rule, "imports");
 }
 
 #[test]
 fn valid_imports_pass() {
+    // `host.rs` importing `crate::domain` is the important positive case.
     let violations = imports::check(Path::new("tests/fixtures/imports/ok"));
     assert!(
         violations.is_empty(),
-        "`host -> api` is an allowed edge, got: {violations:?}"
+        "`host -> domain` is an allowed edge, got: {violations:?}"
     );
 }
 
