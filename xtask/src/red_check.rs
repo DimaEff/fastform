@@ -302,6 +302,11 @@ fn run_on_parent(
         .current_dir(&worktree)
         .arg("nextest")
         .args(&nextest_args)
+        // The outer run may be `mise run ci`, which uses `--profile ci`.
+        // The fixture has no nextest config, so an inherited profile makes
+        // the nested run fail with "profile `ci` not found" before any test
+        // executes; the fixture always runs the default profile.
+        .env_remove("NEXTEST_PROFILE")
         .env("CARGO_TERM_COLOR", "never");
     let output = match command.output() {
         Ok(output) => output,
