@@ -43,7 +43,7 @@ fn canonical_float(value: f32) -> Result<f32, CborError> {
 }
 
 /// Returns the canonical `f16` bits of `value` when the conversion is exact.
-fn f16_exact(value: f32) -> Option<u16> {
+pub(crate) fn f16_exact(value: f32) -> Option<u16> {
     let bits = value.to_bits();
     let sign = u16::try_from((bits >> 16) & 0x8000).ok()?;
     let exponent = i32::try_from((bits >> 23) & 0xff).ok()?;

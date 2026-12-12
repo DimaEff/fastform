@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use proptest::prelude::*;
+
 use fastform_api::{
     ActorId, Base, CHANGESET_SCHEMA_V1, CborError, ChangeRef, ChangeSet, Color, DecodedDocument,
     DocumentHeader, DocumentId, GroupPayload, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
@@ -479,6 +481,72 @@ fn unknown_op_and_patch_kinds_are_rejected() {
         decode_change_set(&mutated),
         Err(CborError::Malformed)
     ));
+}
+
+#[test]
+fn canonical_document_bytes_are_a_fixed_point() {
+    let mut object = group_object(obj_id(1, 2), ObjId::ROOT, b"V");
+    object.unknown = vec![("z".to_owned(), vec![0x01])];
+    let mut document = empty_document();
+    document.objects = vec![object];
+    document.unknown = vec![("a".to_owned(), vec![0x82, 0x01, 0x02])];
+    let bytes = encode_document(&document).expect("encode");
+    let decoded = decode_document(&bytes).expect("decode");
+    assert_eq!(encode_document(&decoded).expect("encode"), bytes);
+}
+
+#[test]
+fn canonical_change_set_bytes_are_a_fixed_point() {
+    let bytes = encode_change_set(&change_set()).expect("encode");
+    let decoded = decode_change_set(&bytes).expect("decode");
+    assert_eq!(encode_change_set(&decoded).expect("encode"), bytes);
+}
+
+proptest! {
+    /// Canonical bytes are a fixed point: decoding and re-encoding any
+    /// document this encoder produces must reproduce the exact bytes.
+    #[test]
+    fn encoded_bytes_are_a_fixed_point(
+        actor_value in 1_u64..=u64::from(u32::MAX),
+        counter in 2_u64..=u64::from(u32::MAX),
+        lamport in any::<u64>(),
+        seed in any::<u64>(),
+        x in prop::num::f32::NORMAL,
+        y in prop::num::f32::NORMAL,
+        pressure in 0.01_f32..=1.0,
+        size in 0.01_f32..1000.0,
+        opacity in 0.01_f32..=1.0,
+    ) {
+        let id = obj_id(actor_value, counter);
+        let object = ObjectRecord {
+            id,
+            parent: ObjId::ROOT,
+            pos: OrderKey::parse(b"V").expect("valid key"),
+            at: ObjStamp { lamport, actor: id.actor() },
+            transform: Mat2x3::IDENTITY,
+            bounds: Rect { x: 0.0, y: 0.0, w: size, h: opacity },
+            payload: Payload::Stroke(StrokePayload {
+                brush: plugin(),
+                seed,
+                samples: vec![Sample::new(x, y, pressure, 0.0, 0.0, lamport)],
+                style: StrokeStyle {
+                    size,
+                    color: Color(0x1122_3344),
+                    opacity,
+                    extra: Vec::new(),
+                },
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        };
+        let mut document = empty_document();
+        document.objects = vec![object];
+        let bytes = encode_document(&document).expect("encode");
+        let decoded = decode_document(&bytes).expect("decode");
+        prop_assert_eq!(&decoded, &document);
+        prop_assert_eq!(encode_document(&decoded).expect("encode"), bytes);
+    }
 }
 
 #[test]

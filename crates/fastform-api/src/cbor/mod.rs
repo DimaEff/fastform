@@ -68,7 +68,12 @@ pub enum CborError {
     FormatTooNew,
     /// A version, codec or unknown closed-enum variant is not supported.
     Unsupported,
-    /// A document float is `NaN` or infinite.
+    /// The bytes use a longer float width than the value needs (`f32` where
+    /// `f16` fits, or `f64` where `f32` fits), an unsorted map, or a duplicate
+    /// map key. Canonical writers never produce this form.
+    NonCanonical,
+    /// A document float violates the `NonFinite` rule: `NaN` and infinity are
+    /// forbidden in a document.
     NonFiniteFloat,
     /// Bytes remain after the single top-level item.
     TrailingBytes,

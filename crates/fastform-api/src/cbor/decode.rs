@@ -29,6 +29,7 @@ use crate::resource::{ResourceId, ResourceMeta};
 use crate::version::{InterfaceName, InterfaceRef, MediaType, PluginId, PluginRef, PrefixVersion};
 use crate::{MAX_OPAQUE_BYTES, MAX_PAYLOAD_BYTES};
 
+use super::encode::f16_exact;
 use super::{CborError, DecodedDocument};
 
 /// The maximum number of live objects in one document.
@@ -169,6 +170,25 @@ impl<'a> Reader<'a> {
         self.take(len)
     }
 
+    /// Reads a text map key and enforces strictly increasing encoded key bytes.
+    ///
+    /// RFC 8949 §4.2.1 sorts map entries by the bytewise lexicographic order of
+    /// their encoded keys, so a repeated or descending key is not canonical.
+    /// Last-value-wins is forbidden: a duplicate key is an error.
+    fn key(&mut self, previous: &mut Option<Vec<u8>>) -> Result<&'a str, CborError> {
+        let start = self.pos;
+        let key = self.text()?;
+        let encoded = &self.bytes[start..self.pos];
+        if previous
+            .as_deref()
+            .is_some_and(|previous| encoded <= previous)
+        {
+            return Err(CborError::NonCanonical);
+        }
+        *previous = Some(encoded.to_vec());
+        Ok(key)
+    }
+
     /// Reads an unsigned integer.
     fn uint(&mut self) -> Result<u64, CborError> {
         let (major, _info, arg) = self.head()?;
@@ -218,9 +238,15 @@ impl<'a> Reader<'a> {
             25 => f16_to_f32(u16::from_be_bytes(
                 self.take(2)?.try_into().map_err(|_| CborError::Malformed)?,
             )),
-            26 => f32::from_bits(u32::from_be_bytes(
-                self.take(4)?.try_into().map_err(|_| CborError::Malformed)?,
-            )),
+            26 => {
+                let value = f32::from_bits(u32::from_be_bytes(
+                    self.take(4)?.try_into().map_err(|_| CborError::Malformed)?,
+                ));
+                if f16_exact(value).is_some() {
+                    return Err(CborError::NonCanonical);
+                }
+                value
+            }
             27 => {
                 let wide = f64::from_bits(u64::from_be_bytes(
                     self.take(8)?.try_into().map_err(|_| CborError::Malformed)?,
@@ -228,6 +254,9 @@ impl<'a> Reader<'a> {
                 let narrow = wide as f32;
                 if f64::from(narrow).to_bits() != wide.to_bits() {
                     return Err(CborError::Malformed);
+                }
+                if f16_exact(narrow).is_some() {
+                    return Err(CborError::NonCanonical);
                 }
                 narrow
             }
@@ -316,8 +345,9 @@ fn push_unknown(unknown: &mut Unknown, key: &str, raw: &[u8]) -> Result<(), Cbor
 /// Reads a nested `"unknown"` map into `unknown`.
 fn read_unknown_map(reader: &mut Reader<'_>, unknown: &mut Unknown) -> Result<(), CborError> {
     let len = reader.map_len()?;
+    let mut previous = None;
     for _ in 0..len {
-        let key = reader.text()?;
+        let key = reader.key(&mut previous)?;
         let raw = reader.raw_value()?;
         push_unknown(unknown, key, raw)?;
     }
@@ -353,8 +383,9 @@ fn entry<'a>(entries: &[(&'a str, &'a [u8])], key: &str) -> Result<&'a [u8], Cbo
 fn entries<'a>(reader: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a [u8])>, CborError> {
     let len = reader.map_len()?;
     let mut entries = Vec::with_capacity(len);
+    let mut previous = None;
     for _ in 0..len {
-        let key = reader.text()?;
+        let key = reader.key(&mut previous)?;
         let value = reader.raw_value()?;
         entries.push((key, value));
     }
@@ -483,8 +514,9 @@ pub fn decode_document(bytes: &[u8]) -> Result<DecodedDocument, CborError> {
     let mut tombstones = None;
     let mut resources = None;
     let mut unknown = Unknown::new();
+    let mut previous = None;
     for _ in 0..len {
-        let key = reader.text()?;
+        let key = reader.key(&mut previous)?;
         match key {
             "header" => header = Some(decode_header(&mut reader)?),
             "objects" => objects = Some(decode_objects(&mut reader)?),
@@ -522,8 +554,9 @@ fn decode_header(reader: &mut Reader<'_>) -> Result<DocumentHeader, CborError> {
     let mut produced_by = None;
     let mut requires = None;
     let mut unknown = Unknown::new();
+    let mut previous = None;
     for _ in 0..len {
-        let key = reader.text()?;
+        let key = reader.key(&mut previous)?;
         match key {
             "format_version" => format_version = Some(read_u16(reader)?),
             "data_schema" => data_schema = Some(read_u16(reader)?),
@@ -613,8 +646,9 @@ fn decode_actor(reader: &mut Reader<'_>) -> Result<ActorRecord, CborError> {
     let mut name = None;
     let mut color = None;
     let mut next_counter = None;
+    let mut previous = None;
     for _ in 0..len {
-        match reader.text()? {
+        match reader.key(&mut previous)? {
             "id" => {
                 let raw = reader.uint()?;
                 id = Some(ActorId::new(raw).ok_or(CborError::Malformed)?);
@@ -638,8 +672,9 @@ fn decode_stamp(reader: &mut Reader<'_>) -> Result<ObjStamp, CborError> {
     let len = reader.map_len()?;
     let mut lamport = None;
     let mut actor = None;
+    let mut previous = None;
     for _ in 0..len {
-        match reader.text()? {
+        match reader.key(&mut previous)? {
             "lamport" => lamport = Some(reader.uint()?),
             "actor" => {
                 let raw = reader.uint()?;
@@ -690,8 +725,9 @@ fn decode_object(reader: &mut Reader<'_>) -> Result<ObjectRecord, CborError> {
     let mut payload = None;
     let mut ext = BTreeMap::new();
     let mut unknown = Unknown::new();
+    let mut previous = None;
     for _ in 0..len {
-        let key = reader.text()?;
+        let key = reader.key(&mut previous)?;
         match key {
             "id" => id = Some(read_object_id(reader)?),
             "parent" => parent = Some(read_obj_id(reader)?),
@@ -728,8 +764,9 @@ fn decode_object(reader: &mut Reader<'_>) -> Result<ObjectRecord, CborError> {
 fn decode_ext(reader: &mut Reader<'_>) -> Result<BTreeMap<PluginId, Vec<u8>>, CborError> {
     let len = reader.map_len()?;
     let mut ext = BTreeMap::new();
+    let mut previous = None;
     for _ in 0..len {
-        let namespace = PluginId::new(reader.text()?).ok_or(CborError::Malformed)?;
+        let namespace = PluginId::new(reader.key(&mut previous)?).ok_or(CborError::Malformed)?;
         let bytes = reader.bytes()?;
         if bytes.len() > MAX_OPAQUE_BYTES {
             return Err(CborError::LimitExceeded);
@@ -872,8 +909,9 @@ fn decode_style(reader: &mut Reader<'_>) -> Result<StrokeStyle, CborError> {
     let mut color = None;
     let mut opacity = None;
     let mut extra = None;
+    let mut previous = None;
     for _ in 0..len {
-        match reader.text()? {
+        match reader.key(&mut previous)? {
             "size" => size = Some(reader.float32()?),
             "color" => color = Some(Color(read_u32(reader)?)),
             "opacity" => opacity = Some(reader.float32()?),
@@ -1030,8 +1068,9 @@ fn decode_resource(reader: &mut Reader<'_>) -> Result<ResourceMeta, CborError> {
     let mut media_type = None;
     let mut size = None;
     let mut unknown = Unknown::new();
+    let mut previous = None;
     for _ in 0..len {
-        let key = reader.text()?;
+        let key = reader.key(&mut previous)?;
         match key {
             "id" => id = Some(read_resource_id(reader)?),
             "media_type" => {
@@ -1071,8 +1110,9 @@ fn decode_tombstone(reader: &mut Reader<'_>) -> Result<Tombstone, CborError> {
     let len = reader.map_len()?;
     let mut id = None;
     let mut at = None;
+    let mut previous = None;
     for _ in 0..len {
-        match reader.text()? {
+        match reader.key(&mut previous)? {
             "id" => id = Some(read_object_id(reader)?),
             "at" => at = Some(decode_stamp(reader)?),
             _ => return Err(CborError::Malformed),
@@ -1105,8 +1145,9 @@ pub fn decode_change_set(bytes: &[u8]) -> Result<ChangeSet, CborError> {
     let mut pre = None;
     let mut ops = None;
     let mut unknown = Unknown::new();
+    let mut previous = None;
     for _ in 0..len {
-        let key = reader.text()?;
+        let key = reader.key(&mut previous)?;
         match key {
             "schema" => schema = Some(read_u16(&mut reader)?),
             "doc" => doc = Some(read_document_id(&mut reader)?),
@@ -1152,8 +1193,9 @@ fn decode_base(reader: &mut Reader<'_>) -> Result<Base, CborError> {
     let len = reader.map_len()?;
     let mut rev = None;
     let mut deps = None;
+    let mut previous = None;
     for _ in 0..len {
-        match reader.text()? {
+        match reader.key(&mut previous)? {
             "rev" => rev = Some(reader.uint()?),
             "deps" => {
                 let count = reader.array_len()?;
@@ -1371,7 +1413,7 @@ fn decode_payload_patch(reader: &mut Reader<'_>) -> Result<PayloadPatch, CborErr
 
 #[cfg(test)]
 mod tests {
-    use super::{CborError, Reader, f16_to_f32};
+    use super::{CborError, Reader, entries, f16_to_f32, read_unknown_map};
 
     #[test]
     fn shortest_integer_forms_decode() {
@@ -1397,13 +1439,58 @@ mod tests {
     }
 
     #[test]
-    fn floats_decode_from_every_width() {
+    fn canonical_floats_decode_from_f16_and_f32() {
         let mut reader = Reader::new(&[0xf9, 0x3e, 0x00]);
         assert_eq!(reader.float32().expect("1.5"), 1.5);
         let mut reader = Reader::new(&[0xfa, 0x47, 0xc3, 0x50, 0x00]);
         assert_eq!(reader.float32().expect("100000"), 100_000.0);
+    }
+
+    #[test]
+    fn f32_that_fits_f16_is_non_canonical() {
+        // 1.5 as an `f32` (0xfa 0x3fc00000); the canonical form is `f16`.
+        let mut reader = Reader::new(&[0xfa, 0x3f, 0xc0, 0x00, 0x00]);
+        assert_eq!(reader.float32(), Err(CborError::NonCanonical));
+    }
+
+    #[test]
+    fn f64_that_fits_f32_is_non_canonical() {
+        // 1.5 as an `f64` (0xfb 0x3ff8000000000000); the canonical form is `f16`.
         let mut reader = Reader::new(&[0xfb, 0x3f, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-        assert_eq!(reader.float32().expect("1.5"), 1.5);
+        assert_eq!(reader.float32(), Err(CborError::NonCanonical));
+    }
+
+    #[test]
+    fn f64_outside_the_f32_range_is_malformed() {
+        // `1.0 + 2^-52` is not representable as `f32`.
+        let mut reader = Reader::new(&[0xfb, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]);
+        assert_eq!(reader.float32(), Err(CborError::Malformed));
+    }
+
+    #[test]
+    fn unsorted_map_keys_are_rejected() {
+        // {"b": 1, "a": 2}
+        let mut reader = Reader::new(&[0xa2, 0x61, b'b', 0x01, 0x61, b'a', 0x02]);
+        assert_eq!(entries(&mut reader), Err(CborError::NonCanonical));
+    }
+
+    #[test]
+    fn duplicate_map_keys_are_rejected() {
+        // {"a": 1, "a": 2}
+        let mut reader = Reader::new(&[0xa2, 0x61, b'a', 0x01, 0x61, b'a', 0x02]);
+        assert_eq!(entries(&mut reader), Err(CborError::NonCanonical));
+    }
+
+    #[test]
+    fn unsorted_unknown_map_keys_are_rejected() {
+        // {"unknown": {"b": 1, "a": 2}}
+        let raw = [0xa2, 0x61, b'b', 0x01, 0x61, b'a', 0x02];
+        let mut unknown = alloc::vec::Vec::new();
+        let mut reader = Reader::new(&raw);
+        assert_eq!(
+            read_unknown_map(&mut reader, &mut unknown),
+            Err(CborError::NonCanonical)
+        );
     }
 
     #[test]
