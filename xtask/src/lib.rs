@@ -8,7 +8,9 @@
 pub mod checks;
 pub mod doctor;
 mod git;
+pub mod golden;
 pub mod manifest;
+pub mod mutants;
 pub mod red_check;
 pub mod test_diff_guard;
 pub mod verify;

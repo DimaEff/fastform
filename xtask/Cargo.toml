@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 anyhow = { version = "1", default-features = false, features = ["std"] }
+blake3 = { version = "1.8", default-features = false, features = ["std"] }
 clap = { version = "4", default-features = false, features = [
   "std",
   "derive",

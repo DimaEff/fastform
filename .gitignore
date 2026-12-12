@@ -1,6 +1,9 @@
 # Rust
 target/
 
+# cargo-mutants output; `xtask mutants-gate` reads outcomes.json from here
+mutants.out/
+
 # Xcode: проект генерируется xcodegen, руками не правится (plan/52 §7)
 spike/app/*.xcodeproj
 spike/app/build/

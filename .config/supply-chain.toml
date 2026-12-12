@@ -24,6 +24,12 @@ allow = [
   "anyhow",
   # Writes the current target triple so its test helpers know the build target.
   "assert_cmd",
+  # Selects the BLAKE3 backend (portable C/assembly or Rust intrinsics) and
+  # emits the target cfg for it; this is how the crate ships one hash API.
+  "blake3",
+  # Emits cfg flags for inline-assembly support so the constant-time compare
+  # used by BLAKE3 picks a backend; it is a build-dependency of `blake3`.
+  "constant_time_eq",
   # Asks rustc for the target's accepted CPU feature names so the ChaCha20
   # backend used by `proptest`'s RNG enables only supported SIMD features.
   "cpufeatures",
@@ -43,6 +49,9 @@ allow = [
   "quote",
   # Detects target syscall ABI and inline-assembly availability for Linux.
   "rustix",
+  # Probes `rustc --version` so `constant_time_eq`'s build script can gate
+  # inline-assembly cfg flags on the compiler version.
+  "rustversion",
   # Emits `rustc-check-cfg`/`rustc-cfg` flags keyed on the rustc version and
   # generates the private module needed by the derive.
   "serde",

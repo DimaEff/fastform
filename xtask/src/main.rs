@@ -22,6 +22,10 @@ enum Command {
     RedCheck(xtask::red_check::Args),
     /// Reject changes to reviewed tests without a `test-change` commit.
     TestDiffGuard(xtask::test_diff_guard::Args),
+    /// Compare or bless the BLAKE3 manifest of the golden data.
+    Golden(xtask::golden::Args),
+    /// Triage a cargo-mutants report.
+    MutantsGate(xtask::mutants::Args),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -31,5 +35,7 @@ fn main() -> anyhow::Result<()> {
         Command::TestManifest(args) => xtask::manifest::run(&args),
         Command::RedCheck(args) => xtask::red_check::run(&args),
         Command::TestDiffGuard(args) => xtask::test_diff_guard::run(&args),
+        Command::Golden(args) => xtask::golden::run(&args),
+        Command::MutantsGate(args) => xtask::mutants::run(&args),
     }
 }

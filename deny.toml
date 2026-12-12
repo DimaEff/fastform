@@ -20,6 +20,11 @@ ignore = []
 allow = [
   "MIT",
   "Apache-2.0",
+  # `blake3` is dual-licensed CC0-1.0 / Apache-2.0; CC0 is a permissive
+  # public-domain dedication.
+  "CC0-1.0",
+  # `blake3` also offers Apache-2.0 WITH LLVM-exception, which is permissive.
+  "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
   "ISC",

@@ -1,0 +1,26 @@
+# Mutation testing policy for M0 (design/42 §8).
+#
+# Tool version is pinned to cargo-mutants 27.1.0. The file format has no
+# version field, so `xtask mutants-gate` enforces the pin: a report whose
+# `cargo_mutants_version` is anything else fails with `mutants-version`.
+# Scores are comparable only within one tool version and one operator set.
+#
+# The operator set is fixed by that version; `xtask/src/mutants.rs` mirrors it
+# in the `Genre` enum (FnValue, BinaryOperator, UnaryOperator, MatchArm,
+# MatchArmGuard, StructField). A report carrying an unknown operator is
+# rejected, so upgrading cargo-mutants is a deliberate code change, never a
+# silent denominator change.
+#
+# Scope: the three crates that carry the product contract. `fastform-core`
+# arrives in M1; listing it now records the intended scope. Nothing is
+# exempted: a survivor is either killed by a test or approved by a human in
+# `mutants/review.json` with a reason. `fastform-api` and `fastform-math`
+# cannot be approved at all.
+
+examine_globs = [
+  "crates/fastform-api/**",
+  "crates/fastform-core/**",
+  "crates/fastform-math/**",
+]
+
+test_tool = "nextest"
