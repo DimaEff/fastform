@@ -1,0 +1,23 @@
+[package]
+name = "fastform-ffi"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# `rlib` is what the Rust integration tests link against; the C consumers use
+# the static and dynamic libraries.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+fastform-api = { version = "0.1.0", path = "../fastform-api" }
+fastform-core = { version = "0.1.0", path = "../fastform-core" }
+
+[dev-dependencies]
+serde_json = { version = "1", default-features = false, features = ["std"] }
+tempfile = { version = "3", default-features = false, features = ["getrandom"] }
+
+[lints]
+workspace = true

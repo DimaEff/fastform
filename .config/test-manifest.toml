@@ -127,6 +127,24 @@ red_status = "not-applicable"
 reason = "greenfield: M1 core apply"
 
 [[test]]
+path = "crates/fastform-ffi/src/lib.rs"
+sha256 = "8d6cef5962ed10b7e40830b962bca23282cb8f4da4c25408b2fb41c48d1534e8"
+kind = "unit"
+invariant = "lib"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_smoke.rs"
+sha256 = "c7b390cc5ac962727525dbb700b9dd5d893d7e204301dc65e9050f157d61cc43"
+kind = "integration"
+invariant = "ffi_smoke"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 ffi"
+
+[[test]]
 path = "crates/fastform-math/src/lib.rs"
 sha256 = "371673ead4ad5f0559aa5ba434db6228214a1b983dc22f0871b14f43af8339fd"
 kind = "unit"

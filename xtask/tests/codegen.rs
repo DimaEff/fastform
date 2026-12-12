@@ -92,6 +92,28 @@ fn codegen_reports_a_missing_schema() {
 }
 
 #[test]
+fn codegen_check_rejects_a_missing_header() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    fs::create_dir_all(directory.path().join("contracts/ffi")).expect("directory is created");
+    let violations = xtask::codegen::check(directory.path()).expect("check runs");
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "codegen");
+    assert_eq!(
+        violations[0].path,
+        directory.path().join("contracts/ffi/fastform.h")
+    );
+}
+
+#[test]
+fn ffi_header_renders_deterministically() {
+    let root = repository_root();
+    let first = xtask::codegen::render_ffi_header(&root).expect("header renders");
+    let second = xtask::codegen::render_ffi_header(&root).expect("header renders");
+    assert_eq!(first, second);
+    assert!(first.ends_with(b"\n"), "the header ends with a newline");
+}
+
+#[test]
 fn codegen_reports_a_missing_cddl_oracle() {
     let directory = tempfile::tempdir().expect("temporary directory");
     write_generated(directory.path());

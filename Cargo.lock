@@ -381,6 +381,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastform-ffi"
+version = "0.1.0"
+dependencies = [
+ "fastform-api",
+ "fastform-core",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "fastform-math"
 version = "0.1.0"
 dependencies = [

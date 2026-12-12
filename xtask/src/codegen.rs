@@ -1,16 +1,25 @@
 //! `xtask codegen`: generated files must match their source.
 //!
 //! M0 generated only `tasks/index.md`; M1 adds the JSON Schemas and their
-//! registry. `--check` regenerates in memory and compares bytes, so a hand
-//! edit fails L1. The command never writes: regeneration is an explicit
-//! `fastform_compose::generate_all` call.
+//! registry plus the cbindgen C header. `--check` regenerates in memory or in
+//! a temporary file and compares bytes, so a hand edit fails L1. The command
+//! never writes into the repository: regeneration of the schemas is an
+//! explicit `fastform_compose::generate_all` call, and the header is rendered
+//! by the external `cbindgen` binary into a temporary directory.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::checks::Violation;
 use crate::tasks;
+
+/// Repository-relative path of the cbindgen configuration.
+const FFI_CONFIG: &str = "cbindgen.toml";
+
+/// Repository-relative path of the generated C header.
+const FFI_HEADER: &str = "contracts/ffi/fastform.h";
 
 /// Arguments of `xtask codegen`.
 #[derive(Debug, clap::Args)]
@@ -64,7 +73,79 @@ pub fn run(args: &Args) -> Result<()> {
 pub fn check(root: &Path) -> Result<Vec<Violation>> {
     let mut violations = check_tasks(root);
     violations.extend(check_contracts(root));
+    violations.extend(check_ffi_header(root));
     Ok(violations)
+}
+
+/// Compares `contracts/ffi/fastform.h` with a fresh cbindgen render.
+///
+/// The header is regenerated into a temporary file, so `--check` never writes
+/// into the tree. A tree without `contracts/ffi` (a throwaway fixture) has
+/// nothing to compare; a repository must ship the header, and a missing
+/// cbindgen binary is a violation rather than a silent pass.
+fn check_ffi_header(root: &Path) -> Vec<Violation> {
+    let directory = root.join("contracts/ffi");
+    if !directory.is_dir() && !root.join(".git").exists() {
+        return Vec::new();
+    }
+    let header = root.join(FFI_HEADER);
+    let committed = match std::fs::read(&header) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return vec![violation(header)];
+        }
+        Err(error) => {
+            return vec![violation(format!(
+                "failed to read {}: {error}",
+                header.display()
+            ))];
+        }
+    };
+    let rendered = match render_ffi_header(root) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return vec![violation(format!(
+                "cannot regenerate {FFI_HEADER}: {error}"
+            ))];
+        }
+    };
+    if committed == rendered {
+        Vec::new()
+    } else {
+        vec![violation(header)]
+    }
+}
+
+/// Renders the C header with the external `cbindgen` binary.
+///
+/// cbindgen is deliberately not a Cargo dependency (MPL-2.0); the binary is
+/// pinned in `.config/tool-versions.toml` and checked by `xtask doctor`.
+///
+/// # Errors
+///
+/// Fails when the temporary directory cannot be created, when `cbindgen`
+/// cannot run or exits non-zero, or when its output cannot be read.
+pub fn render_ffi_header(root: &Path) -> Result<Vec<u8>> {
+    let directory = tempfile::tempdir().context("failed to create a temporary directory")?;
+    let output = directory.path().join("fastform.h");
+    let result = Command::new("cbindgen")
+        .arg("--config")
+        .arg(root.join(FFI_CONFIG))
+        .arg("--crate")
+        .arg("fastform-ffi")
+        .arg("--output")
+        .arg(&output)
+        .arg(root)
+        .current_dir(root)
+        .output()
+        .context("failed to run `cbindgen`; install the pinned version")?;
+    if !result.status.success() {
+        bail!(
+            "cbindgen failed: {}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        );
+    }
+    std::fs::read(&output).context("failed to read the generated header")
 }
 
 /// Compares `<root>/tasks/index.md` with a fresh render.
