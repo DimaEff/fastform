@@ -65,4 +65,20 @@ allow = [
   # Emits `rustc-check-cfg`/`rustc-cfg` flags keyed on the rustc version for
   # the float formatting used by `serde_json`.
   "zmij",
+  # Probes rustc for the unstable `specialize` feature used by its hash backend.
+  "ahash",
+  # Applies pyo3 cfg flags only when the optional pyo3 feature is enabled (off here).
+  "jsonschema-value",
+  # Detects ThreadSanitizer builds so the parking-lot backend adjusts its cfg flags.
+  "parking_lot_core",
+  # Generates the private module whose name includes the crate patch version.
+  "ref-cast",
+  # Generates the Unicode general-category tables at build time.
+  "unicode-general-category",
+  # Emits version and feature cfg/env values required by the wasm-bindgen macro contract.
+  "wasm-bindgen",
+  # Hashes the shared schema files into an env var so macro/CLI drift is detected.
+  "wasm-bindgen-shared",
+  # Detects target pointer width, endianness, and SIMD availability for byte casting.
+  "zerocopy",
 ]
