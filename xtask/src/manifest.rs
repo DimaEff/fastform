@@ -40,19 +40,24 @@ const HARNESS_PACKAGE: &str = "fastform-conformance";
 /// Repository-relative directory of the conformance harness.
 const HARNESS_PACKAGE_DIR: &str = "crates/fastform-conformance";
 
-/// M1 base revision that predates the greenfield tests.
+/// Accepted M0 head: the base for the M1 greenfield exemption.
 ///
 /// A contract test may be exempt from red evidence only when it lives in a
 /// crate that did not exist at this revision, or in an `api`/`math` file whose
 /// base blob was absent or carried no test markers: no red test could have
-/// existed there.
-pub const GREENFIELD_BASE: &str = "4ac577a";
+/// existed there. At this revision the workspace exists and `api`/`math` are
+/// present but empty. The earlier `4ac577a` predates the workspace, so every
+/// crate would look new there.
+pub const GREENFIELD_BASE: &str = "5281b19";
 
 /// Reason prefix that marks a greenfield contract test.
 const GREENFIELD_REASON_PREFIX: &str = "greenfield:";
 
 /// Crates whose new tests may be exempt from red evidence in M1.
 const GREENFIELD_CRATES: [&str; 2] = ["crates/fastform-api", "crates/fastform-math"];
+
+/// Crates created by M1; only these may use the new-crate branch.
+const NEW_M1_CRATES: [&str; 3] = ["fastform-core", "fastform-compose", "fastform-ffi"];
 
 /// One protected test.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -590,9 +595,11 @@ fn is_api_or_math_path(path: &str) -> bool {
 /// A crate directory that is absent at [`GREENFIELD_BASE`] is new in M1, so it
 /// cannot contain a test that was red on the parent. For an existing crate
 /// only `api`/`math` files qualify, and only when the base blob is absent or
-/// has no `#[test]` / `#[cfg(test)]`. A base revision that does not resolve is
-/// an error, not a greenfield pass: without it the exemption cannot be proven
-/// and the entry must fail closed.
+/// has no `#[test]` / `#[cfg(test)]`. A crate absent at the base qualifies only
+/// when it is one of [`NEW_M1_CRATES`]: an arbitrary new crate is not
+/// greenfield. A base revision that does not resolve is an error, not a
+/// greenfield pass: without it the exemption cannot be proven and the entry
+/// must fail closed.
 fn greenfield_at_base(root: &Path, crate_dir: &Path, path: &str) -> Result<bool> {
     ensure!(
         git::is_commit(root, GREENFIELD_BASE)?,
@@ -601,7 +608,11 @@ fn greenfield_at_base(root: &Path, crate_dir: &Path, path: &str) -> Result<bool>
     let crate_ref = format!("{GREENFIELD_BASE}:{}", crate_dir.display());
     let crate_at_base = git::output(root, &["cat-file", "-e", &crate_ref])?;
     if !crate_at_base.status.success() {
-        return Ok(true);
+        let name = crate_dir
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or_default();
+        return Ok(NEW_M1_CRATES.contains(&name));
     }
     if !is_api_or_math_path(path) {
         return Ok(false);
@@ -1108,9 +1119,15 @@ fn evidence_blob(root: &Path, parent_sha: &str, test: &str, expected: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::{
-        Kind, MANIFEST_PATH, Manifest, kind_for_path, relative_path_problem, sha256_bytes,
-        sha256_file,
+        GREENFIELD_BASE, Kind, MANIFEST_PATH, Manifest, kind_for_path, relative_path_problem,
+        sha256_bytes, sha256_file,
     };
+
+    #[test]
+    fn greenfield_base_is_the_accepted_m0_head() {
+        // `4ac577a` predates the workspace, so every crate looked new there.
+        assert_eq!(GREENFIELD_BASE, "5281b19");
+    }
 
     #[test]
     fn sha256_matches_known_vectors() {

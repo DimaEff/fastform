@@ -130,6 +130,16 @@ fn tag_greenfield_base(repo: &Repo, commit: &str) {
     git(repo.path(), &["tag", GREENFIELD_BASE, commit]);
 }
 
+/// Adds empty contract crates, commits them, and tags the M0 head there.
+fn tag_base_with_crates(repo: &Repo, crates: &[&str]) -> String {
+    for name in crates {
+        repo.add_crate(name);
+    }
+    let base = repo.commit("chore: empty contract crates at the M0 head");
+    tag_greenfield_base(repo, &base);
+    base
+}
+
 /// Runs `xtask` with `args` and `--root <repo>` appended.
 fn run(repo: &Repo, args: &[&str]) -> Output {
     xtask()
@@ -903,10 +913,40 @@ fn not_applicable_rejects_an_existing_crate_outside_api_and_math() {
 }
 
 #[test]
+fn not_applicable_allows_a_new_test_in_an_empty_contract_crate() {
+    // At the M0 head `api` and `math` exist but carry no tests: a contract
+    // test added to them is greenfield through the file branch.
+    for name in ["fastform-api", "fastform-math"] {
+        let repo = Repo::new();
+        repo.add_crate(name);
+        let base = repo.commit("chore: the empty contract crate exists at the M0 head");
+        tag_greenfield_base(&repo, &base);
+        let path = format!("crates/{name}/tests/size_contract.rs");
+        repo.write(&path, TEST_BODY);
+        write_manifest(
+            &repo,
+            vec![exempt_entry(&repo, &path, "greenfield: size_of contract")],
+        );
+
+        let output = run(&repo, &["test-manifest", "check"]);
+
+        assert!(
+            output.status.success(),
+            "a new test in the empty crate `{name}` must be exempt:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn not_applicable_allows_a_test_in_a_new_m1_crate() {
+    // At the M0 head only api/math exist; core/compose/ffi are new crates.
     for name in ["fastform-core", "fastform-compose", "fastform-ffi"] {
         let repo = Repo::new();
-        tag_greenfield_base(&repo, repo.seed());
+        repo.add_crate("fastform-api");
+        repo.add_crate("fastform-math");
+        let base = repo.commit("chore: the M0 head with empty contract crates");
+        tag_greenfield_base(&repo, &base);
         repo.add_crate(name);
         let path = format!("crates/{name}/tests/apply_inverse.rs");
         repo.write(&path, TEST_BODY);
@@ -942,6 +982,60 @@ fn not_applicable_rejects_a_new_test_in_a_crate_that_existed_at_base() {
     assert!(
         stderr.contains("test-contract-not-greenfield"),
         "a test in a crate that existed at the M1 base is not greenfield: {stderr}"
+    );
+}
+
+#[test]
+fn not_applicable_rejects_a_new_crate_outside_the_m1_list() {
+    let repo = Repo::new();
+    tag_greenfield_base(&repo, repo.seed());
+    repo.add_crate("fastform-extra");
+    let path = "crates/fastform-extra/tests/shape.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(&repo, path, "greenfield: arbitrary crate")],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-contract-not-greenfield"),
+        "an arbitrary new crate must not be exempt: {stderr}"
+    );
+}
+
+#[test]
+fn not_applicable_rejects_a_harness_crate_with_test_markers_at_the_m0_head() {
+    // The conformance harness exists at the M0 head and already carries tests,
+    // so neither greenfield branch can apply to a test added there.
+    let repo = Repo::new();
+    write(
+        &repo.path().join("crates/fastform-conformance/Cargo.toml"),
+        "[package]\nname = \"fastform-conformance\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    write(
+        &repo.path().join("crates/fastform-conformance/src/lib.rs"),
+        "#[cfg(test)]\nmod tests {\n    #[test]\n    fn harness() {}\n}\n",
+    );
+    let base = repo.commit("test: the harness exists with markers at the M0 head");
+    tag_greenfield_base(&repo, &base);
+    let path = "crates/fastform-conformance/tests/shape.rs";
+    repo.write(path, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(&repo, path, "greenfield: harness")],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-contract-not-greenfield"),
+        "a test added to an already-tested crate must be refused: {stderr}"
     );
 }
 
@@ -1002,11 +1096,10 @@ fn not_applicable_allows_a_base_blob_without_test_markers() {
 #[test]
 fn not_applicable_requires_an_empty_red_commit() {
     let repo = Repo::new();
-    repo.add_crate("fastform-api");
-    tag_greenfield_base(&repo, repo.seed());
+    let base = tag_base_with_crates(&repo, &["fastform-api", "fastform-math"]);
     repo.write(API_CONTRACT, TEST_BODY);
     let mut exempt = exempt_entry(&repo, API_CONTRACT, "greenfield: size_of contract");
-    exempt.red_commit = repo.seed().to_owned();
+    exempt.red_commit = base;
     write_manifest(&repo, vec![exempt]);
 
     let output = run(&repo, &["test-manifest", "check"]);
@@ -1023,8 +1116,7 @@ fn not_applicable_requires_an_empty_red_commit() {
 fn not_applicable_allows_a_greenfield_contract_test() {
     for name in ["fastform-api", "fastform-math"] {
         let repo = Repo::new();
-        repo.add_crate(name);
-        tag_greenfield_base(&repo, repo.seed());
+        tag_base_with_crates(&repo, &["fastform-api", "fastform-math"]);
         let path = format!("crates/{name}/tests/size_contract.rs");
         repo.write(&path, TEST_BODY);
         write_manifest(
@@ -1045,8 +1137,7 @@ fn not_applicable_allows_a_greenfield_contract_test() {
 #[test]
 fn mark_contract_marks_a_greenfield_test() {
     let repo = Repo::new();
-    repo.add_crate("fastform-api");
-    tag_greenfield_base(&repo, repo.seed());
+    tag_base_with_crates(&repo, &["fastform-api", "fastform-math"]);
     repo.write(API_CONTRACT, TEST_BODY);
     assert!(run(&repo, &["test-manifest", "generate"]).status.success());
 
@@ -1157,10 +1248,9 @@ fn mark_contract_refuses_tests_outside_the_greenfield_rule() {
 
     // An entry that already carries red evidence.
     let repo = Repo::new();
-    repo.add_crate("fastform-api");
-    tag_greenfield_base(&repo, repo.seed());
+    let base = tag_base_with_crates(&repo, &["fastform-api", "fastform-math"]);
     repo.write(API_CONTRACT, TEST_BODY);
-    write_manifest(&repo, vec![entry(&repo, API_CONTRACT, repo.seed())]);
+    write_manifest(&repo, vec![entry(&repo, API_CONTRACT, &base)]);
     let output = run(
         &repo,
         &[
