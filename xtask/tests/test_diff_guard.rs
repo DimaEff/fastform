@@ -216,6 +216,50 @@ fn added_test_is_allowed_when_recorded() {
 }
 
 #[test]
+fn a_recorded_plugin_test_is_not_stale() {
+    let repo = Repo::plain();
+    let root = repo.path();
+    std::fs::create_dir_all(root.join("plugins/demo/src")).unwrap();
+    std::fs::create_dir_all(root.join("plugins/demo/tests")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\", \"plugins/*\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("plugins/demo/Cargo.toml"),
+        "[package]\nname = \"fastform-plugin-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("plugins/demo/src/lib.rs"), "").unwrap();
+    let plugin_test = "plugins/demo/tests/plugin.rs";
+    std::fs::write(
+        root.join(plugin_test),
+        "#[test]\nfn plugin_test() {\n    assert!(true);\n}\n",
+    )
+    .unwrap();
+    let base = repo.commit("seed the workspace with a plugin test");
+    repo.record(&[Recorded {
+        path: plugin_test,
+        kind: Kind::Integration,
+        red_commit: &base,
+    }]);
+    repo.commit("test: record the plugin test");
+
+    let output = run_guard(&repo, &base);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        output.status.success(),
+        "a recorded plugin test must not be stale:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("test-stale"),
+        "unexpected stale entry:\n{stderr}"
+    );
+}
+
+#[test]
 fn a_test_weakened_after_its_red_commit_is_rejected() {
     let repo = Repo::plain();
     let base = repo.commit("seed the workspace");

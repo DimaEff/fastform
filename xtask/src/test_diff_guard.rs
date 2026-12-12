@@ -450,16 +450,24 @@ fn load_manifest_at(root: &Path, revision: &str) -> Result<Manifest> {
         .with_context(|| format!("failed to parse {MANIFEST_PATH} at {revision}"))
 }
 
-/// Tracked files under `crates/` at a revision.
+/// Tracked product and plugin files at a revision.
 fn tree_files(root: &Path, revision: &str) -> Result<BTreeSet<String>> {
     let listing = git::text(
         root,
-        &["ls-tree", "-r", "--name-only", revision, "--", "crates"],
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            revision,
+            "--",
+            "crates",
+            "plugins",
+        ],
     )?;
     Ok(listing.lines().map(str::to_owned).collect())
 }
 
-/// Product test files in the HEAD tree, mapped to their kind.
+/// Product and plugin test files in the HEAD tree, mapped to their kind.
 fn discover_at(root: &Path, files: &BTreeSet<String>) -> Result<BTreeMap<String, manifest::Kind>> {
     let mut discovered = BTreeMap::new();
     for path in files {
@@ -563,7 +571,15 @@ fn new_tests(
     } else {
         match git::text(
             root,
-            &["ls-tree", "-r", "--name-only", base_sha, "--", "crates"],
+            &[
+                "ls-tree",
+                "-r",
+                "--name-only",
+                base_sha,
+                "--",
+                "crates",
+                "plugins",
+            ],
         ) {
             Ok(text) => text.lines().map(str::to_owned).collect(),
             Err(error) => {
