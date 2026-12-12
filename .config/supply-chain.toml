@@ -24,10 +24,16 @@ allow = [
   "anyhow",
   # Writes the current target triple so its test helpers know the build target.
   "assert_cmd",
+  # Asks rustc for the target's accepted CPU feature names so the ChaCha20
+  # backend used by `proptest`'s RNG enables only supported SIMD features.
+  "cpufeatures",
   # Detects MemorySanitizer builds for `tempfile`'s unpredictable temp names.
   "getrandom",
   # Detects target ABI, symbol versions, and cfg values for the platform libc.
   "libc",
+  # Probes rustc with autocfg for `f64::total_cmp` support so the float trait
+  # implementation picks the compatible path.
+  "num-traits",
   # Emits `rustc-check-cfg`/`rustc-cfg` flags keyed on the rustc version.
   "proc-macro2",
   # Emits `rustc-check-cfg`/`rustc-cfg` flags keyed on the rustc version.

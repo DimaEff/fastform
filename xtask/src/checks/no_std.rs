@@ -2,8 +2,9 @@
 //!
 //! `no_std` is only real if `cargo check --target thumbv7em-none-eabihf`
 //! succeeds. `fastform-math` is checked too: it pulls in `libm` and must stay
-//! `no_std` without `alloc`. A missing target or toolchain is a violation, not
-//! a skip: the gate must never pass because it could not run.
+//! `no_std` without `alloc`. The conformance harness declares `#![no_std]` as
+//! well, so the gate keeps that claim honest. A missing target or toolchain is
+//! a violation, not a skip: the gate must never pass because it could not run.
 
 use std::path::Path;
 use std::process::Command;
@@ -12,8 +13,8 @@ use anyhow::Result;
 
 use super::{Violation, tool_violations};
 
-/// Product crates that must compile for a target without `std`.
-const NO_STD_CRATES: &[&str] = &["fastform-api", "fastform-math"];
+/// Crates that declare `#![no_std]` and must compile for a target without it.
+const NO_STD_CRATES: &[&str] = &["fastform-api", "fastform-conformance", "fastform-math"];
 
 /// Compiles every product crate (or the given manifest) without `std`.
 #[must_use]

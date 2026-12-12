@@ -21,6 +21,7 @@ pub mod features;
 pub mod fmt;
 pub mod forbidden_api;
 pub mod imports;
+pub mod insta;
 pub mod no_alloc;
 pub mod no_std;
 pub mod shear;
@@ -96,6 +97,11 @@ pub const CHECKS: &[Check] = &[
         name: "no_alloc",
         level: Level::L1,
         run: no_alloc::run,
+    },
+    Check {
+        name: "insta",
+        level: Level::L1,
+        run: insta::run,
     },
     Check {
         name: "compile",
