@@ -11,15 +11,30 @@ run = "cargo fmt --all"
 run = "cargo run -q -p xtask -- golden compare"
 
 # Expensive L3/L4 step. `--in-diff` takes a diff file, not a ref, so the diff
-# is written first. Commands are separated by newlines, not `&&`: cargo-mutants
-# exits non-zero when it finds missed mutants, and the gate must still run to
-# triage them (or to fail closed when no report was produced). Never part of
-# verify/verify-l2.
+# is written first. `set +e` is required: mise fails fast on each command, and
+# cargo-mutants exits non-zero on missed mutants/timeouts; the gate must still
+# run to triage them, or to fail closed when the report is missing. The task's
+# exit status is the gate's status (the last command). A stale report is
+# removed first so it cannot be triaged if the new run dies. The base is
+# `main`, falling back to `origin/main`; if neither resolves, no diff is
+# written, cargo-mutants is skipped, and the gate fails on the missing report.
+# Never part of verify/verify-l2.
 [tasks.mutants]
 run = """
+set +e
+rm -f mutants.out/outcomes.json
 mkdir -p target
-git diff main > target/mutants.diff
-cargo mutants --in-diff target/mutants.diff
+base=main
+if ! git rev-parse --verify --quiet "main^{commit}" >/dev/null; then
+    base=origin/main
+fi
+if git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+    git diff "$base" > target/mutants.diff
+    cargo mutants --in-diff target/mutants.diff
+else
+    echo "mutants: neither main nor origin/main resolves; no diff to test" >&2
+    rm -f target/mutants.diff
+fi
 cargo run -q -p xtask -- mutants-gate
 """
 
