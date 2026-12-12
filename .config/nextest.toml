@@ -5,8 +5,3 @@ slow-timeout = { period = "30s", terminate-after = 2 }
 # different budgets.
 [profile.ci]
 inherits = "default"
-
-# Never let a test run rewrite or accept an `insta` snapshot. An explicit
-# `INSTA_UPDATE=always` still wins because `force = false`.
-[env]
-INSTA_UPDATE = { value = "no", force = false }

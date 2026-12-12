@@ -3,8 +3,9 @@
 //!
 //! This walk *detects* pending snapshots; it does not by itself stop a test run
 //! from rewriting or accepting one. The other half is the environment default
-//! `INSTA_UPDATE=no`, set in `.cargo/config.toml` for plain `cargo test` and in
-//! `.config/nextest.toml` for nextest. An explicit `INSTA_UPDATE=always` or
+//! `INSTA_UPDATE=no` from `.cargo/config.toml`, which `cargo test` and
+//! `cargo nextest` both inherit because nextest launches the same test
+//! binaries through Cargo. An explicit `INSTA_UPDATE=always` or
 //! `cargo insta accept` is still a human decision: the guard then reports the
 //! pending file, but it cannot undo an already accepted snapshot.
 //!
