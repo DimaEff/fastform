@@ -11,6 +11,7 @@ pub mod codegen;
 pub mod doctor;
 mod git;
 pub mod golden;
+pub mod golden_cross;
 pub mod hooks;
 pub mod manifest;
 pub mod mutants;

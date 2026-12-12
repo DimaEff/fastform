@@ -6,7 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+blake3 = { version = "1.8", default-features = false }
+fastform-api = { version = "0.1.0", path = "../fastform-api" }
+
 [dev-dependencies]
+fastform-core = { version = "0.1.0", path = "../fastform-core" }
+fastform-plugin-brush-pencil = { version = "0.1.0", path = "../../plugins/brush-pencil" }
+fastform-render = { version = "0.1.0", path = "../fastform-render" }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]

@@ -369,6 +369,11 @@ dependencies = [
 name = "fastform-conformance"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "fastform-api",
+ "fastform-core",
+ "fastform-plugin-brush-pencil",
+ "fastform-render",
  "proptest",
 ]
 

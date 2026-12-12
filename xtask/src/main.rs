@@ -25,6 +25,8 @@ enum Command {
     TestDiffGuard(xtask::test_diff_guard::Args),
     /// Compare or bless the BLAKE3 manifest of the golden data.
     Golden(xtask::golden::Args),
+    /// Run the golden geometry matrix on `aarch64`, `x86_64` and `wasm32`.
+    GoldenCross(xtask::golden_cross::Args),
     /// Triage a cargo-mutants report.
     MutantsGate(xtask::mutants::Args),
     /// Validate tasks, regenerate their index, and pick the next one.
@@ -45,6 +47,7 @@ fn main() -> anyhow::Result<()> {
         Command::RedCheck(args) => xtask::red_check::run(&args),
         Command::TestDiffGuard(args) => xtask::test_diff_guard::run(&args),
         Command::Golden(args) => xtask::golden::run(&args),
+        Command::GoldenCross(args) => xtask::golden_cross::run(&args),
         Command::MutantsGate(args) => xtask::mutants::run(&args),
         Command::Tasks(args) => xtask::tasks::run(&args),
         Command::Codegen(args) => xtask::codegen::run(&args),

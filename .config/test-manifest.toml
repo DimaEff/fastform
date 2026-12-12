@@ -127,6 +127,24 @@ red_status = "not-applicable"
 reason = "greenfield: M1 compose"
 
 [[test]]
+path = "crates/fastform-conformance/tests/golden_geometry.rs"
+sha256 = "50b0e4ca58ec028103a53bc91bcdbdc4ecf275b1e2daf0fec277cdcbf8fa77e2"
+kind = "integration"
+invariant = "golden_geometry"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: conformance harness"
+
+[[test]]
+path = "crates/fastform-conformance/tests/z_order.rs"
+sha256 = "fdad1afaecfa509d9d22ebf7ba15f1ec8d6343c8ef44d0ac86d2a7418d387ada"
+kind = "integration"
+invariant = "z_order"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: conformance harness"
+
+[[test]]
 path = "crates/fastform-core/tests/apply_inverse.rs"
 sha256 = "66f181ad3446b65306ced5386f994f625bcc8083149571ed3eb54dceab73bde4"
 kind = "integration"
@@ -302,6 +320,15 @@ path = "xtask/tests/forbidden_api_plugins.rs"
 sha256 = "5ae4d55b5d6e512642b65d489e4e8182cf9090b0448c33987a851f1154728ba2"
 kind = "integration"
 invariant = "forbidden_api_plugins"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: gate check"
+
+[[test]]
+path = "xtask/tests/golden_cross.rs"
+sha256 = "9fc16ea86abd43bd827ea3f1c54f61c9c8c765dc016628c9c5f7b7b21bfb795f"
+kind = "integration"
+invariant = "golden_cross"
 red_commit = ""
 red_status = "not-applicable"
 reason = "tooling: gate check"

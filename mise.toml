@@ -33,6 +33,12 @@ run = "cargo fmt --all"
 [tasks.golden]
 run = "cargo run -q -p xtask -- golden compare"
 
+# Cross-target golden geometry (`design/46 §5.3`): aarch64 natively, x86_64
+# through Rosetta, wasm32 through wasmtime. Missing targets and tools are
+# violations, not skips; the matrix only passes after a human bless.
+[tasks.golden-cross]
+run = "cargo run -q -p xtask -- golden-cross"
+
 # Expensive L3/L4 step. `--in-diff` takes a diff file, not a ref, so the diff
 # is written first. `set +e` is required: mise fails fast on each command, and
 # cargo-mutants exits non-zero on missed mutants/timeouts; the gate must still

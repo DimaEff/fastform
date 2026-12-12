@@ -4,3 +4,16 @@
 # `INSTA_UPDATE=...` override possible for a human.
 [env]
 INSTA_UPDATE = { value = "no", force = false }
+
+# `wasm32-wasip1` golden matrix: `wasmtime` runs the conformance test binary.
+# The runner starts in the package root (`crates/fastform-conformance`), so the
+# committed fixtures are preopened at the guest path the test probes for.
+[target.wasm32-wasip1]
+runner = [
+  "wasmtime",
+  "run",
+  "--env",
+  "FASTFORM_TARGET",
+  "--dir",
+  "../../golden/inputs/geometry::/geometry",
+]

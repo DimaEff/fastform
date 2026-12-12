@@ -5,7 +5,12 @@
 //!
 //! Golden documents and cross-target scenarios arrive in later milestones.
 //! M0 provides the two primitive assertions every conformance test starts
-//! from: byte equality and `size_of` equality across hosts.
+//! from: byte equality and `size_of` equality across hosts. M2 adds the
+//! `.ffgeom` golden geometry and its cross-target replay harness.
+
+extern crate alloc;
+
+pub mod geometry;
 
 /// Asserts that two byte slices are byte-for-byte identical.
 ///
