@@ -4,6 +4,16 @@ run = "cargo run -q -p xtask -- verify --level l1"
 [tasks.verify-l2]
 run = "cargo run -q -p xtask -- verify --level l2"
 
+# Builds the binary the git hooks run. `xtask hooks install` copies it to
+# target/xtask-path and never builds.
+[tasks.xtask-build]
+run = "cargo build --locked -p xtask --release && cp target/release/xtask target/xtask-path"
+
+# M0 acceptance: every seeded failure test must pass, which proves each gate
+# caught its error.
+[tasks."verify:selftest"]
+run = "cargo nextest run --locked -p xtask"
+
 # Unit and integration suite. Deliberately not registered as an L1/L2 check:
 # `verify` would then run the tests, whose fixtures run `verify`, recursing.
 [tasks.test]

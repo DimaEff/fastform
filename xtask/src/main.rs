@@ -26,6 +26,14 @@ enum Command {
     Golden(xtask::golden::Args),
     /// Triage a cargo-mutants report.
     MutantsGate(xtask::mutants::Args),
+    /// Validate tasks, regenerate their index, and pick the next one.
+    Tasks(xtask::tasks::Args),
+    /// Compare generated files with the working tree.
+    Codegen(xtask::codegen::Args),
+    /// Install the checked-in git hooks.
+    Hooks(xtask::hooks::Args),
+    /// Check agent documents.
+    Agents(xtask::agents::Args),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -37,5 +45,9 @@ fn main() -> anyhow::Result<()> {
         Command::TestDiffGuard(args) => xtask::test_diff_guard::run(&args),
         Command::Golden(args) => xtask::golden::run(&args),
         Command::MutantsGate(args) => xtask::mutants::run(&args),
+        Command::Tasks(args) => xtask::tasks::run(&args),
+        Command::Codegen(args) => xtask::codegen::run(&args),
+        Command::Hooks(args) => xtask::hooks::run(&args),
+        Command::Agents(args) => xtask::agents::run(&args),
     }
 }

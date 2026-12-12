@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::{golden, manifest, test_diff_guard};
 
+pub mod agents;
 pub mod ast_grep;
 pub mod build_scripts;
 pub mod cfg;
@@ -32,6 +33,7 @@ pub mod taplo;
 pub mod typos;
 pub mod unsafe_rules;
 mod walk;
+pub mod workflows;
 
 /// The gate level a check belongs to.
 ///
@@ -111,6 +113,21 @@ pub const CHECKS: &[Check] = &[
         run: manifest::run_staged,
     },
     Check {
+        name: "agents",
+        level: Level::L1,
+        run: agents::run,
+    },
+    Check {
+        name: "tasks",
+        level: Level::L1,
+        run: crate::tasks::check,
+    },
+    Check {
+        name: "codegen",
+        level: Level::L1,
+        run: crate::codegen::check,
+    },
+    Check {
         name: "compile",
         level: Level::L2,
         run: compile::check,
@@ -159,6 +176,11 @@ pub const CHECKS: &[Check] = &[
         name: "golden",
         level: Level::L2,
         run: golden::run_check,
+    },
+    Check {
+        name: "workflows",
+        level: Level::L2,
+        run: workflows::run,
     },
 ];
 
