@@ -1,0 +1,16 @@
+fastform-math v0.1.0 (/repo/crates/fastform-math)
+└── libm feature "default"
+    ├── libm v0.2.16
+    └── libm feature "arch"
+
+fastform-api v0.1.0 (/repo/crates/fastform-api)
+└── fastform-math feature "default" (command-line)
+
+xtask v0.1.0 (/repo/xtask)
+├── serde feature "std"
+│   ├── serde v1.0.230
+│   └── serde_core feature "default"
+├── clap feature "derive"
+│   └── clap v4.6.10 (*)
+└── anyhow feature "std"
+    └── anyhow v1.0.105 (*)

@@ -1,0 +1,56 @@
+{
+  "packages": [
+    {
+      "name": "fastform-api",
+      "manifest_path": "/repo/crates/fastform-api/Cargo.toml",
+      "targets": [
+        {
+          "kind": ["lib"],
+          "src_path": "/repo/crates/fastform-api/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "name": "libc",
+      "manifest_path": "/registry/src/libc-0.2.177/Cargo.toml",
+      "targets": [
+        {
+          "kind": ["lib"],
+          "src_path": "/registry/src/libc-0.2.177/src/lib.rs"
+        },
+        {
+          "kind": ["custom-build"],
+          "src_path": "/registry/src/libc-0.2.177/build.rs"
+        }
+      ]
+    },
+    {
+      "name": "evil-crate",
+      "manifest_path": "/registry/src/evil-crate-0.1.0/Cargo.toml",
+      "targets": [
+        {
+          "kind": ["lib"],
+          "src_path": "/registry/src/evil-crate-0.1.0/src/lib.rs"
+        },
+        {
+          "kind": ["custom-build"],
+          "src_path": "/registry/src/evil-crate-0.1.0/build.rs"
+        }
+      ]
+    },
+    {
+      "name": "serde",
+      "manifest_path": "/registry/src/serde-1.0.230/Cargo.toml",
+      "targets": [
+        {
+          "kind": ["lib"],
+          "src_path": "/registry/src/serde-1.0.230/src/lib.rs"
+        },
+        {
+          "kind": ["test"],
+          "src_path": "/registry/src/serde-1.0.230/tests/test.rs"
+        }
+      ]
+    }
+  ]
+}

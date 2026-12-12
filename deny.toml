@@ -1,0 +1,47 @@
+# cargo-deny policy: advisories, licenses, bans, sources.
+#
+# Only the cargo-deny schema lives here. Default-feature and build-script
+# policy cannot be expressed by cargo-deny 0.22.3 and lives in
+# `.config/supply-chain.toml`, enforced by `xtask verify`.
+
+[graph]
+# Feature-dependent crates are checked in their default resolution; the
+# feature policy itself is `external-default-features` below plus xtask.
+all-features = false
+
+[advisories]
+# Every advisory is an error. Do not add ignores without a written reason and
+# a plan to upgrade or remove the dependency.
+ignore = []
+
+[licenses]
+# Permissive licenses only. GPL-3.0, AGPL-3.0, SSPL-1.0 and other copyleft
+# licenses are denied by omission from this list.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+# Duplicates are visible but not fatal yet; design/42 §2.6 starts with `warn`
+# and adds targeted `deny` entries for ABI-sensitive crates.
+multiple-versions = "warn"
+wildcards = "deny"
+# cargo-deny cannot separate first-party defaults from transitive ones
+# (EmbarkStudios/cargo-deny#699). The direct-dependency rule is enforced by
+# `xtask verify --only features`.
+workspace-default-features = "allow"
+external-default-features = "allow"
+
+[sources]
+# crates.io only: no git or alternative-registry dependency may enter the graph.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

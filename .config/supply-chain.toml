@@ -1,0 +1,44 @@
+# Supply-chain policy that cargo-deny cannot express itself.
+#
+# `cargo-deny` 0.22.3 has no `[features]` section and no `[bans.build]`
+# section, so default-feature and build-script allowlists live here and are
+# enforced by `xtask verify` (checks `features` and `build_scripts`).
+# See design/42 §2.6.
+
+[features]
+# Direct external packages allowed to keep their default feature set.
+# Empty on purpose: every dependency lists `default-features = false` and
+# names the features it needs (design/42 §2.6). `cargo-deny` itself only gets
+# `external-default-features = "allow"` because it cannot separate direct
+# defaults from transitive ones (#699); this list is the real gate.
+allow-default = []
+
+[build-scripts]
+# Curated allowlist of packages that ship a `build.rs`. Every entry is a
+# transitive dependency today; removing an entry fails `verify --level l2`
+# until the dependency is upgraded or replaced. Workspace crates are not
+# allowed to add a build script without an explicit edit here.
+allow = [
+  # Probes rustc features (`std::error::Error::provide`, backtrace support).
+  "anyhow",
+  # Writes the current target triple so its test helpers know the build target.
+  "assert_cmd",
+  # Detects target ABI, symbol versions, and cfg values for the platform libc.
+  "libc",
+  # Emits `rustc-check-cfg`/`rustc-cfg` flags keyed on the rustc version.
+  "proc-macro2",
+  # Emits `rustc-check-cfg`/`rustc-cfg` flags keyed on the rustc version.
+  "quote",
+  # Detects target syscall ABI and inline-assembly availability for Linux.
+  "rustix",
+  # Emits `rustc-check-cfg`/`rustc-cfg` flags keyed on the rustc version and
+  # generates the private module needed by the derive.
+  "serde",
+  # Same rustc-version probing and private-module generation as `serde`.
+  "serde_core",
+  # Same rustc-version probing plus float-parser limb-width selection.
+  "serde_json",
+  # Emits `rustc-check-cfg`/`rustc-cfg` flags keyed on the rustc version for
+  # the float formatting used by `serde_json`.
+  "zmij",
+]

@@ -12,12 +12,17 @@ use anyhow::Result;
 use serde::Serialize;
 
 pub mod ast_grep;
+pub mod build_scripts;
 pub mod cfg;
+pub mod deny;
+pub mod features;
 pub mod fmt;
 pub mod forbidden_api;
 pub mod imports;
 pub mod no_alloc;
 pub mod no_std;
+pub mod shear;
+mod supply_chain;
 pub mod taplo;
 pub mod typos;
 pub mod unsafe_rules;
@@ -100,6 +105,26 @@ pub const CHECKS: &[Check] = &[
         level: Level::L2,
         run: ast_grep::run,
     },
+    Check {
+        name: "features",
+        level: Level::L2,
+        run: features::run,
+    },
+    Check {
+        name: "build_scripts",
+        level: Level::L2,
+        run: build_scripts::run,
+    },
+    Check {
+        name: "deny",
+        level: Level::L2,
+        run: deny::check,
+    },
+    Check {
+        name: "shear",
+        level: Level::L2,
+        run: shear::check,
+    },
 ];
 
 /// A single problem found by a check.
@@ -155,7 +180,7 @@ pub fn tool_violations(rule: &'static str, root: &Path, command: &mut Command) -
 ///
 /// Some tools write findings to stdout, so stdout must not be dropped when a
 /// warning arrives on stderr.
-fn command_output(output: &std::process::Output) -> String {
+pub(crate) fn command_output(output: &std::process::Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let parts: Vec<&str> = [stderr.trim(), stdout.trim()]
