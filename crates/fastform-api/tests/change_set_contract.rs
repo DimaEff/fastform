@@ -7,13 +7,13 @@ use core::mem::size_of;
 use std::collections::BTreeMap;
 
 use fastform_api::{
-    ActorId, Base, BrushEngine, BrushResult, BrushStroke, BufferFull, ChangeRef, ChangeSet,
-    CostHint, DocView, DocumentHeader, DocumentId, EmbeddedPayload, ErrorCode, FieldPatch,
-    FrameStats, GeometryBuf, GroupPayload, ImagePayload, Mat2x3, MediaType, ObjId, ObjStamp,
-    ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef,
-    Precondition, PrefixVersion, Rect, ResourceError, ResourceId, ResourceMeta, ResourceView,
-    Sample, SampleMode, Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload,
-    UnavailableReason,
+    ActorId, Base, BrushEngine, BrushResult, BrushStroke, BufferFull, CborError, ChangeRef,
+    ChangeSet, CostHint, DocView, DocumentHeader, DocumentId, EmbeddedPayload, ErrorCode,
+    FieldPatch, FrameStats, GeometryBuf, GroupPayload, ImagePayload, MAX_CHANGESET_BYTES, Mat2x3,
+    MediaType, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch,
+    PluginId, PluginRef, Precondition, PrefixVersion, Rect, ResourceError, ResourceId,
+    ResourceMeta, ResourceView, Sample, SampleMode, Sampling, StrokePayload, StrokeStyle,
+    Tombstone, TxId, UnavailablePayload, UnavailableReason, decode_change_set, encode_change_set,
 };
 
 fn actor(value: u64) -> ActorId {
@@ -355,6 +355,74 @@ fn sample_and_unavailable_limits_are_enforced() {
     });
     let cs = change_set(Origin::User, vec![Op::Add { object }]);
     assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+}
+
+#[test]
+fn plugin_origin_may_write_only_its_own_ext_namespace() {
+    // `design/45 §5`: "чужая namespace — Denied". The host owns `User` sets,
+    // so only a plugin-origin set is restricted.
+    let id = oid(7, 2);
+    let own = PluginId::new("com.example.a").expect("a plugin id");
+    let other = PluginId::new("com.example.b").expect("a plugin id");
+    let ext = |ns: &PluginId| Op::Ext {
+        id,
+        ns: ns.clone(),
+        before: None,
+        after: Some(vec![1, 2, 3]),
+    };
+
+    let cs = change_set(Origin::Plugin(own.clone()), vec![ext(&own)]);
+    assert_eq!(cs.validate(), Ok(()));
+
+    let cs = change_set(Origin::Plugin(own), vec![ext(&other)]);
+    assert_eq!(cs.validate(), Err(ErrorCode::Denied));
+
+    let cs = change_set(Origin::User, vec![ext(&other)]);
+    assert_eq!(cs.validate(), Ok(()));
+}
+
+#[test]
+fn change_set_cbor_size_is_limited() {
+    // Two legal ~0.6 MiB payloads make a set above the 1 MiB envelope limit.
+    let payload = |bytes: usize| {
+        Payload::Unavailable(UnavailablePayload {
+            original_type: "com.example.3d".into(),
+            original_bytes: vec![0; bytes],
+            reason: UnavailableReason::UnknownType,
+            unknown: Vec::new(),
+        })
+    };
+    let object = |counter: u64| {
+        let mut object = empty_object(oid(7, counter), ObjId::ROOT);
+        object.payload = payload(600_000);
+        object
+    };
+
+    let too_big = change_set(
+        Origin::User,
+        vec![Op::Add { object: object(2) }, Op::Add { object: object(3) }],
+    );
+    assert_eq!(too_big.validate(), Ok(()), "each operation is legal");
+    assert_eq!(
+        encode_change_set(&too_big),
+        Err(CborError::LimitExceeded),
+        "the encoder must refuse a set the reader would reject"
+    );
+
+    // The reader rejects the size before parsing anything.
+    assert_eq!(
+        decode_change_set(&vec![0_u8; MAX_CHANGESET_BYTES + 1]),
+        Err(CborError::LimitExceeded)
+    );
+
+    // A single 0.6 MiB set is below the limit and still round-trips.
+    let mut object = empty_object(oid(7, 4), ObjId::ROOT);
+    object.payload = payload(600_000);
+    let ok = change_set(Origin::User, vec![Op::Add { object }]);
+    let bytes = encode_change_set(&ok).expect("a 0.6 MiB set encodes");
+    assert!(bytes.len() <= MAX_CHANGESET_BYTES);
+    let decoded = decode_change_set(&bytes).expect("the set decodes");
+    assert_eq!(encode_change_set(&decoded).expect("re-encode"), bytes);
 }
 
 #[test]

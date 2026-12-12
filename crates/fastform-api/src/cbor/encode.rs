@@ -23,7 +23,7 @@ use crate::id::{ObjId, TxId};
 use crate::patch::{Patch, PayloadPatch, SampleMode};
 use crate::resource::ResourceMeta;
 use crate::version::{InterfaceRef, PluginRef};
-use crate::{MAX_OPAQUE_BYTES, MAX_OPS, MAX_PAYLOAD_BYTES};
+use crate::{MAX_CHANGESET_BYTES, MAX_OPAQUE_BYTES, MAX_OPS, MAX_PAYLOAD_BYTES};
 
 use super::{CborError, DecodedDocument};
 
@@ -309,7 +309,8 @@ pub fn encode_document(document: &DecodedDocument) -> Result<Vec<u8>, CborError>
 /// # Errors
 ///
 /// Returns the same errors as [`encode_document`], plus
-/// [`CborError::LimitExceeded`] for more than [`MAX_OPS`] operations.
+/// [`CborError::LimitExceeded`] for more than [`MAX_OPS`] operations or an
+/// encoded set above [`MAX_CHANGESET_BYTES`].
 pub fn encode_change_set(change_set: &ChangeSet) -> Result<Vec<u8>, CborError> {
     if change_set.ops.len() > MAX_OPS {
         return Err(CborError::LimitExceeded);
@@ -358,7 +359,13 @@ pub fn encode_change_set(change_set: &ChangeSet) -> Result<Vec<u8>, CborError> {
         Ok(())
     })?;
     map.put_unknown(&change_set.unknown)?;
-    map.into_bytes()
+    let bytes = map.into_bytes()?;
+    // `design/45 §5`: one change set is at most 1 MiB of CBOR. Refuse to
+    // write a set the reader would reject.
+    if bytes.len() > MAX_CHANGESET_BYTES {
+        return Err(CborError::LimitExceeded);
+    }
+    Ok(bytes)
 }
 
 /// Writes the 16-byte `actor.to_be || counter.to_be` object id.

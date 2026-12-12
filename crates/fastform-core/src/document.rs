@@ -697,6 +697,9 @@ fn validate_tree(
 }
 
 /// Checks the numeric and size invariants of one live record.
+///
+/// `Add` and `Modify` both funnel through this check so a patch cannot leave
+/// the document in a state the encoder would refuse to save.
 pub(crate) fn validate_record(record: &ObjectRecord) -> Result<(), ApplyError> {
     let transform_finite = record.transform.m.iter().all(|value| value.is_finite());
     let Rect { x, y, w, h } = record.bounds;
@@ -714,6 +717,43 @@ pub(crate) fn validate_record(record: &ObjectRecord) -> Result<(), ApplyError> {
         if bytes.len() > MAX_OPAQUE_BYTES {
             return Err(ApplyError::LimitExceeded { limit: "ext" });
         }
+    }
+    validate_record_payload(&record.payload)
+}
+
+/// Checks the payload limits and numeric invariants of one record.
+fn validate_record_payload(payload: &Payload) -> Result<(), ApplyError> {
+    match payload {
+        Payload::Stroke(stroke) => {
+            if stroke
+                .samples
+                .len()
+                .saturating_mul(core::mem::size_of::<Sample>())
+                > MAX_PAYLOAD_BYTES
+            {
+                return Err(ApplyError::LimitExceeded { limit: "payload" });
+            }
+            if !stroke.style.size.is_finite() || !stroke.style.opacity.is_finite() {
+                return Err(ApplyError::Malformed);
+            }
+            if stroke.style.extra.len() > MAX_OPAQUE_BYTES {
+                return Err(ApplyError::LimitExceeded { limit: "style" });
+            }
+            if stroke.samples.iter().any(|sample| sample._reserved != 0.0) {
+                return Err(ApplyError::Malformed);
+            }
+        }
+        Payload::Embedded(embedded) => {
+            if embedded.settings.len() > MAX_OPAQUE_BYTES {
+                return Err(ApplyError::LimitExceeded { limit: "payload" });
+            }
+        }
+        Payload::Unavailable(unavailable) => {
+            if unavailable.original_bytes.len() > MAX_PAYLOAD_BYTES {
+                return Err(ApplyError::LimitExceeded { limit: "payload" });
+            }
+        }
+        Payload::Image(_) | Payload::Group(_) => {}
     }
     Ok(())
 }

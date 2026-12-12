@@ -23,6 +23,14 @@ pub const CHANGESET_SCHEMA_V1: u16 = 1;
 /// The maximum number of operations in one change set.
 pub const MAX_OPS: usize = 4096;
 
+/// The maximum encoded `CBOR` size of one change set.
+///
+/// `design/45 §5` fixes the envelope at 1 MiB: a larger set is
+/// [`ErrorCode::LimitExceeded`] and is never partially applied. The encoder
+/// refuses to write such a set so a Rust host cannot produce a file the reader
+/// rejects.
+pub const MAX_CHANGESET_BYTES: usize = 1_048_576;
+
 /// One atomic set of document changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChangeSet {
@@ -65,8 +73,9 @@ impl ChangeSet {
     /// [`ErrorCode::Protocol`] for `seq == 0`, [`ErrorCode::LimitExceeded`]
     /// for a count or size above the limit, [`ErrorCode::Malformed`] for an
     /// invalid field combination, [`ErrorCode::Denied`] when an `Add` id
-    /// belongs to another actor, and [`ErrorCode::Conflict`] when a removal
-    /// leaves a live child inside the set.
+    /// belongs to another actor or a plugin writes a foreign `Ext` namespace,
+    /// and [`ErrorCode::Conflict`] when a removal leaves a live child inside
+    /// the set.
     pub fn validate(&self) -> Result<(), ErrorCode> {
         if self.schema != CHANGESET_SCHEMA_V1 {
             return Err(ErrorCode::Unsupported);
@@ -273,9 +282,19 @@ impl Op {
                 Ok(())
             }
             Self::Ext {
-                id, before, after, ..
+                id,
+                ns,
+                before,
+                after,
             } => {
                 validate_object_id(*id)?;
+                // `design/45 §5`: a plugin may write only its own namespace;
+                // the host decides `User`/`Undo`/`Redo` namespaces.
+                if let Origin::Plugin(owner) = origin
+                    && owner != ns
+                {
+                    return Err(ErrorCode::Denied);
+                }
                 if let Some(bytes) = before {
                     validate_opaque(bytes)?;
                 }

@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 
 use fastform_api::{
-    ActorId, ActorRecord, Base, ChangeSet, DocView, DocumentHeader, DocumentId, FieldPatch,
+    ActorId, ActorRecord, Base, ChangeSet, Color, DocView, DocumentHeader, DocumentId, FieldPatch,
     GroupPayload, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload,
-    PluginId, Rect, TxId,
+    PayloadPatch, PluginId, PluginRef, PrefixVersion, Rect, Sample, SampleMode, StrokePayload,
+    StrokeStyle, TxId, decode_document, encode_document,
 };
 use fastform_core::{ApplyError, Document};
 use proptest::prelude::*;
@@ -70,6 +71,37 @@ fn object(counter: u64, parent: ObjId, pos: &str) -> ObjectRecord {
     group_object(id, parent, pos)
 }
 
+fn stroke_record(counter: u64, pos: &str, samples: Vec<Sample>) -> ObjectRecord {
+    ObjectRecord {
+        id: ObjId::new(local(), counter).expect("counter is at least 2"),
+        parent: ObjId::ROOT,
+        pos: key(pos),
+        at: ObjStamp {
+            lamport: 1,
+            actor: local(),
+        },
+        transform: Mat2x3::IDENTITY,
+        bounds: Rect::new(0.0, 0.0, 1.0, 1.0),
+        payload: Payload::Stroke(StrokePayload {
+            brush: PluginRef {
+                id: PluginId::new("com.example.brush").expect("a plugin id"),
+                version: PrefixVersion::new(1, 0, 0),
+            },
+            seed: 7,
+            samples,
+            style: StrokeStyle {
+                size: 2.0,
+                color: Color(0x1122_3344),
+                opacity: 1.0,
+                extra: Vec::new(),
+            },
+            unknown: Vec::new(),
+        }),
+        ext: BTreeMap::new(),
+        unknown: Vec::new(),
+    }
+}
+
 /// The inverse of `at` is not defined: it is a last-write stamp, so a canonical
 /// comparison ignores it and keeps the document content only.
 fn canonical(doc: &Document) -> Vec<ObjectRecord> {
@@ -89,6 +121,16 @@ fn canonical(doc: &Document) -> Vec<ObjectRecord> {
 }
 
 fn change_set(doc: &Document, seq: u64, start_op: u64, ops: Vec<Op>) -> ChangeSet {
+    change_set_with_origin(doc, seq, start_op, Origin::User, ops)
+}
+
+fn change_set_with_origin(
+    doc: &Document,
+    seq: u64,
+    start_op: u64,
+    origin: Origin,
+    ops: Vec<Op>,
+) -> ChangeSet {
     let lamport = doc
         .header()
         .frontier
@@ -110,7 +152,7 @@ fn change_set(doc: &Document, seq: u64, start_op: u64, ops: Vec<Op>) -> ChangeSe
             deps: doc.header().frontier.clone(),
         },
         start_op,
-        origin: Origin::User,
+        origin,
         gesture: None,
         pre: Vec::new(),
         ops,
@@ -362,6 +404,236 @@ fn a_plain_add_over_a_tombstone_conflicts() {
     assert_eq!(doc.apply(&again), Err(ApplyError::Conflict));
     assert_eq!(canonical(&doc), before);
     assert_eq!(doc.object_count(), 0);
+}
+
+#[test]
+fn modify_revalidates_the_resulting_record() {
+    let mut doc = empty_doc();
+    let group = object(2, ObjId::ROOT, "A");
+    let id = group.id;
+    let seed = change_set(&doc, 1, 2, vec![Op::Add { object: group }]);
+    doc.apply(&seed).expect("seed set applies");
+    let before = canonical(&doc);
+    let generation = doc.generation();
+
+    let negative_bounds = change_set(
+        &doc,
+        2,
+        3,
+        vec![Op::Modify {
+            id,
+            patch: Patch {
+                fields: vec![FieldPatch::Bounds(Rect::new(0.0, 0.0, -1.0, 1.0))],
+            },
+        }],
+    );
+    assert_eq!(doc.apply(&negative_bounds), Err(ApplyError::Malformed));
+    assert_eq!(canonical(&doc), before);
+    assert_eq!(doc.generation(), generation);
+
+    let nan_transform = Mat2x3::new([f32::NAN, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    let nan_transform = change_set(
+        &doc,
+        2,
+        3,
+        vec![Op::Modify {
+            id,
+            patch: Patch {
+                fields: vec![FieldPatch::Transform(nan_transform)],
+            },
+        }],
+    );
+    assert_eq!(doc.apply(&nan_transform), Err(ApplyError::Malformed));
+    assert_eq!(canonical(&doc), before);
+    assert_eq!(doc.generation(), generation);
+
+    let stroke = stroke_record(3, "B", Vec::new());
+    let stroke_id = stroke.id;
+    let add_stroke = change_set(&doc, 2, 3, vec![Op::Add { object: stroke }]);
+    doc.apply(&add_stroke).expect("the stroke adds");
+    let before = canonical(&doc);
+    let generation = doc.generation();
+
+    let infinite_style = change_set(
+        &doc,
+        3,
+        4,
+        vec![Op::Modify {
+            id: stroke_id,
+            patch: Patch {
+                fields: vec![FieldPatch::StrokeStyle(StrokeStyle {
+                    size: f32::INFINITY,
+                    color: Color(0x1122_3344),
+                    opacity: 1.0,
+                    extra: Vec::new(),
+                })],
+            },
+        }],
+    );
+    assert_eq!(doc.apply(&infinite_style), Err(ApplyError::Malformed));
+    assert_eq!(canonical(&doc), before);
+    assert_eq!(doc.generation(), generation);
+}
+
+fn samples_patch(samples: Vec<Sample>, mode: SampleMode) -> Patch {
+    Patch {
+        fields: vec![FieldPatch::Payload(PayloadPatch::StrokeSamples {
+            samples,
+            mode,
+        })],
+    }
+}
+
+#[test]
+fn a_stroke_samples_patch_cannot_grow_past_the_payload_limit() {
+    let mut doc = empty_doc();
+    let limit = fastform_api::MAX_PAYLOAD_BYTES / core::mem::size_of::<Sample>();
+    let full = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); limit];
+    let record = stroke_record(2, "A", full.clone());
+    let id = record.id;
+    let add = change_set(&doc, 1, 2, vec![Op::Add { object: record }]);
+    doc.apply(&add).expect("a stroke of exactly 1 MiB adds");
+    let before = canonical(&doc);
+    let generation = doc.generation();
+
+    let append_one = change_set(
+        &doc,
+        2,
+        3,
+        vec![Op::Modify {
+            id,
+            patch: samples_patch(
+                vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 1)],
+                SampleMode::Append,
+            ),
+        }],
+    );
+    assert!(
+        matches!(
+            doc.apply(&append_one),
+            Err(ApplyError::LimitExceeded { limit: "payload" })
+        ),
+        "appending one sample must exceed the 1 MiB payload limit"
+    );
+    assert_eq!(canonical(&doc), before);
+    assert_eq!(doc.generation(), generation);
+
+    let replace = change_set(
+        &doc,
+        2,
+        3,
+        vec![Op::Modify {
+            id,
+            patch: samples_patch(full, SampleMode::Replace),
+        }],
+    );
+    doc.apply(&replace).expect("exactly 1 MiB still applies");
+
+    let over = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); limit + 1];
+    let replace_over = change_set(
+        &doc,
+        3,
+        4,
+        vec![Op::Modify {
+            id,
+            patch: samples_patch(over, SampleMode::Replace),
+        }],
+    );
+    assert!(
+        matches!(
+            doc.apply(&replace_over),
+            Err(ApplyError::LimitExceeded { .. })
+        ),
+        "one sample above the limit must be rejected"
+    );
+}
+
+#[test]
+fn a_small_stroke_samples_patch_round_trips() {
+    let mut doc = empty_doc();
+    let record = stroke_record(2, "A", vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0)]);
+    let id = record.id;
+    let add = change_set(&doc, 1, 2, vec![Op::Add { object: record }]);
+    doc.apply(&add).expect("the small stroke adds");
+
+    let append = change_set(
+        &doc,
+        2,
+        3,
+        vec![Op::Modify {
+            id,
+            patch: samples_patch(
+                vec![Sample::new(1.0, 1.0, 0.5, 0.0, 0.0, 1)],
+                SampleMode::Append,
+            ),
+        }],
+    );
+    doc.apply(&append).expect("a small append applies");
+    let decoded = doc.to_decoded().0;
+    let bytes = encode_document(&decoded).expect("the patched document encodes");
+    assert_eq!(
+        decode_document(&bytes).expect("the patched document decodes"),
+        decoded
+    );
+}
+
+#[test]
+fn a_plugin_cannot_write_a_foreign_ext_namespace() {
+    let mut doc = empty_doc();
+    let record = object(2, ObjId::ROOT, "A");
+    let id = record.id;
+    let seed = change_set(&doc, 1, 2, vec![Op::Add { object: record }]);
+    doc.apply(&seed).expect("seed set applies");
+    let before = canonical(&doc);
+    let generation = doc.generation();
+
+    let own = PluginId::new("com.example.own").expect("a plugin id");
+    let other = PluginId::new("com.example.other").expect("a plugin id");
+
+    let foreign = change_set_with_origin(
+        &doc,
+        2,
+        3,
+        Origin::Plugin(own.clone()),
+        vec![Op::Ext {
+            id,
+            ns: other.clone(),
+            before: None,
+            after: Some(vec![1, 2, 3]),
+        }],
+    );
+    assert_eq!(doc.apply(&foreign), Err(ApplyError::Denied));
+    assert_eq!(canonical(&doc), before);
+    assert_eq!(doc.generation(), generation);
+
+    let own_write = change_set_with_origin(
+        &doc,
+        2,
+        3,
+        Origin::Plugin(own.clone()),
+        vec![Op::Ext {
+            id,
+            ns: own,
+            before: None,
+            after: Some(vec![4, 5, 6]),
+        }],
+    );
+    doc.apply(&own_write)
+        .expect("a plugin may write its own namespace");
+
+    let user_write = change_set(
+        &doc,
+        3,
+        4,
+        vec![Op::Ext {
+            id,
+            ns: other,
+            before: None,
+            after: Some(vec![7]),
+        }],
+    );
+    doc.apply(&user_write)
+        .expect("a user set may write any namespace");
 }
 
 /// Builds a valid base-62 key from a number, so random operations always carry

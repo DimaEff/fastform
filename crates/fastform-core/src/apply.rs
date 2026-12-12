@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 
 use fastform_api::{
     ActorId, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, FieldPatch, MAX_OPAQUE_BYTES, MAX_OPS,
-    ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId,
-    Precondition, SampleMode,
+    MAX_PAYLOAD_BYTES, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload,
+    PayloadPatch, PluginId, Precondition, Sample, SampleMode,
 };
 
 use crate::document::{Document, MAX_DEPTH, validate_record};
@@ -248,6 +248,13 @@ impl<'a> Txn<'a> {
             Op::Modify { id, patch } => self.modify(*id, patch, lamport, actor),
             Op::Move { id, parent, pos } => self.move_object(*id, *parent, pos, lamport, actor),
             Op::Ext { id, ns, after, .. } => {
+                // Defense in depth: `ChangeSet::validate` already rejects this,
+                // but `apply` must not trust a set it did not validate.
+                if let Origin::Plugin(owner) = origin
+                    && owner != ns
+                {
+                    return Err(ApplyError::Denied);
+                }
                 self.ext_update(*id, ns, after.as_ref(), lamport, actor)
             }
         }
@@ -463,6 +470,10 @@ impl<'a> Txn<'a> {
             }
         }
         record.at = ObjStamp { lamport, actor };
+        // `Modify` is the only way to change transform, bounds, style and
+        // payload after `Add`, so the post-state must pass the same checks as
+        // an added record.
+        validate_record(&record)?;
         let parent = record.parent;
         self.objects.insert(id, Some(record));
         if reordered {
@@ -575,12 +586,24 @@ fn apply_payload_patch(
     patch: &PayloadPatch,
 ) -> Result<PayloadPatch, ApplyError> {
     match patch {
-        // `design/46 §1.5`: a samples patch is always a full replacement; the
-        // wire keeps `mode` for forward compatibility, but M2 ignores it.
-        PayloadPatch::StrokeSamples { samples, .. } => {
+        // `design/46 §1.5`: the samples patch is applied as a full
+        // replacement; the wire keeps `mode` for forward compatibility. The
+        // limit is checked over the declared result, so an `Append` can never
+        // grow the stroke past 1 MiB.
+        PayloadPatch::StrokeSamples { samples, mode } => {
             let Payload::Stroke(stroke) = payload else {
                 return Err(ApplyError::Conflict);
             };
+            let result_len = match mode {
+                SampleMode::Append => stroke.samples.len().checked_add(samples.len()),
+                SampleMode::Replace => Some(samples.len()),
+            };
+            let Some(result_len) = result_len else {
+                return Err(ApplyError::LimitExceeded { limit: "payload" });
+            };
+            if result_len.saturating_mul(core::mem::size_of::<Sample>()) > MAX_PAYLOAD_BYTES {
+                return Err(ApplyError::LimitExceeded { limit: "payload" });
+            }
             let before = core::mem::take(&mut stroke.samples);
             stroke.samples.clone_from(samples);
             Ok(PayloadPatch::StrokeSamples {

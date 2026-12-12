@@ -14,7 +14,8 @@ use fastform_math::{Mat2x3, Rect};
 
 use crate::Unknown;
 use crate::changeset::{
-    Base, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, MAX_OPS, Op, Origin, Precondition,
+    Base, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, MAX_CHANGESET_BYTES, MAX_OPS, Op, Origin,
+    Precondition,
 };
 use crate::document::{
     ActorRecord, DocumentHeader, EmbeddedPayload, GroupPayload, ImagePayload, ObjStamp,
@@ -1129,9 +1130,14 @@ fn decode_tombstone(reader: &mut Reader<'_>) -> Result<Tombstone, CborError> {
 ///
 /// # Errors
 ///
-/// Returns [`CborError::Unsupported`] for a schema other than
+/// Returns [`CborError::LimitExceeded`] for input above
+/// [`MAX_CHANGESET_BYTES`], [`CborError::Unsupported`] for a schema other than
 /// [`CHANGESET_SCHEMA_V1`], and the same errors as [`decode_document`].
 pub fn decode_change_set(bytes: &[u8]) -> Result<ChangeSet, CborError> {
+    // `design/45 §5`: reject an oversized set before parsing anything.
+    if bytes.len() > MAX_CHANGESET_BYTES {
+        return Err(CborError::LimitExceeded);
+    }
     cbor2::validate_slice(bytes).map_err(|_| CborError::Malformed)?;
     let mut reader = Reader::new(bytes);
     let len = reader.map_len()?;

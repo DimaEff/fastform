@@ -89,7 +89,8 @@ pub use cbor::{
     encode_change_set, encode_container, encode_document,
 };
 pub use changeset::{
-    Base, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, MAX_OPS, Op, Origin, Precondition,
+    Base, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, MAX_CHANGESET_BYTES, MAX_OPS, Op, Origin,
+    Precondition,
 };
 pub use document::{
     ActorRecord, DocumentHeader, EmbeddedPayload, GroupPayload, ImagePayload, ObjStamp,
