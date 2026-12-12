@@ -30,6 +30,17 @@ run = "cargo nextest run --workspace --locked"
 [tasks.fmt]
 run = "cargo fmt --all"
 
+# M2 demo (plan/57 Task 7): the iPad slice of the C ABI. `apps/ios` is outside
+# the Cargo workspace, so the static library is copied into the Xcode project
+# by this task; Xcode never invokes cargo itself (AGENTS.md).
+[tasks.ios-ffi]
+description = "Build libfastform_ffi.a for the iPad and copy it into apps/ios/Vendor"
+run = """
+cargo build --locked -p fastform-ffi --release --target aarch64-apple-ios
+mkdir -p apps/ios/Vendor
+cp target/aarch64-apple-ios/release/libfastform_ffi.a apps/ios/Vendor/libfastform_ffi.a
+"""
+
 [tasks.golden]
 run = "cargo run -q -p xtask -- golden compare"
 

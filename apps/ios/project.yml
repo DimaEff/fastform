@@ -1,0 +1,49 @@
+# xcodegen 2.46 project for the M2 iPad demo (plan/57 Task 7).
+#
+# `apps/ios` is outside the Cargo workspace. The Rust static library is built
+# by `mise run ios-ffi` into `Vendor/`, never by an Xcode script phase
+# (AGENTS.md forbids a direct `cargo` invocation from Xcode).
+name: FastFormDemo
+
+options:
+  bundleIdPrefix: dev.fastform
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "27.2"
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: A68XWF77X2
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "27.2"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+targets:
+  FastFormDemo:
+    type: application
+    platform: iOS
+    deploymentTarget: "27.2"
+    sources:
+      - path: Sources
+      - path: Bridging
+      - path: Assets.xcassets
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.fastform.spike
+        PRODUCT_NAME: FastFormDemo
+        INFOPLIST_FILE: Support/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Bridging/FastForm-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../../contracts/ffi
+        LIBRARY_SEARCH_PATHS:
+          - $(SRCROOT)/Vendor
+        OTHER_LDFLAGS:
+          - -lfastform_ffi
+        TARGETED_DEVICE_FAMILY: "2"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        GENERATE_INFOPLIST_FILE: NO
+    scheme:
+      testTargets: []
