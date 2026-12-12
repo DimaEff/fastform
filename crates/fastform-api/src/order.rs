@@ -146,10 +146,17 @@ impl OrderKey {
         if common == left.len() {
             // `left` is a strict prefix of `right`.
             let right_index = position(right[common]).ok_or(OrderKeyError::InvalidOrder)?;
-            if right_index == 0 {
-                return Err(OrderKeyError::Exhausted);
-            }
             let mut bytes = left.to_vec();
+            if right_index == 0 {
+                // Only `left + "0"` can follow `left` immediately. If that is
+                // exactly `right`, nothing fits; otherwise `left + "0"` is a
+                // strict prefix of `right` and therefore between the bounds.
+                if common + 1 == right.len() {
+                    return Err(OrderKeyError::Exhausted);
+                }
+                bytes.push(b'0');
+                return Self::from_generated(bytes);
+            }
             bytes.push(digit(right_index / 2));
             return Self::from_generated(bytes);
         }
@@ -179,9 +186,30 @@ pub enum OrderKeyError {
 #[cfg(test)]
 mod tests {
     use super::{OrderKey, OrderKeyError};
+    use alloc::vec::Vec;
 
     fn key(bytes: &[u8]) -> OrderKey {
         OrderKey::parse(bytes).expect("valid fixture key")
+    }
+
+    /// Every non-empty key of length `1..=max_len` over the seeded alphabet
+    /// `{0, 1, z}`.
+    fn keys_up_to(max_len: usize) -> Vec<Vec<u8>> {
+        let mut all = Vec::new();
+        let mut level: Vec<Vec<u8>> = alloc::vec![Vec::new()];
+        for _ in 0..max_len {
+            let mut next = Vec::new();
+            for prefix in &level {
+                for &byte in b"01z" {
+                    let mut candidate = prefix.clone();
+                    candidate.push(byte);
+                    next.push(candidate);
+                }
+            }
+            all.extend(next.iter().cloned());
+            level = next;
+        }
+        all
     }
 
     #[test]
@@ -252,6 +280,60 @@ mod tests {
             OrderKey::between(None, Some(&zero)),
             Err(OrderKeyError::Exhausted)
         );
+    }
+
+    #[test]
+    fn prefix_then_zero_has_room_unless_zero_is_the_last_byte() {
+        assert_eq!(
+            OrderKey::between(Some(&key(b"a")), Some(&key(b"a00")))
+                .expect("a0 is between")
+                .as_bytes(),
+            b"a0"
+        );
+        assert_eq!(
+            OrderKey::between(None, Some(&key(b"00")))
+                .expect("0 is between")
+                .as_bytes(),
+            b"0"
+        );
+        assert_eq!(
+            OrderKey::between(Some(&key(b"a")), Some(&key(b"a0"))),
+            Err(OrderKeyError::Exhausted)
+        );
+    }
+
+    #[test]
+    fn seeded_pairs_have_a_middle_or_provably_none() {
+        let keys = keys_up_to(4);
+        let oracle = keys_up_to(5);
+        for left in &keys {
+            for right in &keys {
+                if left >= right {
+                    continue;
+                }
+                let a = key(left);
+                let b = key(right);
+                match OrderKey::between(Some(&a), Some(&b)) {
+                    Ok(middle) => {
+                        assert!(a < middle, "{a:?} < {middle:?} < {b:?}");
+                        assert!(middle < b, "{a:?} < {middle:?} < {b:?}");
+                    }
+                    Err(OrderKeyError::Exhausted) => {
+                        let witness = oracle.iter().find(|candidate| {
+                            left.as_slice() < candidate.as_slice()
+                                && candidate.as_slice() < right.as_slice()
+                        });
+                        assert!(
+                            witness.is_none(),
+                            "between({a:?}, {b:?}) exhausted but {witness:?} fits"
+                        );
+                    }
+                    Err(OrderKeyError::InvalidOrder) => {
+                        panic!("ordered pair {a:?} < {b:?} was rejected");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
