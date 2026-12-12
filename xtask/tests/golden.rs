@@ -95,6 +95,9 @@ fn manifest_is_sorted_and_excludes_itself() {
     write(&dir.path().join("b.txt"), "b");
     write(&dir.path().join("a.txt"), "a");
     write(&dir.path().join("nested/c.txt"), "c");
+    // The root README is documentation; a nested README is data.
+    write(&dir.path().join("README.md"), "docs");
+    write(&dir.path().join("nested/README.md"), "data");
     let manifest = manifest(dir.path());
 
     xtask::golden::write_manifest(dir.path(), &manifest).unwrap();
@@ -107,13 +110,48 @@ fn manifest_is_sorted_and_excludes_itself() {
             path.to_owned()
         })
         .collect::<Vec<_>>();
-    assert_eq!(paths, ["a.txt", "b.txt", "nested/c.txt"]);
+    assert_eq!(
+        paths,
+        ["a.txt", "b.txt", "nested/README.md", "nested/c.txt"]
+    );
+    assert!(
+        !paths.iter().any(|path| path == "README.md"),
+        "the golden root README is documentation, not data"
+    );
     assert!(
         !lines(&manifest)
             .iter()
             .any(|line| line.contains("manifest.blake3")),
         "the manifest must not hash itself"
     );
+}
+
+#[test]
+fn editing_root_readme_does_not_fail_compare() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("README.md"), "docs v1");
+    write(&dir.path().join("inputs/a.txt"), "one");
+    let manifest = manifest(dir.path());
+    xtask::golden::write_manifest(dir.path(), &manifest).unwrap();
+
+    write(&dir.path().join("README.md"), "docs v2, edited by a human");
+
+    xtask::golden::compare(dir.path(), &manifest).unwrap();
+}
+
+#[test]
+fn editing_nested_readme_still_fails_compare() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("README.md"), "docs");
+    write(&dir.path().join("inputs/README.md"), "data v1");
+    let manifest = manifest(dir.path());
+    xtask::golden::write_manifest(dir.path(), &manifest).unwrap();
+
+    write(&dir.path().join("inputs/README.md"), "data v2");
+
+    let error = xtask::golden::compare(dir.path(), &manifest).unwrap_err();
+    assert!(error.to_string().contains("inputs/README.md"), "{error}");
+    assert!(error.to_string().contains("changed"), "{error}");
 }
 
 #[test]
@@ -178,6 +216,30 @@ fn cli_bless_allows_human_and_compare_passes() {
         .env_remove("CI")
         .assert()
         .success();
+}
+
+#[test]
+fn verify_golden_check_catches_changed_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let golden = dir.path().join("golden");
+    write(&golden.join("inputs/a.txt"), "one");
+    write(&golden.join("README.md"), "docs");
+    xtask::golden::write_manifest(&golden, &golden.join("manifest.blake3")).unwrap();
+
+    xtask()
+        .args(["verify", "--only", "golden", "--root"])
+        .arg(dir.path())
+        .assert()
+        .success();
+
+    write(&golden.join("inputs/a.txt"), "two");
+    xtask()
+        .args(["verify", "--only", "golden", "--root"])
+        .arg(dir.path())
+        .assert()
+        .code(1)
+        .stderr(contains("golden"))
+        .stderr(contains("inputs/a.txt"));
 }
 
 #[test]

@@ -11,7 +11,7 @@ use std::process::Command;
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::{manifest, test_diff_guard};
+use crate::{golden, manifest, test_diff_guard};
 
 pub mod ast_grep;
 pub mod build_scripts;
@@ -154,6 +154,11 @@ pub const CHECKS: &[Check] = &[
         name: "test_diff_guard",
         level: Level::L2,
         run: test_diff_guard::run_main,
+    },
+    Check {
+        name: "golden",
+        level: Level::L2,
+        run: golden::run_check,
     },
 ];
 

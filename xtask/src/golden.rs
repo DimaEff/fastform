@@ -16,17 +16,23 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use walkdir::WalkDir;
 
+use crate::checks::Violation;
+
 /// Default directory whose files the manifest covers.
 pub const DEFAULT_ROOT: &str = "golden";
 
 /// Manifest file name inside the golden root.
 pub const MANIFEST_NAME: &str = "manifest.blake3";
 
+/// Documentation at the golden root; it explains the format and is not data.
+pub const ROOT_DOC_NAME: &str = "README.md";
+
 /// Result of walking a golden tree: path to BLAKE3, both keyed by the
 /// repository-relative path with `/` separators.
 type Entries = BTreeMap<String, String>;
 
-/// Writes a manifest for every file under `root`, excluding `manifest` itself.
+/// Writes a manifest for every data file under `root`, excluding `manifest`
+/// itself and the golden root's `README.md` documentation.
 ///
 /// Returns the number of hashed files.
 ///
@@ -85,6 +91,33 @@ pub fn compare(root: &Path, manifest: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// L2 registry check: compare `<root>/golden` with its manifest.
+///
+/// This is intentionally the same code the CLI runs, so the gate and
+/// `xtask golden compare` cannot disagree.
+#[must_use]
+pub fn check(root: &Path) -> Vec<Violation> {
+    let golden_root = root.join(DEFAULT_ROOT);
+    let manifest = golden_root.join(MANIFEST_NAME);
+    match compare(&golden_root, &manifest) {
+        Ok(()) => Vec::new(),
+        Err(error) => vec![Violation {
+            path: error.to_string().into(),
+            line: 0,
+            rule: "golden",
+        }],
+    }
+}
+
+/// Registry adapter with the uniform check signature.
+///
+/// # Errors
+///
+/// Never fails; findings are violations.
+pub fn run_check(root: &Path) -> Result<Vec<Violation>> {
+    Ok(check(root))
 }
 
 /// Whether `bless` may rewrite the manifest, using `get` for the environment.
@@ -178,7 +211,7 @@ fn hash_tree(root: &Path, manifest: &Path) -> Result<Entries> {
             "{}: golden data must be regular files, not symlinks or devices",
             entry.path().display()
         );
-        if same_file(entry.path(), manifest) {
+        if same_file(entry.path(), manifest) || is_root_doc(root, entry.path()) {
             continue;
         }
         let path = relative_path(root, entry.path())?;
@@ -237,6 +270,14 @@ fn absolute(path: &Path) -> PathBuf {
     } else {
         std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
     }
+}
+
+/// Whether `path` is the documentation at the golden root.
+///
+/// Only `<root>/README.md` is exempt. A `README.md` nested in `inputs/`,
+/// `documents/`, or `images/` is golden data like any other file.
+fn is_root_doc(root: &Path, path: &Path) -> bool {
+    path == root.join(ROOT_DOC_NAME)
 }
 
 /// Whether two paths name the same file, resolving the manifest when it exists.

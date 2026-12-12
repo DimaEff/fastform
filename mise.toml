@@ -6,3 +6,14 @@ run = "cargo run -q -p xtask -- verify --level l2"
 
 [tasks.fmt]
 run = "cargo fmt --all"
+
+[tasks.golden]
+run = "cargo run -q -p xtask -- golden compare"
+
+# Expensive L3/L4 step: it writes mutants.out/outcomes.json, which
+# `mise run mutants-gate` then triages. Never part of verify/verify-l2.
+[tasks.mutants]
+run = "cargo mutants --in-diff main"
+
+[tasks.mutants-gate]
+run = "cargo run -q -p xtask -- mutants-gate"
