@@ -1,11 +1,13 @@
 //! JSON Schema artifacts generated from the Rust contract types.
 //!
 //! Schemas are JSON Schema 2020-12, key-sorted, with a stable `$id` and
-//! `$comment`. `generated.json` records the schema hash so a consumer can pin
-//! the exact bytes. `xtask codegen --check` renders these bytes in memory and
-//! compares them with the committed files.
+//! `$comment`. `generated.json` records the schema hashes and the hashes of
+//! the handwritten CDDL oracles, so a consumer can pin the exact contract
+//! bytes. `xtask codegen --check` renders these bytes in memory and compares
+//! them with the committed files.
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use schemars::{Schema, schema_for};
 use serde_json::{Map, Value, json};
@@ -27,6 +29,9 @@ pub const LOCK_SCHEMA_FILE: &str = "lock.schema.json";
 /// File name of the generated-artifact registry.
 pub const GENERATED_FILE: &str = "generated.json";
 
+/// Handwritten CDDL oracles listed in `generated.json` but never generated.
+pub const CDDL_FILES: [&str; 2] = ["changeset.cddl", "document.cddl"];
+
 /// The `plugin.toml` JSON Schema.
 #[must_use]
 pub fn plugin_schema() -> String {
@@ -45,47 +50,61 @@ pub fn lock_schema() -> String {
     render(schema_for!(Lock), "lock")
 }
 
-/// Every generated schema plus the artifact registry, as repository-relative
-/// paths and their exact bytes.
+/// Every generated artifact, as repository-relative paths and exact bytes.
 ///
-/// The order is stable so two runs are directly comparable.
-#[must_use]
-pub fn generated_files() -> Vec<(PathBuf, String)> {
+/// `root` is needed only to hash the handwritten CDDL oracles into
+/// `generated.json`. The order is stable so two runs are directly comparable.
+///
+/// # Errors
+///
+/// Returns the filesystem error when a CDDL oracle cannot be read.
+pub fn generated_files(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
     let plugin = plugin_schema();
     let config = config_schema();
     let lock = lock_schema();
-    let generated = registry_json(&plugin, &config, &lock);
-    vec![
+    let generated = registry_json(root, &plugin, &config, &lock)?;
+    Ok(vec![
         (schema_path(PLUGIN_SCHEMA_FILE), plugin),
         (schema_path(CONFIG_SCHEMA_FILE), config),
         (schema_path(LOCK_SCHEMA_FILE), lock),
         (schema_path(GENERATED_FILE), generated),
-    ]
+    ])
 }
 
 /// The generated-artifact registry.
 ///
-/// The registry is a pure function of the schemas, so `xtask codegen --check`
-/// detects a hand edit of either the schemas or the registry.
-#[must_use]
-pub fn generated_json() -> String {
-    registry_json(&plugin_schema(), &config_schema(), &lock_schema())
+/// The registry is a pure function of the schemas and the committed CDDL, so
+/// `xtask codegen --check` detects a hand edit of any of them.
+///
+/// # Errors
+///
+/// Returns the filesystem error when a CDDL oracle cannot be read.
+pub fn generated_json(root: &Path) -> io::Result<String> {
+    registry_json(root, &plugin_schema(), &config_schema(), &lock_schema())
 }
 
 /// Renders the registry from already-rendered schema texts.
-fn registry_json(plugin: &str, config: &str, lock: &str) -> String {
+fn registry_json(root: &Path, plugin: &str, config: &str, lock: &str) -> io::Result<String> {
     let mut schemas = Map::new();
     for (name, text) in [("plugin", plugin), ("config", config), ("lock", lock)] {
         let mut entry = Map::new();
         entry.insert("id".to_owned(), json!(schema_id(name)));
-        entry.insert("sha256".to_owned(), json!(sha256_hex(text)));
+        entry.insert("sha256".to_owned(), json!(sha256_hex(text.as_bytes())));
         schemas.insert(name.to_owned(), Value::Object(entry));
     }
+
+    let mut handwritten = Map::new();
+    for file in CDDL_FILES {
+        let bytes = std::fs::read(root.join(schema_path(file)))?;
+        handwritten.insert(file.to_owned(), json!(sha256_hex(&bytes)));
+    }
+
     let registry = json!({
         "schema_version": CONTRACT_VERSION,
         "schemas": Value::Object(schemas),
+        "handwritten": Value::Object(handwritten),
     });
-    pretty(&registry)
+    Ok(pretty(&registry))
 }
 
 /// Renders one schema with its `$id`, `$comment` and TOML-safe integer bounds.
@@ -117,17 +136,26 @@ fn pretty(value: &Value) -> String {
     text
 }
 
-/// Every `integer` schema gets a `maximum` that TOML can express.
+/// Gives every `integer` schema a `maximum` the Rust type and TOML both
+/// allow.
 ///
-/// TOML integers are `i64`; a `u64` bound of `18446744073709551615` would
-/// advertise values the file format cannot represent.
+/// TOML integers are `i64`, so `u64` clamps to `i64::MAX`; narrower types
+/// keep their own bound (`u32` stays `4294967295`). A float `maximum` that is
+/// integral and in range is normalized to an integer.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the float branch checks integrality and the i64 range before casting"
+)]
 fn clamp_integer_maximums(value: &mut Value) {
     match value {
         Value::Object(object) => {
-            if object.get("type") == Some(&Value::String("integer".to_owned())) {
-                let fits = object.get("maximum").and_then(Value::as_i64).is_some();
-                if !fits {
-                    object.insert("maximum".to_owned(), json!(i64::MAX));
+            if object.get("type").and_then(Value::as_str) == Some("integer") {
+                let limit = maximum_for_format(object.get("format").and_then(Value::as_str));
+                let maximum = object.get("maximum").and_then(normalized_maximum);
+                let normalized = maximum.map_or(limit, |maximum| maximum.min(limit));
+                if object.get("maximum").and_then(Value::as_i64) != Some(normalized) {
+                    object.insert("maximum".to_owned(), json!(normalized));
                 }
             }
             for item in object.values_mut() {
@@ -143,7 +171,43 @@ fn clamp_integer_maximums(value: &mut Value) {
     }
 }
 
-/// SHA-256 of a schema text, lowercase hexadecimal.
-fn sha256_hex(text: &str) -> String {
-    hex(&Sha256::digest(text.as_bytes()))
+/// The largest value a JSON Schema `format` can carry within TOML.
+fn maximum_for_format(format: Option<&str>) -> i64 {
+    match format {
+        Some("uint8") => i64::from(u8::MAX),
+        Some("uint16") => i64::from(u16::MAX),
+        Some("uint32") => i64::from(u32::MAX),
+        Some("int8") => i64::from(i8::MAX),
+        Some("int16") => i64::from(i16::MAX),
+        Some("int32") => i64::from(i32::MAX),
+        // `uint64`, `int64`, `usize` and unformatted integers all clamp to the
+        // TOML integer range.
+        _ => i64::MAX,
+    }
+}
+
+/// Converts a JSON `maximum` into an `i64` when it is integral and in range.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "the branch proves the value is integral and inside the i64 range"
+)]
+fn normalized_maximum(maximum: &Value) -> Option<i64> {
+    if let Some(value) = maximum.as_i64() {
+        return Some(value);
+    }
+    if let Some(value) = maximum.as_u64() {
+        return i64::try_from(value).ok();
+    }
+    let value = maximum.as_f64()?;
+    if value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64 {
+        Some(value as i64)
+    } else {
+        None
+    }
+}
+
+/// SHA-256, lowercase hexadecimal.
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
 }

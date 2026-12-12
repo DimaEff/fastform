@@ -2,7 +2,7 @@ version = 1
 
 [[test]]
 path = "crates/fastform-api/src/cbor/decode.rs"
-sha256 = "3f815fb87acf71bd9a7eae493630cb6f4bbc21a5b69a09826c50626e54dc642e"
+sha256 = "b38a67c4df0be22e97fee5c2bcb1ccc92d2ef8ffa45fd97582e160fbd365ca79"
 kind = "unit"
 invariant = "decode"
 red_commit = ""
@@ -11,7 +11,7 @@ reason = "greenfield: M1 cbor"
 
 [[test]]
 path = "crates/fastform-api/src/cbor/encode.rs"
-sha256 = "1d1e0364dd3e7f03cde40fc2fce6c3fb6b6d1de0b1ec49aadf4a2dfce5721051"
+sha256 = "9f1c78933c657384cfd8ae66d3afab200554feb1ccbb7ca7c29bc6f3024f1c8e"
 kind = "unit"
 invariant = "encode"
 red_commit = ""
@@ -56,7 +56,7 @@ reason = "greenfield: M1 api scalars"
 
 [[test]]
 path = "crates/fastform-api/tests/cbor_canonical.rs"
-sha256 = "0f5cb552c0e82072d40bd8167d5cf1015123809f567f0bdae9a1636f5addeff4"
+sha256 = "c061a6a8a8d3f0c2fe9955da5fecfe6cd6673dfd1f7d2ed44883af630b2fe70a"
 kind = "integration"
 invariant = "cbor_canonical"
 red_commit = ""
@@ -82,6 +82,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 cbor"
 
 [[test]]
+path = "crates/fastform-api/tests/error_and_cap.rs"
+sha256 = "f678fbfd1c8d18504db0a197fd2d860baa987627678fa2d71594220f7c2c46bc"
+kind = "integration"
+invariant = "error_and_cap"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 errors/cap"
+
+[[test]]
 path = "crates/fastform-api/tests/size_contract.rs"
 sha256 = "47b031e4eb7651ffb67b0cfa01d38f160e225a978dc378e72c4226d9450824ee"
 kind = "integration"
@@ -92,12 +101,30 @@ reason = "greenfield: M1 api scalars"
 
 [[test]]
 path = "crates/fastform-compose/tests/schemas.rs"
-sha256 = "5e0a9e6c19afa897edbdbc1ea4c47ef414fe805d09ebe07f75e31dc1d16d1dd1"
+sha256 = "06b5bcd2c14b3b8cae1b523b9675c1fb3ae3a4fa1b9734553082669e165aa2a6"
 kind = "integration"
 invariant = "schemas"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M1 compose"
+
+[[test]]
+path = "crates/fastform-core/tests/apply_inverse.rs"
+sha256 = "217ebd53a662e181ef0b1bcb52f9350f662614ec32054bc7ba5e15a0a4998995"
+kind = "integration"
+invariant = "apply_inverse"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 core apply"
+
+[[test]]
+path = "crates/fastform-core/tests/bridge.rs"
+sha256 = "9b8028c7d6581f76f94e4f5ba791213e50fa2a82467f28b246c7743241a1eb7b"
+kind = "integration"
+invariant = "bridge"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 core apply"
 
 [[test]]
 path = "crates/fastform-math/src/lib.rs"

@@ -354,6 +354,7 @@ name = "fastform-compose"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "cbor2",
  "fastform-api",
  "jsonschema",
  "schemars",
@@ -367,6 +368,15 @@ dependencies = [
 name = "fastform-conformance"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+]
+
+[[package]]
+name = "fastform-core"
+version = "0.1.0"
+dependencies = [
+ "fastform-api",
+ "fastform-math",
  "proptest",
 ]
 

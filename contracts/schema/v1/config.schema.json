@@ -123,7 +123,7 @@
         "max_activations_per_hour": {
           "description": "Maximum activations per hour.",
           "format": "uint32",
-          "maximum": 9223372036854775807,
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
@@ -162,14 +162,14 @@
     "config_version": {
       "description": "Config format version.",
       "format": "uint32",
-      "maximum": 9223372036854775807,
+      "maximum": 4294967295,
       "minimum": 0,
       "type": "integer"
     },
     "host_api": {
       "description": "Host API level the config targets.",
       "format": "uint32",
-      "maximum": 9223372036854775807,
+      "maximum": 4294967295,
       "minimum": 0,
       "type": "integer"
     },

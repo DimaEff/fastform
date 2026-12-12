@@ -368,35 +368,35 @@
         "cpu_ms_per_sec": {
           "description": "Soft CPU budget per second, in milliseconds.",
           "format": "uint32",
-          "maximum": 9223372036854775807,
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
         "frame_budget_us": {
           "description": "Soft frame budget, in microseconds.",
           "format": "uint32",
-          "maximum": 9223372036854775807,
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
         "memory_mb": {
           "description": "Memory per instance, in megabytes.",
           "format": "uint32",
-          "maximum": 9223372036854775807,
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
         "storage_mb": {
           "description": "Storage quota, in megabytes.",
           "format": "uint32",
-          "maximum": 9223372036854775807,
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
         "wall_ms_per_op": {
           "description": "Hard wall-clock budget per call, in milliseconds.",
           "format": "uint32",
-          "maximum": 9223372036854775807,
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         }
@@ -464,7 +464,7 @@
         "api_level": {
           "description": "API level the plugin is built against.",
           "format": "uint32",
-          "maximum": 9223372036854775807,
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
@@ -718,7 +718,7 @@
     "schema": {
       "description": "Manifest format version.",
       "format": "uint32",
-      "maximum": 9223372036854775807,
+      "maximum": 4294967295,
       "minimum": 0,
       "type": "integer"
     },

@@ -8,6 +8,10 @@ publish = false
 
 [dependencies]
 blake3 = { version = "1.8", default-features = false, features = ["std"] }
+cbor2 = { version = "1.2", default-features = false, features = [
+  "alloc",
+  "derive",
+] }
 fastform-api = { version = "0.1.0", path = "../fastform-api" }
 schemars = { version = "=1.2.3", default-features = false, features = [
   "derive",

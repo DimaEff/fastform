@@ -27,11 +27,15 @@ pub struct Args {
 ///
 /// # Errors
 ///
-/// Returns an error when `--check` is absent (M0 has no writer), when a
-/// generated file differs, or when the task ledger cannot be parsed.
+/// Returns an error when `--check` is absent (regeneration is an explicit
+/// `generate_all` call, not a codegen mode), when a generated file differs,
+/// or when the task ledger cannot be parsed.
 pub fn run(args: &Args) -> Result<()> {
     if !args.check {
-        bail!("codegen: only `--check` is supported in M0");
+        bail!(
+            "codegen: only `--check` is supported; regenerate with \
+             `cargo run -p fastform-compose --example generate_schemas`"
+        );
     }
     let violations = check(&args.root)?;
     if !violations.is_empty() {
@@ -101,8 +105,16 @@ fn check_contracts(root: &Path) -> Vec<Violation> {
     if !schema_dir.is_dir() && !root.join(".git").exists() {
         return Vec::new();
     }
+    let files = match fastform_compose::generated_files(root) {
+        Ok(files) => files,
+        Err(error) => {
+            return vec![violation(format!(
+                "cannot read the handwritten CDDL oracles: {error}"
+            ))];
+        }
+    };
     let mut violations = Vec::new();
-    for (relative, expected) in fastform_compose::generated_files() {
+    for (relative, expected) in files {
         let path = root.join(relative);
         match std::fs::read(&path) {
             Ok(actual) if actual == expected.as_bytes() => {}

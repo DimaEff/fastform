@@ -166,4 +166,44 @@ impl Lock {
         channels.sort_by(|left, right| left.url.cmp(&right.url));
         channels
     }
+
+    /// The reproducible form: packages sorted by `(id, version)` and channels
+    /// by `url`.
+    ///
+    /// `generated_by` is diagnostic and is left untouched; comparisons that
+    /// must ignore it use [`Lock::reproducible_eq`].
+    #[must_use]
+    pub fn canonical(&self) -> Self {
+        Self {
+            lock_version: self.lock_version,
+            generated_by: self.generated_by.clone(),
+            config_hash: self.config_hash.clone(),
+            host_api: self.host_api,
+            channels: self.sorted_channels(),
+            packages: self.sorted_packages(),
+        }
+    }
+
+    /// Serializes the canonical form; this is the lock writer.
+    ///
+    /// # Errors
+    ///
+    /// Returns the TOML serialization error, which the concrete types make
+    /// unreachable in practice.
+    pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string(&self.canonical())
+    }
+
+    /// True when two locks describe the same build.
+    ///
+    /// This is the `--frozen` comparison: array order is normalized and
+    /// `generated_by` is ignored, because it names the tool, not the build.
+    #[must_use]
+    pub fn reproducible_eq(&self, other: &Self) -> bool {
+        let mut left = self.canonical();
+        let mut right = other.canonical();
+        left.generated_by.clear();
+        right.generated_by.clear();
+        left == right
+    }
 }

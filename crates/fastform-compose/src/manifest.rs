@@ -4,6 +4,13 @@
 //! silently ignored field is a silently disabled protection. Shapes follow
 //! `design/41 §2` plus the `design/45 §9` additions (`capabilities.embedded`,
 //! `capabilities.document.resources`, `activation.on_media_type`).
+//!
+//! M1 deferral: `entry.kind = "declarative"` has a kind-dependent shape
+//! (`plugin.api_level` and `limits` are absent for data-only packages). M1
+//! deliberately keeps one strict shape instead of a large `oneOf`; the host
+//! enforces the kind-specific fields at load time. Splitting the schema is
+//! deferred to the first declarative package, together with its `tree_hash`
+//! rule.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -396,6 +403,13 @@ impl Manifest {
     ///
     /// Returns the first invalid value with the field that contains it.
     pub fn validate(&self) -> Result<(), ManifestError> {
+        if self.capabilities.document.history {
+            return Err(ManifestError {
+                field: "capabilities.document.history",
+                value: String::from("true"),
+                reason: "history access must stay false in the MVP",
+            });
+        }
         validate_plugin_id("plugin.id", &self.plugin.id)?;
         for media_type in &self.activation.on_media_type {
             validate_media_type("activation.on_media_type", media_type)?;

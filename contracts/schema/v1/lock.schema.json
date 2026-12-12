@@ -32,7 +32,7 @@
         "api_level": {
           "description": "API level the plugin is built against.",
           "format": "uint32",
-          "maximum": 9223372036854775807,
+          "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
         },
@@ -164,14 +164,14 @@
     "host_api": {
       "description": "Host API level.",
       "format": "uint32",
-      "maximum": 9223372036854775807,
+      "maximum": 4294967295,
       "minimum": 0,
       "type": "integer"
     },
     "lock_version": {
       "description": "Lock format version.",
       "format": "uint32",
-      "maximum": 9223372036854775807,
+      "maximum": 4294967295,
       "minimum": 0,
       "type": "integer"
     },

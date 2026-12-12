@@ -8,7 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use fastform_compose::{
-    Config, Lock, Manifest, config_hash, config_schema, lock_schema, plugin_schema, resolve_config,
+    Config, Lock, Manifest, config_hash, config_hash_string, config_schema, lock_schema,
+    plugin_schema, resolve_config,
 };
 
 /// A positive plugin manifest example.
@@ -93,6 +94,14 @@ fn manifest_example_parses_and_unknown_fields_fail() {
 
     let bad = PLUGIN_EXAMPLE.replace("api_level = 1", "api_level = 1\nunknown = true");
     assert!(toml::from_str::<Manifest>(&bad).is_err());
+}
+
+#[test]
+fn manifest_rejects_history_access() {
+    let bad = PLUGIN_EXAMPLE.replace("document.history = false", "document.history = true");
+    let manifest: Manifest = toml::from_str(&bad).expect("schema shape is valid");
+    let error = manifest.validate().expect_err("history must be false");
+    assert_eq!(error.field, "capabilities.document.history");
 }
 
 #[test]
@@ -186,6 +195,15 @@ fn config_hash_separates_distinct_configs() {
 }
 
 #[test]
+fn config_hash_matches_the_fixed_vector() {
+    let resolved = resolve_config(CONFIG_EXAMPLE).expect("config parses");
+    assert_eq!(
+        config_hash_string(&resolved),
+        "blake3:2979682e218d4af9b97610eec7d42cd23a6a6a500296e17420cd063ae69c51e6"
+    );
+}
+
+#[test]
 fn config_materializes_the_full_profile_default() {
     let config: Config = toml::from_str(CONFIG_EXAMPLE).expect("config parses");
     assert_eq!(config.profile.name, "default");
@@ -194,19 +212,117 @@ fn config_materializes_the_full_profile_default() {
 }
 
 #[test]
+fn config_rejects_an_unknown_profile_preset() {
+    let bad = CONFIG_EXAMPLE.replace(
+        "name = \"default\"",
+        "name = \"default\"\npreset = \"missing\"",
+    );
+    let error = resolve_config(&bad).expect_err("unknown preset is an error");
+    assert!(error.to_string().contains("unknown-preset"), "{error}");
+}
+
+#[test]
+fn config_rejects_a_missing_preset_parent() {
+    let bad = CONFIG_EXAMPLE.replace("extends = \"minimal\"", "extends = \"nope\"");
+    let error = resolve_config(&bad).expect_err("missing parent is an error");
+    assert!(
+        error.to_string().contains("preset-parent-missing"),
+        "{error}"
+    );
+}
+
+#[test]
+fn config_rejects_a_preset_cycle() {
+    let bad = CONFIG_EXAMPLE.replace("extends = \"minimal\"", "extends = \"read-only\"");
+    let error = resolve_config(&bad).expect_err("a cycle is an error");
+    assert!(error.to_string().contains("preset-cycle"), "{error}");
+}
+
+#[test]
+fn config_rejects_a_preset_chain_deeper_than_one_level() {
+    let bad = format!("{CONFIG_EXAMPLE}\n[preset.deep]\nextends = \"read-only\"\n");
+    let error = resolve_config(&bad).expect_err("depth two is an error");
+    assert!(error.to_string().contains("preset-depth"), "{error}");
+}
+
+#[test]
+fn config_rejects_a_set_target_outside_the_plugin_list() {
+    let bad = CONFIG_EXAMPLE.replace(
+        "\"com.example.brush.pencil-texture\" = \"com.fastform.viewer.brush\"",
+        "\"com.example.missing\" = \"com.fastform.viewer.brush\"",
+    );
+    let error = resolve_config(&bad).expect_err("unknown set target is an error");
+    assert!(error.to_string().contains("preset-set-target"), "{error}");
+}
+
+#[test]
+fn config_rejects_a_duplicate_plugin_id() {
+    let bad = CONFIG_EXAMPLE.replace(
+        "id = \"com.example.brush.pencil-texture\"",
+        "id = \"com.fastform.brush.pencil\"",
+    );
+    let error = resolve_config(&bad).expect_err("duplicate id is an error");
+    assert!(error.to_string().contains("duplicate-plugin"), "{error}");
+}
+
+#[test]
 fn lock_generation_is_byte_deterministic() {
     let lock = Lock::fixture();
-    assert_eq!(
-        toml::to_string(&lock).unwrap(),
-        toml::to_string(&lock).unwrap()
-    );
+    assert_eq!(lock.to_toml().unwrap(), lock.to_toml().unwrap());
     assert_eq!(lock.sorted_packages(), lock.sorted_packages());
     assert_eq!(lock.sorted_channels(), lock.sorted_channels());
-    let encoded = toml::to_string(&lock).expect("lock serializes");
+    let encoded = lock.to_toml().expect("lock serializes");
     let reparsed: Lock = toml::from_str(&encoded).expect("lock round-trips");
-    assert_eq!(lock, reparsed);
+    assert_eq!(lock.canonical(), reparsed);
     let parsed: Lock = toml::from_str(LOCK_EXAMPLE).expect("lock example parses");
     assert!(parsed.packages.len() >= 2);
+}
+
+#[test]
+fn lock_canonical_orders_arrays_and_is_written_sorted() {
+    let lock = Lock::fixture();
+    let canonical = lock.canonical();
+    let channels: Vec<&str> = canonical
+        .channels
+        .iter()
+        .map(|channel| channel.url.as_str())
+        .collect();
+    assert_eq!(
+        channels,
+        [
+            "https://mirror.example.com/index/v1",
+            "https://plugins.fastform.app/index/v1"
+        ]
+    );
+    let packages: Vec<&str> = canonical
+        .packages
+        .iter()
+        .map(|package| package.id.as_str())
+        .collect();
+    assert_eq!(
+        packages,
+        [
+            "com.example.brush.pencil-texture",
+            "com.example.util.geometry"
+        ]
+    );
+
+    let reparsed: Lock =
+        toml::from_str(&lock.to_toml().expect("lock writes")).expect("canonical lock round-trips");
+    assert_eq!(reparsed.packages, canonical.packages);
+    assert_eq!(reparsed.channels, canonical.channels);
+}
+
+#[test]
+fn lock_comparison_ignores_generated_by() {
+    let lock = Lock::fixture();
+    let mut same_build = lock.clone();
+    same_build.generated_by = String::from("fastform 9.9.9");
+    assert!(lock.reproducible_eq(&same_build));
+
+    let mut different_build = same_build;
+    different_build.host_api = 2;
+    assert!(!lock.reproducible_eq(&different_build));
 }
 
 #[test]
@@ -241,6 +357,23 @@ fn schemas_are_2020_12_with_ids_and_stable_comment() {
     assert!(
         lock_schema().contains("9223372036854775807"),
         "the lock schema contains a u64 field clamped to the TOML i64 maximum"
+    );
+}
+
+#[test]
+fn schema_integer_maxima_follow_the_rust_type_width() {
+    let plugin: serde_json::Value =
+        serde_json::from_str(&plugin_schema()).expect("plugin schema is JSON");
+    assert_eq!(
+        plugin["$defs"]["Limits"]["properties"]["memory_mb"]["maximum"],
+        serde_json::json!(4_294_967_295_u32)
+    );
+
+    let lock: serde_json::Value =
+        serde_json::from_str(&lock_schema()).expect("lock schema is JSON");
+    assert_eq!(
+        lock["$defs"]["Package"]["properties"]["size_bytes"]["maximum"],
+        serde_json::json!(i64::MAX)
     );
 }
 

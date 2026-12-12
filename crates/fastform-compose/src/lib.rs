@@ -30,7 +30,10 @@ pub mod schema;
 
 use std::path::Path;
 
-pub use config::{Config, ResolvedConfig, config_hash, config_hash_string, resolve_config};
+pub use config::{
+    BUILTIN_PRESETS, Config, ConfigError, ResolvedConfig, config_hash, config_hash_string,
+    resolve_config,
+};
 pub use lock::Lock;
 pub use manifest::Manifest;
 pub use schema::{config_schema, generated_files, generated_json, lock_schema, plugin_schema};
@@ -61,7 +64,7 @@ pub const EXAMPLES_DIR: &str = "contracts/examples/v1";
 /// Returns the first filesystem error while creating a directory or writing a
 /// file.
 pub fn generate_all(root: &Path) -> std::io::Result<()> {
-    for (relative, contents) in generated_files() {
+    for (relative, contents) in generated_files(root)? {
         let path = root.join(relative);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;

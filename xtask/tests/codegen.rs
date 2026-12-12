@@ -1,16 +1,37 @@
 //! `xtask codegen --check` against the generated TOML schemas.
 //!
 //! The check renders the schemas in memory and compares bytes; these tests
-//! prove that the render is deterministic and that a hand edit is caught.
+//! prove that the render is deterministic, that the committed repository is
+//! current, and that a hand edit is caught.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use fastform_compose::schema::CDDL_FILES;
 use fastform_compose::{SCHEMA_DIR, generated_files};
+
+/// Repository root derived from the `xtask` manifest.
+fn repository_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .canonicalize()
+        .expect("repository root resolves")
+}
+
+/// Writes the handwritten CDDL oracles the registry hashes.
+fn write_cddl(root: &Path) {
+    let directory = root.join(SCHEMA_DIR);
+    fs::create_dir_all(&directory).expect("schema directory is created");
+    for file in CDDL_FILES {
+        fs::write(directory.join(file), format!("; fixture {file}\n"))
+            .expect("CDDL fixture is written");
+    }
+}
 
 /// Writes every generated artifact into `root`.
 fn write_generated(root: &Path) {
-    for (relative, contents) in generated_files() {
+    write_cddl(root);
+    for (relative, contents) in generated_files(root).expect("generated files render") {
         let path = root.join(&relative);
         let parent = path.parent().expect("generated files have a parent");
         fs::create_dir_all(parent).expect("schema directory is created");
@@ -25,13 +46,20 @@ fn plugin_schema_path(root: &Path) -> PathBuf {
 
 #[test]
 fn generated_files_are_byte_identical_across_runs() {
-    let first = generated_files();
-    let second = generated_files();
+    let root = repository_root();
+    let first = generated_files(&root).expect("generated files render");
+    let second = generated_files(&root).expect("generated files render");
     assert_eq!(first, second);
     assert!(
         first.iter().all(|(_, contents)| contents.ends_with('\n')),
         "every generated file ends with a newline"
     );
+}
+
+#[test]
+fn codegen_accepts_the_repository() {
+    let violations = xtask::codegen::check(&repository_root()).expect("check runs");
+    assert!(violations.is_empty(), "{violations:?}");
 }
 
 #[test]
@@ -61,4 +89,15 @@ fn codegen_reports_a_missing_schema() {
     let violations = xtask::codegen::check(directory.path()).expect("check runs");
     assert_eq!(violations.len(), 1);
     assert_eq!(violations[0].path, plugin_schema_path(directory.path()));
+}
+
+#[test]
+fn codegen_reports_a_missing_cddl_oracle() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    write_generated(directory.path());
+    fs::remove_file(directory.path().join(SCHEMA_DIR).join("document.cddl"))
+        .expect("CDDL oracle is removed");
+    let violations = xtask::codegen::check(directory.path()).expect("check runs");
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "codegen");
 }

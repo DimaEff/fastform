@@ -1,17 +1,21 @@
 {
+  "handwritten": {
+    "changeset.cddl": "19596f6a992f209eea5137564c26553b88f3a8672198a33df9670aaee285c1d7",
+    "document.cddl": "61db35f85d6c2ea08dcc8e7b1824bdda37f828e84d0f3643bcea38026f8d7f76"
+  },
   "schema_version": 1,
   "schemas": {
     "config": {
       "id": "https://fastform.dev/schema/v1/config.schema.json",
-      "sha256": "1d1e34d346a73f0c821f8ded186762ae1495f133082466d5420776eddc37b8b9"
+      "sha256": "db60af8ebe426e9e0d17faab9b883a5159ddd08d0da1ff5089d3e6793ba7d043"
     },
     "lock": {
       "id": "https://fastform.dev/schema/v1/lock.schema.json",
-      "sha256": "c2c25ab6fce39a761820bb0e9508bbad046b9c8676242bb4c30ad64bb58df627"
+      "sha256": "4c470ba7ccff49818fca61f27cb63b71818b47da980d343733ee105cec78623a"
     },
     "plugin": {
       "id": "https://fastform.dev/schema/v1/plugin.schema.json",
-      "sha256": "e8f71ed54f3849833420bce775a376253c7cf019676159934dc851e2ac5f8bc8"
+      "sha256": "7243418fa6036a078c29a55ff0b83a563b06ada0759f36eb1e23ab1a888221a3"
     }
   }
 }

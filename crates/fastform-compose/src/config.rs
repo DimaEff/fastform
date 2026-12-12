@@ -2,37 +2,29 @@
 //!
 //! The human edits [`Config`]; the host hashes [`ResolvedConfig`], because the
 //! hash must describe the effective set, not the bytes on disk. Resolution
-//! currently materializes defaults and sorts plugins; preset expansion needs
-//! the plugin registry and arrives with it.
+//! materializes defaults and checks registry-independent rules. Preset
+//! expansion that needs the plugin registry arrives with it.
 //!
 //! # `config_hash` encoding
 //!
-//! `config_hash` is BLAKE3 over a canonical, length-prefixed encoding. The
-//! encoding is stable and independent of TOML formatting, comments and plugin
-//! order:
-//!
-//! - The stream starts with the domain separator `b"fastform/config/v1\0"`.
-//! - Unsigned integers and lengths are 8-byte big-endian.
-//! - Strings are their byte length followed by UTF-8 bytes.
-//! - Booleans are one byte, `0` or `1`.
-//! - `Option<T>` is a presence byte followed by the value when present.
-//! - Sequences are a count followed by their items.
-//! - Maps are a count followed by key/value pairs sorted by key.
-//! - JSON values (plugin settings) carry a one-byte tag: `0` null, `1` bool,
-//!   `2` signed integer, `3` unsigned integer, `4` float, `5` string, `6`
-//!   array, `7` object. Floats are normalized (`-0.0` becomes `0.0`, every NaN
-//!   becomes the canonical NaN) and stored as IEEE-754 bits.
-//!
-//! When `fastform-api` exposes canonical CBOR, this encoding can be replaced
-//! by `BLAKE3(canonical_cbor(ResolvedConfig))` with the same guarantees; the
-//! domain separator keeps the two hashes apart.
+//! `config_hash` is `BLAKE3(canonical_cbor(ResolvedConfig))`, as fixed by
+//! `design/45 §9`. [`ResolvedConfig`] keeps the `[[plugin]]` order because it
+//! is initialization order; its `Serialize` implementation sorts plugins by
+//! `(id, version, source)` only for the hash. Presets are a [`BTreeMap`], and
+//! canonical CBOR sorts map keys, so TOML formatting, comments and plugin
+//! order cannot change the hash.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use schemars::JsonSchema;
+use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
 use crate::hex;
+
+/// Built-in presets defined by the host; they are not editable.
+pub const BUILTIN_PRESETS: [&str; 3] = ["full", "minimal", "read-only"];
 
 /// The editable application config.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -134,6 +126,9 @@ pub struct Preset {
 }
 
 /// The effective config that `config_hash` describes.
+///
+/// `plugins` stays in initialization order. The `Serialize` implementation
+/// sorts a borrowed view only for hashing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedConfig {
     /// Config format version.
@@ -144,7 +139,7 @@ pub struct ResolvedConfig {
     pub profile: ResolvedProfile,
     /// Plugin sources.
     pub sources: Sources,
-    /// Plugins sorted by `(id, version, source)`.
+    /// Plugins in initialization order.
     pub plugins: Vec<ResolvedPlugin>,
     /// Safety limits.
     pub safety: Safety,
@@ -153,7 +148,7 @@ pub struct ResolvedConfig {
 }
 
 /// The profile part of [`ResolvedConfig`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedProfile {
     /// Profile name.
     pub name: String,
@@ -162,7 +157,7 @@ pub struct ResolvedProfile {
 }
 
 /// One plugin in [`ResolvedConfig`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ResolvedPlugin {
     /// Plugin id.
     pub id: String,
@@ -176,9 +171,69 @@ pub struct ResolvedPlugin {
     pub settings: BTreeMap<String, serde_json::Value>,
 }
 
+/// A config that cannot be loaded.
+#[derive(Debug)]
+pub enum ConfigError {
+    /// Malformed TOML or an unknown field.
+    Toml(toml::de::Error),
+    /// A registry-independent rule failed.
+    Rule {
+        /// Stable rule name used by tests and diagnostics.
+        rule: &'static str,
+        /// Human-readable explanation.
+        message: String,
+    },
+}
+
+impl ConfigError {
+    /// Builds a rule violation.
+    fn rule(rule: &'static str, message: impl Into<String>) -> Self {
+        Self::Rule {
+            rule,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Toml(error) => write!(formatter, "{error}"),
+            Self::Rule { rule, message } => write!(formatter, "{rule}: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Toml(error) => Some(error),
+            Self::Rule { .. } => None,
+        }
+    }
+}
+
+impl From<toml::de::Error> for ConfigError {
+    fn from(error: toml::de::Error) -> Self {
+        Self::Toml(error)
+    }
+}
+
 impl Config {
-    /// Materializes defaults and sorts the parts that have no meaningful
-    /// order.
+    /// Checks the rules that need no plugin registry.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a duplicate plugin id, an unknown profile preset, a preset
+    /// `extends` that is missing, deeper than one level or cyclic, and a
+    /// `set` target that is not part of the effective plugin list.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        self.validate_plugins()?;
+        self.validate_profile_preset()?;
+        self.validate_presets()
+    }
+
+    /// Materializes defaults; `[[plugin]]` order is preserved.
     #[must_use]
     pub fn resolve(self) -> ResolvedConfig {
         let preset = if self.profile.preset.trim().is_empty() {
@@ -186,23 +241,6 @@ impl Config {
         } else {
             self.profile.preset.trim().to_owned()
         };
-        let mut plugins: Vec<ResolvedPlugin> = self
-            .plugins
-            .into_iter()
-            .map(|plugin| ResolvedPlugin {
-                id: plugin.id,
-                source: plugin.source,
-                version: plugin.version,
-                enabled: plugin.enabled,
-                settings: plugin.settings,
-            })
-            .collect();
-        plugins.sort_by(|left, right| {
-            left.id
-                .cmp(&right.id)
-                .then_with(|| left.version.cmp(&right.version))
-                .then_with(|| left.source.cmp(&right.source))
-        });
         ResolvedConfig {
             config_version: self.config_version,
             host_api: self.host_api,
@@ -211,74 +249,132 @@ impl Config {
                 preset,
             },
             sources: self.sources,
-            plugins,
+            plugins: self
+                .plugins
+                .into_iter()
+                .map(|plugin| ResolvedPlugin {
+                    id: plugin.id,
+                    source: plugin.source,
+                    version: plugin.version,
+                    enabled: plugin.enabled,
+                    settings: plugin.settings,
+                })
+                .collect(),
             safety: self.safety,
             presets: self.preset,
         }
     }
+
+    /// Rejects two entries with the same id, whatever their versions.
+    fn validate_plugins(&self) -> Result<(), ConfigError> {
+        let mut seen = BTreeSet::new();
+        for plugin in &self.plugins {
+            if !seen.insert(plugin.id.as_str()) {
+                return Err(ConfigError::rule(
+                    "duplicate-plugin",
+                    format!("plugin `{}` appears more than once", plugin.id),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Rejects a profile preset that neither the host nor the file defines.
+    fn validate_profile_preset(&self) -> Result<(), ConfigError> {
+        let preset = if self.profile.preset.trim().is_empty() {
+            "full"
+        } else {
+            self.profile.preset.trim()
+        };
+        if is_builtin_preset(preset) || self.preset.contains_key(preset) {
+            Ok(())
+        } else {
+            Err(ConfigError::rule(
+                "unknown-preset",
+                format!("profile preset `{preset}` is not defined"),
+            ))
+        }
+    }
+
+    /// Rejects a broken preset graph and a `set` target outside the set.
+    fn validate_presets(&self) -> Result<(), ConfigError> {
+        for (name, preset) in &self.preset {
+            if let Some(parent) = preset.extends.as_deref() {
+                if parent == name {
+                    return Err(ConfigError::rule(
+                        "preset-cycle",
+                        format!("preset `{name}` extends itself"),
+                    ));
+                }
+                // A user preset shadows a built-in of the same name, so the
+                // file's definition wins for depth and cycle checks.
+                if let Some(parent_preset) = self.preset.get(parent) {
+                    if parent_preset.extends.is_some() {
+                        return Err(ConfigError::rule(
+                            "preset-depth",
+                            format!(
+                                "preset `{name}` extends `{parent}`, which already extends a preset"
+                            ),
+                        ));
+                    }
+                } else if !is_builtin_preset(parent) {
+                    return Err(ConfigError::rule(
+                        "preset-parent-missing",
+                        format!("preset `{name}` extends unknown `{parent}`"),
+                    ));
+                }
+            }
+
+            let mut effective: BTreeSet<&str> = self
+                .plugins
+                .iter()
+                .map(|plugin| plugin.id.as_str())
+                .collect();
+            effective.extend(preset.plugins.iter().map(String::as_str));
+            if let Some(parent) = preset
+                .extends
+                .as_deref()
+                .and_then(|name| self.preset.get(name))
+            {
+                effective.extend(parent.plugins.iter().map(String::as_str));
+            }
+            for target in preset.set.keys() {
+                if !effective.contains(target.as_str()) {
+                    return Err(ConfigError::rule(
+                        "preset-set-target",
+                        format!("preset `{name}` replaces unknown plugin `{target}`"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
-/// Parses `config.toml` and resolves it.
+/// Parses `config.toml`, validates it and resolves it.
 ///
 /// # Errors
 ///
-/// Returns the TOML error for an unknown field, a wrong type or malformed
-/// syntax.
-pub fn resolve_config(text: &str) -> Result<ResolvedConfig, toml::de::Error> {
+/// Returns [`ConfigError::Toml`] for malformed TOML, an unknown field or a
+/// wrong type, and [`ConfigError::Rule`] for a broken preset graph or a
+/// duplicate plugin id.
+pub fn resolve_config(text: &str) -> Result<ResolvedConfig, ConfigError> {
     let config: Config = toml::from_str(text)?;
+    config.validate()?;
     Ok(config.resolve())
 }
 
-/// BLAKE3 over the canonical encoding documented at the module level.
+/// `BLAKE3(canonical_cbor(ResolvedConfig))`.
+///
+/// # Panics
+///
+/// Panics only if the resolved config cannot be serialized into CBOR, which
+/// the concrete types make impossible.
 #[must_use]
 pub fn config_hash(config: &ResolvedConfig) -> [u8; 32] {
-    let mut out = Vec::new();
-    out.extend_from_slice(b"fastform/config/v1\0");
-    put_u64(&mut out, u64::from(config.config_version));
-    put_u64(&mut out, u64::from(config.host_api));
-    put_str(&mut out, &config.profile.name);
-    put_str(&mut out, &config.profile.preset);
-    put_str(&mut out, &config.sources.channel);
-
-    put_u64(&mut out, usize_to_u64(config.plugins.len()));
-    for plugin in &config.plugins {
-        put_str(&mut out, &plugin.id);
-        put_str(&mut out, &plugin.source);
-        put_option(&mut out, plugin.version.as_deref(), put_str);
-        put_bool(&mut out, plugin.enabled);
-        put_map(&mut out, &plugin.settings);
-    }
-
-    put_u64(&mut out, u64::from(config.safety.max_activations_per_hour));
-    put_bool(&mut out, config.safety.auto_rollback_on_crash);
-    put_str(
-        &mut out,
-        match config.safety.network_default {
-            NetworkDefault::Allow => "allow",
-            NetworkDefault::Deny => "deny",
-        },
-    );
-
-    put_u64(&mut out, usize_to_u64(config.presets.len()));
-    for (name, preset) in &config.presets {
-        put_str(&mut out, name);
-        put_u64(&mut out, usize_to_u64(preset.plugins.len()));
-        for plugin in &preset.plugins {
-            put_str(&mut out, plugin);
-        }
-        put_option(&mut out, preset.extends.as_deref(), put_str);
-        put_u64(&mut out, usize_to_u64(preset.disable.len()));
-        for plugin in &preset.disable {
-            put_str(&mut out, plugin);
-        }
-        put_u64(&mut out, usize_to_u64(preset.set.len()));
-        for (from, to) in &preset.set {
-            put_str(&mut out, from);
-            put_str(&mut out, to);
-        }
-    }
-
-    *blake3::hash(&out).as_bytes()
+    let bytes = cbor2::to_canonical_vec(config)
+        .expect("ResolvedConfig is always representable in canonical CBOR");
+    *blake3::hash(&bytes).as_bytes()
 }
 
 /// `config_hash` in the `blake3:<hex>` form used by `fastform.lock`.
@@ -287,95 +383,44 @@ pub fn config_hash_string(config: &ResolvedConfig) -> String {
     format!("blake3:{}", hex(&config_hash(config)))
 }
 
-/// Writes an unsigned integer as 8 big-endian bytes.
-fn put_u64(out: &mut Vec<u8>, value: u64) {
-    out.extend_from_slice(&value.to_be_bytes());
+/// True for a host-defined preset name.
+fn is_builtin_preset(name: &str) -> bool {
+    BUILTIN_PRESETS.contains(&name)
 }
 
-/// Writes a length-prefixed string.
-fn put_str(out: &mut Vec<u8>, value: &str) {
-    put_u64(out, usize_to_u64(value.len()));
-    out.extend_from_slice(value.as_bytes());
+/// The sorted borrow used only for hashing.
+#[derive(Serialize)]
+struct CanonicalConfig<'a> {
+    config_version: u32,
+    host_api: u32,
+    profile: &'a ResolvedProfile,
+    sources: &'a Sources,
+    plugins: Vec<&'a ResolvedPlugin>,
+    safety: &'a Safety,
+    presets: &'a BTreeMap<String, Preset>,
 }
 
-/// Writes a one-byte boolean.
-fn put_bool(out: &mut Vec<u8>, value: bool) {
-    out.push(u8::from(value));
-}
-
-/// Writes an optional value as a presence byte plus the value.
-fn put_option<T>(out: &mut Vec<u8>, value: Option<T>, write: fn(&mut Vec<u8>, T)) {
-    match value {
-        Some(value) => {
-            out.push(1);
-            write(out, value);
+impl Serialize for ResolvedConfig {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut plugins: Vec<&ResolvedPlugin> = self.plugins.iter().collect();
+        plugins.sort_by(|left, right| {
+            left.id
+                .cmp(&right.id)
+                .then_with(|| left.version.cmp(&right.version))
+                .then_with(|| left.source.cmp(&right.source))
+        });
+        CanonicalConfig {
+            config_version: self.config_version,
+            host_api: self.host_api,
+            profile: &self.profile,
+            sources: &self.sources,
+            plugins,
+            safety: &self.safety,
+            presets: &self.presets,
         }
-        None => out.push(0),
+        .serialize(serializer)
     }
-}
-
-/// Writes a map as a count plus sorted key/value pairs.
-fn put_map(out: &mut Vec<u8>, map: &BTreeMap<String, serde_json::Value>) {
-    put_u64(out, usize_to_u64(map.len()));
-    for (key, value) in map {
-        put_str(out, key);
-        put_json(out, value);
-    }
-}
-
-/// Writes a JSON value with a one-byte type tag.
-fn put_json(out: &mut Vec<u8>, value: &serde_json::Value) {
-    match value {
-        serde_json::Value::Null => out.push(0),
-        serde_json::Value::Bool(flag) => {
-            out.push(1);
-            put_bool(out, *flag);
-        }
-        serde_json::Value::Number(number) => {
-            if let Some(value) = number.as_i64() {
-                out.push(2);
-                out.extend_from_slice(&value.to_be_bytes());
-            } else if let Some(value) = number.as_u64() {
-                out.push(3);
-                put_u64(out, value);
-            } else {
-                out.push(4);
-                let value = number.as_f64().unwrap_or(0.0);
-                let value = if value.is_nan() {
-                    f64::NAN
-                } else {
-                    value + 0.0
-                };
-                out.extend_from_slice(&value.to_bits().to_be_bytes());
-            }
-        }
-        serde_json::Value::String(text) => {
-            out.push(5);
-            put_str(out, text);
-        }
-        serde_json::Value::Array(items) => {
-            out.push(6);
-            put_u64(out, usize_to_u64(items.len()));
-            for item in items {
-                put_json(out, item);
-            }
-        }
-        serde_json::Value::Object(object) => {
-            out.push(7);
-            put_u64(out, usize_to_u64(object.len()));
-            let mut keys: Vec<&String> = object.keys().collect();
-            keys.sort();
-            for key in keys {
-                put_str(out, key);
-                if let Some(value) = object.get(key) {
-                    put_json(out, value);
-                }
-            }
-        }
-    }
-}
-
-/// `usize` to `u64`; every platform the host targets has a 64-bit `usize`.
-fn usize_to_u64(value: usize) -> u64 {
-    u64::try_from(value).unwrap_or(u64::MAX)
 }
