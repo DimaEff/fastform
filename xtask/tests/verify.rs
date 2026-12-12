@@ -2,6 +2,7 @@
 use std::path::Path;
 
 use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 /// Returns a command for the compiled `xtask` binary.
@@ -34,11 +35,29 @@ fn verify_lists_checks_in_stable_order() {
 }
 
 #[test]
+fn verify_list_honors_only() {
+    xtask()
+        .args(["verify", "--list", "--only", "typos"])
+        .assert()
+        .success()
+        .stdout("typos\n");
+}
+
+#[test]
+fn verify_rejects_list_with_json() {
+    xtask()
+        .args(["verify", "--list", "--json"])
+        .assert()
+        .code(1)
+        .stderr(contains("cannot be combined"));
+}
+
+#[test]
 fn verify_rejects_unknown_check() {
     xtask()
         .args(["verify", "--only", "no-such-check"])
         .assert()
-        .failure()
+        .code(1)
         .stderr(contains("no-such-check"));
 }
 
@@ -51,7 +70,9 @@ fn fmt_check_catches_bad_file() {
         .args(["verify", "--only", "fmt", "--root"])
         .arg(dir.path())
         .assert()
-        .failure();
+        .code(1)
+        .stderr(contains("src/lib.rs"))
+        .stderr(contains("failed to run").not());
 }
 
 #[test]
@@ -67,7 +88,9 @@ fn typos_check_catches_typo() {
         .args(["verify", "--only", "typos", "--root"])
         .arg(dir.path())
         .assert()
-        .failure();
+        .code(1)
+        .stderr(contains("note.txt"))
+        .stderr(contains("failed to run").not());
 }
 
 #[test]
@@ -79,7 +102,9 @@ fn taplo_check_catches_misformatted_toml() {
         .args(["verify", "--only", "taplo", "--root"])
         .arg(dir.path())
         .assert()
-        .failure();
+        .code(1)
+        .stderr(contains("bad.toml"))
+        .stderr(contains("failed to run").not());
 }
 
 #[test]
@@ -97,9 +122,32 @@ fn json_output_reports_violations() {
         .output()
         .unwrap();
 
-    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(1));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["ok"], false);
     assert_eq!(report["checks"][0]["name"], "typos");
-    assert_eq!(report["checks"][0]["violations"][0]["rule"], "typos");
+    let violation = &report["checks"][0]["violations"][0];
+    assert_eq!(violation["rule"], "typos");
+    let path = violation["path"].as_str().unwrap();
+    assert!(
+        path.contains("note.txt"),
+        "expected the seeded file in the violation path, got: {path}"
+    );
+    assert!(
+        !path.contains("failed to run"),
+        "expected a real violation, got a missing-tool error: {path}"
+    );
+}
+
+#[test]
+fn missing_tool_is_a_violation() {
+    let dir = tempfile::tempdir().unwrap();
+
+    xtask()
+        .args(["verify", "--only", "typos", "--root"])
+        .arg(dir.path())
+        .env("PATH", "")
+        .assert()
+        .code(1)
+        .stderr(contains("failed to run"));
 }

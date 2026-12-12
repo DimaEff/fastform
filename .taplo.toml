@@ -1,2 +1,3 @@
 # The frozen spike manifests are outside the workspace and not maintained.
-exclude = ["spike/**"]
+# Generated target/ trees and VCS internals are never checked.
+exclude = [".git/**", "spike/**", "target/**"]

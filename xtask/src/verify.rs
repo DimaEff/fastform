@@ -56,14 +56,17 @@ struct Outcome {
 /// Returns an error for an unknown `--only` name and when any check reports a
 /// violation, so the process exits non-zero.
 pub fn run(args: &Args) -> Result<()> {
-    let selected = select(args)?;
-
     if args.list {
-        for check in selected {
+        if args.json {
+            bail!("`--list` and `--json` cannot be combined");
+        }
+        for check in listed_checks(CHECKS, args.only.as_deref())? {
             println!("{}", check.name);
         }
         return Ok(());
     }
+
+    let selected = selected_checks(CHECKS, args.only.as_deref(), args.level)?;
 
     let mut outcomes = Vec::with_capacity(selected.len());
     for check in selected {
@@ -114,24 +117,119 @@ pub fn run(args: &Args) -> Result<()> {
     Ok(())
 }
 
-/// Resolves `--only` or the cumulative `--level` selection.
-fn select(args: &Args) -> Result<Vec<&'static Check>> {
-    if let Some(name) = &args.only {
-        return CHECKS
-            .iter()
-            .find(|check| check.name == name)
-            .map(|check| vec![check])
-            .ok_or_else(|| {
-                let names = CHECKS
-                    .iter()
-                    .map(|check| check.name)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                anyhow::anyhow!("unknown check `{name}`; available: {names}")
-            });
+/// Checks shown by `--list`: every registered check, narrowed only by `--only`.
+///
+/// Listing deliberately ignores `--level`, so a check above the current level
+/// is still discoverable.
+fn listed_checks<'a>(checks: &'a [Check], only: Option<&str>) -> Result<Vec<&'a Check>> {
+    match only {
+        Some(name) => find_check(checks, name).map(|check| vec![check]),
+        None => Ok(checks.iter().collect()),
     }
-    Ok(CHECKS
+}
+
+/// Checks to execute: `--only` wins, otherwise levels up to `level` run.
+fn selected_checks<'a>(
+    checks: &'a [Check],
+    only: Option<&str>,
+    level: Level,
+) -> Result<Vec<&'a Check>> {
+    match only {
+        Some(name) => find_check(checks, name).map(|check| vec![check]),
+        None => Ok(checks.iter().filter(|check| check.level <= level).collect()),
+    }
+}
+
+/// Looks a check up by name, listing the available names on failure.
+fn find_check<'a>(checks: &'a [Check], name: &str) -> Result<&'a Check> {
+    checks
         .iter()
-        .filter(|check| check.level <= args.level)
-        .collect())
+        .find(|check| check.name == name)
+        .ok_or_else(|| {
+            let names = checks
+                .iter()
+                .map(|check| check.name)
+                .collect::<Vec<_>>()
+                .join(", ");
+            anyhow::anyhow!("unknown check `{name}`; available: {names}")
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{Level, listed_checks, selected_checks};
+    use crate::checks::{Check, Violation};
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the signature must match `Check::run`"
+    )]
+    fn no_violations(_root: &Path) -> anyhow::Result<Vec<Violation>> {
+        Ok(Vec::new())
+    }
+
+    static TEST_CHECKS: [Check; 3] = [
+        Check {
+            name: "one",
+            level: Level::L1,
+            run: no_violations,
+        },
+        Check {
+            name: "two",
+            level: Level::L2,
+            run: no_violations,
+        },
+        Check {
+            name: "three",
+            level: Level::L3,
+            run: no_violations,
+        },
+    ];
+
+    fn names(checks: Vec<&Check>) -> Vec<&'static str> {
+        checks.into_iter().map(|check| check.name).collect()
+    }
+
+    #[test]
+    fn level_selection_is_cumulative() {
+        assert_eq!(
+            names(selected_checks(&TEST_CHECKS, None, Level::L1).unwrap()),
+            ["one"]
+        );
+        assert_eq!(
+            names(selected_checks(&TEST_CHECKS, None, Level::L2).unwrap()),
+            ["one", "two"]
+        );
+        assert_eq!(
+            names(selected_checks(&TEST_CHECKS, None, Level::L3).unwrap()),
+            ["one", "two", "three"]
+        );
+    }
+
+    #[test]
+    fn only_selects_one_check() {
+        assert_eq!(
+            names(selected_checks(&TEST_CHECKS, Some("two"), Level::L1).unwrap()),
+            ["two"]
+        );
+    }
+
+    #[test]
+    fn listing_ignores_level() {
+        assert_eq!(
+            names(listed_checks(&TEST_CHECKS, None).unwrap()),
+            ["one", "two", "three"]
+        );
+    }
+
+    #[test]
+    fn listing_honors_only_and_rejects_unknown() {
+        assert_eq!(
+            names(listed_checks(&TEST_CHECKS, Some("two")).unwrap()),
+            ["two"]
+        );
+        assert!(listed_checks(&TEST_CHECKS, Some("nope")).is_err());
+    }
 }

@@ -100,18 +100,20 @@ pub fn run_tool(rule: &'static str, root: &Path, command: &mut Command) -> Resul
     }
 }
 
-/// Picks the diagnostics of a failed command, preferring stderr.
+/// Combines the diagnostics of a failed command, stderr first.
+///
+/// Some tools write findings to stdout, so stdout must not be dropped when a
+/// warning arrives on stderr.
 fn command_output(output: &std::process::Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let text = if stderr.trim().is_empty() {
-        stdout.trim()
-    } else {
-        stderr.trim()
-    };
-    if text.is_empty() {
+    let parts: Vec<&str> = [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() {
         format!("command exited with {}", output.status)
     } else {
-        text.to_owned()
+        parts.join("\n")
     }
 }
