@@ -65,7 +65,7 @@ reason = "greenfield: M1 cbor"
 
 [[test]]
 path = "crates/fastform-api/tests/change_set_contract.rs"
-sha256 = "69cffe6283833399394edfe3d063275694ec39b2db042ddbd7dde1bb9ed6ddaf"
+sha256 = "c7c79aa4e3d57d3ad0babea5d2b080052aefc94152970a7fbf8f9f6194d940d8"
 kind = "integration"
 invariant = "change_set_contract"
 red_commit = ""
@@ -155,7 +155,7 @@ reason = "tooling: conformance harness"
 
 [[test]]
 path = "crates/fastform-core/tests/apply_inverse.rs"
-sha256 = "66f181ad3446b65306ced5386f994f625bcc8083149571ed3eb54dceab73bde4"
+sha256 = "62065f0b3c7719ae32a600bd8e49758854db3767fc3b90f60d08f15c4592089e"
 kind = "integration"
 invariant = "apply_inverse"
 red_commit = ""
