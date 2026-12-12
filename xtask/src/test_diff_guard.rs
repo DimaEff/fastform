@@ -364,7 +364,15 @@ fn post_red_changes(root: &Path, current: &Manifest) -> Vec<Violation> {
             };
             if !message.contains("test-change") {
                 let commit = commit.trim();
-                match commit_changes_test_lines(root, commit, &entry.path) {
+                // An integration target is a test-only file: any change after
+                // the red commit is a test change. Unit and bin files also hold
+                // implementation, so only test-carrying hunks count.
+                let rewritten = if entry.kind == manifest::Kind::Integration {
+                    Ok(true)
+                } else {
+                    commit_changes_test_lines(root, commit, &entry.path)
+                };
+                match rewritten {
                     Ok(true) => violations.push(violation(
                         "test-modified-after-red",
                         format!(
@@ -386,10 +394,11 @@ fn post_red_changes(root: &Path, current: &Manifest) -> Vec<Violation> {
 
 /// True when post-red immutability can judge the entry.
 ///
-/// Every protected kind is judged. For a unit test the file also holds the
-/// implementation, so [`commit_changes_test_lines`] decides whether a commit
-/// actually rewrote test code; integration targets and `src/bin` binaries are
-/// judged the same way.
+/// Every protected kind is judged. Integration targets are test-only files:
+/// any post-red commit touching them requires `test-change`. Unit files and
+/// `src/bin` binaries also hold implementation, so there
+/// [`commit_changes_test_lines`] decides whether a commit actually rewrote
+/// test code; an implementation-only commit passes.
 fn post_red_applies(entry: &manifest::Entry) -> bool {
     matches!(
         entry.kind,
@@ -494,6 +503,11 @@ fn changed_entries(
     let mut violations = Vec::new();
     for reviewed in &base.tests {
         let path = &reviewed.path;
+        // Tooling entries are not product tests and are not under `crates/`;
+        // `tooling_changes` and `policy_digest` protect them.
+        if manifest::is_tooling_test_path(path) {
+            continue;
+        }
         let Some(recorded) = current.tests.iter().find(|entry| &entry.path == path) else {
             if !test_change {
                 violations.push(violation(
@@ -583,7 +597,7 @@ fn new_tests(
     }
 
     for recorded in &current.tests {
-        if discovered.contains_key(&recorded.path) {
+        if discovered.contains_key(&recorded.path) || manifest::is_tooling_test_path(&recorded.path) {
             continue;
         }
         if base.tests.iter().any(|entry| entry.path == recorded.path) {

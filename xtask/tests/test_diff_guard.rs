@@ -178,6 +178,25 @@ fn record_contract(repo: &Repo, path: &str) {
     .unwrap();
 }
 
+/// Records one gate/conformance test as tooling (`not-applicable`).
+fn record_tooling(repo: &Repo, path: &str) {
+    let entry = Entry {
+        path: path.to_owned(),
+        sha256: sha256_file(&repo.path().join(path)).unwrap(),
+        kind: Kind::Integration,
+        invariant: file_stem(path),
+        red_commit: String::new(),
+        red_status: RedStatus::NotApplicable,
+        reason: "tooling: gate check".to_owned(),
+    };
+    Manifest {
+        version: 1,
+        tests: vec![entry],
+    }
+    .save(repo.path())
+    .unwrap();
+}
+
 /// Runs the guard against `base` in `repo` and returns the raw output.
 fn run_guard(repo: &Repo, base: &str) -> Output {
     xtask()
@@ -257,6 +276,48 @@ fn a_test_weakened_after_its_red_commit_is_rejected() {
         stderr.contains("test-modified-after-red") && stderr.contains(KEEP),
         "the post-red violation must name the test: {stderr}"
     );
+}
+
+#[test]
+fn an_integration_test_rewritten_on_a_non_marker_line_is_rejected() {
+    let repo = Repo::plain();
+    let base = repo.commit("seed the workspace");
+    std::fs::write(
+        repo.path().join(KEEP),
+        "const EXPECTED: i32 = 1;\n#[test]\nfn keep() {\n    assert_eq!(EXPECTED, 1);\n}\n",
+    )
+    .unwrap();
+    let red = repo.commit("test: add the protected test");
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &red,
+    }]);
+    repo.commit("test: record keep");
+
+    // Integration files are test-only: changing the constant (not an
+    // assert/test attribute) is still a test rewrite and needs `test-change`.
+    std::fs::write(
+        repo.path().join(KEEP),
+        "const EXPECTED: i32 = 2;\n#[test]\nfn keep() {\n    assert_eq!(EXPECTED, 2);\n}\n",
+    )
+    .unwrap();
+    repo.record(&[Recorded {
+        path: KEEP,
+        kind: Kind::Integration,
+        red_commit: &red,
+    }]);
+    repo.commit("fix: change the constant");
+
+    let output = run_guard(&repo, &base);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "an integration test rewrite must be rejected even without a marker line:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("test-modified-after-red"));
 }
 
 #[test]
