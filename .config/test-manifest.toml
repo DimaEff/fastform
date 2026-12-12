@@ -110,7 +110,7 @@ reason = "greenfield: M1 compose"
 
 [[test]]
 path = "crates/fastform-core/tests/apply_inverse.rs"
-sha256 = "217ebd53a662e181ef0b1bcb52f9350f662614ec32054bc7ba5e15a0a4998995"
+sha256 = "7b182967de8cee56d86da97e78b6491ebc7139ea802a7b511506b32909d49a24"
 kind = "integration"
 invariant = "apply_inverse"
 red_commit = ""

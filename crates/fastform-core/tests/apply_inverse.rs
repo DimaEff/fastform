@@ -267,6 +267,32 @@ fn an_empty_change_set_is_a_no_op() {
 }
 
 #[test]
+fn an_empty_change_set_still_consumes_its_identity() {
+    let mut doc = empty_doc();
+    let empty = change_set(&doc, 1, 2, Vec::new());
+    doc.apply(&empty).expect("an empty set is valid");
+    assert_eq!(doc.generation(), 0);
+    assert_eq!(doc.header().lamport, 0);
+    assert_eq!(doc.header().frontier, Vec::new());
+
+    assert_eq!(doc.apply(&empty), Err(ApplyError::AlreadyApplied));
+
+    // The empty set spent `seq = 1` but no operations, so the next local set
+    // is `seq = 2` with the same `start_op = 2`.
+    let add = change_set(
+        &doc,
+        2,
+        2,
+        vec![Op::Add {
+            object: object(2, ObjId::ROOT, "A"),
+        }],
+    );
+    doc.apply(&add).expect("the next sequence applies");
+    assert_eq!(doc.object_count(), 1);
+    assert_eq!(doc.generation(), 1);
+}
+
+#[test]
 fn children_are_sorted_by_pos_actor_then_counter() {
     let mut doc = empty_doc();
     let five = object(5, ObjId::ROOT, "A");

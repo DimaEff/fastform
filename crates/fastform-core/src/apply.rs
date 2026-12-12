@@ -107,6 +107,14 @@ impl Document {
         }
 
         if cs.ops.is_empty() {
+            // A no-op still consumes its transaction identity: the document
+            // state and causal clocks stay put, but the set's `(actor, seq)`
+            // is spent and the local counters advance past it.
+            self.applied.insert(cs.tx);
+            if local {
+                self.next_seq = cs.tx.seq.saturating_add(1);
+                self.next_op = cs.start_op;
+            }
             return Ok(self.local_change_set(
                 Origin::Undo { of: cs.tx },
                 Vec::new(),
