@@ -13,3 +13,11 @@
 | T-0009 | M1 | done | m1-task7-impl | T-0005 |
 | T-0010 | M1 | done | m1-task8-impl | T-0007 |
 | T-0011 | M1 | done | m1-task9-impl | T-0005 |
+| T-0012 | M2 | done | m2-task1-impl | T-0003, T-0005 |
+| T-0013 | M2 | done | m2-task2-impl | T-0005 |
+| T-0014 | M2 | done | m2-task3-impl | T-0005 |
+| T-0015 | M2 | done | m2-task4-impl | T-0012, T-0013, T-0014 |
+| T-0016 | M2 | review | m2-task5-impl | T-0013, T-0014 |
+| T-0017 | M2 | done | m2-task6-impl | T-0014 |
+| T-0018 | M2 | blocked | m2-task7-impl | T-0015 |
+| T-0019 | M2 | review | m2-acceptance | T-0012, T-0013, T-0014, T-0015, T-0016, T-0017, T-0018 |
