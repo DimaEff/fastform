@@ -1,0 +1,43 @@
+lock_version = 1
+generated_by = "fastform 0.4.0"
+config_hash = "blake3:2d9a2f2e6a0c1f7b3f4d5c6b7a8091a2b3c4d5e6f708192a3b4c5d6e7f80912a"
+host_api = 1
+
+[[channel]]
+url = "https://plugins.fastform.app/index/v1"
+index_hash = "blake3:aa31aa31aa31aa31aa31aa31aa31aa31aa31aa31aa31aa31aa31aa31aa31aa31"
+index_signature = "minisig:RWSfixture"
+
+[[package]]
+id = "com.example.brush.pencil-texture"
+version = "1.3.0"
+api_level = 1
+tier = "community"
+source = "channel:stable"
+artifact_hash = "blake3:9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c"
+tree_hash = "blake3:7a107a107a107a107a107a107a107a107a107a107a107a107a107a107a107a10"
+size_bytes = 412336
+interfaces = ["fastform:brush@1"]
+capabilities = [
+  "document.read=selection",
+  "document.write=own-layer",
+  "storage.own",
+]
+dependencies = ["com.example.util.geometry@1.2.0"]
+signature = "minisig:RWTfixture"
+yanked = false
+
+[[package]]
+id = "com.example.util.geometry"
+version = "1.2.0"
+api_level = 1
+tier = "verified"
+source = "channel:stable"
+artifact_hash = "blake3:1c0d1c0d1c0d1c0d1c0d1c0d1c0d1c0d1c0d1c0d1c0d1c0d1c0d1c0d1c0d1c0d"
+tree_hash = "blake3:44e144e144e144e144e144e144e144e144e144e144e144e144e144e144e144e1"
+size_bytes = 88120
+interfaces = ["fastform:geometry@1"]
+capabilities = []
+dependencies = []
+signature = "minisig:RWUfixture"
+yanked = false

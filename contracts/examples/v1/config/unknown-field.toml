@@ -1,0 +1,22 @@
+config_version = 1
+host_api = 1
+
+# Strictness: a typo in `enabled` must not silently enable a plugin.
+unknown = true
+
+[profile]
+name = "default"
+
+[sources]
+channel = "https://plugins.fastform.app/index/v1"
+
+[[plugin]]
+id = "com.fastform.brush.pencil"
+source = "builtin"
+version = "0.4.0"
+enabled = true
+
+[safety]
+max_activations_per_hour = 5
+auto_rollback_on_crash = true
+network_default = "deny"

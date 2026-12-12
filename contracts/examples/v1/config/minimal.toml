@@ -1,0 +1,33 @@
+config_version = 1
+host_api = 1
+
+[profile]
+name = "default"
+
+[sources]
+channel = "https://plugins.fastform.app/index/v1"
+
+[[plugin]]
+id = "com.fastform.brush.pencil"
+source = "builtin"
+version = "0.4.0"
+enabled = true
+
+[[plugin]]
+id = "com.example.brush.pencil-texture"
+source = "channel:stable"
+version = "1.3.0"
+enabled = true
+
+[safety]
+max_activations_per_hour = 5
+auto_rollback_on_crash = true
+network_default = "deny"
+
+[preset.minimal]
+plugins = ["com.fastform.brush.pencil"]
+
+[preset.read-only]
+extends = "minimal"
+disable = ["com.fastform.brush.pencil"]
+set = { "com.example.brush.pencil-texture" = "com.fastform.viewer.brush" }

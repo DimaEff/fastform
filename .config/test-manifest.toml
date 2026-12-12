@@ -55,6 +55,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 api scalars"
 
 [[test]]
+path = "crates/fastform-compose/tests/schemas.rs"
+sha256 = "5e0a9e6c19afa897edbdbc1ea4c47ef414fe805d09ebe07f75e31dc1d16d1dd1"
+kind = "integration"
+invariant = "schemas"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 compose"
+
+[[test]]
 path = "crates/fastform-math/src/lib.rs"
 sha256 = "371673ead4ad5f0559aa5ba434db6228214a1b983dc22f0871b14f43af8339fd"
 kind = "unit"

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "schemas": {
+    "config": {
+      "id": "https://fastform.dev/schema/v1/config.schema.json",
+      "sha256": "1d1e34d346a73f0c821f8ded186762ae1495f133082466d5420776eddc37b8b9"
+    },
+    "lock": {
+      "id": "https://fastform.dev/schema/v1/lock.schema.json",
+      "sha256": "c2c25ab6fce39a761820bb0e9508bbad046b9c8676242bb4c30ad64bb58df627"
+    },
+    "plugin": {
+      "id": "https://fastform.dev/schema/v1/plugin.schema.json",
+      "sha256": "e8f71ed54f3849833420bce775a376253c7cf019676159934dc851e2ac5f8bc8"
+    }
+  }
+}
