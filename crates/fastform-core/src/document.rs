@@ -9,20 +9,37 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use fastform_api::{
-    ActorId, DecodedDocument, DocView, DocumentHeader, MAX_OPAQUE_BYTES, ObjId, ObjStamp,
-    ObjectRecord, OrderKey, PluginId, ResourceBytes, ResourceError, ResourceId, ResourceMeta,
-    ResourceView, Tombstone, Unknown,
+    ActorId, ChangeSet, DecodedDocument, DocView, DocumentHeader, MAX_OPAQUE_BYTES,
+    MAX_PAYLOAD_BYTES, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Payload,
+    PluginId, PluginRef, Precondition, ResourceBytes, ResourceError, ResourceId, ResourceMeta,
+    ResourceView, Sample, StrokePayload, StrokeStyle, Tombstone, TxId, Unknown,
 };
 use fastform_math::{Rect, max, min};
 
-use crate::error::ApplyError;
-use crate::inverse::History;
+use crate::error::{ApplyError, InvariantError};
+use crate::history::History;
+use crate::index::{BoundsIndex, DocumentState, UNBUILT};
 
 /// The maximum tree depth from `ROOT` (`design/45 §4.3`).
 pub(crate) const MAX_DEPTH: usize = 64;
 
 /// The document format version understood by this build.
 const FORMAT_VERSION: u16 = 1;
+
+/// Everything the host supplies to build one stroke `Add` (`design/46 §1.1`).
+#[derive(Debug)]
+pub struct StrokeCommit<'a> {
+    /// The brush that produced the payload.
+    pub brush: PluginRef,
+    /// The deterministic seed handed to the brush.
+    pub seed: u64,
+    /// The raw pen samples.
+    pub samples: &'a [Sample],
+    /// The appearance of the stroke.
+    pub style: &'a StrokeStyle,
+    /// The stroke bounds in `ROOT` space, as the brush measured them.
+    pub bounds: Rect,
+}
 
 /// The single owner of the document state.
 #[derive(Debug)]
@@ -37,7 +54,8 @@ pub struct Document {
     pub(crate) next_seq: u64,
     pub(crate) next_op: u64,
     pub(crate) lamport: u64,
-    pub(crate) applied: BTreeSet<fastform_api::TxId>,
+    pub(crate) applied: BTreeSet<TxId>,
+    pub(crate) index: BoundsIndex,
     pub(crate) resources: Vec<ResourceMeta>,
     pub(crate) resource_bytes: BTreeMap<ResourceId, Vec<u8>>,
     pub(crate) unknown: Unknown,
@@ -79,6 +97,7 @@ impl Document {
             next_op,
             lamport,
             applied,
+            index: BoundsIndex::new(),
             resources: Vec::new(),
             resource_bytes: BTreeMap::new(),
             unknown: Vec::new(),
@@ -184,6 +203,7 @@ impl Document {
             next_op: 2,
             lamport,
             applied,
+            index: BoundsIndex::new(),
             resources,
             resource_bytes,
             unknown,
@@ -271,6 +291,258 @@ impl Document {
         }
         Some(Rect::new(left, top, right - left, bottom - top))
     }
+
+    /// Issues the next object id for the local actor.
+    ///
+    /// The counter lives in the header actor record, so an id is never reused
+    /// across a save/load cycle. A caller that drops the id simply leaves a
+    /// gap; ids are opaque and ordering does not depend on being dense.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError::Conflict`] when the header has no record for the
+    /// local actor, [`ApplyError::LimitExceeded`] when the counter is
+    /// exhausted, and [`ApplyError::Poisoned`] for a poisoned document.
+    pub fn alloc_id(&mut self) -> Result<ObjId, ApplyError> {
+        if self.poisoned {
+            return Err(ApplyError::Poisoned);
+        }
+        let actor = self.local_actor;
+        let record = self
+            .header
+            .actors
+            .iter_mut()
+            .find(|record| record.id == actor)
+            .ok_or(ApplyError::Conflict)?;
+        let counter = record.next_counter;
+        record.next_counter = counter
+            .checked_add(1)
+            .ok_or(ApplyError::LimitExceeded { limit: "counter" })?;
+        ObjId::new(actor, counter).ok_or(ApplyError::Internal)
+    }
+
+    /// Returns a sibling key above every current child of `parent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError::NotFound`] for a parent that is not live and
+    /// [`ApplyError::LimitExceeded`] when the order-key window is exhausted.
+    pub fn next_pos_after(&self, parent: ObjId) -> Result<OrderKey, ApplyError> {
+        if parent != ObjId::ROOT && !self.objects.contains_key(&parent) {
+            return Err(ApplyError::NotFound);
+        }
+        let last = self
+            .children
+            .get(&parent)
+            .and_then(|children| children.last())
+            .and_then(|id| self.objects.get(id))
+            .map(|record| &record.pos);
+        OrderKey::append_after(last).map_err(|_| ApplyError::LimitExceeded { limit: "order_key" })
+    }
+
+    /// Appends the objects whose world AABB intersects `rect`, sorted by id.
+    ///
+    /// The index is rebuilt lazily on the first query after a change.
+    pub fn query_into(&mut self, rect: Rect, out: &mut Vec<ObjId>) {
+        self.ensure_index();
+        self.index.query_into(rect, out);
+    }
+
+    /// Returns the live ids whose world AABB intersects `rect`, sorted.
+    #[must_use]
+    pub fn query(&mut self, rect: Rect) -> Vec<ObjId> {
+        let mut out = Vec::new();
+        self.query_into(rect, &mut out);
+        out
+    }
+
+    /// Builds the one `Add` a finished stroke commits.
+    ///
+    /// This is the only place the host receives an `ObjId`, a sibling `pos`,
+    /// the transaction identity and the lamport time for a stroke; the plugin
+    /// never sees either (`design/45 §5`, I3). The counters are read but not
+    /// advanced: a successful [`Self::apply`] advances them, so a rejected
+    /// set leaves no gap in `(seq, start_op)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError::LimitExceeded`] for oversized samples or style
+    /// extras, [`ApplyError::Poisoned`] for a poisoned document, and the
+    /// errors of [`Self::alloc_id`] and [`Self::next_pos_after`].
+    pub fn build_stroke_change(
+        &mut self,
+        commit: &StrokeCommit<'_>,
+    ) -> Result<ChangeSet, ApplyError> {
+        if self.poisoned {
+            return Err(ApplyError::Poisoned);
+        }
+        let sample_bytes = commit
+            .samples
+            .len()
+            .checked_mul(core::mem::size_of::<Sample>())
+            .ok_or(ApplyError::LimitExceeded { limit: "samples" })?;
+        if sample_bytes > MAX_PAYLOAD_BYTES {
+            return Err(ApplyError::LimitExceeded { limit: "samples" });
+        }
+        if commit.style.extra.len() > MAX_OPAQUE_BYTES {
+            return Err(ApplyError::LimitExceeded { limit: "style" });
+        }
+
+        let id = self.alloc_id()?;
+        let pos = self.next_pos_after(ObjId::ROOT)?;
+        let lamport = self.next_lamport();
+        let object = ObjectRecord {
+            id,
+            parent: ObjId::ROOT,
+            pos,
+            at: ObjStamp {
+                lamport,
+                actor: self.local_actor,
+            },
+            transform: Mat2x3::IDENTITY,
+            bounds: commit.bounds,
+            payload: Payload::Stroke(StrokePayload {
+                brush: commit.brush.clone(),
+                seed: commit.seed,
+                samples: commit.samples.to_vec(),
+                style: commit.style.clone(),
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        };
+        Ok(self.local_change_set(
+            Origin::Plugin(commit.brush.id.clone()),
+            alloc::vec![Op::Add { object }],
+            None,
+            alloc::vec![Precondition::DocRev {
+                rev: self.header.generation,
+            }],
+        ))
+    }
+
+    /// Checks every invariant of `design/46 §1.7`.
+    ///
+    /// This is a debug and test tool; release builds do not call it. It never
+    /// rebuilds the index: a dirty index is legal, a stale one is not.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first [`InvariantError`] it finds.
+    pub fn debug_check(&self) -> Result<(), InvariantError> {
+        if self.objects.contains_key(&ObjId::ROOT) {
+            return Err(InvariantError::RootIsAnObject);
+        }
+        if self.tombstones.contains_key(&ObjId::ROOT) {
+            return Err(InvariantError::RootHasTombstone);
+        }
+        if !self.children.contains_key(&ObjId::ROOT) {
+            return Err(InvariantError::RootMissing);
+        }
+
+        let mut listed: BTreeMap<ObjId, usize> = BTreeMap::new();
+        for (parent, children) in &self.children {
+            let mut previous: Option<(OrderKey, u64, u64)> = None;
+            for child in children {
+                let Some(record) = self.objects.get(child) else {
+                    return Err(InvariantError::ChildNotLive);
+                };
+                if record.parent != *parent {
+                    return Err(InvariantError::ChildParentMismatch);
+                }
+                let key = (record.pos.clone(), child.actor().get(), child.counter());
+                if previous.as_ref().is_some_and(|previous| previous >= &key) {
+                    return Err(InvariantError::ChildrenUnsorted);
+                }
+                previous = Some(key);
+                let count = listed.entry(*child).or_insert(0);
+                *count += 1;
+                if *count > 1 {
+                    return Err(InvariantError::ChildListedTwice);
+                }
+            }
+        }
+
+        let mut maximum_stamp = 0_u64;
+        for (id, record) in &self.objects {
+            if *id == ObjId::NONE {
+                return Err(InvariantError::ParentNotLive);
+            }
+            if *id != record.id {
+                return Err(InvariantError::ChildParentMismatch);
+            }
+            if self.tombstones.contains_key(id) {
+                return Err(InvariantError::ObjectAndTombstone);
+            }
+            match listed.get(id).copied() {
+                Some(1) => {}
+                Some(_) => return Err(InvariantError::ChildListedTwice),
+                None => return Err(InvariantError::ChildMissing),
+            }
+            if record.parent == ObjId::NONE || record.parent == record.id {
+                return Err(InvariantError::ParentNotLive);
+            }
+            if record.parent != ObjId::ROOT && !self.objects.contains_key(&record.parent) {
+                return Err(InvariantError::ParentNotLive);
+            }
+            if self.tombstones.contains_key(&record.parent) {
+                return Err(InvariantError::ParentNotLive);
+            }
+            depth_of_state(*id, &self.objects)?;
+            maximum_stamp = maximum_stamp.max(record.at.lamport);
+            check_record(record)?;
+        }
+
+        for (id, stamp) in &self.tombstones {
+            if *id == ObjId::ROOT || *id == ObjId::NONE {
+                return Err(InvariantError::TombstoneInvalid);
+            }
+            if stamp.lamport == 0
+                || !self
+                    .header
+                    .actors
+                    .iter()
+                    .any(|record| record.id == stamp.actor)
+            {
+                return Err(InvariantError::TombstoneInvalid);
+            }
+            maximum_stamp = maximum_stamp.max(stamp.lamport);
+        }
+
+        if maximum_stamp > self.lamport {
+            return Err(InvariantError::LamportTooSmall);
+        }
+        if self.header.lamport != self.lamport {
+            return Err(InvariantError::ClockMismatch);
+        }
+
+        if self.index.revision != self.header.generation && self.index.revision != UNBUILT {
+            return Err(InvariantError::IndexStale);
+        }
+        if self.index.revision == self.header.generation {
+            let indexed: BTreeSet<ObjId> =
+                self.index.entries.iter().map(|entry| entry.id).collect();
+            let live: BTreeSet<ObjId> = self.objects.keys().copied().collect();
+            if self.index.len() != self.objects.len() || indexed != live {
+                return Err(InvariantError::IndexMismatch);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Rebuilds the index when it was built for another generation.
+    fn ensure_index(&mut self) {
+        if self.index.revision == self.header.generation {
+            return;
+        }
+        let state = DocumentState {
+            objects: &self.objects,
+            children: &self.children,
+            generation: self.header.generation,
+        };
+        self.index.rebuild(&state);
+    }
 }
 
 impl DocView for Document {
@@ -321,6 +593,64 @@ impl ResourceView for Document {
         dst[..count].copy_from_slice(&bytes[start..end]);
         Ok(count)
     }
+}
+
+/// Walks the parent chain of `id`, rejecting cycles and deep trees.
+fn depth_of_state(
+    id: ObjId,
+    objects: &BTreeMap<ObjId, ObjectRecord>,
+) -> Result<(), InvariantError> {
+    let mut current = id;
+    let mut seen = BTreeSet::new();
+    while current != ObjId::ROOT {
+        if !seen.insert(current) {
+            return Err(InvariantError::Cycle);
+        }
+        if seen.len() > MAX_DEPTH {
+            return Err(InvariantError::DepthExceeded);
+        }
+        let record = objects.get(&current).ok_or(InvariantError::ParentNotLive)?;
+        if record.parent == current {
+            return Err(InvariantError::Cycle);
+        }
+        current = record.parent;
+    }
+    Ok(())
+}
+
+/// Checks the numeric and size invariants of one live record.
+fn check_record(record: &ObjectRecord) -> Result<(), InvariantError> {
+    let Rect { x, y, w, h } = record.bounds;
+    if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() || w < 0.0 || h < 0.0 {
+        return Err(InvariantError::BoundsInvalid);
+    }
+    if !record.transform.m.iter().all(|value| value.is_finite()) {
+        return Err(InvariantError::TransformInvalid);
+    }
+    if record
+        .ext
+        .values()
+        .any(|bytes| bytes.len() > MAX_OPAQUE_BYTES)
+    {
+        return Err(InvariantError::OpaqueTooLarge);
+    }
+    if let Payload::Stroke(stroke) = &record.payload {
+        if stroke
+            .samples
+            .len()
+            .saturating_mul(core::mem::size_of::<Sample>())
+            > MAX_PAYLOAD_BYTES
+        {
+            return Err(InvariantError::SamplesTooLarge);
+        }
+        if stroke.samples.iter().any(|sample| sample._reserved != 0.0) {
+            return Err(InvariantError::SampleReserved);
+        }
+        if stroke.style.extra.len() > MAX_OPAQUE_BYTES {
+            return Err(InvariantError::OpaqueTooLarge);
+        }
+    }
+    Ok(())
 }
 
 /// Validates the parts of the header the core relies on.

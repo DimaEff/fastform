@@ -17,7 +17,7 @@ use fastform_api::{
 
 use crate::document::{Document, MAX_DEPTH, validate_record};
 use crate::error::ApplyError;
-use crate::inverse::HistoryEntry;
+use crate::history::HistoryEntry;
 
 /// The sort key of a sibling: `(pos, actor, counter)`.
 type ChildKey = (OrderKey, u64, u64);
@@ -137,6 +137,7 @@ impl Document {
         } = txn;
         inverse.reverse();
         commit(self, objects, children, tombstones, ext);
+        self.index.mark_dirty();
 
         let op_count =
             u64::try_from(cs.ops.len()).map_err(|_| ApplyError::LimitExceeded { limit: "ops" })?;
@@ -362,6 +363,15 @@ impl<'a> Txn<'a> {
         if object.id == ObjId::ROOT || object.id == ObjId::NONE {
             return Err(ApplyError::Conflict);
         }
+        if !self
+            .base
+            .header
+            .actors
+            .iter()
+            .any(|record| record.id == object.id.actor())
+        {
+            return Err(ApplyError::Conflict);
+        }
         if self.object(object.id).is_some() {
             return Err(ApplyError::Conflict);
         }
@@ -565,15 +575,14 @@ fn apply_payload_patch(
     patch: &PayloadPatch,
 ) -> Result<PayloadPatch, ApplyError> {
     match patch {
-        PayloadPatch::StrokeSamples { samples, mode } => {
+        // `design/46 §1.5`: a samples patch is always a full replacement; the
+        // wire keeps `mode` for forward compatibility, but M2 ignores it.
+        PayloadPatch::StrokeSamples { samples, .. } => {
             let Payload::Stroke(stroke) = payload else {
                 return Err(ApplyError::Conflict);
             };
-            let before = stroke.samples.clone();
-            match mode {
-                SampleMode::Append => stroke.samples.extend(samples.iter().copied()),
-                SampleMode::Replace => stroke.samples.clone_from(samples),
-            }
+            let before = core::mem::take(&mut stroke.samples);
+            stroke.samples.clone_from(samples);
             Ok(PayloadPatch::StrokeSamples {
                 samples: before,
                 mode: SampleMode::Replace,

@@ -18,7 +18,8 @@ extern crate alloc;
 mod apply;
 mod document;
 mod error;
-mod inverse;
+mod history;
+mod index;
 
-pub use document::Document;
-pub use error::ApplyError;
+pub use document::{Document, StrokeCommit};
+pub use error::{ApplyError, InvariantError};

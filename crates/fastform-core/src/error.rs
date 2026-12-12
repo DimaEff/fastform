@@ -62,6 +62,60 @@ impl ApplyError {
     }
 }
 
+/// Why [`Document::debug_check`] rejected the document state.
+///
+/// Every variant names one invariant of `design/46 §1.7`; the type carries no
+/// strings so it can map to a code without allocating.
+///
+/// [`Document::debug_check`]: crate::Document::debug_check
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvariantError {
+    /// `ROOT` is stored as an object.
+    RootIsAnObject,
+    /// `ROOT` has a tombstone.
+    RootHasTombstone,
+    /// The `children` map has no `ROOT` key.
+    RootMissing,
+    /// A child list is unsorted or contains a duplicate.
+    ChildrenUnsorted,
+    /// A child is not a live object.
+    ChildNotLive,
+    /// A child's `parent` points at another parent.
+    ChildParentMismatch,
+    /// A live object appears in more than one child list.
+    ChildListedTwice,
+    /// A live object is missing from its parent's child list.
+    ChildMissing,
+    /// A live object also has a tombstone.
+    ObjectAndTombstone,
+    /// A tombstone carries an invalid stamp.
+    TombstoneInvalid,
+    /// The parent chain forms a cycle.
+    Cycle,
+    /// An object's parent is not live.
+    ParentNotLive,
+    /// A parent chain is deeper than the limit.
+    DepthExceeded,
+    /// A record stamp is above the document lamport.
+    LamportTooSmall,
+    /// `header.lamport` and the cached lamport disagree.
+    ClockMismatch,
+    /// The index was built for a generation it cannot name.
+    IndexStale,
+    /// The clean index does not cover the live objects.
+    IndexMismatch,
+    /// A record's bounds are non-finite or negative.
+    BoundsInvalid,
+    /// A record's transform is non-finite.
+    TransformInvalid,
+    /// A stroke carries more samples than a payload allows.
+    SamplesTooLarge,
+    /// A sample's reserved field is not `0.0`.
+    SampleReserved,
+    /// Opaque plugin bytes exceed their limit.
+    OpaqueTooLarge,
+}
+
 impl From<ErrorCode> for ApplyError {
     fn from(code: ErrorCode) -> Self {
         match code {

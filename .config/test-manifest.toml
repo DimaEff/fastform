@@ -91,6 +91,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 errors/cap"
 
 [[test]]
+path = "crates/fastform-api/tests/order_key.rs"
+sha256 = "fdb2c8963d56f5678d37084e7d856319d31c5bab98a3972e71adc030ba4c0833"
+kind = "integration"
+invariant = "order_key"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
 path = "crates/fastform-api/tests/size_contract.rs"
 sha256 = "47b031e4eb7651ffb67b0cfa01d38f160e225a978dc378e72c4226d9450824ee"
 kind = "integration"
@@ -118,6 +127,24 @@ red_status = "not-applicable"
 reason = "greenfield: M1 core apply"
 
 [[test]]
+path = "crates/fastform-core/tests/atomicity.rs"
+sha256 = "047f45088ce518bbd81068f3f5a0b3aeba66c15ad0931706a1e5b6d403d4ab7f"
+kind = "integration"
+invariant = "atomicity"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-core/tests/bounds_index.rs"
+sha256 = "07b1a34a571c3969dd27def8f88d510c37b5f2425b0c60d94b7f8cfa6a8cb8e9"
+kind = "integration"
+invariant = "bounds_index"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
 path = "crates/fastform-core/tests/bridge.rs"
 sha256 = "9b8028c7d6581f76f94e4f5ba791213e50fa2a82467f28b246c7743241a1eb7b"
 kind = "integration"
@@ -125,6 +152,42 @@ invariant = "bridge"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M1 core apply"
+
+[[test]]
+path = "crates/fastform-core/tests/document.rs"
+sha256 = "312dd50a3da58fdd8db9b866df896dd280265b7ec6ef163dd2f3bc2be5fb95a4"
+kind = "integration"
+invariant = "document"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-core/tests/history.rs"
+sha256 = "74cfd82c381447a739ea55185c33b81a71cb763148ab3f519b39e25f89cc2a50"
+kind = "integration"
+invariant = "history"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-core/tests/model_based.rs"
+sha256 = "363e13371f24e2a8bf7eb149eb1991315e30ea837b0c655326f7a6be53cd2590"
+kind = "integration"
+invariant = "model_based"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-core/tests/tombstones.rs"
+sha256 = "826bd3ed787db4cbd53c46244fc1c11d57ee613ef584f0fdfc99857d88dcc456"
+kind = "integration"
+invariant = "tombstones"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-ffi/src/lib.rs"
