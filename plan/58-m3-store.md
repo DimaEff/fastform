@@ -1467,6 +1467,10 @@ pub struct BootOptions { pub explicit_safe_mode: bool }
 impl Store {
     pub fn boot(&mut self, options: &BootOptions, input: BootInput<'_>)
         -> Result<BootReport, StoreError>;
+    /// Read-only accessor for diagnostics and integration tests; it grants no
+    /// bypass of the store's guards. Added to `design/47 §1.3` and flagged for
+    /// review B (public API surface).
+    pub fn root(&self) -> &Path;
     pub fn current(&self) -> Result<Option<GenerationId>, StoreError>;
     pub fn last_good(&self) -> Result<Option<GenerationId>, StoreError>;
     pub fn load_generation(&self, id: GenerationId) -> Result<GenerationManifest, StoreError>;

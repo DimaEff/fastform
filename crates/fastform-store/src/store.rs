@@ -137,6 +137,9 @@ impl Store {
     }
 
     /// Returns the store root passed to [`Self::open`].
+    ///
+    /// This is a read-only accessor for diagnostics and integration tests; it
+    /// grants no bypass of the store's guards (`design/47 §1.3`).
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root

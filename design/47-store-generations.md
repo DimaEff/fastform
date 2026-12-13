@@ -255,6 +255,9 @@ impl Store {
 
     pub fn load_generation(&self, id: GenerationId)
         -> Result<GenerationManifest, StoreError>;
+    /// Read-only access to the root passed to `open`. Diagnostics and
+    /// integration tests use it; it grants no bypass of the store's guards.
+    pub fn root(&self) -> &Path;
     pub fn current(&self) -> Result<Option<GenerationId>, StoreError>;
     pub fn last_good(&self) -> Result<Option<GenerationId>, StoreError>;
 

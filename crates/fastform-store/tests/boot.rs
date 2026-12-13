@@ -232,6 +232,46 @@ fn write_boot_marker(store: &Store, last_good: Option<GenerationId>) {
     .expect("boot marker");
 }
 
+fn write_boot_marker_with_trial(
+    store: &Store,
+    last_good: Option<GenerationId>,
+    target: GenerationId,
+    attempt: u8,
+) {
+    let marker = serde_json::json!({
+        "boot_version": 1,
+        "trial": {
+            "target_gen": target.get(),
+            "attempt": attempt,
+            "max_attempts": 2,
+            "started_at_unix": 1_790_000_000u64,
+            "cause": "boot",
+            "boot_nonce": 1
+        },
+        "last_good": last_good.map(GenerationId::get),
+        "safe_mode": null,
+        "last_failure": null
+    });
+    std::fs::write(
+        store.root().join("profiles/default/state/boot.json"),
+        serde_json::to_vec(&marker).expect("marker json"),
+    )
+    .expect("boot marker");
+}
+
+fn write_live_snapshot(store: &Store, spec: &GenerationSpec) {
+    std::fs::write(
+        store.root().join("profiles/default/config.toml"),
+        &spec.snapshot.config_toml,
+    )
+    .expect("live config");
+    std::fs::write(
+        store.root().join("profiles/default/lock.toml"),
+        &spec.snapshot.lock_toml,
+    )
+    .expect("live lock");
+}
+
 fn write_quarantine(store: &Store, entries: &[(&str, &str)]) {
     let records: Vec<serde_json::Value> = entries
         .iter()
@@ -448,6 +488,13 @@ fn generation_exhausted() {
             .iter()
             .any(|warning| warning.code == "store.generation_exhausted")
     );
+    match &report.activation {
+        Activation::SafeMode(safe_mode) => {
+            assert_eq!(safe_mode.failed_generation, None);
+            assert_eq!(report.generation, None);
+        }
+        other => panic!("unexpected activation: {other:?}"),
+    }
 }
 
 #[test]
@@ -794,6 +841,276 @@ fn manifest_schema_2_rejected_at_boot() {
         report.activation
     );
     assert!(is_broken(&store, gid(2)));
+}
+
+#[test]
+fn broken_last_good_is_demoted_before_fallback() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    seed_generation(&store, gid(2), &original, original.target.plugins(), &[]);
+    seed_generation(&store, gid(3), &original, original.target.plugins(), &[]);
+    mark_broken(&store, gid(1));
+    write_current(&store, gid(2));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+    std::fs::write(
+        store
+            .root()
+            .join("profiles/default/generations/000002/generation.toml"),
+        b"not toml",
+    )
+    .expect("corrupt current");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert_eq!(report.activation, Activation::Normal { generation: gid(3) });
+    assert!(recovered_contains(&report, RecoveryKind::LastGoodDemoted));
+    assert_eq!(store.last_good().expect("last good"), Some(gid(3)));
+    assert!(is_broken(&store, gid(1)));
+}
+
+#[test]
+fn broken_new_target_keeps_healthy_current() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(1));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&mismatch_spec()))
+        .expect("boot");
+
+    assert_eq!(report.activation, Activation::Normal { generation: gid(1) });
+    assert_eq!(store.current().expect("current"), Some(gid(1)));
+    assert!(!is_broken(&store, gid(1)));
+    assert_eq!(store.last_good().expect("last good"), Some(gid(1)));
+}
+
+#[test]
+fn boot_version_too_new_is_not_moved_or_rewritten() {
+    let (_root, mut store) = installed();
+    let marker = serde_json::json!({
+        "boot_version": 2,
+        "future_field": {"unknown": true}
+    });
+    let path = store.root().join("profiles/default/state/boot.json");
+    let bytes = serde_json::to_vec(&marker).expect("marker json");
+    std::fs::write(&path, &bytes).expect("future marker");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::VersionTooNew,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(std::fs::read(&path).expect("marker survives"), bytes);
+    let moved = std::fs::read_dir(store.root().join("profiles/default/state"))
+        .expect("state")
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("boot.json.corrupt-")
+        });
+    assert!(!moved);
+}
+
+#[test]
+fn safe_mode_report_generation_mirrors_failed_generation() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(1));
+    write_live_snapshot(&store, &original);
+    write_boot_marker_with_trial(&store, None, gid(1), 255);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&original))
+        .expect("boot");
+
+    match &report.activation {
+        Activation::SafeMode(safe_mode) => {
+            assert_eq!(safe_mode.reason, SafeModeReason::CrashLoop);
+            assert_eq!(safe_mode.failed_generation, Some(gid(1)));
+            assert_eq!(report.generation, safe_mode.failed_generation);
+        }
+        other => panic!("unexpected activation: {other:?}"),
+    }
+}
+
+#[test]
+fn corrupt_quarantine_during_trial_enters_safe_mode() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(1));
+    write_boot_marker_with_trial(&store, None, gid(1), 0);
+    std::fs::write(
+        store.root().join("profiles/default/state/quarantine.json"),
+        b"not json",
+    )
+    .expect("corrupt quarantine");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&original))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CorruptQuarantine,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+}
+
+#[test]
+fn corrupt_quarantine_during_trial_builtin_only_fails_closed() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let bundle = BundleInventory::new([(
+        plugin_id("com.fastform.descriptor"),
+        BundleEntry {
+            version: version(0, 1, 0),
+            api_level: 1,
+            tree_hash: fixture_hash(DESCRIPTOR_TREE_HASH),
+            artifact_hash: fixture_hash(DESCRIPTOR_ARTIFACT_HASH),
+        },
+    )]);
+    let mut store = open(root.path(), bundle);
+    install_file(&mut store, "descriptor.tar.zst", SourceClass::Builtin).expect("descriptor");
+    let bundle_spec = spec_with(
+        vec![descriptor_plugin(fixture_hash(DESCRIPTOR_TREE_HASH))],
+        hash(0x31),
+        b"[general]\n",
+    );
+    seed_generation(
+        &store,
+        gid(1),
+        &bundle_spec,
+        bundle_spec.target.plugins(),
+        &[],
+    );
+    write_current(&store, gid(1));
+    write_boot_marker_with_trial(&store, None, gid(1), 0);
+    std::fs::write(
+        store.root().join("profiles/default/state/quarantine.json"),
+        b"not json",
+    )
+    .expect("corrupt quarantine");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&bundle_spec))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CorruptQuarantine,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+}
+
+#[test]
+fn crash_loop_latch_survives_same_identity_boot() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(1));
+    write_live_snapshot(&store, &original);
+    write_boot_marker_with_trial(&store, None, gid(1), 1);
+
+    let first = store
+        .boot(&boot_options(), BootInput::Resolved(&original))
+        .expect("first boot");
+    assert!(
+        matches!(
+            first.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                attempts: 2,
+                ..
+            })
+        ),
+        "{:?}",
+        first.activation
+    );
+    assert!(!recovered_contains(
+        &first,
+        RecoveryKind::SafeModeReconfigured
+    ));
+
+    let second = store
+        .boot(&boot_options(), BootInput::Resolved(&original))
+        .expect("second boot");
+    assert!(
+        matches!(
+            second.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                attempts: 2,
+                ..
+            })
+        ),
+        "{:?}",
+        second.activation
+    );
+    assert!(!recovered_contains(
+        &second,
+        RecoveryKind::SafeModeReconfigured
+    ));
+}
+
+#[test]
+fn builtin_pin_artifact_hash_mismatch_rejected() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let bundle = BundleInventory::new([(
+        plugin_id("com.fastform.descriptor"),
+        BundleEntry {
+            version: version(0, 1, 0),
+            api_level: 1,
+            tree_hash: fixture_hash(DESCRIPTOR_TREE_HASH),
+            artifact_hash: fixture_hash(DESCRIPTOR_ARTIFACT_HASH),
+        },
+    )]);
+    let mut store = open(root.path(), bundle);
+    install_file(&mut store, "descriptor.tar.zst", SourceClass::Builtin).expect("descriptor");
+    let mut plugin = descriptor_plugin(fixture_hash(DESCRIPTOR_TREE_HASH));
+    plugin.artifact_hash = hash(0x77);
+    let bundle_spec = spec_with(vec![plugin], hash(0x31), b"[general]\n");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&bundle_spec))
+        .expect("boot");
+
+    assert!(
+        matches!(report.activation, Activation::SafeMode(_)),
+        "{:?}",
+        report.activation
+    );
 }
 
 #[allow(

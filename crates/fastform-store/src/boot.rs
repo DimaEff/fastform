@@ -572,7 +572,39 @@ fn recover_trial(
         .iter()
         .map(GenerationPlugin::from)
         .collect();
-    let quarantine_entries = read_quarantine(store, &plugins, now)?;
+    let quarantine_entries = match read_quarantine_state(store, &plugins, now)? {
+        QuarantineState::Clean(entries) => entries,
+        QuarantineState::Corrupt(synthetic) => {
+            let effective = quarantine::apply(&plugins, &synthetic);
+            marker.safe_mode = Some(SafeModeRecord {
+                reason: SafeModeReason::CorruptQuarantine,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity: Some(identity_of(&manifest, &effective.plugins, &synthetic)),
+                attempts: 0,
+            });
+            write_marker(store, marker)?;
+            let last_good = marker.last_good;
+            return Ok(Some(report(
+                store,
+                input,
+                Activation::SafeMode(safe_mode(
+                    store,
+                    spec_of(input),
+                    SafeModeReason::CorruptQuarantine,
+                    None,
+                    last_good,
+                    effective.disabled,
+                    0,
+                )),
+                last_good,
+                recovered.clone(),
+                synthetic,
+                effective.skipped,
+                marker.last_failure.clone(),
+            )));
+        }
+    };
     let effective = quarantine::apply(&plugins, &quarantine_entries);
     if effective.conflict {
         marker.trial = None;
@@ -707,7 +739,11 @@ fn recover_trial(
             reason: SafeModeReason::CrashLoop,
             since_unix: now,
             source: SafeModeSource::Automatic,
-            failed_identity: None,
+            failed_identity: Some(identity_of(
+                &manifest,
+                &prepared.plugins,
+                &quarantine_entries,
+            )),
             attempts,
         });
         write_marker(store, marker)?;
@@ -740,7 +776,11 @@ fn recover_trial(
             reason: SafeModeReason::CrashLoop,
             since_unix: now,
             source: SafeModeSource::Automatic,
-            failed_identity: None,
+            failed_identity: Some(identity_of(
+                &manifest,
+                &prepared.plugins,
+                &quarantine_entries,
+            )),
             attempts: failed,
         });
         write_marker(store, marker)?;
@@ -1000,10 +1040,14 @@ fn normal_path(
                         "current generation failed structural validation",
                     ));
                 }
-                // A broken current whose target is the last-good generation
-                // falls back to it instead of starting an identical trial
-                // (design/47 §4.7 "generation.toml битый").
+                // Demote a tombstoned last-good before considering it as the
+                // fallback target (design/47 §4.6).
+                demote_broken_last_good(store, marker, recovered)?;
+                // A broken current whose target is the healthy last-good
+                // generation falls back to it instead of starting an identical
+                // trial (design/47 §4.7 "generation.toml битый").
                 if let Some(good) = marker.last_good
+                    && !is_broken(store, good)?
                     && store
                         .load_generation(good)
                         .is_ok_and(|manifest| manifest.identity() == identity)
@@ -1063,7 +1107,7 @@ fn normal_path(
                     reason: SafeModeReason::NoUsableGeneration,
                     since_unix: now,
                     source: SafeModeSource::Automatic,
-                    failed_identity: Some(identity),
+                    failed_identity: None,
                     attempts: 0,
                 });
                 write_marker(store, marker)?;
@@ -1074,7 +1118,7 @@ fn normal_path(
                         store,
                         Some(spec),
                         SafeModeReason::NoUsableGeneration,
-                        marker.last_good,
+                        None,
                         marker.last_good,
                         prepared.disabled,
                         0,
@@ -1246,7 +1290,29 @@ fn fallback_from_manifest(
         .iter()
         .map(GenerationPlugin::from)
         .collect();
-    let quarantine_entries = read_quarantine(store, &plugins, now)?;
+    let quarantine_entries = match read_quarantine_state(store, &plugins, now)? {
+        QuarantineState::Clean(entries) => entries,
+        QuarantineState::Corrupt(synthetic) => {
+            let effective = quarantine::apply(&plugins, &synthetic);
+            marker.safe_mode = Some(SafeModeRecord {
+                reason: SafeModeReason::CorruptQuarantine,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity: Some(identity_of(&manifest, &effective.plugins, &synthetic)),
+                attempts: 0,
+            });
+            write_marker(store, marker)?;
+            return Ok(Activation::SafeMode(safe_mode(
+                store,
+                None,
+                SafeModeReason::CorruptQuarantine,
+                Some(candidate),
+                Some(candidate),
+                effective.disabled,
+                0,
+            )));
+        }
+    };
     let effective = quarantine::apply(&plugins, &quarantine_entries);
     if effective.conflict {
         marker.safe_mode = Some(SafeModeRecord {
@@ -1478,6 +1544,7 @@ fn check_plugin(store: &mut Store, plugin: &GenerationPlugin) -> Result<PluginCh
         if pin.version != plugin.version
             || pin.api_level != plugin.api_level
             || pin.tree_hash != plugin.tree_hash
+            || pin.artifact_hash != plugin.artifact_hash
         {
             return Ok(PluginCheck::Structural(StoreError::TierMismatch {
                 id: plugin.id.as_str().to_owned(),
@@ -1710,10 +1777,23 @@ fn read_marker(path: &Path) -> Result<MarkerRead, StoreError> {
                 path: path.to_path_buf(),
                 source,
             })?;
-            match serde_json::from_slice::<BootMarker>(&bytes) {
-                Ok(marker) if marker.boot_version > STORE_BOOT_VERSION => {
-                    Ok(MarkerRead::TooNew(marker.boot_version))
-                }
+            // Peek at the version before the strict parse: a newer marker may
+            // contain unknown fields, and it must never be moved or rewritten
+            // (`design/47 §4.2` step 1).
+            let Ok(peek) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                return Ok(MarkerRead::Corrupt);
+            };
+            let Some(version) = peek
+                .get("boot_version")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+            else {
+                return Ok(MarkerRead::Corrupt);
+            };
+            if version > STORE_BOOT_VERSION {
+                return Ok(MarkerRead::TooNew(version));
+            }
+            match serde_json::from_value::<BootMarker>(peek) {
                 Ok(marker) => Ok(MarkerRead::Present(marker)),
                 Err(_) => Ok(MarkerRead::Corrupt),
             }
@@ -1832,15 +1912,28 @@ fn has_history(store: &Store) -> Result<bool, StoreError> {
     Ok(false)
 }
 
-/// Reads quarantine, substituting the fail-closed set when it is corrupt.
-fn read_quarantine(
+/// The quarantine decision as read during recovery.
+enum QuarantineState {
+    /// The file parsed; these are the user's decisions.
+    Clean(Vec<QuarantineEntry>),
+    /// The file is corrupt; the synthetic fail-closed set is in force.
+    Corrupt(Vec<QuarantineEntry>),
+}
+
+/// Reads quarantine, distinguishing the fail-closed state from a clean set.
+///
+/// Every recovery path must turn `Corrupt` into `SafeMode(CorruptQuarantine)`;
+/// silently proceeding would fail open (`design/47 §9.8`).
+fn read_quarantine_state(
     store: &Store,
     plugins: &[GenerationPlugin],
     now: u64,
-) -> Result<Vec<QuarantineEntry>, StoreError> {
+) -> Result<QuarantineState, StoreError> {
     match quarantine::read(&store.state_dir()) {
-        Ok(entries) => Ok(entries),
-        Err(StoreError::CorruptState { .. }) => Ok(quarantine::fail_closed(plugins, now)),
+        Ok(entries) => Ok(QuarantineState::Clean(entries)),
+        Err(StoreError::CorruptState { .. }) => Ok(QuarantineState::Corrupt(
+            quarantine::fail_closed(plugins, now),
+        )),
         Err(error) => Err(error),
     }
 }
@@ -1894,16 +1987,30 @@ fn identity_for_input(
 }
 
 /// Selects the generation that a structural failure makes broken.
+///
+/// Only a healthy generation whose identity is the verified target can be the
+/// victim. A broken *new* target whose identity differs from a healthy
+/// `current` must never tombstone that current or demote `last_good`
+/// (`design/47 §4.2`, §4.7).
 fn current_or_identity_match(
     store: &Store,
     spec: &GenerationSpec,
     quarantine_entries: &[QuarantineEntry],
 ) -> Result<Option<GenerationId>, StoreError> {
-    if let Some(current) = store.current()? {
+    let effective = quarantine::apply(spec.target.plugins(), quarantine_entries);
+    let identity = identity_of_spec(spec, &effective.plugins, quarantine_entries);
+    if let Some(current) = store.current()?
+        && !is_broken(store, current)?
+        && store
+            .load_generation(current)
+            .is_ok_and(|manifest| manifest.identity() == identity)
+    {
         return Ok(Some(current));
     }
-    let identity = identity_of_spec(spec, spec.target.plugins(), quarantine_entries);
     for id in pointer::scan_generation_ids(&store.profile_dir().join("generations"))? {
+        if is_broken(store, id)? {
+            continue;
+        }
         if let Ok(manifest) = store.load_generation(id)
             && manifest.identity() == identity
         {
@@ -1911,6 +2018,29 @@ fn current_or_identity_match(
         }
     }
     Ok(None)
+}
+
+/// Demotes a tombstoned `last_good` once (`design/47 §4.6`).
+fn demote_broken_last_good(
+    store: &Store,
+    marker: &mut BootMarker,
+    recovered: &mut Vec<Recovery>,
+) -> Result<(), StoreError> {
+    let Some(good) = marker.last_good else {
+        return Ok(());
+    };
+    if !is_broken(store, good)? {
+        return Ok(());
+    }
+    let replacement = newest_usable(store, Some(good))?;
+    marker.last_good = replacement;
+    write_last_good(store, replacement)?;
+    recovered.push(recovery(
+        RecoveryKind::LastGoodDemoted,
+        Some(good),
+        "last-good generation is broken; demoted once",
+    ));
+    Ok(())
 }
 
 /// Compares the live profile snapshots with the trial generation byte-for-byte.
@@ -1980,7 +2110,8 @@ fn activation_generation(activation: &Activation) -> Option<GenerationId> {
         Activation::Normal { generation }
         | Activation::Trial { generation, .. }
         | Activation::Retry { generation, .. } => Some(*generation),
-        Activation::FirstRun | Activation::SafeMode(_) => None,
+        Activation::FirstRun => None,
+        Activation::SafeMode(safe_mode) => safe_mode.failed_generation,
     }
 }
 
