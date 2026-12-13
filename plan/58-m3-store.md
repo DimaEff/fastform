@@ -1517,12 +1517,19 @@ fn identity_comment_only_edit_reuses_current() {
 fn corrupt_generation_toml_falls_back_to_last_good() {
     let mut store = store_with_current(gen(2));
     corrupt_generation_toml(&store, gen(2));
+    // Та же цель, что corrupt-поколение: §4.7 — broken, fallback на last_good.
+    let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
+    assert!(matches!(report.activation, Activation::Normal { generation } if generation == gen(1)));
+    assert!(recovered_contains(&report, RecoveryKind::BrokenGeneration));
+}
+
+#[test]
+fn corrupt_current_with_new_spec_creates_new_generation() {
+    let mut store = store_with_current(gen(2));
+    corrupt_generation_toml(&store, gen(2));
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec_changed())).unwrap();
-    // §4.2 7.4–7.5: битый current не матчит identity, создаётся новое поколение;
-    // fallback на last_good определён для отсутствующего required-артефакта, не для corrupt current.
+    // Другая цель: §4.2 7.4–7.5 не переиспользует corrupt current, создаёт новое поколение.
     assert!(matches!(report.activation, Activation::Trial { generation, .. } if generation != gen(2)));
-    // Точный RecoveryKind зависит от шага §4.2 7.4 (current не матчит identity);
-    // контракт — новое поколение и сохранённый last_good, не конкретная метка.
     assert_eq!(store.last_good().unwrap(), Some(gen(1)));
 }
 
