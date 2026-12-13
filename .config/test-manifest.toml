@@ -371,7 +371,7 @@ reason = "greenfield: M3 store layout and atomic writer"
 
 [[test]]
 path = "crates/fastform-store/src/error.rs"
-sha256 = "4aa7306a2e693df1330bea5a406e6f59a216b2d72271283a61b278bf94e97e33"
+sha256 = "959492760dba6485dabb03f0546fbc89820e51e4378f6597b7b20680f217a66c"
 kind = "unit"
 invariant = "error"
 red_commit = ""
@@ -434,7 +434,7 @@ reason = "greenfield: M3 quarantine"
 
 [[test]]
 path = "crates/fastform-store/src/report.rs"
-sha256 = "8711dfbc678a64fd8692b98e81f720f7ec553437855ff3d76d99ccf389152f90"
+sha256 = "5f94c4c05190bde104cf78b27856e73da127aa0a43cd46bf17fa9ae9cbc139de"
 kind = "unit"
 invariant = "report"
 red_commit = ""
@@ -479,7 +479,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/boot.rs"
-sha256 = "1ca59ac6f8f52da29c41edd3a7a2a275f3642d52eeff442c15ee40dbae4f8721"
+sha256 = "453094bd6cd9177e8006ba5312dd5c0f60726c98b2177492d69ae3f922b7a9ad"
 kind = "integration"
 invariant = "boot"
 red_commit = ""
@@ -575,6 +575,15 @@ invariant = "properties"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/report.rs"
+sha256 = "598b574de5ce088a45f4dd1101ebdb02acd42c7bdbaf829f6084a2838e57637f"
+kind = "integration"
+invariant = "report"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 safe mode and report"
 
 [[test]]
 path = "crates/fastform-store/tests/signature.rs"

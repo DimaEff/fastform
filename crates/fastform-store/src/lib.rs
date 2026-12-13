@@ -37,12 +37,13 @@ mod manifest;
 mod pointer;
 mod quarantine;
 mod report;
+mod safe_mode;
 mod safepath;
 mod signature;
 mod store;
 mod tree;
 
-pub use boot::{ActivationFault, BootInput, BootOptions, BootReport, Unresolved};
+pub use boot::{ActivationFault, BootInput, BootOptions, BootReport, Unresolved, render_report};
 pub use bundle::{BundleEntry, BundleInventory};
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{SafeModeReason, SignatureFault, StoreError, StoreWarning};

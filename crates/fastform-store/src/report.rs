@@ -306,12 +306,14 @@ impl<'de> Deserialize<'de> for FailureRecord {
 /// `boot.json` from growing the intern set without limit.
 const MAX_INTERNED_CODES: usize = 4096;
 
-/// Returns one process-wide `&'static str` per distinct failure code.
+/// Returns one process-wide `&'static str` per distinct `store.*` code.
 ///
-/// The code is capped at [`MAX_DETAIL_BYTES`] by the caller before interning.
-/// Interning makes repeated reads share the same allocation; the set itself is
-/// capped at [`MAX_INTERNED_CODES`] distinct values.
-fn intern_code(code: &str) -> Option<&'static str> {
+/// Failure records and warnings both read a bounded code from durable JSON, so
+/// they share one intern table. The code is capped at [`MAX_DETAIL_BYTES`] by
+/// the caller before interning. Interning makes repeated reads share the same
+/// allocation; the set itself is capped at [`MAX_INTERNED_CODES`] distinct
+/// values.
+pub(crate) fn intern_code(code: &str) -> Option<&'static str> {
     static INTERNED: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
     let mut interned = INTERNED
         .get_or_init(|| Mutex::new(BTreeSet::new()))
@@ -406,7 +408,7 @@ pub struct DowngradedPlugin {
 /// The durable safe-mode latch stored in `boot.json` (`design/47 §5.1`).
 #[allow(
     dead_code,
-    reason = "the durable latch is produced by Task 8; this task only fixes its form"
+    reason = "`since_unix` is durable for diagnostics; M3 boot never reads it back"
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SafeModeRecord {
@@ -425,7 +427,7 @@ pub(crate) struct SafeModeRecord {
 /// Who wrote a [`SafeModeRecord`].
 #[allow(
     dead_code,
-    reason = "the durable latch is produced by Task 8; this task only fixes its form"
+    reason = "`Journal` is constructed by the Task 9 journal recovery"
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

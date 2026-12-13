@@ -35,16 +35,16 @@ use crate::manifest::{
 use crate::pointer;
 use crate::quarantine;
 use crate::report::{
-    ActionUnavailable, Activation, ActivationToken, AvailableAction, DisabledPlugin, FailureRecord,
+    Activation, ActivationToken, AvailableAction, DisabledPlugin, FailureRecord,
     GenerationIdentity, QuarantineEntry, QuarantineReason, Recovery, RecoveryKind, RetryToken,
-    SafeAction, SafeMode, SafeModeRecord, SafeModeSource, SkipReason, SkippedPlugin, TrialToken,
+    SafeMode, SafeModeRecord, SafeModeSource, SkipReason, SkippedPlugin, TrialToken,
 };
 use crate::signature::{SignaturePolicy, TrustStore};
 use crate::store::Store;
 use crate::{MAX_ATTEMPTS, STORE_BOOT_VERSION};
 
 /// File name of the durable boot marker.
-const BOOT_FILE: &str = "boot.json";
+pub(crate) const BOOT_FILE: &str = "boot.json";
 /// Largest `plugin.toml` read from a tree during boot.
 const MAX_TREE_MANIFEST_BYTES: u64 = 1024 * 1024;
 /// Largest signature file read from a tree during boot.
@@ -91,7 +91,11 @@ pub struct BootOptions {
 }
 
 /// The human-readable result of one boot (`design/47 §5.4`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// The report serializes for the report binary and the diagnostics export;
+/// deserializing it is the roundtrip that [`render_report`] consumes. Tokens
+/// inside [`Activation`] are in-memory capabilities and never serialize.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BootReport {
     /// `boot.json` format version.
     pub boot_version: u32,
@@ -185,7 +189,7 @@ pub(crate) struct BootMarker {
 
 impl BootMarker {
     /// The marker of a profile with no history.
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             boot_version: STORE_BOOT_VERSION,
             trial: None,
@@ -209,7 +213,7 @@ struct BrokenRecord {
     clippy::large_enum_variant,
     reason = "the marker is moved out immediately; boxing would only add an allocation"
 )]
-enum MarkerRead {
+pub(crate) enum MarkerRead {
     Missing,
     Present(BootMarker),
     Corrupt,
@@ -510,7 +514,7 @@ fn abort(
             // sticky one written for another identity, can coexist with a
             // legitimate `Normal` boot and must not swallow the failure.
             if let Some(record) = marker.safe_mode
-                && is_sticky(record.reason)
+                && crate::safe_mode::is_sticky(record.reason)
             {
                 let effective = effective_for_abort(store, *generation);
                 if effective.identity.is_some() && effective.identity == record.failed_identity {
@@ -661,7 +665,7 @@ fn saved_activation(
     if let Some(record) = marker.safe_mode {
         store.clear_activation_expectation();
         return Ok(Activation::SafeMode(safe_mode_with_third_party(
-            third_party_in(store, generation),
+            crate::safe_mode::third_party_in(store, generation),
             record.reason,
             Some(generation),
             marker.last_good,
@@ -961,7 +965,12 @@ fn boot_state(
                     store,
                     spec_of(input),
                     SafeModeReason::CorruptBootMarker,
-                    None,
+                    crate::safe_mode::failed_generation(
+                        SafeModeReason::CorruptBootMarker,
+                        None,
+                        None,
+                        last_good,
+                    ),
                     last_good,
                     Vec::new(),
                     0,
@@ -1044,7 +1053,12 @@ fn boot_state(
                     store,
                     spec_of(input),
                     SafeModeReason::CorruptBootMarker,
-                    None,
+                    crate::safe_mode::failed_generation(
+                        SafeModeReason::CorruptBootMarker,
+                        None,
+                        None,
+                        last_good,
+                    ),
                     last_good,
                     Vec::new(),
                     0,
@@ -1102,6 +1116,7 @@ fn boot_state(
     // Step 4: `--safe-mode` applies to this boot only and writes nothing.
     if options.explicit_safe_mode {
         let last_good = marker.last_good;
+        let current = store.current()?;
         return Ok(report(
             store,
             input,
@@ -1109,7 +1124,12 @@ fn boot_state(
                 store,
                 spec_of(input),
                 SafeModeReason::Explicit,
-                None,
+                crate::safe_mode::failed_generation(
+                    SafeModeReason::Explicit,
+                    None,
+                    current,
+                    last_good,
+                ),
                 last_good,
                 Vec::new(),
                 0,
@@ -1124,13 +1144,18 @@ fn boot_state(
 
     // Step 5: a sticky automatic latch survives a boot with the same identity.
     if let Some(record) = marker.safe_mode
-        && is_sticky(record.reason)
+        && crate::safe_mode::is_sticky(record.reason)
     {
         let identity = identity_for_input(store, input, now)?;
         let reconfigured =
             spec_of(input).is_some() && identity.is_some() && identity != record.failed_identity;
         if !reconfigured {
             let last_good = marker.last_good;
+            // The latch stores the failed identity, not the generation; the
+            // trial kept as evidence still names the generation that crashed
+            // (`design/47 §5.4`).
+            let trial_target = marker.trial.as_ref().map(|trial| trial.target_gen);
+            let current = store.current()?;
             return Ok(report(
                 store,
                 input,
@@ -1138,7 +1163,12 @@ fn boot_state(
                     store,
                     spec_of(input),
                     record.reason,
-                    None,
+                    crate::safe_mode::failed_generation(
+                        record.reason,
+                        trial_target,
+                        current,
+                        last_good,
+                    ),
                     last_good,
                     Vec::new(),
                     record.attempts,
@@ -1508,6 +1538,7 @@ fn normal_path(
             });
             write_marker(store, marker)?;
             let last_good = marker.last_good;
+            let current = store.current()?;
             return Ok(report(
                 store,
                 input,
@@ -1515,7 +1546,7 @@ fn normal_path(
                     store,
                     None,
                     reason,
-                    None,
+                    crate::safe_mode::failed_generation(reason, None, current, last_good),
                     last_good,
                     Vec::new(),
                     0,
@@ -2403,7 +2434,7 @@ fn write_last_good(store: &Store, generation: Option<GenerationId>) -> Result<()
 }
 
 /// Writes the durable boot marker.
-fn write_marker(store: &Store, marker: &BootMarker) -> Result<(), StoreError> {
+pub(crate) fn write_marker(store: &Store, marker: &BootMarker) -> Result<(), StoreError> {
     let bytes = serde_json::to_vec(marker).map_err(|_| StoreError::Invariant {
         check: "boot_marker_serialize",
     })?;
@@ -2418,7 +2449,7 @@ fn write_marker(store: &Store, marker: &BootMarker) -> Result<(), StoreError> {
 }
 
 /// Reads `state/boot.json` without writing anything.
-fn read_marker(path: &Path) -> Result<MarkerRead, StoreError> {
+pub(crate) fn read_marker(path: &Path) -> Result<MarkerRead, StoreError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
             if metadata.len() > MAX_BOOT_JSON_BYTES {
@@ -2533,7 +2564,7 @@ fn newest_usable(
 }
 
 /// Reconstructs `last_good` when the marker is lost (`design/47 §5.1`).
-fn reconstruct_last_good(store: &Store) -> Result<Option<GenerationId>, StoreError> {
+pub(crate) fn reconstruct_last_good(store: &Store) -> Result<Option<GenerationId>, StoreError> {
     let pointer = pointer::read_pointer(&store.profile_dir().join(pointer::LAST_GOOD))?;
     if let Some(id) = pointer
         && !is_broken(store, id)?
@@ -2748,7 +2779,7 @@ fn report(
         skipped,
         warnings: Vec::new(),
         last_failure,
-        available_actions: actions(store, spec_of(input), last_good),
+        available_actions: crate::safe_mode::actions(store, spec_of(input), last_good),
         rollback: None,
     }
 }
@@ -2786,7 +2817,7 @@ fn safe_mode(
         last_good,
         disabled,
         attempts,
-        available_actions: actions(store, spec, last_good),
+        available_actions: crate::safe_mode::actions(store, spec, last_good),
     }
 }
 
@@ -2808,60 +2839,8 @@ fn safe_mode_with_third_party(
         last_good,
         disabled,
         attempts,
-        available_actions: actions_for(third_party, last_good),
+        available_actions: crate::safe_mode::actions_for(third_party, last_good),
     }
-}
-
-/// Computes the safe-mode actions from the state boot can see.
-fn actions(
-    store: &Store,
-    spec: Option<&GenerationSpec>,
-    last_good: Option<GenerationId>,
-) -> Vec<AvailableAction> {
-    actions_for(has_third_party(store, spec, last_good), last_good)
-}
-
-/// Builds the action list from an already-decided third-party flag.
-fn actions_for(third_party: bool, last_good: Option<GenerationId>) -> Vec<AvailableAction> {
-    vec![
-        AvailableAction {
-            action: SafeAction::DisableThirdParty,
-            available: third_party,
-            unavailable_reason: (!third_party).then_some(ActionUnavailable::NoThirdParty),
-        },
-        AvailableAction {
-            action: SafeAction::RollbackLastGood,
-            available: last_good.is_some(),
-            unavailable_reason: last_good.is_none().then_some(ActionUnavailable::NoLastGood),
-        },
-        AvailableAction {
-            action: SafeAction::ExportDiagnostics,
-            available: true,
-            unavailable_reason: None,
-        },
-    ]
-}
-
-/// Whether any known plugin is third-party.
-fn has_third_party(
-    store: &Store,
-    spec: Option<&GenerationSpec>,
-    last_good: Option<GenerationId>,
-) -> bool {
-    if spec.is_some_and(|spec| spec.target.plugins().iter().any(|plugin| !plugin.bundled())) {
-        return true;
-    }
-    last_good.is_some_and(|id| third_party_in(store, id))
-}
-
-/// Whether the persisted generation contains a non-builtin plugin.
-fn third_party_in(store: &Store, generation: GenerationId) -> bool {
-    store.load_generation(generation).is_ok_and(|manifest| {
-        manifest
-            .plugins
-            .iter()
-            .any(|plugin| !matches!(plugin.source, SourceClass::Builtin))
-    })
 }
 
 /// Maps an unresolved input onto the safe-mode vocabulary.
@@ -2873,18 +2852,6 @@ fn unresolved_reason(reason: Unresolved) -> SafeModeReason {
         }
         Unresolved::LockMissing => SafeModeReason::LockMissing,
     }
-}
-
-/// True for the safe-mode reasons that latch across boots (`design/47 §5.1`).
-fn is_sticky(reason: SafeModeReason) -> bool {
-    matches!(
-        reason,
-        SafeModeReason::CrashLoop
-            | SafeModeReason::CorruptBootMarker
-            | SafeModeReason::CorruptJournal
-            | SafeModeReason::CorruptQuarantine
-            | SafeModeReason::QuarantineConflict
-    )
 }
 
 /// `Some(spec)` for a resolved input.
@@ -2957,5 +2924,264 @@ fn recovery(kind: RecoveryKind, generation: Option<GenerationId>, detail: &str) 
         generation,
         plugin: None,
         detail: detail.chars().take(crate::MAX_DETAIL_BYTES).collect(),
+    }
+}
+
+/// Renders a [`BootReport`] as the text `--report` prints (`design/47 §5.4`).
+///
+/// The function is pure: it reads only the report, never the clock or the
+/// disk, so the same state always renders the same text. Every line is derived
+/// from a report field; no field asks the host for free-form text.
+#[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "design/47 §5.4 fixes one ordered block per report field group"
+)]
+pub fn render_report(report: &BootReport) -> String {
+    let mut lines = Vec::new();
+    match &report.activation {
+        Activation::FirstRun => lines.push(String::from("Первый запуск.")),
+        Activation::Normal { generation } => {
+            lines.push(format!("Поколение {} запущено.", generation.get()));
+        }
+        Activation::Trial {
+            generation,
+            attempt,
+            max_attempts,
+            ..
+        } => lines.push(format!(
+            "Поколение {} на пробном запуске (попытка {attempt} из {max_attempts}).",
+            generation.get()
+        )),
+        Activation::Retry {
+            generation,
+            attempt,
+            max_attempts,
+            ..
+        } => lines.push(format!(
+            "Поколение {} не запустилось (попытка {attempt} из {max_attempts}); можно повторить.",
+            generation.get()
+        )),
+        Activation::SafeMode(safe_mode) => {
+            render_safe_mode(report, safe_mode, &mut lines);
+        }
+    }
+
+    if let Activation::SafeMode(safe_mode) = &report.activation
+        && !safe_mode.disabled.is_empty()
+    {
+        let disabled = safe_mode
+            .disabled
+            .iter()
+            .map(|plugin| {
+                format!(
+                    "{} {}.{}.{}",
+                    plugin.id.as_str(),
+                    plugin.version.major,
+                    plugin.version.minor,
+                    plugin.version.patch
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!("Отключено: {disabled}."));
+    }
+
+    if !report.recovered.is_empty() {
+        let recovered = report
+            .recovered
+            .iter()
+            .map(recovery_text)
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!("Восстановлено: {recovered}."));
+    }
+
+    if !report.quarantined.is_empty() {
+        let entries = report
+            .quarantined
+            .iter()
+            .map(|entry| {
+                format!(
+                    "{} {}.{}.{} ({})",
+                    entry.id.as_str(),
+                    entry.version.major,
+                    entry.version.minor,
+                    entry.version.patch,
+                    quarantine_reason_text(entry.reason)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!("Карантин: {entries}."));
+    }
+
+    if !report.warnings.is_empty() {
+        let warnings = report
+            .warnings
+            .iter()
+            .map(|warning| format!("{}: {}", warning.code, warning.detail))
+            .collect::<Vec<_>>()
+            .join("; ");
+        lines.push(format!("Предупреждения: {warnings}."));
+    }
+
+    lines.push(format!(
+        "Доступно: {}.",
+        actions_text(&report.available_actions, report.last_good)
+    ));
+    lines.join("\n")
+}
+
+/// Renders the safe-mode activation block.
+fn render_safe_mode(report: &BootReport, safe_mode: &SafeMode, lines: &mut Vec<String>) {
+    if safe_mode.reason == SafeModeReason::CrashLoop {
+        let subject = safe_mode.failed_generation.map_or_else(
+            || String::from("Активация не удалась"),
+            |generation| format!("Поколение {} не запустилось", generation.get()),
+        );
+        let attempts = plural_attempts(safe_mode.attempts);
+        match report.last_failure.as_ref().map(failure_text) {
+            Some(detail) if !detail.is_empty() => {
+                lines.push(format!(
+                    "{subject} ({attempts}): {detail}. Безопасный режим."
+                ));
+            }
+            _ => lines.push(format!("{subject} ({attempts}). Безопасный режим.")),
+        }
+        return;
+    }
+    lines.push(format!(
+        "Безопасный режим: {}.",
+        safe_mode_reason_text(safe_mode.reason)
+    ));
+}
+
+/// The failure summary embedded in the crash-loop line.
+fn failure_text(failure: &FailureRecord) -> String {
+    match failure.plugin.as_ref() {
+        Some(plugin) => format!(
+            "{}, {} {}.{}.{}",
+            failure.detail,
+            plugin.id.as_str(),
+            plugin.version.major,
+            plugin.version.minor,
+            plugin.version.patch
+        ),
+        None => failure.detail.clone(),
+    }
+}
+
+/// One recovery record, with the generation it names.
+fn recovery_text(recovery: &Recovery) -> String {
+    let detail = if recovery.detail.is_empty() {
+        recovery_kind_text(recovery.kind).to_owned()
+    } else {
+        recovery.detail.clone()
+    };
+    match recovery.generation {
+        Some(generation) => format!("{detail} (поколение {})", generation.get()),
+        None => detail,
+    }
+}
+
+/// Renders the action list, marking unavailable actions and their reason.
+fn actions_text(actions: &[AvailableAction], last_good: Option<GenerationId>) -> String {
+    if actions.is_empty() {
+        return String::from("ничего");
+    }
+    actions
+        .iter()
+        .map(|action| {
+            let text = action_text(action.action, last_good);
+            if action.available {
+                format!("[{text}]")
+            } else {
+                let reason = action
+                    .unavailable_reason
+                    .map_or("недоступно", action_unavailable_text);
+                format!("[{text}: {reason}]")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One action's display name.
+fn action_text(action: crate::SafeAction, last_good: Option<GenerationId>) -> String {
+    match action {
+        crate::SafeAction::DisableThirdParty => String::from("отключить все сторонние"),
+        crate::SafeAction::RollbackLastGood => last_good.map_or_else(
+            || String::from("откатиться на last-good"),
+            |generation| format!("откатиться на {}", generation.get()),
+        ),
+        crate::SafeAction::ExportDiagnostics => String::from("экспорт диагностики"),
+    }
+}
+
+/// Why an action is unavailable, in human text.
+fn action_unavailable_text(reason: crate::ActionUnavailable) -> &'static str {
+    match reason {
+        crate::ActionUnavailable::NoThirdParty => "нет сторонних плагинов",
+        crate::ActionUnavailable::NoLastGood => "нет last-good",
+        crate::ActionUnavailable::NoGenerations => "нет поколений",
+        crate::ActionUnavailable::DiagnosticsUnavailable => "диагностика недоступна",
+    }
+}
+
+/// "2 попытки" for the crash-loop line.
+fn plural_attempts(attempts: u8) -> String {
+    match attempts {
+        1 => String::from("1 попытка"),
+        2..=4 => format!("{attempts} попытки"),
+        _ => format!("{attempts} попыток"),
+    }
+}
+
+/// The safe-mode reason in human text.
+fn safe_mode_reason_text(reason: SafeModeReason) -> &'static str {
+    match reason {
+        SafeModeReason::Explicit => "запрошен явно",
+        SafeModeReason::CrashLoop => "цикл падений",
+        SafeModeReason::CorruptBootMarker => "маркер загрузки повреждён",
+        SafeModeReason::CorruptConfig => "конфигурация повреждена",
+        SafeModeReason::ConfigInvalid => "конфигурация недопустима",
+        SafeModeReason::LockMissing => "lock.toml отсутствует",
+        SafeModeReason::ArtifactUnavailable => "артефакт недоступен",
+        SafeModeReason::NoUsableGeneration => "нет пригодного поколения",
+        SafeModeReason::CorruptJournal => "журнал изменений повреждён",
+        SafeModeReason::CorruptQuarantine => "карантин повреждён",
+        SafeModeReason::QuarantineConflict => "конфликт карантина",
+        SafeModeReason::VersionTooNew => "формат состояния новее сборки",
+    }
+}
+
+/// The quarantine reason in human text.
+fn quarantine_reason_text(reason: QuarantineReason) -> &'static str {
+    match reason {
+        QuarantineReason::ActivationFailed => "сбой активации",
+        QuarantineReason::HealthFailed => "сбой health check",
+        QuarantineReason::UserSafeMode => "безопасный режим",
+        QuarantineReason::Manual => "вручную",
+    }
+}
+
+/// The recovery kind in human text, used when the detail is empty.
+fn recovery_kind_text(kind: RecoveryKind) -> &'static str {
+    match kind {
+        RecoveryKind::TrialRetried => "повтор пробного запуска",
+        RecoveryKind::TrialExpired => "пробный запуск истёк",
+        RecoveryKind::FellBackToLastGood => "fallback на last-good",
+        RecoveryKind::BrokenGeneration => "сломанное поколение",
+        RecoveryKind::LastGoodDemoted => "last-good понижен",
+        RecoveryKind::CorruptBootMarker => "повреждённый маркер загрузки",
+        RecoveryKind::PointerReconciled => "указатели согласованы",
+        RecoveryKind::QuarantineApplied => "карантин применён",
+        RecoveryKind::StagingCleaned => "временные каталоги очищены",
+        RecoveryKind::UncommittedCurrent => "незакоммиченный current",
+        RecoveryKind::SafeModeReconfigured => "safe mode перенастроен",
+        RecoveryKind::ArtifactFallback => "артефакт восстановлен",
+        RecoveryKind::JournalCompleted => "журнал завершён",
+        RecoveryKind::LitterCleaned => "мусор очищен",
     }
 }

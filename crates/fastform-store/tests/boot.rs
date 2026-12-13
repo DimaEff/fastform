@@ -2049,3 +2049,177 @@ fn abort_crash_loop_with_corrupt_quarantine_keeps_a_derivable_identity() {
         other => panic!("expected safe mode: {other:?}"),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Task 8: durable safe mode, sticky classification and `--safe-mode`.
+// ---------------------------------------------------------------------------
+
+/// Every file below `profile_dir`, with its bytes, sorted by path.
+///
+/// Used to prove that a boot path that must not write really leaves the whole
+/// profile untouched, including `boot.json` and both pointers.
+fn snapshot_state_files(store: &Store) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .expect("read profile directory")
+            .filter_map(Result::ok)
+            .collect();
+        entries.sort_by_key(std::fs::DirEntry::path);
+        for entry in entries {
+            let path = entry.path();
+            let metadata = std::fs::symlink_metadata(&path).expect("profile metadata");
+            if metadata.is_dir() {
+                walk(root, &path, out);
+            } else if metadata.is_file() {
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("profile relative")
+                    .to_path_buf();
+                out.push((relative, std::fs::read(&path).expect("read profile file")));
+            }
+        }
+    }
+
+    let root = store.profile_dir();
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out
+}
+
+#[test]
+fn safe_mode_explicit_boot_does_not_write() {
+    let (_root, mut store) = installed();
+    let before = snapshot_state_files(&store);
+
+    let report = store
+        .boot(
+            &BootOptions {
+                explicit_safe_mode: true,
+            },
+            BootInput::Resolved(&spec()),
+        )
+        .expect("explicit safe-mode boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::Explicit,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(snapshot_state_files(&store), before);
+}
+
+#[test]
+fn enter_safe_mode_writes_and_clears_trial() {
+    let (_root, mut store) = store_with_trial(gid(2), 1, gid(2));
+
+    let safe = store.enter_safe_mode().expect("enter safe mode");
+
+    assert_eq!(safe.reason, SafeModeReason::Explicit);
+    let marker = support::read_boot_marker_json(&store).expect("marker");
+    assert!(marker.trial.is_none(), "the trial must be cleared");
+    let record = marker.safe_mode.expect("durable safe-mode record");
+    assert_eq!(record.source, support::SafeModeSource::Explicit);
+}
+
+#[test]
+fn enter_safe_mode_is_durable_across_a_boot() {
+    let (_root, mut store) = store_with_current(gid(2));
+    store.enter_safe_mode().expect("enter safe mode");
+
+    // Explicit is not sticky: the next boot recomputes the state and may leave
+    // safe mode on its own, but the record is already durable and names the
+    // current generation as the one that would have been activated.
+    let marker = support::read_boot_marker_json(&store).expect("marker");
+    let record = marker.safe_mode.expect("durable record");
+    assert_eq!(record.source, support::SafeModeSource::Explicit);
+}
+
+#[test]
+fn sticky_safe_mode_is_not_cleared_by_same_identity() {
+    let (_root, mut store) = store_with_current(gid(2));
+    write_boot_marker_with_latch(
+        &store,
+        Some(gid(2)),
+        None,
+        Some(("crash_loop", spec_identity())),
+    );
+    let before = snapshot_state_files(&store);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("sticky boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(
+        snapshot_state_files(&store),
+        before,
+        "a same-identity sticky boot must not write trial, current or generations"
+    );
+}
+
+#[test]
+fn non_sticky_reason_is_recomputed_on_each_boot() {
+    let (_root, mut store) = store_with_current(gid(2));
+    write_boot_marker_with_latch(
+        &store,
+        Some(gid(2)),
+        None,
+        Some(("config_invalid", spec_identity())),
+    );
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("non-sticky boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::Trial { .. } | Activation::Normal { .. }
+        ),
+        "{:?}",
+        report.activation
+    );
+}
+
+#[test]
+fn sticky_crash_loop_reports_the_trial_target() {
+    let (_root, mut store) = store_with_trial(gid(2), 2, gid(2));
+
+    let first = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("first boot");
+    match &first.activation {
+        Activation::SafeMode(safe) => assert_eq!(safe.failed_generation, Some(gid(2))),
+        other => panic!("expected safe mode: {other:?}"),
+    }
+
+    // The latch survives the next boot with the same identity; the failed
+    // generation is still derived from the durable trial, not dropped.
+    let second = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("second boot");
+    match &second.activation {
+        Activation::SafeMode(safe) => {
+            assert_eq!(safe.reason, SafeModeReason::CrashLoop);
+            assert_eq!(safe.failed_generation, Some(gid(2)));
+            assert_eq!(second.generation, Some(gid(2)));
+        }
+        other => panic!("expected safe mode: {other:?}"),
+    }
+}

@@ -5,7 +5,8 @@ use std::fmt;
 use std::path::PathBuf;
 
 use fastform_api::ErrorCode;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::id::GenerationId;
 use crate::limits::MAX_DETAIL_BYTES;
@@ -34,6 +35,39 @@ pub struct StoreWarning {
     pub code: &'static str,
     /// Bounded human-readable detail.
     pub detail: String,
+}
+
+impl<'de> Deserialize<'de> for StoreWarning {
+    /// Deserializes a warning whose code is interned, not duplicated.
+    ///
+    /// `BootReport` must roundtrip through JSON for the report binary and the
+    /// diagnostics export. `code` is typed `&'static str`, so the manual impl
+    /// interns the bounded value exactly like [`crate::FailureRecord`] does;
+    /// an oversized code or detail is rejected instead of truncated.
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Repr {
+            code: String,
+            detail: String,
+        }
+
+        let repr = Repr::deserialize(deserializer)?;
+        if repr.code.len() > MAX_DETAIL_BYTES {
+            return Err(D::Error::custom("warning code is longer than 512 bytes"));
+        }
+        if repr.detail.len() > MAX_DETAIL_BYTES {
+            return Err(D::Error::custom("warning detail is longer than 512 bytes"));
+        }
+        let code = crate::report::intern_code(&repr.code)
+            .ok_or_else(|| D::Error::custom("warning code intern table is full"))?;
+        Ok(Self {
+            code,
+            detail: repr.detail,
+        })
+    }
 }
 
 impl StoreWarning {
@@ -536,7 +570,7 @@ mod tests {
 
     use fastform_api::ErrorCode;
 
-    use super::StoreError;
+    use super::{MAX_DETAIL_BYTES, StoreError, StoreWarning};
 
     #[test]
     fn every_variant_maps_to_a_frozen_error_code() {
@@ -563,5 +597,26 @@ mod tests {
                 error.i18n_key()
             );
         }
+    }
+
+    #[test]
+    fn warning_roundtrips_with_an_interned_code() {
+        let warning = StoreWarning::new("store.dir_fsync", "directory fsync is unsupported");
+        let text = serde_json::to_string(&warning).expect("serialize warning");
+        let back: StoreWarning = serde_json::from_str(&text).expect("deserialize warning");
+        assert_eq!(back, warning);
+
+        let second: StoreWarning = serde_json::from_str(&text).expect("deserialize warning");
+        assert_eq!(second.code.as_ptr(), back.code.as_ptr());
+    }
+
+    #[test]
+    fn warning_rejects_oversized_fields() {
+        let too_long = "x".repeat(MAX_DETAIL_BYTES + 1);
+        let oversized_code = serde_json::json!({ "code": too_long, "detail": "" });
+        assert!(serde_json::from_value::<StoreWarning>(oversized_code).is_err());
+
+        let oversized_detail = serde_json::json!({ "code": "store.dir_fsync", "detail": too_long });
+        assert!(serde_json::from_value::<StoreWarning>(oversized_detail).is_err());
     }
 }
