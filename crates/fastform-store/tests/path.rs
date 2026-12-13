@@ -199,6 +199,33 @@ fn tree_hash_excludes_exactly_the_named_path() {
 }
 
 #[test]
+fn tree_hash_requires_an_existing_exclude() {
+    let root = fixture_tree();
+    let exclude = SafeRelPath::parse("plugin.minisig").expect("signature path");
+    assert!(tree_hash(root.path(), Some(&exclude)).is_err());
+}
+
+#[test]
+fn tree_hash_rejects_a_directory_exclude() {
+    let root = fixture_tree();
+    fs::create_dir(root.path().join("plugin.minisig")).expect("directory");
+    fs::write(root.path().join("plugin.minisig/inner"), b"x").expect("inner");
+    let exclude = SafeRelPath::parse("plugin.minisig").expect("signature path");
+    assert!(tree_hash(root.path(), Some(&exclude)).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn tree_hash_rejects_a_symlink_exclude() {
+    use std::os::unix::fs::symlink;
+
+    let root = fixture_tree();
+    symlink("/etc/passwd", root.path().join("plugin.minisig")).expect("symlink");
+    let exclude = SafeRelPath::parse("plugin.minisig").expect("signature path");
+    assert!(tree_hash(root.path(), Some(&exclude)).is_err());
+}
+
+#[test]
 fn tree_hash_tracks_the_executable_bit() {
     let root = fixture_tree();
     let before = tree_hash(root.path(), None).expect("hash");

@@ -193,6 +193,18 @@ def build_setuid() -> bytes:
     return close_tar(out)
 
 
+def build_setgid() -> bytes:
+    out = bytearray()
+    tar_entry(out, b"grouped", b"#!/bin/sh\n", mode=0o2755)
+    return close_tar(out)
+
+
+def build_sticky() -> bytes:
+    out = bytearray()
+    tar_entry(out, b"sticky/", typeflag=b"5", mode=0o1755)
+    return close_tar(out)
+
+
 def build_fifo() -> bytes:
     out = bytearray()
     tar_entry(out, b"pipe", typeflag=b"6", mode=0o644)
@@ -202,6 +214,37 @@ def build_fifo() -> bytes:
 def build_socket() -> bytes:
     out = bytearray()
     tar_entry(out, b"sock", typeflag=b"s", mode=0o644)
+    return close_tar(out)
+
+
+def build_char_device() -> bytes:
+    out = bytearray()
+    tar_entry(out, b"null", typeflag=b"3", mode=0o666)
+    return close_tar(out)
+
+
+def build_block_device() -> bytes:
+    out = bytearray()
+    tar_entry(out, b"disk", typeflag=b"4", mode=0o660)
+    return close_tar(out)
+
+
+def build_gnu_long_name() -> bytes:
+    out = bytearray()
+    tar_entry(out, b"././@LongLink", b"long-name\0", typeflag=b"L")
+    tar_entry(out, b"file", b"payload")
+    return close_tar(out)
+
+
+def build_gnu_sparse() -> bytes:
+    out = bytearray()
+    tar_entry(out, b"sparse", typeflag=b"S", mode=0o644)
+    return close_tar(out)
+
+
+def build_directory_data() -> bytes:
+    out = bytearray()
+    tar_entry(out, b"dir/", b"unexpected", typeflag=b"5", mode=0o755)
     return close_tar(out)
 
 
@@ -342,8 +385,15 @@ def main() -> int:
         "hardlink.tar.zst": build_hardlink(),
         "pax_xattr.tar.zst": build_pax_xattr(),
         "setuid.tar.zst": build_setuid(),
+        "setgid.tar.zst": build_setgid(),
+        "sticky.tar.zst": build_sticky(),
         "fifo.tar.zst": build_fifo(),
         "socket.tar.zst": build_socket(),
+        "char_device.tar.zst": build_char_device(),
+        "block_device.tar.zst": build_block_device(),
+        "gnu_long_name.tar.zst": build_gnu_long_name(),
+        "gnu_sparse.tar.zst": build_gnu_sparse(),
+        "directory_data.tar.zst": build_directory_data(),
         "entry_count_10001.tar.zst": build_entry_count(),
         "single_file_256mib.tar.zst": build_single_file_256mib(),
         "ratio_101.tar.zst": build_ratio_101(),

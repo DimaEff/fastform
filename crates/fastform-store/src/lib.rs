@@ -27,7 +27,6 @@ mod report;
 mod safepath;
 mod tree;
 
-pub use archive::{ExtractedTree, extract_archive};
 pub use bundle::{BundleEntry, BundleInventory};
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{SafeModeReason, SignatureFault, StoreError};
@@ -37,7 +36,7 @@ pub use hash::{
 };
 pub use id::{GenerationId, ProfileName};
 pub use limits::{
-    Limits, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_UNPACKED_BYTES,
+    MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_UNPACKED_BYTES,
     MAX_ARTIFACT_COMPRESSED_BYTES, MAX_BOOT_JSON_BYTES, MAX_CAPABILITIES_PER_PLUGIN,
     MAX_COMPRESSION_RATIO, MAX_CONFIG_TOML_BYTES, MAX_DETAIL_BYTES, MAX_GENERATION_TOML_BYTES,
     MAX_INTERFACES_PER_PLUGIN, MAX_LOCK_TOML_BYTES, MAX_PATH_BYTES, MAX_PATH_COMPONENT_BYTES,

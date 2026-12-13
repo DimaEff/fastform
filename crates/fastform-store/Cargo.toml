@@ -15,6 +15,10 @@ serde = { version = "1", default-features = false, features = [
 ] }
 tar = { version = "0.4", default-features = false }
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
+unicode-casefold = { version = "0.2", default-features = false }
+unicode-normalization = { version = "0.1", default-features = false, features = [
+  "std",
+] }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

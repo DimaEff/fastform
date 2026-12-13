@@ -326,7 +326,7 @@ reason = "greenfield: M2 render"
 
 [[test]]
 path = "crates/fastform-store/src/archive.rs"
-sha256 = "ad8860b0ddd456a736c8a456f8e1ee9154d6941bd44f27c63ea83fcc87896a36"
+sha256 = "f919c43040af43de5939dea0070ed1f484127bd58aea49aad3578ddf1b473a43"
 kind = "unit"
 invariant = "archive"
 red_commit = ""
@@ -380,18 +380,9 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/src/tree.rs"
-sha256 = "e7baa16bd659babfeec0ace186fdd6786dd188a8e75c30f4a4f8b206b2438929"
+sha256 = "23addce4b25788efd5db00a2d8616babae0001681e3a53b3b3bad81eb5045a71"
 kind = "unit"
 invariant = "tree"
-red_commit = ""
-red_status = "not-applicable"
-reason = "greenfield: M3 store tree and archive"
-
-[[test]]
-path = "crates/fastform-store/tests/corrupt.rs"
-sha256 = "dde0760054b1896eba3494609a45b9f41fa957b1044173a7cad714a70644b4c0"
-kind = "integration"
-invariant = "corrupt"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store tree and archive"
@@ -425,7 +416,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/tests/path.rs"
-sha256 = "27bc246d0ad1a03ba1fbaa14b5b18bac18b9f2263ed2a09cc7a49617b015bd67"
+sha256 = "c7f7f7a813f47a7542d6119638c571044f085e25bf2dff976279928d291e2aff"
 kind = "integration"
 invariant = "path"
 red_commit = ""
@@ -434,7 +425,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/properties.rs"
-sha256 = "e64d3d355f1e5daa36879af03bff05c33b1329ff0af7ec8f08a9b602041f66cc"
+sha256 = "524d041298609b5e4ed2026b48c9f134baf0eb8925b97cd5763ded75a619b07c"
 kind = "integration"
 invariant = "properties"
 red_commit = ""

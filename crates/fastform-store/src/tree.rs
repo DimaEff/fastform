@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use unicode_casefold::UnicodeCaseFold;
+use unicode_normalization::UnicodeNormalization;
+
 use crate::StoreError;
 use crate::safepath::SafeRelPath;
 
@@ -37,11 +40,16 @@ pub(crate) struct TreeEntry {
     pub(crate) path: PathBuf,
 }
 
-/// Walks `root`, dropping exactly the `exclude` path when it is present.
+/// Walks `root`, dropping exactly one existing regular file named `exclude`.
+///
+/// A missing exclude, a directory exclude or any non-regular exclude is an
+/// error: the caller must never accidentally hash a tree with the signature
+/// file still in it, nor silently drop a subtree.
 ///
 /// # Errors
 ///
-/// [`StoreError::Io`] when the tree cannot be read, and
+/// [`StoreError::Io`] when the tree cannot be read,
+/// [`StoreError::InvalidArgument`] for a missing or directory exclude, and
 /// [`StoreError::PathEscape`] for a symlink, hardlink, special file, special
 /// mode, non-UTF-8 name or duplicate/case/Unicode-normalization collision.
 pub(crate) fn walk(
@@ -58,7 +66,20 @@ pub(crate) fn walk(
 
     let mut entries = Vec::new();
     let mut seen = BTreeMap::new();
-    walk_directory(root, "", exclude, &mut entries, &mut seen)?;
+    let mut excluded_seen = false;
+    walk_directory(
+        root,
+        "",
+        exclude,
+        &mut excluded_seen,
+        &mut entries,
+        &mut seen,
+    )?;
+    if exclude.is_some() && !excluded_seen {
+        return Err(StoreError::InvalidArgument {
+            what: "tree.exclude_missing",
+        });
+    }
     entries.sort_by(|left, right| left.rel.as_bytes().cmp(right.rel.as_bytes()));
     Ok(entries)
 }
@@ -67,6 +88,7 @@ fn walk_directory(
     root: &Path,
     prefix: &str,
     exclude: Option<&SafeRelPath>,
+    excluded_seen: &mut bool,
     entries: &mut Vec<TreeEntry>,
     seen: &mut BTreeMap<String, String>,
 ) -> Result<(), StoreError> {
@@ -110,6 +132,18 @@ fn walk_directory(
         ensure_no_special_mode(&metadata)?;
 
         if exclude.is_some_and(|exclude| exclude.as_str() == rel) {
+            *excluded_seen = true;
+            if file_type.is_dir() {
+                return Err(StoreError::InvalidArgument {
+                    what: "tree.exclude_directory",
+                });
+            }
+            if !file_type.is_file() {
+                return Err(StoreError::PathEscape {
+                    path: "tree.exclude_special",
+                });
+            }
+            ensure_not_hardlink(&metadata)?;
             continue;
         }
 
@@ -122,7 +156,7 @@ fn walk_directory(
                 len: 0,
                 path: path.clone(),
             });
-            walk_directory(root, &rel, exclude, entries, seen)?;
+            walk_directory(root, &rel, exclude, excluded_seen, entries, seen)?;
         } else if file_type.is_file() {
             ensure_not_hardlink(&metadata)?;
             record(seen, &rel)?;
@@ -158,82 +192,16 @@ fn record(seen: &mut BTreeMap<String, String>, rel: &str) -> Result<(), StoreErr
     Ok(())
 }
 
-/// A collision key that folds case and the common Unicode composition forms.
+/// The canonical caseless collision form: `NFD(casefold(NFD(path)))`.
 ///
 /// Paths are never rewritten with this key; it only detects two names that a
-/// normalizing or case-insensitive filesystem could map onto one file. It
-/// strips combining marks and maps Latin-1/Latin Extended-A precomposed
-/// letters to their base letter before lowercasing.
+/// normalizing or case-insensitive filesystem could map onto one file. Real
+/// NFD handles every canonical composition (Cyrillic, Vietnamese, Greek, …);
+/// full case folding maps `ς` to `σ` and `ß` to `ss`. Letters without a
+/// canonical decomposition, such as `đ`, `ħ` and `ŧ`, stay distinct from
+/// `d`, `h` and `t`.
 pub(crate) fn collision_key(path: &str) -> String {
-    let mut key = String::with_capacity(path.len());
-    for character in path.chars() {
-        if is_combining_mark(character) {
-            continue;
-        }
-        let base = decomposable_base(character).unwrap_or(character);
-        for lower in base.to_lowercase() {
-            key.push(lower);
-        }
-    }
-    key
-}
-
-fn is_combining_mark(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F
-    )
-}
-
-/// The base letter of a precomposed Latin character with a canonical
-/// decomposition. Non-decomposable letters (for example `Æ` and `Ø`) are
-/// deliberately absent, so they never collide with a different spelling.
-fn decomposable_base(character: char) -> Option<char> {
-    let code = character as u32;
-    let even_upper = |upper: char, lower: char| {
-        if code.is_multiple_of(2) { upper } else { lower }
-    };
-    let odd_upper = |upper: char, lower: char| {
-        if code.is_multiple_of(2) { lower } else { upper }
-    };
-    Some(match code {
-        0x00C0..=0x00C5 => 'A',
-        0x00C7 => 'C',
-        0x00C8..=0x00CB => 'E',
-        0x00CC..=0x00CF => 'I',
-        0x00D1 => 'N',
-        0x00D2..=0x00D6 => 'O',
-        0x00D9..=0x00DC => 'U',
-        0x00DD | 0x0178 => 'Y',
-        0x00E0..=0x00E5 => 'a',
-        0x00E7 => 'c',
-        0x00E8..=0x00EB => 'e',
-        0x00EC..=0x00EF => 'i',
-        0x00F1 => 'n',
-        0x00F2..=0x00F6 => 'o',
-        0x00F9..=0x00FC => 'u',
-        0x00FD | 0x00FF => 'y',
-        0x0100..=0x0105 => even_upper('A', 'a'),
-        0x0106..=0x010D => even_upper('C', 'c'),
-        0x010E..=0x0111 => even_upper('D', 'd'),
-        0x0112..=0x011B => even_upper('E', 'e'),
-        0x011C..=0x0123 => even_upper('G', 'g'),
-        0x0124..=0x0127 => even_upper('H', 'h'),
-        0x0128..=0x0130 => even_upper('I', 'i'),
-        0x0134..=0x0135 => even_upper('J', 'j'),
-        0x0136..=0x0137 => even_upper('K', 'k'),
-        0x0139..=0x013E => odd_upper('L', 'l'),
-        0x0143..=0x0148 => odd_upper('N', 'n'),
-        0x014C..=0x0151 => even_upper('O', 'o'),
-        0x0154..=0x0159 => even_upper('R', 'r'),
-        0x015A..=0x0161 => even_upper('S', 's'),
-        0x0162..=0x0167 => even_upper('T', 't'),
-        0x0168..=0x0173 => even_upper('U', 'u'),
-        0x0174..=0x0177 => even_upper('W', 'w'),
-        0x0179 | 0x017B | 0x017D => 'Z',
-        0x017A | 0x017C | 0x017E => 'z',
-        _ => return None,
-    })
+    path.nfd().case_fold().nfd().collect()
 }
 
 fn ensure_no_special_mode(metadata: &fs::Metadata) -> Result<(), StoreError> {
@@ -282,11 +250,23 @@ mod tests {
     use super::collision_key;
 
     #[test]
-    fn collision_key_folds_case_and_composition_but_not_distinct_letters() {
+    fn collision_key_is_nfd_plus_full_casefold() {
         assert_eq!(collision_key("A.txt"), collision_key("a.txt"));
         assert_eq!(collision_key("\u{e9}.txt"), collision_key("e\u{301}.txt"));
+        // Cyrillic short i versus i + breve.
+        assert_eq!(collision_key("\u{439}"), collision_key("\u{438}\u{306}"));
+        // Vietnamese e with circumflex and acute.
+        assert_eq!(collision_key("\u{1ebf}"), collision_key("e\u{302}\u{301}"));
+        // Greek sigma and final sigma.
+        assert_eq!(collision_key("\u{3a3}"), collision_key("\u{3c2}"));
+        assert_eq!(collision_key("\u{3c2}"), collision_key("\u{3c3}"));
+        // Full casefold expands sharp s.
+        assert_eq!(collision_key("\u{df}"), collision_key("ss"));
+        // Non-decomposable letters do not collapse to ASCII bases.
+        assert_ne!(collision_key("\u{111}"), collision_key("d"));
+        assert_ne!(collision_key("\u{127}"), collision_key("h"));
+        assert_ne!(collision_key("\u{167}"), collision_key("t"));
         assert_ne!(collision_key("ae.txt"), collision_key("\u{e6}.txt"));
         assert_ne!(collision_key("a.txt"), collision_key("a.txt.bak"));
-        assert_eq!(collision_key("\u{c5}.txt"), collision_key("a\u{30a}.txt"));
     }
 }

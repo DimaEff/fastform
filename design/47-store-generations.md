@@ -74,8 +74,11 @@ Store касается периметра безопасности: он про�
 
 Новый крейт `crates/fastform-store`, `std`, `#![forbid(unsafe_code)]`, наследует
 `[workspace.lints]`. Зависимости по workspace: **только `fastform-api`**. Внешние:
-`blake3 1.8`, `cbor2 1.2`, `serde 1`, `serde_json 1`, `toml 0.8`, `tar 0.4`, `ruzstd 0.8`
-(только декодер zstd, без C), `minisign-verify 0.2`. Dev: `proptest 1`, `tempfile 3`.
+`blake3 1.8`, `cbor2 1.2`, `serde 1`, `serde_json 1`, `toml 0.8`, `tar 0.4`, `ruzstd 0.9.1`
+(только декодер zstd, без C; 0.8.3 закрыт как RUSTSEC-2026-0344),
+`unicode-normalization 0.1`, `unicode-casefold 0.2` (сравнение NFD + full casefold
+для запрета регистр/NFC-NFD-коллизий; таблицы данных, без build script),
+`minisign-verify 0.2`. Dev: `proptest 1`, `tempfile 3`.
 
 Это решение суда B: `design/42 §2.3` разрешает store только `api`, а
 `xtask/src/checks/imports.rs:453` реализует белый список буквально. Добавление
@@ -2049,7 +2052,8 @@ the source». Store следует этому:
 схемы. Чтобы копии не разошлись, обе реализации обязаны пройти один файл
 `contracts/fixtures/store/safe_rel_path.tsv` (accept/reject/нормализация, включая абсолютные
 пути, `..`, NUL, `\`, NFC/NFD, длину); расхождение любой стороны с фикстуром — падение
-теста (N5/B-v2).
+теста (N5/B-v2). Сами пути не нормализуются; коллизии в наборе имён определяются сравнением
+`NFD(full casefold(NFD(path)))` (`unicode-normalization` + `unicode-casefold`).
 
 Резолв внутри дерева — `symlink_metadata` + component-wise containment; симлинк, hardlink и
 не-regular цель отвергаются. `canonicalize` не используется: он резолвит симлинки и создаёт

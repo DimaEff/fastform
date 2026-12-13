@@ -2,16 +2,24 @@
 //! (`design/47 §2.3`, §9.3–9.4).
 //!
 //! The compressed stream is a single zstd frame wrapping a raw tar archive.
-//! The zstd frame header is parsed before decoding so a hostile window or a
-//! declared unpacked size is rejected without allocating. Tar headers are
-//! inspected in raw form before any path normalization, and members are
-//! copied through a counting writer; `read_to_end` is never used.
+//! The destination must be a fresh, empty directory; every parent component is
+//! checked with `symlink_metadata` and created one at a time, so a symlink in
+//! the staging tree can never redirect a write outside it. The zstd frame
+//! header is parsed before decoding so a hostile window, a declared unpacked
+//! size or an oversized compressed stream is rejected without allocating. Tar
+//! headers are inspected in raw form before any path normalization, and
+//! members are copied through a counting writer; `read_to_end` is never used.
+
+#![allow(
+    dead_code,
+    reason = "install_artifact (Task 5) is the first production caller"
+)]
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use tar::EntryType;
@@ -26,54 +34,57 @@ const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
 /// What one extraction produced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExtractedTree {
+pub(crate) struct ExtractedTree {
     /// Number of tar headers accepted (directories and files).
-    pub entries: usize,
+    pub(crate) entries: usize,
     /// Total bytes of regular-file contents written.
-    pub bytes: u64,
+    pub(crate) bytes: u64,
 }
 
-/// Extracts a zstd-compressed tar archive into `dest`.
+/// Extracts a zstd-compressed tar archive into a fresh `dest`.
 ///
-/// Public because the archive contract is exercised from `tests/corrupt.rs`
-/// and `tests/path.rs`; installation is the production caller.
+/// The caller owns the staging directory and passes it empty; extraction
+/// refuses a non-empty or symlinked destination. Installation is the only
+/// production caller.
 ///
 /// # Errors
 ///
-/// [`StoreError::InvalidArchive`] for any forbidden tar or zstd form, and
-/// [`StoreError::LimitExceeded`] when a bound is crossed. I/O failures while
-/// creating the staging tree are [`StoreError::Io`].
+/// [`StoreError::InvalidArchive`] for any forbidden tar or zstd form or an
+/// unsafe destination, and [`StoreError::LimitExceeded`] when a bound is
+/// crossed. I/O failures while creating the staging tree are
+/// [`StoreError::Io`].
 #[allow(
     clippy::too_many_lines,
     reason = "one ordered pass over the archive keeps the rejection order visible"
 )]
-pub fn extract_archive(
+pub(crate) fn extract_archive(
     reader: impl Read,
     dest: &Path,
     limits: &Limits,
 ) -> Result<ExtractedTree, StoreError> {
-    fs::create_dir_all(dest).map_err(|source| StoreError::Io {
-        path: dest.to_path_buf(),
-        source,
-    })?;
+    prepare_destination(dest)?;
 
     let compressed = Rc::new(Cell::new(0u64));
+    let exceeded = Rc::new(Cell::new(false));
     let counting = CountingReader {
         inner: reader,
         bytes: Rc::clone(&compressed),
+        exceeded: Rc::clone(&exceeded),
+        limit: limits.max_artifact_compressed_bytes(),
     };
-    let prefixed = prefix_reader(counting, limits)?;
+    let prefixed =
+        prefix_reader(counting, limits).map_err(|error| compressed_or(error, &exceeded))?;
     // The header check above is the contract; the decoder limit is defense in
     // depth against a frame that grows past what the header declared.
     let decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(
         prefixed,
-        limits.max_zstd_window_bytes,
+        limits.max_zstd_window_bytes(),
     )
-    .map_err(|_| StoreError::InvalidArchive { what: "zstd" })?;
+    .map_err(|_| compressed_or(StoreError::InvalidArchive { what: "zstd" }, &exceeded))?;
     let mut archive = tar::Archive::new(decoder);
     let entries = archive
         .entries()
-        .map_err(|_| StoreError::InvalidArchive { what: "tar" })?
+        .map_err(|_| compressed_or(StoreError::InvalidArchive { what: "tar" }, &exceeded))?
         .raw(true);
 
     let mut seen = BTreeMap::new();
@@ -83,9 +94,14 @@ pub fn extract_archive(
     };
 
     for entry in entries {
-        let mut entry = entry.map_err(|_| StoreError::InvalidArchive { what: "tar" })?;
+        let Ok(mut entry) = entry else {
+            return Err(compressed_or(
+                StoreError::InvalidArchive { what: "tar" },
+                &exceeded,
+            ));
+        };
         extracted.entries += 1;
-        if extracted.entries > limits.max_archive_entries {
+        if extracted.entries > limits.max_archive_entries() {
             return Err(StoreError::LimitExceeded {
                 limit: "archive.entries",
             });
@@ -112,17 +128,12 @@ pub fn extract_archive(
                 let name = name.strip_suffix('/').unwrap_or(name);
                 let safe = archive_path(name)?;
                 record(&mut seen, safe.as_str())?;
-                let path = dest.join(safe.as_str());
-                fs::create_dir_all(&path).map_err(|source| StoreError::Io {
-                    path: path.clone(),
-                    source,
-                })?;
-                set_mode(&path, 0o755)?;
+                create_member_path(dest, &safe, MemberKind::Directory)?;
             }
             // `Continuous` is the implementation-defined "high-performance"
             // regular-file type; the tar crate treats it as a regular file.
             EntryType::Regular | EntryType::Continuous => {
-                if entry.size() > limits.max_archive_file_bytes {
+                if entry.size() > limits.max_archive_file_bytes() {
                     return Err(StoreError::LimitExceeded {
                         limit: "archive.file",
                     });
@@ -131,8 +142,7 @@ pub fn extract_archive(
                 let name = decode_name(&name_bytes)?;
                 let safe = archive_path(name)?;
                 record(&mut seen, safe.as_str())?;
-                let path = dest.join(safe.as_str());
-                ensure_parents(dest, &path)?;
+                let path = create_member_path(dest, &safe, MemberKind::File)?;
                 let mut file = OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -150,7 +160,8 @@ pub fn extract_archive(
                     &mut extracted.bytes,
                     limits,
                     &compressed,
-                )?;
+                )
+                .map_err(|error| compressed_or(error, &exceeded))?;
                 let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
                 set_mode(&path, mode)?;
             }
@@ -187,8 +198,128 @@ pub fn extract_archive(
         }
     }
 
+    if exceeded.get() {
+        return Err(StoreError::LimitExceeded {
+            limit: "archive.compressed",
+        });
+    }
     check_ratio(extracted.bytes, compressed.get(), limits)?;
     Ok(extracted)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemberKind {
+    Directory,
+    File,
+}
+
+/// Creates or validates the destination and requires it to be empty.
+fn prepare_destination(dest: &Path) -> Result<(), StoreError> {
+    match fs::symlink_metadata(dest) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err(StoreError::InvalidArchive {
+                    what: "archive.dest_symlink",
+                });
+            }
+            if !metadata.is_dir() {
+                return Err(StoreError::InvalidArchive {
+                    what: "archive.dest_not_directory",
+                });
+            }
+            let mut entries = fs::read_dir(dest).map_err(|source| StoreError::Io {
+                path: dest.to_path_buf(),
+                source,
+            })?;
+            if entries.next().is_some() {
+                return Err(StoreError::InvalidArchive {
+                    what: "archive.dest_not_empty",
+                });
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(dest).map_err(|source| StoreError::Io {
+                path: dest.to_path_buf(),
+                source,
+            })?;
+        }
+        Err(source) => {
+            return Err(StoreError::Io {
+                path: dest.to_path_buf(),
+                source,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Walks the validated relative path one component at a time.
+///
+/// Every existing component is checked with `symlink_metadata`; a symlink or a
+/// non-directory parent is rejected. Missing parents are created one by one
+/// with `create_dir`, never `create_dir_all`, and only newly created
+/// directories get `0755`. The destination itself is never chmodded.
+fn create_member_path(
+    dest: &Path,
+    safe: &SafeRelPath,
+    kind: MemberKind,
+) -> Result<PathBuf, StoreError> {
+    let components: Vec<&str> = safe.as_str().split('/').collect();
+    let mut current = dest.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        current.push(component);
+        let last = index + 1 == components.len();
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() {
+                    return Err(StoreError::InvalidArchive {
+                        what: "archive.path_symlink",
+                    });
+                }
+                if last {
+                    let matches_kind = match kind {
+                        MemberKind::Directory => metadata.is_dir(),
+                        MemberKind::File => metadata.is_file(),
+                    };
+                    if !matches_kind {
+                        return Err(StoreError::InvalidArchive {
+                            what: "archive.path_type",
+                        });
+                    }
+                } else if !metadata.is_dir() {
+                    return Err(StoreError::InvalidArchive {
+                        what: "archive.path_type",
+                    });
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if !last || matches!(kind, MemberKind::Directory) {
+                    fs::create_dir(&current).map_err(|source| StoreError::Io {
+                        path: current.clone(),
+                        source,
+                    })?;
+                    set_mode(&current, 0o755)?;
+                }
+            }
+            Err(source) => {
+                return Err(StoreError::Io {
+                    path: current.clone(),
+                    source,
+                });
+            }
+        }
+    }
+    Ok(current)
+}
+
+fn compressed_or(error: StoreError, exceeded: &Rc<Cell<bool>>) -> StoreError {
+    if exceeded.get() {
+        StoreError::LimitExceeded {
+            limit: "archive.compressed",
+        }
+    } else {
+        error
+    }
 }
 
 fn copy_member<R: Read>(
@@ -217,7 +348,7 @@ fn copy_member<R: Read>(
             .ok_or(StoreError::LimitExceeded {
                 limit: "archive.file",
             })?;
-        if member > limits.max_archive_file_bytes {
+        if member > limits.max_archive_file_bytes() {
             return Err(StoreError::LimitExceeded {
                 limit: "archive.file",
             });
@@ -227,7 +358,7 @@ fn copy_member<R: Read>(
             .ok_or(StoreError::LimitExceeded {
                 limit: "archive.unpacked",
             })?;
-        if *total > limits.max_archive_unpacked_bytes {
+        if *total > limits.max_archive_unpacked_bytes() {
             return Err(StoreError::LimitExceeded {
                 limit: "archive.unpacked",
             });
@@ -249,7 +380,7 @@ fn copy_member<R: Read>(
 }
 
 fn check_ratio(unpacked: u64, compressed: u64, limits: &Limits) -> Result<(), StoreError> {
-    let allowed = compressed.saturating_mul(limits.max_compression_ratio);
+    let allowed = compressed.saturating_mul(limits.max_compression_ratio());
     if unpacked > allowed {
         return Err(StoreError::LimitExceeded {
             limit: "archive.ratio",
@@ -282,28 +413,6 @@ fn record(seen: &mut BTreeMap<String, String>, rel: &str) -> Result<(), StoreErr
         return Err(StoreError::InvalidArchive {
             what: "tar.duplicate_path",
         });
-    }
-    Ok(())
-}
-
-fn ensure_parents(dest: &Path, path: &Path) -> Result<(), StoreError> {
-    let mut missing = Vec::new();
-    let mut current = path.parent();
-    while let Some(directory) = current {
-        if directory == dest {
-            break;
-        }
-        missing.push(directory.to_path_buf());
-        current = directory.parent();
-    }
-    for directory in missing.into_iter().rev() {
-        if !directory.exists() {
-            fs::create_dir(&directory).map_err(|source| StoreError::Io {
-                path: directory.clone(),
-                source,
-            })?;
-        }
-        set_mode(&directory, 0o755)?;
     }
     Ok(())
 }
@@ -378,12 +487,12 @@ fn prefix_reader<R: Read>(mut reader: R, limits: &Limits) -> Result<PrefixReader
         window = declared;
     }
 
-    if window.is_some_and(|window| window > limits.max_zstd_window_bytes) {
+    if window.is_some_and(|window| window > limits.max_zstd_window_bytes()) {
         return Err(StoreError::InvalidArchive {
             what: "zstd.window",
         });
     }
-    if declared.is_some_and(|declared| declared > limits.max_archive_unpacked_bytes) {
+    if declared.is_some_and(|declared| declared > limits.max_archive_unpacked_bytes()) {
         return Err(StoreError::LimitExceeded {
             limit: "archive.unpacked",
         });
@@ -430,12 +539,19 @@ fn content_size_value(bytes: &[u8]) -> u64 {
 struct CountingReader<R> {
     inner: R,
     bytes: Rc<Cell<u64>>,
+    exceeded: Rc<Cell<bool>>,
+    limit: u64,
 }
 
 impl<R: Read> Read for CountingReader<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let read = self.inner.read(buffer)?;
-        self.bytes.set(self.bytes.get().saturating_add(read as u64));
+        let next = self.bytes.get().saturating_add(read as u64);
+        if next > self.limit {
+            self.exceeded.set(true);
+            return Err(io::Error::other("compressed artifact limit"));
+        }
+        self.bytes.set(next);
         Ok(read)
     }
 }
@@ -457,7 +573,336 @@ impl<R: Read> Read for PrefixReader<R> {
 
 #[cfg(test)]
 mod tests {
-    use super::{content_size_value, window_size};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use super::{ExtractedTree, content_size_value, extract_archive, window_size};
+    use crate::StoreError;
+    use crate::limits::Limits;
+    use crate::safepath::SafeRelPath;
+
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    fn extract_into(name: &str, dest: &Path, limits: &Limits) -> Result<ExtractedTree, StoreError> {
+        let file = fs::File::open(fixture(name)).expect("fixture exists");
+        extract_archive(file, dest, limits)
+    }
+
+    fn extract_fixture(name: &str) -> Result<ExtractedTree, StoreError> {
+        let dest = tempfile::tempdir().expect("temp dir");
+        extract_into(name, dest.path(), &Limits::default())
+    }
+
+    fn assert_invalid_archive(name: &str) {
+        let error = extract_fixture(name).expect_err(name);
+        assert!(
+            matches!(error, StoreError::InvalidArchive { .. }),
+            "{name}: {error:?}"
+        );
+    }
+
+    fn assert_limit_exceeded(name: &str) {
+        let error = extract_fixture(name).expect_err(name);
+        assert!(
+            matches!(error, StoreError::LimitExceeded { .. }),
+            "{name}: {error:?}"
+        );
+    }
+
+    #[test]
+    fn valid_archive_extracts_entries_files_and_modes() {
+        let dest = tempfile::tempdir().expect("temp dir");
+        let extracted =
+            extract_into("valid.tar.zst", dest.path(), &Limits::default()).expect("extract");
+
+        assert_eq!(extracted.entries, 4);
+        assert_eq!(
+            fs::read(dest.path().join("plugin.toml")).expect("plugin.toml"),
+            b"[plugin]\nid = \"com.example.demo\"\nversion = \"1.0.0\"\napi_level = 1\n"
+        );
+        assert_eq!(
+            fs::read(dest.path().join("assets/icon.bin")).expect("icon"),
+            b"\x89PNG\r\n\x1a\nfixture"
+        );
+        assert!(dest.path().join("assets").is_dir());
+        assert_eq!(
+            extracted.bytes,
+            fs::metadata(dest.path().join("plugin.toml"))
+                .expect("metadata")
+                .len()
+                + fs::metadata(dest.path().join("assets/icon.bin"))
+                    .expect("metadata")
+                    .len()
+                + fs::metadata(dest.path().join("run"))
+                    .expect("metadata")
+                    .len()
+        );
+        assert_mode(&dest.path().join("plugin.toml"), 0o644);
+        assert_mode(&dest.path().join("run"), 0o755);
+        assert_mode(&dest.path().join("assets"), 0o755);
+    }
+
+    #[test]
+    fn non_empty_destination_is_rejected() {
+        let dest = tempfile::tempdir().expect("temp dir");
+        fs::write(dest.path().join("existing"), b"x").expect("existing file");
+        let error = extract_into("valid.tar.zst", dest.path(), &Limits::default())
+            .expect_err("non-empty destination");
+        assert!(
+            matches!(error, StoreError::InvalidArchive { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_inside_destination_cannot_escape() {
+        let outside = tempfile::tempdir().expect("outside dir");
+        let dest = tempfile::tempdir().expect("temp dir");
+        std::os::unix::fs::symlink(outside.path(), dest.path().join("escape")).expect("symlink");
+        let error = extract_into("valid.tar.zst", dest.path(), &Limits::default())
+            .expect_err("symlink inside destination");
+        assert!(
+            matches!(error, StoreError::InvalidArchive { .. }),
+            "{error:?}"
+        );
+        assert!(!outside.path().join("plugin.toml").exists());
+        assert!(!outside.path().join("assets").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_destination_is_rejected() {
+        let outside = tempfile::tempdir().expect("outside dir");
+        let parent = tempfile::tempdir().expect("parent dir");
+        let link = parent.path().join("staging");
+        std::os::unix::fs::symlink(outside.path(), &link).expect("symlink");
+        let error = extract_into("valid.tar.zst", &link, &Limits::default())
+            .expect_err("symlink destination");
+        assert!(
+            matches!(error, StoreError::InvalidArchive { .. }),
+            "{error:?}"
+        );
+        assert!(!outside.path().join("plugin.toml").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn member_path_refuses_a_symlinked_parent() {
+        let outside = tempfile::tempdir().expect("outside dir");
+        let dest = tempfile::tempdir().expect("temp dir");
+        std::os::unix::fs::symlink(outside.path(), dest.path().join("link")).expect("symlink");
+        let safe = SafeRelPath::parse("link/escape").expect("path");
+        let error = super::create_member_path(dest.path(), &safe, super::MemberKind::File)
+            .expect_err("symlinked parent");
+        assert!(
+            matches!(error, StoreError::InvalidArchive { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn member_path_refuses_a_file_parent() {
+        let dest = tempfile::tempdir().expect("temp dir");
+        fs::write(dest.path().join("link"), b"file").expect("file");
+        let safe = SafeRelPath::parse("link/escape").expect("path");
+        let error = super::create_member_path(dest.path(), &safe, super::MemberKind::File)
+            .expect_err("file parent");
+        assert!(
+            matches!(error, StoreError::InvalidArchive { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn destination_mode_is_not_changed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dest = tempfile::tempdir().expect("temp dir");
+        fs::set_permissions(dest.path(), fs::Permissions::from_mode(0o700))
+            .expect("set destination mode");
+        extract_into("valid.tar.zst", dest.path(), &Limits::default()).expect("extract");
+        let mode = fs::metadata(dest.path())
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
+    #[test]
+    fn symlink_in_archive_is_rejected() {
+        assert_invalid_archive("symlink.tar.zst");
+    }
+
+    #[test]
+    fn hardlink_in_archive_is_rejected() {
+        assert_invalid_archive("hardlink.tar.zst");
+    }
+
+    #[test]
+    fn pax_xattr_in_archive_is_rejected() {
+        assert_invalid_archive("pax_xattr.tar.zst");
+    }
+
+    #[test]
+    fn case_collision_in_archive_is_rejected() {
+        assert_invalid_archive("case_collision.tar.zst");
+    }
+
+    #[test]
+    fn nfc_nfd_collision_in_archive_is_rejected() {
+        assert_invalid_archive("nfc_nfd_collision.tar.zst");
+    }
+
+    #[test]
+    fn duplicate_path_in_archive_is_rejected() {
+        assert_invalid_archive("duplicate_path.tar.zst");
+    }
+
+    #[test]
+    fn setuid_in_archive_is_rejected() {
+        assert_invalid_archive("setuid.tar.zst");
+    }
+
+    #[test]
+    fn setgid_in_archive_is_rejected() {
+        assert_invalid_archive("setgid.tar.zst");
+    }
+
+    #[test]
+    fn sticky_in_archive_is_rejected() {
+        assert_invalid_archive("sticky.tar.zst");
+    }
+
+    #[test]
+    fn fifo_in_archive_is_rejected() {
+        assert_invalid_archive("fifo.tar.zst");
+    }
+
+    #[test]
+    fn socket_in_archive_is_rejected() {
+        assert_invalid_archive("socket.tar.zst");
+    }
+
+    #[test]
+    fn character_device_in_archive_is_rejected() {
+        assert_invalid_archive("char_device.tar.zst");
+    }
+
+    #[test]
+    fn block_device_in_archive_is_rejected() {
+        assert_invalid_archive("block_device.tar.zst");
+    }
+
+    #[test]
+    fn gnu_long_name_in_archive_is_rejected() {
+        assert_invalid_archive("gnu_long_name.tar.zst");
+    }
+
+    #[test]
+    fn gnu_sparse_in_archive_is_rejected() {
+        assert_invalid_archive("gnu_sparse.tar.zst");
+    }
+
+    #[test]
+    fn directory_with_data_is_rejected() {
+        assert_invalid_archive("directory_data.tar.zst");
+    }
+
+    #[test]
+    fn absolute_path_in_archive_is_rejected() {
+        assert_invalid_archive("absolute_path.tar.zst");
+    }
+
+    #[test]
+    fn dotdot_path_in_archive_is_rejected() {
+        assert_invalid_archive("dotdot.tar.zst");
+    }
+
+    #[test]
+    fn backslash_path_in_archive_is_rejected() {
+        assert_invalid_archive("backslash.tar.zst");
+    }
+
+    #[test]
+    fn non_utf8_path_in_archive_is_rejected() {
+        assert_invalid_archive("non_utf8.tar.zst");
+    }
+
+    #[test]
+    fn zstd_bomb_rejected() {
+        assert_limit_exceeded("zstd_bomb.tar.zst");
+    }
+
+    #[test]
+    fn entry_count_limit() {
+        assert_limit_exceeded("entry_count_10001.tar.zst");
+    }
+
+    #[test]
+    fn single_file_limit() {
+        assert_limit_exceeded("single_file_256mib.tar.zst");
+    }
+
+    #[test]
+    fn compression_ratio_limit() {
+        assert_limit_exceeded("ratio_101.tar.zst");
+    }
+
+    #[test]
+    fn zstd_window_limit() {
+        let error = extract_fixture("window_9mib.zst").expect_err("window");
+        assert!(
+            matches!(error, StoreError::InvalidArchive { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn truncated_archive_is_rejected() {
+        let bytes = fs::read(fixture("valid.tar.zst")).expect("fixture");
+        let truncated = &bytes[..bytes.len() / 2];
+        let dest = tempfile::tempdir().expect("temp dir");
+        let error =
+            extract_archive(truncated, dest.path(), &Limits::default()).expect_err("truncated");
+        assert!(
+            matches!(error, StoreError::InvalidArchive { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn lowered_entry_limit_is_enforced() {
+        let dest = tempfile::tempdir().expect("temp dir");
+        let limits = Limits::default().with_max_entries(1);
+        let error = extract_into("valid.tar.zst", dest.path(), &limits).expect_err("limit");
+        assert!(
+            matches!(error, StoreError::LimitExceeded { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn compressed_artifact_limit_is_enforced() {
+        let dest = tempfile::tempdir().expect("temp dir");
+        let limits = Limits::default().with_max_compressed_bytes(10);
+        let error = extract_into("valid.tar.zst", dest.path(), &limits).expect_err("limit");
+        assert!(
+            matches!(
+                error,
+                StoreError::LimitExceeded {
+                    limit: "archive.compressed"
+                }
+            ),
+            "{error:?}"
+        );
+    }
 
     #[test]
     fn window_descriptor_matches_the_zstd_formula() {
@@ -476,16 +921,26 @@ mod tests {
 
     #[test]
     fn limit_fixtures_are_small_headers() {
-        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         for name in [
             "zstd_bomb.tar.zst",
             "window_9mib.zst",
             "single_file_256mib.tar.zst",
         ] {
-            let size = std::fs::metadata(fixtures.join(name))
-                .expect("fixture")
-                .len();
+            let size = fs::metadata(fixture(name)).expect("fixture").len();
             assert!(size < 4096, "{name} is synthesized, got {size} bytes");
+        }
+    }
+
+    fn assert_mode(path: &Path, expected: u32) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+            assert_eq!(mode, expected, "{}", path.display());
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (path, expected);
         }
     }
 }
