@@ -19,11 +19,13 @@ proptest! {
     }
 
     #[test]
-    fn hash_accepts_only_sixty_four_lowercase_hex_digits(text in "[ -~]{64}") {
-        let valid = text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        prop_assert_eq!(text.parse::<Hash>().is_ok(), valid, "{}", text);
+    fn hash_accepts_only_sixty_four_lowercase_hex_digits(text in "[ -~]{0,80}") {
+        let candidate = format!("blake3:{text}");
+        let valid = text.len() == 64
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        prop_assert_eq!(candidate.parse::<Hash>().is_ok(), valid, "{}", candidate);
     }
 
     #[test]

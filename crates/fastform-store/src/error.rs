@@ -44,7 +44,7 @@ pub enum SafeModeReason {
     /// `pending-change.json` is corrupt.
     CorruptJournal,
     /// `quarantine.json` is corrupt.
-    QuarantineCorrupt,
+    CorruptQuarantine,
     /// The remaining set conflicts with the quarantine.
     QuarantineConflict,
     /// A durable file has a version newer than this build.
@@ -319,14 +319,12 @@ impl StoreError {
         }
     }
 
-    /// Every variant with placeholder data.
+    /// Every variant with placeholder data, for the exhaustive mapping test.
     ///
-    /// Integration tests link the library without `cfg(test)`, so the helper
-    /// stays public but hidden. The exhaustive matches above, not this list,
-    /// are what make a new variant fail to compile until it is mapped.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn all_variants() -> Vec<Self> {
+    /// The exhaustive matches above, not this list, are what make a new
+    /// variant fail to compile until it is mapped.
+    #[cfg(test)]
+    fn all_variants() -> Vec<Self> {
         vec![
             Self::Io {
                 path: PathBuf::from("store.lock"),
@@ -497,4 +495,40 @@ fn truncate_utf8(text: &str, max: usize) -> &str {
         end -= 1;
     }
     &text[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use fastform_api::ErrorCode;
+
+    use super::StoreError;
+
+    #[test]
+    fn every_variant_maps_to_a_frozen_error_code() {
+        for error in StoreError::all_variants() {
+            let code = error.error_code();
+            assert!(ErrorCode::ALL.contains(&code), "{error:?}");
+            assert!(error.store_code().starts_with("store."), "{error:?}");
+            assert_eq!(error.i18n_key(), format!("error.{}", error.store_code()));
+        }
+    }
+
+    #[test]
+    fn store_codes_and_i18n_keys_are_unique() {
+        let mut seen = BTreeSet::new();
+        for error in StoreError::all_variants() {
+            assert!(
+                seen.insert(error.store_code()),
+                "duplicate {}",
+                error.store_code()
+            );
+            assert!(
+                seen.insert(error.i18n_key()),
+                "duplicate {}",
+                error.i18n_key()
+            );
+        }
+    }
 }

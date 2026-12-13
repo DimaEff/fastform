@@ -1,29 +1,75 @@
-//! Error-code mapping of every `StoreError` variant (`design/47 §1.4`).
-
-use std::collections::BTreeSet;
+//! Public `StoreError` behaviour: frozen code mapping, stable codes and the
+//! 512-byte display cap (`design/47 §1.4`).
 
 use fastform_api::ErrorCode;
-use fastform_store::StoreError;
+use fastform_store::{GenerationId, SafeModeReason, SignatureFault, StoreError};
 
 #[test]
-fn store_error_maps_every_variant_to_a_frozen_error_code() {
-    for error in StoreError::all_variants() {
-        let code = error.error_code();
-        assert!(ErrorCode::ALL.contains(&code), "{error:?}");
-        assert!(error.store_code().starts_with("store."));
-        assert_eq!(error.i18n_key(), format!("error.{}", error.store_code()));
+fn public_variants_map_to_their_frozen_error_codes() {
+    let cases = [
+        (
+            StoreError::Io {
+                path: "store.lock".into(),
+                source: std::io::Error::from(std::io::ErrorKind::NotFound),
+            },
+            ErrorCode::Internal,
+        ),
+        (
+            StoreError::Parse { file: "boot.json" },
+            ErrorCode::Malformed,
+        ),
+        (
+            StoreError::Unsupported { what: "kind" },
+            ErrorCode::Unsupported,
+        ),
+        (
+            StoreError::LimitExceeded { limit: "entries" },
+            ErrorCode::LimitExceeded,
+        ),
+        (StoreError::AlreadyOpen, ErrorCode::Conflict),
+        (
+            StoreError::InvalidArgument { what: "arg" },
+            ErrorCode::InvalidArgument,
+        ),
+        (
+            StoreError::PathEscape { path: "profile" },
+            ErrorCode::InvalidArgument,
+        ),
+        (
+            StoreError::GenerationNotFound(GenerationId::new(1).unwrap()),
+            ErrorCode::NotFound,
+        ),
+        (
+            StoreError::SignatureInvalid {
+                fault: SignatureFault::BadSignature,
+            },
+            ErrorCode::Denied,
+        ),
+        (
+            StoreError::FormatTooNew {
+                file: "generation.toml",
+                version: 2,
+            },
+            ErrorCode::FormatTooNew,
+        ),
+        (StoreError::DiagnosticsRefused, ErrorCode::InvalidArgument),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(error.error_code(), expected, "{error:?}");
     }
 }
 
 #[test]
-fn store_codes_and_i18n_keys_are_unique() {
-    let mut seen = BTreeSet::new();
-    for error in StoreError::all_variants() {
-        assert!(
-            seen.insert(error.store_code()),
-            "duplicate {}",
-            error.store_code()
-        );
+fn public_store_codes_are_stable_and_match_i18n_keys() {
+    for error in [
+        StoreError::AlreadyOpen,
+        StoreError::PathEscape { path: "profile" },
+        StoreError::SafeModeRequired {
+            reason: SafeModeReason::CorruptQuarantine,
+        },
+    ] {
+        assert!(error.store_code().starts_with("store."));
+        assert_eq!(error.i18n_key(), format!("error.{}", error.store_code()));
     }
 }
 

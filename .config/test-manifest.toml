@@ -334,8 +334,17 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
 
 [[test]]
+path = "crates/fastform-store/src/error.rs"
+sha256 = "3c4962a715d3bb64536bd6df3f4a981403090cf63aa2498f136cb9b70e31bb23"
+kind = "unit"
+invariant = "error"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
 path = "crates/fastform-store/tests/error.rs"
-sha256 = "1abc7e816902418b3ec40a03303e303fcd3c565a9e183c9d71600b0d081404ef"
+sha256 = "cbfb5138d22dfa8fd4b8911bb12e0d308f8c9b258b5416b62e059db1acba434a"
 kind = "integration"
 invariant = "error"
 red_commit = ""
@@ -362,7 +371,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/tests/properties.rs"
-sha256 = "70476026aaf390688a84e99301b6a676a0d11fbc3439dafe170ccbe3917cba77"
+sha256 = "e64d3d355f1e5daa36879af03bff05c33b1329ff0af7ec8f08a9b602041f66cc"
 kind = "integration"
 invariant = "properties"
 red_commit = ""
