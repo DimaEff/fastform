@@ -21,8 +21,9 @@ use crate::boot::{self, BOOT_FILE, MarkerRead};
 use crate::data::{self, create_dir_mode, read_bounded};
 use crate::error::StoreError;
 use crate::id::GenerationId;
+use crate::install::ArtifactMeta;
 use crate::limits::{MAX_DETAIL_BYTES, MAX_STATE_FILE_BYTES};
-use crate::manifest::{GenerationManifest, SourceClass};
+use crate::manifest::GenerationManifest;
 use crate::pointer;
 use crate::quarantine;
 use crate::store::Store;
@@ -188,23 +189,6 @@ struct PersistedDeletion {
     marked_at_unix: u64,
 }
 
-/// `store/artifacts/blake3/<hash>/meta.json` (`design/47 §2.1`).
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ArtifactMeta {
-    tree_hash: Hash,
-    #[expect(
-        dead_code,
-        reason = "GC only needs tree_hash; the field pins the on-disk schema"
-    )]
-    size_bytes: u64,
-    #[expect(
-        dead_code,
-        reason = "GC only needs tree_hash; the field pins the on-disk schema"
-    )]
-    source: SourceClass,
-}
-
 /// A state file read result that distinguishes absence from corruption.
 enum Read<T> {
     Missing,
@@ -254,6 +238,13 @@ enum KeepLoad {
 }
 
 /// How a keep source treats a missing or unreadable generation.
+///
+/// An existing generation that cannot be read is fatal for every source: GC
+/// must never destroy a generation the store still points at. An *absent*
+/// generation is fatal only where its cached trees must still be protected
+/// (`last_good`, trial), because then reachability is unknown. A stale
+/// `current` pointer or a pin to a deleted generation has no directory left to
+/// preserve, so it is ignored.
 #[derive(Clone, Copy)]
 enum Fatality {
     /// Ignore both a missing directory and a broken manifest.
@@ -300,6 +291,9 @@ enum PendingKind {
     Artifact,
     Tree,
 }
+
+/// Tombstones keyed by kind and canonical key, with their first-mark time.
+type PendingMap = BTreeMap<(PendingKind, String), u64>;
 
 impl PendingKind {
     fn from_kind(kind: GcKind) -> Self {
@@ -350,7 +344,10 @@ impl Store {
 
         self.check_truth_files(&mut errors, &mut abort)?;
         let gc_path = self.store_cache_dir().join(GC_FILE);
-        let old_pending = read_pending(&gc_path, &mut errors)?;
+        let (old_pending, gc_corrupt) = read_pending(&gc_path, &mut errors)?;
+        if gc_corrupt {
+            abort = true;
+        }
         if abort {
             return Ok(GcReport {
                 pending: pending_entries(&old_pending),
@@ -462,7 +459,7 @@ impl Store {
     fn plan_deletions(
         &self,
         reachable: &Reachable,
-        old_pending: &BTreeMap<(PendingKind, String), u64>,
+        old_pending: &PendingMap,
         now: u64,
         grace: u64,
     ) -> Result<DeletionPlan, StoreError> {
@@ -572,7 +569,13 @@ impl Store {
         let path = self.profile_dir().join(pointer::CURRENT);
         match pointer::read_pointer_reported(&path, "current")? {
             (Some(id), _warning) => {
-                apply_keep(keep, id, KeepReason::Current, loaded, Fatality::Ignore);
+                apply_keep(
+                    keep,
+                    id,
+                    KeepReason::Current,
+                    loaded,
+                    Fatality::UnreadableOnly,
+                );
             }
             (None, Some(_warning)) => {
                 errors.push(GcError::new(
@@ -622,7 +625,7 @@ impl Store {
             MarkerRead::TooNew(version) => {
                 errors.push(GcError::new(
                     path,
-                    "gc.marker_corrupt",
+                    "gc.marker_too_new",
                     &format!("boot.json version {version} is newer; deletion is deferred"),
                 ));
                 *abort = true;
@@ -761,7 +764,12 @@ impl Store {
                         reachable.artifacts.insert(hash);
                     }
                 }
-                Read::Missing | Read::Corrupt => errors.push(GcError::new(
+                Read::Missing => errors.push(GcError::new(
+                    meta_path,
+                    "gc.meta_missing",
+                    "artifact metadata is missing; the artifact is treated as unreachable",
+                )),
+                Read::Corrupt => errors.push(GcError::new(
                     meta_path,
                     "gc.meta_corrupt",
                     "artifact metadata is unreadable; the artifact is treated as unreachable",
@@ -847,7 +855,7 @@ fn plan_kind(
     dir: &Path,
     kind: GcKind,
     reachable: &BTreeSet<Hash>,
-    old_pending: &BTreeMap<(PendingKind, String), u64>,
+    old_pending: &PendingMap,
     now: u64,
     grace: u64,
 ) -> Result<(Vec<PendingDeletion>, Vec<Hash>), StoreError> {
@@ -876,7 +884,7 @@ fn plan_kind(
 }
 
 /// Converts the persisted tombstones back into report entries.
-fn pending_entries(pending: &BTreeMap<(PendingKind, String), u64>) -> Vec<PendingDeletion> {
+fn pending_entries(pending: &PendingMap) -> Vec<PendingDeletion> {
     pending
         .iter()
         .map(|((kind, key), marked_at_unix)| PendingDeletion {
@@ -908,38 +916,40 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Read<T>, Store
     }
 }
 
-/// Reads the previous tombstones; a corrupt file restarts pending from zero.
-fn read_pending(
-    path: &Path,
-    errors: &mut Vec<GcError>,
-) -> Result<BTreeMap<(PendingKind, String), u64>, StoreError> {
+/// Reads the previous tombstones.
+///
+/// The returned flag is `true` when the file exists but is not a readable
+/// tombstone set (bad JSON, unknown version, unknown kind or malformed key).
+/// GC then fails closed: tombstones are truth-adjacent, so losing them must
+/// not authorize deletion; the next clean pass recomputes them.
+fn read_pending(path: &Path, errors: &mut Vec<GcError>) -> Result<(PendingMap, bool), StoreError> {
     match read_json::<GcFile>(path)? {
-        Read::Missing => Ok(BTreeMap::new()),
+        Read::Missing => Ok((BTreeMap::new(), false)),
         Read::Corrupt => {
             errors.push(GcError::new(
                 path.to_path_buf(),
                 "gc.gc_file_corrupt",
-                "gc.json is corrupt; pending is recomputed from scratch",
+                "gc.json is corrupt; deletion is deferred",
             ));
-            Ok(BTreeMap::new())
+            Ok((BTreeMap::new(), true))
         }
         Read::Present(file) => {
             if let Some(pending) = validate_gc_file(file) {
-                Ok(pending)
+                Ok((pending, false))
             } else {
                 errors.push(GcError::new(
                     path.to_path_buf(),
                     "gc.gc_file_corrupt",
-                    "gc.json has an unknown version or key; pending is recomputed",
+                    "gc.json has an unknown version or key; deletion is deferred",
                 ));
-                Ok(BTreeMap::new())
+                Ok((BTreeMap::new(), true))
             }
         }
     }
 }
 
 /// Validates `gc.json` and turns it into a lookup table.
-fn validate_gc_file(file: GcFile) -> Option<BTreeMap<(PendingKind, String), u64>> {
+fn validate_gc_file(file: GcFile) -> Option<PendingMap> {
     if file.gc_version != GC_VERSION {
         return None;
     }
@@ -1131,5 +1141,49 @@ fn io_error(path: &Path, source: io::Error) -> StoreError {
     StoreError::Io {
         path: path.to_path_buf(),
         source,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::{Removal, remove_cache_entry};
+
+    #[cfg(unix)]
+    #[test]
+    fn gc_refuses_symlink_entries() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let trash = root.path().join("trash");
+        fs::create_dir(&trash).expect("trash");
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink("/etc/passwd", &link).expect("symlink");
+        let mut errors = Vec::new();
+
+        let removal = remove_cache_entry(root.path(), &trash, &link, 0, &mut errors);
+
+        assert!(matches!(removal, Removal::Failed));
+        assert!(fs::symlink_metadata(&link).is_ok(), "the symlink is kept");
+        assert!(errors.iter().any(|error| error.code == "gc.unsafe_path"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gc_refuses_special_entries() {
+        use std::os::unix::net::UnixListener;
+
+        let root = tempfile::tempdir().expect("tempdir");
+        let trash = root.path().join("trash");
+        fs::create_dir(&trash).expect("trash");
+        let socket = root.path().join("socket");
+        let listener = UnixListener::bind(&socket).expect("socket");
+        let mut errors = Vec::new();
+
+        let removal = remove_cache_entry(root.path(), &trash, &socket, 0, &mut errors);
+
+        assert!(matches!(removal, Removal::Failed));
+        assert!(fs::symlink_metadata(&socket).is_ok(), "the socket is kept");
+        assert!(errors.iter().any(|error| error.code == "gc.unsafe_path"));
+        drop(listener);
     }
 }

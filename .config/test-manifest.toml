@@ -379,6 +379,15 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
 
 [[test]]
+path = "crates/fastform-store/src/gc.rs"
+sha256 = "38e8885040e8411aba207df44d0bdf8dbc8c3df84f7866ac8d3f98214856cbf7"
+kind = "unit"
+invariant = "gc"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 GC removal safety units"
+
+[[test]]
 path = "crates/fastform-store/src/hash.rs"
 sha256 = "2169392f13981e5d96ae2a63573bf31d39828bf68d5197bc3d01f8b06efc5b2f"
 kind = "unit"
@@ -398,7 +407,7 @@ reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/src/install.rs"
-sha256 = "0e28fea3739cdecff9d814cb7c28cbbdcefd4c8312b0f8947373f50a9d782902"
+sha256 = "78aac72e4f68a189227f585a71db13bae48d162e7481aff1d559cf28bc852f51"
 kind = "unit"
 invariant = "install"
 red_commit = ""
@@ -533,7 +542,7 @@ reason = "greenfield: M3 store layout and atomic writer"
 
 [[test]]
 path = "crates/fastform-store/tests/gc.rs"
-sha256 = "f5ffa439e504405c29b5cee0658195ab78404d74eaea709fe744ea6476c49bff"
+sha256 = "2e54abf730514c41c31ec1e05b73e7bf9ec2dfc5b53dd08791f23e2e6be4d465"
 kind = "integration"
 invariant = "gc"
 red_commit = ""

@@ -213,6 +213,36 @@ fn write_gc_file(fixture: &Fixture, entries: &[(&str, String, u64)]) {
     .expect("gc.json");
 }
 
+fn write_boot_marker(
+    fixture: &Fixture,
+    version: u32,
+    last_good: Option<GenerationId>,
+    trial: Option<GenerationId>,
+) {
+    let trial = trial.map(|target| {
+        serde_json::json!({
+            "target_gen": target.get(),
+            "attempt": 0,
+            "max_attempts": 2,
+            "started_at_unix": NOW,
+            "cause": "boot",
+            "boot_nonce": 1,
+        })
+    });
+    let marker = serde_json::json!({
+        "boot_version": version,
+        "trial": trial,
+        "last_good": last_good.map(GenerationId::get),
+        "safe_mode": null,
+        "last_failure": null,
+    });
+    std::fs::write(
+        fixture.profile().join("state/boot.json"),
+        serde_json::to_vec(&marker).expect("marker json"),
+    )
+    .expect("boot.json");
+}
+
 fn gc_options() -> GcOptions {
     GcOptions {
         artifact_grace_secs: GRACE,
@@ -253,6 +283,12 @@ fn tree_names(fixture: &Fixture) -> BTreeSet<String> {
 
 fn artifact_names(fixture: &Fixture) -> BTreeSet<String> {
     names(&fixture.store_dir().join("artifacts/blake3"))
+}
+
+fn assert_nothing_removed(report: &fastform_store::GcReport) {
+    assert_eq!(report.removed_generations, Vec::new());
+    assert_eq!(report.removed_trees, Vec::new());
+    assert_eq!(report.removed_artifacts, Vec::new());
 }
 
 fn pending_has(report: &fastform_store::GcReport, kind: GcKind, key: &str) -> bool {
@@ -513,9 +549,10 @@ fn gc_removes_unreachable_generation_then_caches_after_grace() {
 }
 
 #[test]
-fn corrupt_gc_file_resets_pending() {
+fn corrupt_gc_file_aborts_gc() {
     let mut fixture = store_with_generations(4);
     corrupt(&fixture.store_dir().join("gc.json"), b"{not json");
+    let generations = generation_names(&fixture);
 
     let report = fixture.store.gc(&limited_options(1)).expect("gc");
 
@@ -525,21 +562,52 @@ fn corrupt_gc_file_resets_pending() {
             .iter()
             .any(|error| error.code == "gc.gc_file_corrupt")
     );
-    // Truth is fresh, so unreachable generations are removed at once.
-    assert!(report.removed_generations.contains(&generation(2)));
-    // Cache entries start a fresh grace period and are not deleted.
-    assert_eq!(report.removed_trees, Vec::new());
-    assert_eq!(report.removed_artifacts, Vec::new());
-    assert!(pending_has(
-        &report,
-        GcKind::Tree,
-        &hex(tree_of(generation(2)))
-    ));
-    let value: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(fixture.store_dir().join("gc.json")).expect("gc.json"),
-    )
-    .expect("rewritten gc.json");
-    assert_eq!(value["gc_version"], 1);
+    assert_nothing_removed(&report);
+    assert_eq!(generation_names(&fixture), generations);
+}
+
+#[test]
+fn gc_file_bad_version_aborts_gc() {
+    let mut fixture = store_with_generations(4);
+    corrupt(
+        &fixture.store_dir().join("gc.json"),
+        br#"{"gc_version":2,"pending":[]}"#,
+    );
+    let generations = generation_names(&fixture);
+
+    let report = fixture.store.gc(&limited_options(1)).expect("gc");
+
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "gc.gc_file_corrupt")
+    );
+    assert_nothing_removed(&report);
+    assert_eq!(generation_names(&fixture), generations);
+}
+
+#[test]
+fn gc_file_unknown_key_aborts_gc() {
+    for file in [
+        &br#"{"gc_version":1,"pending":[{"kind":"bogus","key":"x","marked_at_unix":0}]}"#[..],
+        &br#"{"gc_version":1,"pending":[{"kind":"tree","key":"not-hex","marked_at_unix":0}]}"#[..],
+    ] {
+        let mut fixture = store_with_generations(4);
+        corrupt(&fixture.store_dir().join("gc.json"), file);
+        let generations = generation_names(&fixture);
+
+        let report = fixture.store.gc(&limited_options(1)).expect("gc");
+
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.code == "gc.gc_file_corrupt")
+        );
+        assert_nothing_removed(&report);
+        assert_eq!(generation_names(&fixture), generations);
+    }
 }
 
 #[test]
@@ -677,4 +745,255 @@ fn disabled_plugin_tree_is_reachable() {
 
     assert!(!pending_has(&report, GcKind::Tree, &hex(tree_of(id))));
     assert!(fixture.tree_path(tree_of(id)).exists());
+}
+
+#[test]
+fn unreadable_current_generation_aborts_gc() {
+    for content in [&b"not toml"[..], &b"gen_version = 2\n"[..]] {
+        let mut fixture = store_with_generations(4);
+        corrupt(
+            &fixture
+                .generation_path(generation(4))
+                .join("generation.toml"),
+            content,
+        );
+        let generations = generation_names(&fixture);
+        let trees = tree_names(&fixture);
+        let artifacts = artifact_names(&fixture);
+
+        let error = fixture
+            .store
+            .gc(&limited_options(1))
+            .expect_err("gc incomplete");
+
+        assert!(
+            matches!(error, StoreError::GcIncomplete { .. }),
+            "{error:?}"
+        );
+        assert_eq!(generation_names(&fixture), generations);
+        assert_eq!(tree_names(&fixture), trees);
+        assert_eq!(artifact_names(&fixture), artifacts);
+    }
+}
+
+#[test]
+fn corrupt_current_pointer_aborts_gc() {
+    let mut fixture = store_with_generations(4);
+    corrupt(&fixture.profile().join("current"), b"nope\n");
+    let generations = generation_names(&fixture);
+
+    let report = fixture.store.gc(&limited_options(1)).expect("gc");
+
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "gc.pointer_corrupt")
+    );
+    assert_nothing_removed(&report);
+    assert_eq!(generation_names(&fixture), generations);
+}
+
+#[test]
+fn corrupt_last_good_pointer_aborts_gc() {
+    let mut fixture = store_with_generations(4);
+    corrupt(&fixture.profile().join("last-good"), b"nope\n");
+    let generations = generation_names(&fixture);
+
+    let report = fixture.store.gc(&limited_options(1)).expect("gc");
+
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "gc.pointer_corrupt")
+    );
+    assert_nothing_removed(&report);
+    assert_eq!(generation_names(&fixture), generations);
+}
+
+#[test]
+fn boot_marker_too_new_aborts_gc() {
+    let mut fixture = store_with_generations(4);
+    write_boot_marker(&fixture, 2, Some(generation(1)), None);
+    let generations = generation_names(&fixture);
+
+    let report = fixture.store.gc(&limited_options(1)).expect("gc");
+
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "gc.marker_too_new")
+    );
+    assert_nothing_removed(&report);
+    assert_eq!(generation_names(&fixture), generations);
+}
+
+#[test]
+fn unreadable_trial_target_aborts_gc() {
+    let mut fixture = store_with_generations(4);
+    write_boot_marker(&fixture, 1, Some(generation(1)), Some(generation(3)));
+    corrupt(
+        &fixture
+            .generation_path(generation(3))
+            .join("generation.toml"),
+        b"not toml",
+    );
+    let generations = generation_names(&fixture);
+
+    let error = fixture
+        .store
+        .gc(&limited_options(1))
+        .expect_err("gc incomplete");
+
+    assert!(
+        matches!(error, StoreError::GcIncomplete { .. }),
+        "{error:?}"
+    );
+    assert_eq!(generation_names(&fixture), generations);
+}
+
+#[test]
+fn unreadable_pin_target_aborts_gc() {
+    let mut fixture = store_with_generations(4);
+    std::fs::write(fixture.profile().join("state/pins.json"), b"[2]").expect("pins");
+    corrupt(
+        &fixture
+            .generation_path(generation(2))
+            .join("generation.toml"),
+        b"not toml",
+    );
+    let generations = generation_names(&fixture);
+
+    let error = fixture
+        .store
+        .gc(&limited_options(1))
+        .expect_err("gc incomplete");
+
+    assert!(
+        matches!(error, StoreError::GcIncomplete { .. }),
+        "{error:?}"
+    );
+    assert_eq!(generation_names(&fixture), generations);
+}
+
+#[test]
+fn trash_failure_aborts_deletions() {
+    let mut fixture = store_with_generations(4);
+    let trash = fixture.store_dir().join("trash");
+    std::fs::remove_dir(&trash).expect("remove trash");
+    std::fs::write(&trash, b"not a directory").expect("trash file");
+    let generations = generation_names(&fixture);
+    let trees = tree_names(&fixture);
+
+    let report = fixture.store.gc(&limited_options(1)).expect("gc");
+
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "gc.remove_failed")
+    );
+    assert_nothing_removed(&report);
+    assert_eq!(generation_names(&fixture), generations);
+    assert_eq!(tree_names(&fixture), trees);
+}
+
+#[test]
+fn publish_write_failure_aborts_deletions() {
+    let mut fixture = store_with_generations(4);
+    std::fs::remove_dir_all(fixture.store_dir()).expect("remove cache");
+    let generations = generation_names(&fixture);
+
+    let report = fixture.store.gc(&limited_options(1)).expect("gc");
+
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.code == "gc.write_failed")
+    );
+    assert_nothing_removed(&report);
+    assert_eq!(generation_names(&fixture), generations);
+}
+
+#[test]
+fn read_only_store_refuses_gc() {
+    let root = tempfile::tempdir().expect("tempdir");
+    {
+        let _store = Store::open(
+            root.path(),
+            ProfileName::new("default").expect("profile"),
+            BundleInventory::empty(),
+            &OpenOptions {
+                allow_local_sources: true,
+            },
+        )
+        .expect("open store");
+    }
+    let mut store =
+        Store::open_for_report(root.path(), ProfileName::new("default").expect("profile"))
+            .expect("report store");
+
+    let error = store.gc(&gc_options()).expect_err("read-only");
+
+    assert!(
+        matches!(error, StoreError::Unsupported { what: "read_only" }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn gc_corrupt_truth_files_fail_closed() {
+    for case in 0..4 {
+        let mut fixture = store_with_generations(4);
+        match case {
+            0 => corrupt(&fixture.store_dir().join("gc.json"), b"{not json"),
+            1 => corrupt(&fixture.store_dir().join("identities.json"), b"{not json"),
+            2 => {
+                let tree = hash(240);
+                let artifact = hash(241);
+                seed_tree(&fixture, tree);
+                seed_artifact(&fixture, artifact, tree);
+                corrupt(
+                    &fixture.artifact_path(artifact).join("meta.json"),
+                    b"{not json",
+                );
+            }
+            _ => corrupt(
+                &fixture.profile().join("state/quarantine.json"),
+                b"{not json",
+            ),
+        }
+        let trees = tree_names(&fixture);
+        let artifacts = artifact_names(&fixture);
+
+        let report = fixture.store.gc(&limited_options(1)).expect("gc");
+
+        assert_ne!(report.errors, Vec::new(), "case {case}");
+        assert_eq!(report.removed_trees, Vec::new(), "case {case}");
+        assert_eq!(report.removed_artifacts, Vec::new(), "case {case}");
+        assert_eq!(tree_names(&fixture), trees, "case {case}");
+        assert_eq!(artifact_names(&fixture), artifacts, "case {case}");
+    }
+}
+
+#[test]
+fn gc_keep_never_below_last_good() {
+    let mut fixture = store_with_generations(6);
+    make_last_good(&fixture, generation(1));
+
+    let report = fixture.store.gc(&limited_options(0)).expect("gc");
+
+    assert!(
+        report
+            .kept
+            .iter()
+            .any(|entry| entry.kind == GcKind::Generation
+                && entry.key == generation(1).to_string()
+                && entry.reason == KeepReason::LastGood)
+    );
+    assert!(fixture.generation_path(generation(1)).exists());
+    assert!(fixture.tree_path(tree_of(generation(1))).exists());
 }

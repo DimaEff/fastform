@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fastform_api::{PluginId, PrefixVersion};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::StoreError;
 use crate::archive::extract_archive;
@@ -622,9 +622,13 @@ fn publish_artifact(
 }
 
 /// `store/artifacts/blake3/<hash>/meta.json` (`design/47 §2.1`).
-#[derive(Serialize)]
-struct ArtifactMeta {
-    tree_hash: Hash,
+///
+/// GC reads the same schema back, so the struct lives here rather than being
+/// duplicated in `gc.rs`.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArtifactMeta {
+    pub(crate) tree_hash: Hash,
     size_bytes: u64,
     source: SourceClass,
 }
