@@ -9,11 +9,16 @@ publish = false
 [dependencies]
 fastform-api = { version = "0.1.0", path = "../fastform-api" }
 blake3 = { version = "1.8", default-features = false }
+cbor2 = { version = "1.2", default-features = false, features = ["std"] }
 serde = { version = "1", default-features = false, features = [
   "derive",
   "std",
 ] }
 tar = { version = "0.4", default-features = false }
+toml = { version = "0.8", default-features = false, features = [
+  "display",
+  "parse",
+] }
 ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 unicode-casefold = { version = "0.2", default-features = false }
 unicode-normalization = { version = "0.1", default-features = false, features = [
@@ -24,10 +29,6 @@ unicode-normalization = { version = "0.1", default-features = false, features = 
 proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = { version = "3", default-features = false }
 serde_json = { version = "1", default-features = false, features = ["std"] }
-toml = { version = "0.8", default-features = false, features = [
-  "display",
-  "parse",
-] }
 
 [lints]
 workspace = true

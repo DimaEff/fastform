@@ -361,8 +361,35 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
 
 [[test]]
+path = "crates/fastform-store/src/hash.rs"
+sha256 = "76fa5f9a671b50fdf61f603137826657abc4aa0f4a98c5273920a3bb6ef6a483"
+kind = "unit"
+invariant = "hash"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
+
+[[test]]
+path = "crates/fastform-store/src/host_adapter.rs"
+sha256 = "f5b19f586dbb7ef56f0b2068096ab59e4327f50c8682623cd75d34dfdced8a16"
+kind = "unit"
+invariant = "host_adapter"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
+
+[[test]]
+path = "crates/fastform-store/src/manifest.rs"
+sha256 = "671ca319112e05cbfcebffd96f907ce503aca026c8b3e58c97caff52e70411a2"
+kind = "unit"
+invariant = "manifest"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
+
+[[test]]
 path = "crates/fastform-store/src/report.rs"
-sha256 = "313ae078e821f8a72fab16fe54cda0192637c2c410d839ae421cd6d06b62f4c8"
+sha256 = "47d9b0cd310a6df85598e430fa99cb930239ca0ea4e22cd01b35da0ad691f679"
 kind = "unit"
 invariant = "report"
 red_commit = ""
@@ -404,6 +431,24 @@ invariant = "hash"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/host_adapter.rs"
+sha256 = "7e3df3a2a8dd0ba40a0b136079fe8ae283ab26d3da8d73cd73e8e651108dd57c"
+kind = "integration"
+invariant = "host_adapter"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
+
+[[test]]
+path = "crates/fastform-store/tests/identity.rs"
+sha256 = "f112935ac653a3d4fb9714f2873d021af3da994440ef7044edf3b9917ab59947"
+kind = "integration"
+invariant = "identity"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/tests/ids.rs"

@@ -431,15 +431,11 @@ pub(crate) enum SafeModeSource {
 ///
 /// Task 3 consumes this form in `manifest.rs`; it must not be redefined.
 #[allow(
-    dead_code,
-    reason = "Task 3 hashes identities; this task only fixes the form used by the latch"
-)]
-#[allow(
     clippy::struct_field_names,
     reason = "`design/47 §3.4` names all four identity fields with a `hash` suffix"
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct GenerationIdentity {
+pub struct GenerationIdentity {
     /// Semantic config hash.
     pub config_hash: Hash,
     /// Semantic lock hash.

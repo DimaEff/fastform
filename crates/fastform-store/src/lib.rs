@@ -21,8 +21,10 @@ mod error;
     reason = "the module owns the `Hash` type; the name is the contract"
 )]
 mod hash;
+mod host_adapter;
 mod id;
 mod limits;
+mod manifest;
 mod report;
 mod safepath;
 mod tree;
@@ -32,8 +34,9 @@ pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{SafeModeReason, SignatureFault, StoreError};
 pub use hash::{
     Hash, HashParseError, QUARANTINE_DOMAIN, SIGNATURE_DOMAIN, TARGET_DOMAIN, TREE_DOMAIN,
-    artifact_hash, bytes_hash, tree_hash,
+    artifact_hash, bytes_hash, quarantine_hash, target_set_hash, tree_hash,
 };
+pub use host_adapter::{parse_interface_ref, parse_plugin_ref};
 pub use id::{GenerationId, ProfileName};
 pub use limits::{
     MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_UNPACKED_BYTES,
@@ -42,10 +45,17 @@ pub use limits::{
     MAX_INTERFACES_PER_PLUGIN, MAX_LOCK_TOML_BYTES, MAX_PATH_BYTES, MAX_PATH_COMPONENT_BYTES,
     MAX_PLUGINS, MAX_STATE_FILE_BYTES, MAX_ZSTD_WINDOW_BYTES,
 };
+pub use manifest::{
+    GenerationManifest, GenerationPlugin, GenerationSpec, LockSnapshot, ManifestPlugin,
+    PluginIdentity, PluginManifest, Reason, SourceClass, TargetSet, TrialCause, UserVerb,
+    parse_generation_toml, parse_manifest, project_capabilities, validate_lock_against_manifest,
+    validate_snapshot,
+};
 pub use report::{
     ActionUnavailable, Activation, AvailableAction, DisabledPlugin, DisabledReason,
-    DowngradedPlugin, FailureRecord, QuarantineEntry, QuarantineReason, Recovery, RecoveryKind,
-    RetryToken, RollbackReport, SafeAction, SafeMode, SkipReason, SkippedPlugin, TrialToken,
+    DowngradedPlugin, FailureRecord, GenerationIdentity, QuarantineEntry, QuarantineReason,
+    Recovery, RecoveryKind, RetryToken, RollbackReport, SafeAction, SafeMode, SkipReason,
+    SkippedPlugin, TrialToken,
 };
 pub use safepath::SafeRelPath;
 

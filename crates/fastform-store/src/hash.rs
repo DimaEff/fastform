@@ -6,10 +6,13 @@ use std::io::Read as _;
 use std::path::Path;
 use std::str::FromStr;
 
+use fastform_api::{InterfaceRef, PluginRef, PrefixVersion};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::StoreError;
+use crate::manifest::GenerationPlugin;
+use crate::report::QuarantineEntry;
 use crate::safepath::SafeRelPath;
 use crate::tree::{TreeKind, walk};
 
@@ -194,4 +197,279 @@ pub fn tree_hash(root: &Path, exclude: Option<&SafeRelPath>) -> Result<Hash, Sto
     }
 
     Ok(Hash(*hasher.finalize().as_bytes()))
+}
+
+/// The canonical target-set hash (`design/47 §3.4`).
+///
+/// The preimage is `TARGET_DOMAIN` followed by one canonical CBOR array of
+/// plugin maps. Plugins sort by `(id, version)` and every set-like member
+/// sorts internally, so host order never changes the result. `artifact_hash`
+/// (a compression-dependent cache key) and `tier_label` (diagnostics) are not
+/// part of the identity.
+#[must_use]
+pub fn target_set_hash(plugins: &[GenerationPlugin]) -> Hash {
+    Hash(*blake3::hash(&target_preimage(plugins)).as_bytes())
+}
+
+/// The quarantine snapshot hash (`design/47 §3.4`).
+///
+/// Every record participates, including versions outside the current target
+/// set; records sort by `(id, version)`.
+#[must_use]
+pub fn quarantine_hash(entries: &[QuarantineEntry]) -> Hash {
+    let mut sorted: Vec<&QuarantineEntry> = entries.iter().collect();
+    sorted.sort_by(|left, right| {
+        (left.id.as_str(), left.version).cmp(&(right.id.as_str(), right.version))
+    });
+
+    let items = sorted
+        .iter()
+        .map(|entry| {
+            cbor_array(vec![
+                cbor_tstr(entry.id.as_str()),
+                cbor_version(entry.version),
+            ])
+        })
+        .collect();
+
+    let mut preimage = Vec::from(QUARANTINE_DOMAIN);
+    preimage.extend_from_slice(&cbor_array(items));
+    Hash(*blake3::hash(&preimage).as_bytes())
+}
+
+/// `TARGET_DOMAIN || canonical_cbor(sorted plugins)`.
+fn target_preimage(plugins: &[GenerationPlugin]) -> Vec<u8> {
+    let mut sorted: Vec<&GenerationPlugin> = plugins.iter().collect();
+    sorted.sort_by(|left, right| {
+        (left.id.as_str(), left.version).cmp(&(right.id.as_str(), right.version))
+    });
+
+    let items = sorted.iter().map(|plugin| plugin_cbor(plugin)).collect();
+    let mut preimage = Vec::from(TARGET_DOMAIN);
+    preimage.extend_from_slice(&cbor_array(items));
+    preimage
+}
+
+/// One plugin map of the canonical preimage.
+fn plugin_cbor(plugin: &GenerationPlugin) -> Vec<u8> {
+    let mut interfaces: Vec<&InterfaceRef> = plugin.interfaces.iter().collect();
+    interfaces.sort_by(|left, right| {
+        (left.name.as_str(), left.version).cmp(&(right.name.as_str(), right.version))
+    });
+    let interfaces = interfaces
+        .into_iter()
+        .map(|interface| {
+            let mut map = CborMap::new();
+            map.put("name", cbor_tstr(interface.name.as_str()));
+            map.put("version", cbor_uint(u64::from(interface.version)));
+            map.into_bytes()
+        })
+        .collect();
+
+    let mut capabilities = plugin.capabilities.clone();
+    capabilities.sort();
+    let capabilities = capabilities
+        .iter()
+        .map(|capability| cbor_tstr(capability))
+        .collect();
+
+    let dependencies = dependencies_cbor(&plugin.dependencies);
+    let optional_dependencies = dependencies_cbor(&plugin.optional_dependencies);
+
+    let mut map = CborMap::new();
+    map.put("id", cbor_tstr(plugin.id.as_str()));
+    map.put("version", cbor_version(plugin.version));
+    map.put("source", cbor_tstr(plugin.source.as_str()));
+    map.put("enabled", cbor_bool(plugin.enabled));
+    map.put("required", cbor_bool(plugin.required));
+    map.put("api_level", cbor_uint(u64::from(plugin.api_level)));
+    map.put("tree_hash", cbor_bstr(plugin.tree_hash.as_bytes()));
+    map.put("settings_hash", cbor_bstr(plugin.settings_hash.as_bytes()));
+    map.put("interfaces", cbor_array(interfaces));
+    map.put("capabilities", cbor_array(capabilities));
+    map.put("dependencies", cbor_array(dependencies));
+    map.put("optional_dependencies", cbor_array(optional_dependencies));
+    map.into_bytes()
+}
+
+/// Sorted dependency maps: `{id, version}`.
+fn dependencies_cbor(dependencies: &[PluginRef]) -> Vec<Vec<u8>> {
+    let mut sorted: Vec<&PluginRef> = dependencies.iter().collect();
+    sorted.sort_by(|left, right| {
+        (left.id.as_str(), left.version).cmp(&(right.id.as_str(), right.version))
+    });
+    sorted
+        .into_iter()
+        .map(|dependency| {
+            let mut map = CborMap::new();
+            map.put("id", cbor_tstr(dependency.id.as_str()));
+            map.put("version", cbor_version(dependency.version));
+            map.into_bytes()
+        })
+        .collect()
+}
+
+/// A prefix version as a three-element array of canonical uints.
+fn cbor_version(version: PrefixVersion) -> Vec<u8> {
+    cbor_array(vec![
+        cbor_uint(u64::from(version.major)),
+        cbor_uint(u64::from(version.minor)),
+        cbor_uint(u64::from(version.patch)),
+    ])
+}
+
+/// Builds a map whose entries sort by their encoded key bytes.
+///
+/// The encoded key order is the RFC 8949 §4.2.1 order, not the text order: a
+/// one-byte key sorts before a two-byte key even when its text is larger.
+#[derive(Debug, Default)]
+struct CborMap {
+    entries: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl CborMap {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn put(&mut self, key: &str, value: Vec<u8>) {
+        self.entries.push((cbor_tstr(key), value));
+    }
+
+    fn into_bytes(mut self) -> Vec<u8> {
+        self.entries.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut encoded = Vec::new();
+        write_head(&mut encoded, 5, self.entries.len() as u64);
+        for (key, value) in self.entries {
+            encoded.extend_from_slice(&key);
+            encoded.extend_from_slice(&value);
+        }
+        debug_assert!(
+            cbor2::validate_slice(&encoded).is_ok(),
+            "the canonical CBOR builder produced malformed bytes"
+        );
+        encoded
+    }
+}
+
+/// Writes a definite-length CBOR head in the shortest form.
+fn write_head(out: &mut Vec<u8>, major: u8, value: u64) {
+    let prefix = major << 5;
+    if value < 24 {
+        out.push(prefix | u8::try_from(value).unwrap_or(23));
+    } else if u8::try_from(value).is_ok() {
+        out.push(prefix | 0x18);
+        out.push(u8::try_from(value).unwrap_or(u8::MAX));
+    } else if u16::try_from(value).is_ok() {
+        out.push(prefix | 0x19);
+        out.extend_from_slice(&u16::try_from(value).unwrap_or(u16::MAX).to_be_bytes());
+    } else if u32::try_from(value).is_ok() {
+        out.push(prefix | 0x1a);
+        out.extend_from_slice(&u32::try_from(value).unwrap_or(u32::MAX).to_be_bytes());
+    } else {
+        out.push(prefix | 0x1b);
+        out.extend_from_slice(&value.to_be_bytes());
+    }
+}
+
+/// A canonical unsigned integer.
+fn cbor_uint(value: u64) -> Vec<u8> {
+    let mut encoded = Vec::new();
+    write_head(&mut encoded, 0, value);
+    encoded
+}
+
+/// A canonical byte string.
+fn cbor_bstr(value: &[u8]) -> Vec<u8> {
+    let mut encoded = Vec::new();
+    write_head(&mut encoded, 2, value.len() as u64);
+    encoded.extend_from_slice(value);
+    encoded
+}
+
+/// A canonical text string.
+fn cbor_tstr(value: &str) -> Vec<u8> {
+    let mut encoded = Vec::new();
+    write_head(&mut encoded, 3, value.len() as u64);
+    encoded.extend_from_slice(value.as_bytes());
+    encoded
+}
+
+/// A canonical boolean.
+fn cbor_bool(value: bool) -> Vec<u8> {
+    vec![if value { 0xf5 } else { 0xf4 }]
+}
+
+/// A canonical definite-length array.
+fn cbor_array(items: Vec<Vec<u8>>) -> Vec<u8> {
+    let mut encoded = Vec::new();
+    write_head(&mut encoded, 4, items.len() as u64);
+    for item in items {
+        encoded.extend_from_slice(&item);
+    }
+    encoded
+}
+
+#[cfg(test)]
+mod tests {
+    use fastform_api::{InterfaceName, PluginId};
+
+    use super::*;
+    use crate::manifest::SourceClass;
+
+    fn plugin_id(text: &str) -> PluginId {
+        PluginId::new(text).expect("valid plugin id")
+    }
+
+    fn hash(byte: u8) -> Hash {
+        Hash::from_bytes([byte; 32])
+    }
+
+    fn plugin() -> GenerationPlugin {
+        GenerationPlugin {
+            id: plugin_id("com.example.a"),
+            version: PrefixVersion::new(1, 0, 0),
+            source: SourceClass::Builtin,
+            tier_label: String::from("core"),
+            required: true,
+            enabled: true,
+            api_level: 1,
+            artifact_hash: hash(1),
+            tree_hash: hash(2),
+            interfaces: vec![InterfaceRef {
+                name: InterfaceName::new("fastform:brush").expect("valid"),
+                version: 1,
+            }],
+            capabilities: vec![String::from("storage.own")],
+            dependencies: Vec::new(),
+            optional_dependencies: Vec::new(),
+            settings_hash: hash(3),
+        }
+    }
+
+    #[test]
+    fn preimage_is_canonical_cbor() {
+        let preimage = target_preimage(&[plugin()]);
+        let cbor = preimage.strip_prefix(TARGET_DOMAIN).expect("domain");
+        cbor2::validate_slice(cbor).expect("well-formed canonical CBOR");
+    }
+
+    #[test]
+    fn uint_heads_use_the_shortest_form() {
+        assert_eq!(cbor_uint(0), [0x00]);
+        assert_eq!(cbor_uint(23), [0x17]);
+        assert_eq!(cbor_uint(24), [0x18, 24]);
+        assert_eq!(cbor_uint(256), [0x19, 0x01, 0x00]);
+        assert_eq!(cbor_uint(65_536), [0x1a, 0x00, 0x01, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn map_keys_sort_by_encoded_bytes() {
+        let mut map = CborMap::new();
+        map.put("b", cbor_uint(2));
+        map.put("a", cbor_uint(1));
+        let encoded = map.into_bytes();
+        // map(2), "a", 1, "b", 2
+        assert_eq!(encoded, [0xa2, 0x61, b'a', 0x01, 0x61, b'b', 0x02]);
+    }
 }
