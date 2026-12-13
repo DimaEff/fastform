@@ -41,7 +41,7 @@ final class Renderer {
         float2 pos    [[attribute(0)]];
         float  width  [[attribute(1)]];
         float2 uv     [[attribute(2)]];
-        uchar4 color  [[attribute(3)]];
+        float4 color  [[attribute(3)]]; // uchar4Normalized arrives as float4
     };
 
     struct Uniforms {
@@ -59,7 +59,7 @@ final class Renderer {
                             in.pos.y * u.transform.y + u.transform.w);
         VertexOut out;
         out.position = float4(ndc, 0.0, 1.0);
-        out.color = float4(in.color) / 255.0;
+        out.color = in.color;
         return out;
     }
 
@@ -126,14 +126,11 @@ final class Renderer {
 
     // MARK: - Frame
 
-    /// Encodes and presents one frame.
-    func draw(uniforms: SIMD4<Float>) {
+    /// Encodes and presents one frame into the drawable owned by
+    /// `CAMetalDisplayLink` (calling `nextDrawable` would throw).
+    func draw(uniforms: SIMD4<Float>, drawable: CAMetalDrawable) {
         inFlight.wait()
 
-        guard let drawable = metalLayer.nextDrawable() else {
-            inFlight.signal()
-            return
-        }
         guard let commandBuffer = commandQueue.makeCommandBuffer() else {
             inFlight.signal()
             return

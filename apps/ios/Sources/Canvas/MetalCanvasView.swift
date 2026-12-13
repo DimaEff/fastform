@@ -127,7 +127,7 @@ final class MetalCanvasView: UIView {
 
     // MARK: - Frame
 
-    fileprivate func renderFrame() {
+    fileprivate func renderFrame(drawable: CAMetalDrawable) {
         guard let bridge, let renderer, bounds.width > 0, bounds.height > 0 else { return }
         let camera = CanvasCamera(viewSize: bounds.size)
         let generation = bridge.generation
@@ -153,7 +153,7 @@ final class MetalCanvasView: UIView {
             renderer.updateActive(nil)
         }
 
-        renderer.draw(uniforms: camera.ndcTransform)
+        renderer.draw(uniforms: camera.ndcTransform, drawable: drawable)
     }
 
     // MARK: - Touch input
@@ -280,6 +280,6 @@ private final class DisplayDriver: NSObject, CAMetalDisplayLinkDelegate {
     weak var canvas: MetalCanvasView?
 
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        canvas?.renderFrame()
+        canvas?.renderFrame(drawable: update.drawable)
     }
 }
