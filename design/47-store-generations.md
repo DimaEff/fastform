@@ -2440,9 +2440,10 @@ lock, собранный старым писателем, не покроет в
 | Данные | `purge_is_unsupported` | M3 не удаляет `data/`; `--purge` → `Unsupported` |
 | Числа | `plan_m3_numbers_cite_existing_csv` | каждое число в `plan/milestones/M3.md` имеет CSV-строку |
 
-Машинный вывод и числа — в пакет M3 (`reports/store/*.csv`). Человек проверяет: запускается
-ли `mise run store-kill9`, совпадают ли числа с порогом, не ослаблены ли гейты, приняты ли
-решения §12.3.
+Машинный вывод и числа — в пакет M3 (`reports/store/*.csv`). `store-kill9` доказывает
+**process-crash (SIGKILL) consistency, а не power-loss**; отдельного `store-power-loss`
+гейта в M3 нет (§4.5). Человек проверяет: запускается ли `mise run store-kill9`, совпадают
+ли числа с порогом, не ослаблены ли гейты, приняты ли решения §12.3.
 
 ## Приложение A. Карта must-fix трёх судов
 
