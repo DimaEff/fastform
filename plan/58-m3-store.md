@@ -321,7 +321,7 @@ reports/store/
 | 1b → 4, 5, 6, 10 | `BundleInventory`/`BundleEntry`, `Activation`/`SafeMode`/`RecoveryKind`/`QuarantineEntry`/`RollbackReport` | 1b → 4–10 | Task 1b производит весь словарь; Tasks 3–12 только потребляют, не переопределяют |
 | 3 → 4, 5, 6 | `GenerationSpec`/`TargetSet` | 3 → 4/5/6 | Task 3 фиксирует входной словарь; `Store::open` (Task 4) принимает готовый `BundleInventory` из 1b |
 | 3, 4 → 5 | `src/manifest.rs`, `src/pointer.rs`, `src/atomic.rs` | 3/4 → 5 | Task 5 использует manifest-типы и atomic writer; поля не меняются |
-| 2, 5 → 6 | `tests/corrupt.rs`, `tests/identity.rs`, `tests/fixtures/` | 2/5 → 6 | Task 2 создаёт `corrupt.rs` с bomb-тестами, Task 5 добавляет signature-фикстуры, Task 6 дописывает boot-кейсы в конец файла; один писатель на задачу |
+| 5 → 6 | `tests/corrupt.rs`, `tests/identity.rs`, `tests/fixtures/` | 5 → 6 | Task 2 держит archive/bomb-тесты inline в `src/archive.rs`; Task 5 создаёт Store-level `tests/corrupt.rs` (signature/hash), Task 6 дописывает boot-кейсы; один писатель на задачу |
 | 6 → 7 → 8 | `src/boot.rs` | 6 → 7 → 8 | Строго последовательно: Task 6 — обычный путь, Task 7 — trial/commit/abort, Task 8 — safe mode/report. Ветки `src/boot.rs` не делятся между worktree |
 | 8 ↔ 10 | `src/safe_mode.rs`, `src/quarantine.rs` | 8 → 10 | Task 10 расширяет `disable_third_party`, созданный в Task 8; не параллельно |
 | 9 ↔ 10 | `src/journal.rs`, `PendingChange.kind` | 9 → 10 | Task 9 вводит журнал и `rollback`; Task 10 добавляет `release`/`disable_third_party`-фазы и payload. Схема журнала расширяется аддитивно |
@@ -656,7 +656,7 @@ impl BundleInventory { pub fn new(...); pub fn empty(); pub fn get(&self, id) ->
 **Files:**
 - Create: `src/tree.rs`, `src/archive.rs`, `src/safepath.rs`
 - Create: `contracts/fixtures/store/safe_rel_path.tsv`
-- Create: `tests/path.rs`, `tests/corrupt.rs` (bomb-часть)
+- Create: `tests/path.rs` (public SafeRelPath/tree_hash); archive/bomb-тесты — inline в `src/archive.rs`
 - Create: `tests/fixtures/` (tar/zstd бомбы, symlink/hardlink/PAX/case-фикстуры)
 - Modify: `src/hash.rs` (`TREE_DOMAIN`, `tree_hash`), `src/lib.rs` (re-exports)
 - Modify: `Cargo.toml` (`tar`, `ruzstd`, dev `tempfile`)
@@ -759,7 +759,7 @@ fn tree_hash_invariant_to_signature_bytes() {
 ```
 
 ```rust
-// tests/corrupt.rs — создаётся здесь, расширяется в Task 6
+// archive/bomb-тесты живут inline в `src/archive.rs`; Store-level `tests/corrupt.rs` создаётся в Task 5
 #[test]
 fn zstd_bomb_rejected() {
     assert!(matches!(extract_fixture("zstd_bomb.tar.zst").unwrap_err(),
@@ -1248,7 +1248,7 @@ git commit -m "feat(m3): atomic writer, указатели, flock и очист�
 - Create: `src/install.rs`, `src/signature.rs`
 - Create: `tests/signature.rs`, `tests/fixtures/{dev.pub,plugin.minisig,plugin.tar.zst}`
 - Modify: `src/tree.rs`/`src/archive.rs` (публикация через staging/rename)
-- Modify: `tests/identity.rs` (install-кейсы), `tests/corrupt.rs` (hash mismatch)
+- Create: `tests/corrupt.rs` (Store-level: signature/hash mismatch), Modify: `tests/identity.rs` (install-кейсы)
 - Modify: `Cargo.toml` (`minisign-verify`)
 
 **Interfaces:**
