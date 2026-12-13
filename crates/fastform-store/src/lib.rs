@@ -20,6 +20,9 @@ mod clock;
 #[allow(dead_code, reason = "Task 6 rebuilds the identities cache during boot")]
 mod data;
 mod error;
+mod failpoint;
+#[cfg(any(test, feature = "crash-harness"))]
+pub mod fixtures;
 mod gc;
 #[allow(
     clippy::module_name_repetitions,
@@ -90,3 +93,23 @@ pub const STORE_SUPPORTED_MANIFEST_SCHEMA: u32 = 1;
 pub const SUPPORTED_HOST_API: u32 = 1;
 /// Failed activations of one trial before the store enters safe mode.
 pub const MAX_ATTEMPTS: u8 = 2;
+
+/// Arms one crash-harness failpoint by its declared name.
+///
+/// Returns `false` for an unknown name. Only a `crash-harness` build exports
+/// this; the production surface never names a failpoint.
+#[cfg(feature = "crash-harness")]
+#[must_use]
+pub fn arm_failpoint(name: &str) -> bool {
+    failpoint::FailPoint::from_name(name).is_some_and(|point| {
+        failpoint::arm(point);
+        true
+    })
+}
+
+/// Whether the named failpoint was reached in this process.
+#[cfg(feature = "crash-harness")]
+#[must_use]
+pub fn failpoint_was_hit(name: &str) -> bool {
+    failpoint::FailPoint::from_name(name).is_some_and(failpoint::was_hit)
+}

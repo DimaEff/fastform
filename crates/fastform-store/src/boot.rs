@@ -24,6 +24,7 @@ use crate::StoreError;
 use crate::atomic::{self, write_atomic_collecting};
 use crate::data::{self, create_dir_mode, read_bounded, register_identity};
 use crate::error::{SafeModeReason, StoreWarning};
+use crate::failpoint::{self, FailPoint};
 use crate::hash::{bytes_hash, quarantine_hash, target_set_hash};
 use crate::id::GenerationId;
 use crate::install::{ArtifactInput, check_component};
@@ -517,8 +518,12 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
     marker.last_good = Some(target);
     marker.safe_mode = None;
     marker.last_failure = None;
+    failpoint::hit(FailPoint::BeforeCommitMarker);
     write_marker(store, &marker)?;
+    failpoint::hit(FailPoint::AfterCommitMarker);
+    failpoint::hit(FailPoint::BeforeLastGoodPointer);
     write_last_good(store, Some(target))?;
+    failpoint::hit(FailPoint::AfterLastGoodPointer);
 
     // Step 8: a pending change aimed at this target is now complete.
     remove_committed_journal(store, target)?;
@@ -710,6 +715,7 @@ fn abort(
             && is_non_builtin(store, target, plugin)
         {
             auto_quarantine(store, plugin, failed, now)?;
+            failpoint::hit(FailPoint::AfterAutoQuarantineWrite);
         }
 
         // Step 5b–5c: the trial stays as evidence; the identity is computed
@@ -733,6 +739,7 @@ fn abort(
             attempts: failed,
         });
         write_marker(store, &marker)?;
+        failpoint::hit(FailPoint::AfterAbortCounterWrite);
         store.clear_activation_expectation();
         return Ok(Activation::SafeMode(safe_mode_with_third_party(
             effective.third_party,
@@ -1602,9 +1609,11 @@ fn recover_trial(
         ..trial.clone()
     });
     write_marker(store, marker)?;
+    failpoint::hit(FailPoint::BeforeCurrentSwap);
     if store.current()? != Some(target) {
         write_current(store, target)?;
     }
+    failpoint::hit(FailPoint::AfterCurrentSwap);
     recovered.push(recovery(
         RecoveryKind::TrialRetried,
         Some(target),
@@ -1934,6 +1943,7 @@ fn normal_path(
     };
 
     // 7.6: durable trial.
+    failpoint::hit(FailPoint::BeforeTrialWrite);
     marker.trial = Some(Trial {
         target_gen: generation,
         attempt: 0,
@@ -1943,11 +1953,15 @@ fn normal_path(
         boot_nonce: next_nonce(store),
     });
     write_marker(store, marker)?;
+    failpoint::hit(FailPoint::AfterTrialWrite);
 
     // 7.7: durable `current` swap.
+    failpoint::hit(FailPoint::BeforeCurrentSwap);
     write_current(store, generation)?;
+    failpoint::hit(FailPoint::AfterCurrentSwap);
 
     // 7.8: trial token is in memory only.
+    failpoint::hit(FailPoint::AfterBootReturn);
     let token = TrialToken::mint();
     store.expect_activation(ActivationToken::Trial(token));
     Ok(report(
@@ -2509,6 +2523,7 @@ fn create_generation(
     create_dir_mode(&staging, 0o755)?;
 
     let result = (|| -> Result<(), StoreError> {
+        failpoint::hit(FailPoint::BeforeGenerationTmpWrite);
         let generation_toml = manifest.to_toml()?;
         let warnings =
             write_atomic_collecting(&staging.join("generation.toml"), generation_toml.as_bytes())?;
@@ -2520,10 +2535,12 @@ fn create_generation(
             write_atomic_collecting(&staging.join("lock.toml"), &spec.snapshot.lock_toml)?;
         store.record_warnings(warnings);
         fsync_dir(store, &staging)?;
+        failpoint::hit(FailPoint::AfterGenerationTmpFsync);
         fs::rename(&staging, &destination).map_err(|source| StoreError::Io {
             path: destination.clone(),
             source,
         })?;
+        failpoint::hit(FailPoint::AfterGenerationRename);
         fsync_dir(store, &generations)
     })();
 

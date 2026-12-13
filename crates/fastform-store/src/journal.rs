@@ -25,6 +25,7 @@ use crate::boot::{
 };
 use crate::data::read_bounded;
 use crate::error::SafeModeReason;
+use crate::failpoint::{self, FailPoint};
 use crate::hash::{Hash, bytes_hash, quarantine_hash};
 use crate::id::GenerationId;
 use crate::limits::{
@@ -539,9 +540,11 @@ fn quarantine(
         created_at_unix: now,
     };
     write(store, &journal)?;
+    failpoint::hit(FailPoint::AfterQuarantineJournalWrite);
     write_quarantine(store, &after)?;
     journal.phase = ChangePhase::DecisionWritten;
     write(store, &journal)?;
+    failpoint::hit(FailPoint::AfterQuarantineDecisionWrite);
 
     if trial_present {
         marker.trial = None;
@@ -633,9 +636,11 @@ fn release(
         created_at_unix: now,
     };
     write(store, &journal)?;
+    failpoint::hit(FailPoint::AfterReleaseJournalWrite);
     write_quarantine(store, &after)?;
     journal.phase = ChangePhase::DecisionWritten;
     write(store, &journal)?;
+    failpoint::hit(FailPoint::AfterReleaseDecisionWrite);
 
     // An explicit action always releases the durable latch, even when the
     // decision enumerates nothing (`design/47 §5.3`).
@@ -899,11 +904,13 @@ fn rollback(
 
     // Steps 3–4: byte-for-byte snapshots from the target generation.
     restore_snapshot(store, &to_manifest, Snapshot::Config)?;
+    failpoint::hit(FailPoint::AfterRollbackConfigRestore);
     journal.phase = ChangePhase::ConfigRestored;
     write(store, &journal)?;
     restore_snapshot(store, &to_manifest, Snapshot::Lock)?;
     journal.phase = ChangePhase::LockRestored;
     write(store, &journal)?;
+    failpoint::hit(FailPoint::AfterRollbackLockRestore);
 
     // Step 5: the quarantine decision is durable before trial/current. A
     // corrupt file is materialized from the fail-closed set even when the
@@ -911,6 +918,7 @@ fn rollback(
     // corrupt on disk.
     if corrupt || quarantine_hash(&after) != quarantine_hash(&entries) {
         write_quarantine(store, &after)?;
+        failpoint::hit(FailPoint::AfterRollbackQuarantineWrite);
     }
     journal.phase = ChangePhase::QuarantineRestored;
     write(store, &journal)?;
@@ -928,6 +936,7 @@ fn rollback(
     });
     marker.safe_mode = None;
     write_marker(store, &marker)?;
+    failpoint::hit(FailPoint::AfterRollbackTrialWrite);
     journal.phase = ChangePhase::TrialWritten;
     write(store, &journal)?;
 

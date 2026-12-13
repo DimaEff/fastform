@@ -26,6 +26,7 @@ use crate::atomic::{self, write_atomic_collecting};
 use crate::bundle::BundleEntry;
 use crate::data::{check_identity, create_dir_mode, read_bounded, register_identity};
 use crate::error::{SignatureFault, StoreWarning};
+use crate::failpoint::{self, FailPoint};
 use crate::hash::{Hash, tree_hash};
 use crate::limits::{Limits, MAX_ARCHIVE_FILE_BYTES, MAX_ARTIFACT_COMPRESSED_BYTES};
 use crate::manifest::{
@@ -210,6 +211,7 @@ fn stage_and_publish(
     source: SourceClass,
 ) -> Result<Artifact, StoreError> {
     let artifact = File::open(artifact_path).map_err(|source| io_error(artifact_path, source))?;
+    failpoint::hit(FailPoint::BeforeStagingExtract);
     extract_archive(artifact, staging, &Limits::default())?;
 
     let toml_bytes = read_bounded(
@@ -265,7 +267,10 @@ fn stage_and_publish(
     )?;
 
     let mut warnings = sync_tree(staging)?;
+    failpoint::hit(FailPoint::AfterStagingExtractFsync);
+    failpoint::hit(FailPoint::BeforeTreePublish);
     warnings.extend(publish_tree(store, staging, tree, source)?);
+    failpoint::hit(FailPoint::AfterTreePublish);
     warnings.extend(publish_artifact(
         store,
         artifact_path,
@@ -274,6 +279,7 @@ fn stage_and_publish(
         size_bytes,
         source,
     )?);
+    failpoint::hit(FailPoint::AfterArtifactPublish);
     store.record_warnings(warnings);
 
     let identity_warnings = register_identity(

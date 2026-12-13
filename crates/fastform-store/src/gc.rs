@@ -20,6 +20,7 @@ use crate::atomic::write_atomic_collecting;
 use crate::boot::{self, BOOT_FILE, MarkerRead};
 use crate::data::{self, create_dir_mode, read_bounded};
 use crate::error::StoreError;
+use crate::failpoint::{self, FailPoint};
 use crate::id::GenerationId;
 use crate::install::ArtifactMeta;
 use crate::limits::{MAX_DETAIL_BYTES, MAX_STATE_FILE_BYTES};
@@ -368,6 +369,7 @@ impl Store {
             .copied()
             .collect();
 
+        failpoint::hit(FailPoint::BeforeGcTombstoneWrite);
         if let Err(error) = self.write_pending(&pending) {
             errors.push(GcError::new(
                 gc_path,
@@ -405,6 +407,7 @@ impl Store {
             now,
             &mut errors,
         )?;
+        failpoint::hit(FailPoint::AfterGcDelete);
         pending.retain(|entry| {
             !executed
                 .settled

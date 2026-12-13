@@ -415,8 +415,17 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
 
 [[test]]
+path = "crates/fastform-store/src/failpoint.rs"
+sha256 = "09e40b38bae67d79a6dd0a8f30e9523755a062be0ccc4cd84c969bdabc1bfead"
+kind = "unit"
+invariant = "failpoint"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 crash harness failpoints"
+
+[[test]]
 path = "crates/fastform-store/src/gc.rs"
-sha256 = "38e8885040e8411aba207df44d0bdf8dbc8c3df84f7866ac8d3f98214856cbf7"
+sha256 = "35d1f59c3eca9f4559989759d28aebd33f548b4d3f6c74aa9ca15cb0283b1934"
 kind = "unit"
 invariant = "gc"
 red_commit = ""
@@ -443,7 +452,7 @@ reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/src/install.rs"
-sha256 = "78aac72e4f68a189227f585a71db13bae48d162e7481aff1d559cf28bc852f51"
+sha256 = "6c7e67f3ef2eb6e15a2dcbd577485c794f7d2e52b58ed0df0a8725cf4516219b"
 kind = "unit"
 invariant = "install"
 red_commit = ""
@@ -452,7 +461,7 @@ reason = "greenfield: M3 install, signature and bundle pins"
 
 [[test]]
 path = "crates/fastform-store/src/journal.rs"
-sha256 = "6c17753ce1fac6b5b10350b72fd041117f0e5aa5f5756ed83481ce1e555b830b"
+sha256 = "93e91112dd7da9a8995dd255f5d78bc187deb20c16a0466740a9bcd5f56ce1fd"
 kind = "unit"
 invariant = "journal"
 red_commit = ""
@@ -497,7 +506,7 @@ reason = "greenfield: M3 report vocabulary"
 
 [[test]]
 path = "crates/fastform-store/src/safe_mode.rs"
-sha256 = "1da716e75f39332a604c6dcedd2277f273eb585840761c04e5284184854439bd"
+sha256 = "f0ef01c7edbb8b514583bc59f3f2df01ec99eeea42df112318e8367afd9dd71c"
 kind = "unit"
 invariant = "safe_mode"
 red_commit = ""

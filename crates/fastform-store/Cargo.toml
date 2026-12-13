@@ -32,6 +32,11 @@ unicode-normalization = { version = "0.1", default-features = false, features = 
 # public constructor, so a production build cannot select it (`design/47 §9.2`).
 crash-harness = []
 
+[[bin]]
+name = "fastform-store-crash"
+path = "src/bin/fastform-store-crash.rs"
+required-features = ["crash-harness"]
+
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = { version = "3", default-features = false }

@@ -935,6 +935,7 @@ fn disable_third_party(
     journal::write_quarantine(store, &after)?;
     pending.phase = ChangePhase::DecisionWritten;
     journal::write(store, &pending)?;
+    crate::failpoint::hit(crate::failpoint::FailPoint::AfterDisableDecisionWrite);
 
     if trial_present {
         marker.trial = None;

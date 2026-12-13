@@ -35,7 +35,7 @@ run = "cargo nextest run --workspace --locked"
 run = "cargo nextest run --locked -p fastform-store && cargo run -q -p xtask -- store-tests-csv"
 
 [tasks.store-kill9]
-run = "cargo test --locked -p fastform-conformance --test kill9 --release -- --nocapture"
+run = "cargo test --locked -p fastform-conformance --test kill9 --release -- --ignored --nocapture"
 
 [tasks.store-boot-verify]
 run = "cargo test --locked -p fastform-conformance --test boot_verify --release -- --ignored --nocapture"
