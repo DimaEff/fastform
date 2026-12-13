@@ -1,9 +1,49 @@
-#![forbid(unsafe_code)]
-
 //! The persistent state machine of `FastForm`: generations, activation
 //! trials, durable safe mode, the crash journal, quarantine and GC.
 //!
-//! This is the M3 skeleton: the package exists so the conformance harness can
-//! take a dev-dependency on it and so a test added to the new crate is legal
-//! greenfield red evidence (`design/47-store-generations.md`). Task 1 of
-//! `plan/58-m3-store.md` fills it with the store's types.
+//! The crate owns the on-disk store under `$APP_DATA` and depends only on the
+//! frozen [`fastform_api`] vocabulary; the host parses configuration and
+//! resolves plugin sets before calling in. The authoritative description is
+//! `design/47-store-generations.md`.
+
+#![forbid(unsafe_code)]
+
+#[allow(
+    clippy::module_name_repetitions,
+    reason = "the module owns the `Clock` trait; the name is the contract"
+)]
+mod clock;
+mod error;
+#[allow(
+    clippy::module_name_repetitions,
+    reason = "the module owns the `Hash` type; the name is the contract"
+)]
+mod hash;
+mod id;
+mod limits;
+
+pub use clock::{Clock, FixedClock, SystemClock};
+pub use error::{SafeModeReason, SignatureFault, StoreError};
+pub use hash::{
+    Hash, HashParseError, QUARANTINE_DOMAIN, SIGNATURE_DOMAIN, TARGET_DOMAIN, TREE_DOMAIN,
+    artifact_hash, bytes_hash,
+};
+pub use id::{GenerationId, ProfileName};
+pub use limits::{
+    MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_UNPACKED_BYTES,
+    MAX_ARTIFACT_COMPRESSED_BYTES, MAX_BOOT_JSON_BYTES, MAX_CAPABILITIES_PER_PLUGIN,
+    MAX_COMPRESSION_RATIO, MAX_CONFIG_TOML_BYTES, MAX_DETAIL_BYTES, MAX_GENERATION_TOML_BYTES,
+    MAX_INTERFACES_PER_PLUGIN, MAX_LOCK_TOML_BYTES, MAX_PATH_BYTES, MAX_PATH_COMPONENT_BYTES,
+    MAX_PLUGINS, MAX_STATE_FILE_BYTES, MAX_ZSTD_WINDOW_BYTES,
+};
+
+/// Version of `generation.toml` written by this build.
+pub const STORE_GEN_VERSION: u32 = 1;
+/// Version of `boot.json` written by this build.
+pub const STORE_BOOT_VERSION: u32 = 1;
+/// Manifest schema this build understands (`design/45 §8`).
+pub const STORE_SUPPORTED_MANIFEST_SCHEMA: u32 = 1;
+/// Host API that the store understands; the same contract as `config.host_api`.
+pub const SUPPORTED_HOST_API: u32 = 1;
+/// Failed activations of one trial before the store enters safe mode.
+pub const MAX_ATTEMPTS: u8 = 2;

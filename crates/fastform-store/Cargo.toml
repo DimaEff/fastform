@@ -6,5 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+fastform-api = { version = "0.1.0", path = "../fastform-api" }
+blake3 = { version = "1.8", default-features = false }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true

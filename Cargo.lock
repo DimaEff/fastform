@@ -429,6 +429,11 @@ dependencies = [
 [[package]]
 name = "fastform-store"
 version = "0.1.0"
+dependencies = [
+ "blake3",
+ "fastform-api",
+ "proptest",
+]
 
 [[package]]
 name = "fastrand"

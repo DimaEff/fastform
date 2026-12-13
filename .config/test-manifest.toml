@@ -325,6 +325,51 @@ red_status = "not-applicable"
 reason = "greenfield: M2 render"
 
 [[test]]
+path = "crates/fastform-store/src/clock.rs"
+sha256 = "20f93278210cdc950b8edf104d2205d68cb7dc5a99ea12da014323e6f3d354f2"
+kind = "unit"
+invariant = "clock"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/error.rs"
+sha256 = "1abc7e816902418b3ec40a03303e303fcd3c565a9e183c9d71600b0d081404ef"
+kind = "integration"
+invariant = "error"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/hash.rs"
+sha256 = "43f03a73068785b6729aa1dc1ac5ba6a4612743fbc5f1087c71e7c74336479af"
+kind = "integration"
+invariant = "hash"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/ids.rs"
+sha256 = "c2a8818fc6a2340c6121117871ad709327f8a5352318864e9421b92f82a4bd36"
+kind = "integration"
+invariant = "ids"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/properties.rs"
+sha256 = "70476026aaf390688a84e99301b6a676a0d11fbc3439dafe170ccbe3917cba77"
+kind = "integration"
+invariant = "properties"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
 path = "plugins/brush-pencil/src/domain/mod.rs"
 sha256 = "2a678c5711a2f77bccf5832561f708dcfb7f483aef70767a704bf8d529c792ff"
 kind = "unit"
