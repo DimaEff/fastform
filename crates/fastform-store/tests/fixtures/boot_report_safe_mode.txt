@@ -1,0 +1,6 @@
+Поколение 7 не запустилось (2 попытки): health check failed, com.example.brush.pencil-texture 1.3.0. Безопасный режим.
+Отключено: com.example.brush.pencil-texture 1.3.0.
+Восстановлено: fallback to last-good; current repaired (поколение 6).
+Карантин: com.example.brush.pencil-texture 1.3.0 (сбой health check).
+Предупреждения: store.dir_fsync: directory fsync is unsupported on this filesystem.
+Доступно: [отключить все сторонние] [откатиться на 6] [экспорт диагностики].

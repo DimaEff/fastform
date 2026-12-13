@@ -12,12 +12,13 @@ use crate::boot::{
     BOOT_FILE, BootMarker, MarkerRead, read_marker, reconstruct_last_good, write_marker,
 };
 use crate::error::{SafeModeReason, StoreError};
+use crate::hash::{quarantine_hash, target_set_hash};
 use crate::manifest::GenerationSpec;
 use crate::pointer;
 use crate::quarantine;
 use crate::report::{
-    ActionUnavailable, AvailableAction, DisabledPlugin, SafeAction, SafeMode, SafeModeRecord,
-    SafeModeSource,
+    ActionUnavailable, AvailableAction, DisabledPlugin, GenerationIdentity, QuarantineEntry,
+    SafeAction, SafeMode, SafeModeRecord, SafeModeSource,
 };
 use crate::store::Store;
 
@@ -62,17 +63,21 @@ fn enter_safe_mode(store: &mut Store) -> Result<SafeMode, StoreError> {
     };
 
     marker.trial = None;
+    let current = store.current()?;
+    // Key the durable record to the current effective identity so the next
+    // plain boot with the same profile stays in safe mode instead of re-arming
+    // the plugins the user just disabled. A different identity is a deliberate
+    // reconfiguration and is released through `SafeModeReconfigured` + commit.
     marker.safe_mode = Some(SafeModeRecord {
         reason: SafeModeReason::Explicit,
         since_unix: store.now_unix(),
         source: SafeModeSource::Explicit,
-        failed_identity: None,
+        failed_identity: effective_identity(store, current),
         attempts: 0,
     });
     write_marker(store, &marker)?;
 
     let last_good = marker.last_good;
-    let current = store.current()?;
     Ok(SafeMode {
         reason: SafeModeReason::Explicit,
         failed_generation: failed_generation(SafeModeReason::Explicit, None, current, last_good),
@@ -88,10 +93,15 @@ fn enter_safe_mode(store: &mut Store) -> Result<SafeMode, StoreError> {
 /// A sticky latch is only released by an action or by a commit of a different
 /// identity; a repeat boot with the same identity must not fall back into the
 /// same crash loop.
+///
+/// `Explicit` is sticky only as a durable record written by
+/// [`Store::enter_safe_mode`]. The `--safe-mode` flag reuses the same reason
+/// but writes no record, so boot never sees it and it stays one-boot.
 pub(crate) fn is_sticky(reason: SafeModeReason) -> bool {
     matches!(
         reason,
-        SafeModeReason::CrashLoop
+        SafeModeReason::Explicit
+            | SafeModeReason::CrashLoop
             | SafeModeReason::CorruptBootMarker
             | SafeModeReason::CorruptJournal
             | SafeModeReason::CorruptQuarantine
@@ -189,6 +199,50 @@ pub(crate) fn third_party_in(store: &Store, generation: GenerationId) -> bool {
     })
 }
 
+/// The identity of `generation` under the quarantine in force.
+///
+/// This is the identity boot recomputes from the resolved spec when the live
+/// config still matches that generation: the same config and lock hashes, the
+/// same effective target set and the same quarantine hash. A durable safe-mode
+/// record keyed to it latches a plain boot with the same profile.
+fn effective_identity(
+    store: &Store,
+    generation: Option<GenerationId>,
+) -> Option<GenerationIdentity> {
+    let id = generation?;
+    let manifest = store.load_generation(id).ok()?;
+    let plugins: Vec<crate::GenerationPlugin> = manifest
+        .plugins
+        .iter()
+        .map(crate::GenerationPlugin::from)
+        .collect();
+    let entries = applied_quarantine(store, &plugins)?;
+    let effective = quarantine::apply(&plugins, &entries);
+    Some(GenerationIdentity {
+        config_hash: manifest.config_hash,
+        lock_hash: manifest.lock_hash,
+        target_set_hash: target_set_hash(&effective.plugins),
+        quarantine_hash: quarantine_hash(&entries),
+    })
+}
+
+/// The quarantine entries in force: the user's file or the fail-closed set.
+///
+/// A corrupt quarantine uses the same synthetic set boot applies. An I/O
+/// failure is not rewritten; callers treat `None` as "cannot derive".
+fn applied_quarantine(
+    store: &Store,
+    plugins: &[crate::GenerationPlugin],
+) -> Option<Vec<QuarantineEntry>> {
+    match quarantine::read(&store.state_dir()) {
+        Ok(entries) => Some(entries),
+        Err(StoreError::CorruptState { .. }) => {
+            Some(quarantine::fail_closed(plugins, store.now_unix()))
+        }
+        Err(_) => None,
+    }
+}
+
 /// The plugins the current quarantine disables for `generation`.
 ///
 /// A corrupt quarantine uses the same fail-closed set boot applies, so the
@@ -205,10 +259,8 @@ fn disabled_for(store: &Store, generation: Option<GenerationId>) -> Vec<Disabled
         .iter()
         .map(crate::GenerationPlugin::from)
         .collect();
-    let entries = match quarantine::read(&store.state_dir()) {
-        Ok(entries) => entries,
-        Err(StoreError::CorruptState { .. }) => quarantine::fail_closed(&plugins, store.now_unix()),
-        Err(_) => return Vec::new(),
+    let Some(entries) = applied_quarantine(store, &plugins) else {
+        return Vec::new();
     };
     quarantine::apply(&plugins, &entries).disabled
 }

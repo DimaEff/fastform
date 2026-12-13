@@ -1142,7 +1142,8 @@ fn boot_state(
         ));
     }
 
-    // Step 5: a sticky automatic latch survives a boot with the same identity.
+    // Step 5: a sticky latch (including `enter_safe_mode`'s explicit record)
+    // survives a boot with the same identity.
     if let Some(record) = marker.safe_mode
         && crate::safe_mode::is_sticky(record.reason)
     {

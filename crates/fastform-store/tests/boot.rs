@@ -2128,16 +2128,58 @@ fn enter_safe_mode_writes_and_clears_trial() {
 }
 
 #[test]
-fn enter_safe_mode_is_durable_across_a_boot() {
+fn enter_safe_mode_latches_the_next_plain_boot() {
     let (_root, mut store) = store_with_current(gid(2));
-    store.enter_safe_mode().expect("enter safe mode");
+    let entered = store.enter_safe_mode().expect("enter safe mode");
+    assert_eq!(entered.reason, SafeModeReason::Explicit);
 
-    // Explicit is not sticky: the next boot recomputes the state and may leave
-    // safe mode on its own, but the record is already durable and names the
-    // current generation as the one that would have been activated.
+    for attempt in 1..=2 {
+        let report = store
+            .boot(&boot_options(), BootInput::Resolved(&spec()))
+            .expect("plain boot");
+        assert!(
+            matches!(
+                report.activation,
+                Activation::SafeMode(fastform_store::SafeMode {
+                    reason: SafeModeReason::Explicit,
+                    ..
+                })
+            ),
+            "boot {attempt} must stay in explicit safe mode, got {:?}",
+            report.activation
+        );
+        assert!(
+            !matches!(report.activation, Activation::Normal { .. }),
+            "boot {attempt} must not return Normal and re-arm the plugins"
+        );
+        let marker = support::read_boot_marker_json(&store).expect("marker");
+        let record = marker.safe_mode.expect("durable record");
+        assert_eq!(record.source, support::SafeModeSource::Explicit);
+    }
+
+    // A different effective identity is the boot-level release: boot reports
+    // `SafeModeReconfigured` and a commit of the new identity clears the
+    // record. The explicit release/rollback/disable actions clear the same
+    // record in Tasks 9–10.
+    let changed = store
+        .boot(&boot_options(), BootInput::Resolved(&spec_changed()))
+        .expect("reconfigured boot");
+    assert!(
+        !matches!(changed.activation, Activation::SafeMode(_)),
+        "{:?}",
+        changed.activation
+    );
+    assert!(recovered_contains(
+        &changed,
+        RecoveryKind::SafeModeReconfigured
+    ));
+    let activation = changed.activation.clone();
+    store.commit(&activation).expect("commit the new identity");
     let marker = support::read_boot_marker_json(&store).expect("marker");
-    let record = marker.safe_mode.expect("durable record");
-    assert_eq!(record.source, support::SafeModeSource::Explicit);
+    assert!(
+        marker.safe_mode.is_none(),
+        "a commit of a different identity must clear the explicit latch"
+    );
 }
 
 #[test]

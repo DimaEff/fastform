@@ -1259,17 +1259,23 @@ pub(crate) struct SafeModeRecord {
 
 Автоматические причины: `CrashLoop`, `CorruptBootMarker`, `CorruptConfig`, `ConfigInvalid`,
 `LockMissing`, `ArtifactUnavailable`, `NoUsableGeneration`, `CorruptJournal`,
-`CorruptQuarantine`, `QuarantineConflict`, `VersionTooNew`. Явная: `Explicit` (только на этот
-boot, запись не создаётся). Sticky — `CrashLoop`, `CorruptBootMarker`, `CorruptJournal`,
-`CorruptQuarantine`, `QuarantineConflict`: повторный boot с той же identity не должен
-возвращаться в тот же цикл.
+`CorruptQuarantine`, `QuarantineConflict`, `VersionTooNew`. Явная: `Explicit` — флаг
+`--safe-mode` действует только на этот boot и записи не создаёт; `enter_safe_mode()`
+пишет durable-запись (см. ниже). Sticky — `CrashLoop`, `CorruptBootMarker`,
+`CorruptJournal`, `CorruptQuarantine`, `QuarantineConflict` и durable-запись `Explicit` от
+`enter_safe_mode()`: повторный boot с той же identity не должен возвращаться в тот же цикл.
+Флаг `--safe-mode` записи не создаёт и потому sticky не становится.
 `CorruptConfig`/`ConfigInvalid`/`LockMissing`/`ArtifactUnavailable`/`NoUsableGeneration`
 пересчитываются каждым boot (иначе переустановка артефакта или исправление конфига не
 выпустили бы пользователя из safe mode). Два явных пути различаются (N11/C-v2):
 `--safe-mode` (reason `Explicit`) действует только на этот boot и записи не создаёт;
-`enter_safe_mode()` — действие, которое durable пишет `SafeModeRecord{source: Explicit,
-reason: Explicit}` и снимает trial. Один enum-вариант, две задокументированные семантики;
-тесты `safe_mode_explicit_boot_does_not_write`, `enter_safe_mode_writes_and_clears_trial`.
+`enter_safe_mode()` — действие, которое durable пишет
+`SafeModeRecord{source: Explicit, reason: Explicit, failed_identity: <identity текущего
+effective-поколения>}` и снимает trial, поэтому следующий обычный boot с той же identity
+возвращает `SafeMode(Explicit)`, а не `Normal`. Один enum-вариант, две
+задокументированные семантики; тесты `safe_mode_explicit_boot_does_not_write`,
+`enter_safe_mode_writes_and_clears_trial`,
+`enter_safe_mode_latches_the_next_plain_boot`.
 `SafeModeRecord` остаётся на диске, пока его не снимет:
 
 - успешный `commit` поколения с identity, отличной от `failed_identity`

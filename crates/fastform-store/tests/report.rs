@@ -13,6 +13,15 @@ use fastform_store::{
 };
 
 const GOLDEN: &str = include_str!("fixtures/boot_report_safe_mode.json");
+/// BLAKE3 of the golden JSON fixture.
+///
+/// The pin turns every edit of the fixture into a two-place diff a reviewer
+/// can see. It is not a bless: before the M3 package closes a human must
+/// re-bless the golden (`GOLDEN_BLESS=human`), and an agent must never update
+/// this constant on its own.
+const GOLDEN_BLAKE3: &str = "cee35dd580a8f44d32cf1e5a84f47e8f4d2ebc0f76c3986f6c36bac1faf16c0a";
+/// Exact expected renderer output for the golden report.
+const GOLDEN_TEXT: &str = include_str!("fixtures/boot_report_safe_mode.txt");
 
 fn gid(value: u32) -> GenerationId {
     GenerationId::new(value).expect("valid generation")
@@ -114,9 +123,20 @@ fn golden_boot_report_safe_mode() {
     assert_eq!(actual, golden);
 
     let text = render_report(&report);
+    assert_eq!(text, GOLDEN_TEXT, "the rendered report drifted");
+    // Substring checks remain as readable supplements to the exact match.
     assert!(text.contains("Поколение 7 не запустилось"), "{text}");
     assert!(text.contains("Безопасный режим"), "{text}");
     assert!(text.contains("Доступно:"), "{text}");
+}
+
+#[test]
+fn golden_fixture_is_pinned_for_human_bless() {
+    let digest = blake3::hash(GOLDEN.as_bytes()).to_hex().to_string();
+    assert_eq!(
+        digest, GOLDEN_BLAKE3,
+        "the golden JSON changed; only a human may re-bless it (GOLDEN_BLESS=human)"
+    );
 }
 
 #[test]
