@@ -591,9 +591,13 @@ git commit -m "feat(m3): скелет fastform-store, коды ошибок, id 
 **Files:**
 - Create: `src/report.rs` (`Activation`, `SafeMode`, `SafeModeReason`, `SafeAction`,
   `AvailableAction`, `Recovery`, `RecoveryKind`, `FailureRecord`, `SkippedPlugin`,
-  `DisabledPlugin`, `QuarantineEntry`, `QuarantineReason`, `GcReport`, `KeepEntry`,
-  `PendingDeletion`, `RollbackReport`)
+  `DisabledPlugin`, `QuarantineEntry`, `QuarantineReason`, `RollbackReport`)
 - Create: `src/bundle.rs` (`BundleEntry`, `BundleInventory` с `new/empty/get`)
+- Create: `tests/support.rs` — локальные serde-структуры и хелперы для integration-тестов:
+  `read_boot_marker_json`/`read_quarantine_json`/`write_partial_journal`/`trial_attempt`,
+  локальные `ChangePhase`/`SafeModeSource`. Они **не** используют `pub(crate)` и не
+  расширяют публичный API; имена `read_boot_marker`/`read_quarantine` в тестах — это
+  эти локальные функции.
 - Modify: `src/lib.rs` (re-exports)
 
 **Interfaces (produced):**
@@ -1513,7 +1517,8 @@ fn corrupt_generation_toml_falls_back_to_last_good() {
     // §4.2 7.4–7.5: битый current не матчит identity, создаётся новое поколение;
     // fallback на last_good определён для отсутствующего required-артефакта, не для corrupt current.
     assert!(matches!(report.activation, Activation::Trial { generation, .. } if generation != gen(2)));
-    assert!(recovered_contains(&report, RecoveryKind::BrokenGeneration));
+    // Точный RecoveryKind зависит от шага §4.2 7.4 (current не матчит identity);
+    // контракт — новое поколение и сохранённый last_good, не конкретная метка.
     assert_eq!(store.last_good().unwrap(), Some(gen(1)));
 }
 
@@ -1638,7 +1643,7 @@ fn manifest_schema_2_rejected_at_boot() {
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
     // §9.6: schema > 1 -> FormatTooNew -> поколение broken; boot остаётся Ok(SafeMode).
     assert!(matches!(report.activation,
-        Activation::SafeMode(SafeMode { reason: SafeModeReason::VersionTooNew, .. })));
+        Activation::SafeMode(SafeMode { reason: SafeModeReason::NoUsableGeneration, .. })));
     assert!(broken_contains(&store, gen(2)));
 }
 ```
@@ -1750,7 +1755,7 @@ impl Store {
 **Counter fixtures (C3 — обязательная арифметика).** `MAX_ATTEMPTS = 2`; `boot`, нашедший
 trial, поднимает `attempt` на 1 *до* возврата `Trial`. Поэтому:
 
-- Retry-тесты (`abort_twice_same_attempt_is_noop`, `kill_at_abort_counter_advances_exactly_once`)
+- Retry-тесты (`abort_twice_same_attempt_is_noop`, `abort_counter_advances_exactly_once`)
   стартуют с `Activation::Normal{current}` и вызывают `abort` **без** предварительного
   recovery-boot: первый abort создаёт trial attempt=0 и возвращает `Retry{attempt=1}`;
 - commit-тесты (`commit_after_trial_is_idempotent_and_sets_last_good`,
@@ -1803,7 +1808,7 @@ fn required_dependent_of_quarantined_conflicts() {
 
 #[test]
 fn commit_after_trial_is_idempotent_and_sets_last_good() {
-    let mut store = store_with_trial(gen(2), attempt: 1, current: gen(2));
+    let mut store = store_with_trial(gen(2), attempt: 0, current: gen(2));
     let activation = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap().activation;
     store.commit(&activation).unwrap();
     store.commit(&activation).unwrap(); // идемпотентно
@@ -1851,7 +1856,7 @@ fn trial_conflict_only_required_plugins() {
 
 #[test]
 fn commit_rechecks_quarantine() {
-    let mut store = store_with_trial(gen(2), attempt: 1, current: gen(2));
+    let mut store = store_with_trial(gen(2), attempt: 0, current: gen(2));
     let trial = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap().activation;
     write_quarantine_raw(&store, &[entry("com.example.thirdparty", "1.0.0")]);
     let result = store.commit(&trial).unwrap();
@@ -1879,29 +1884,34 @@ fn attempt_255_enters_safe_mode() {
 
 #[test]
 fn abort_twice_same_attempt_is_noop() {
-    let mut store = store_with_trial(gen(2), attempt: 0, current: gen(2));
-    let trial = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap().activation;
-    let retry = store.abort(&trial, fault_health()).unwrap();
-    let again = store.abort(&trial, fault_health()).unwrap();
-    assert_eq!(activation_attempt(&retry), activation_attempt(&again));
-    assert_eq!(store.trial_attempt().unwrap(), 1);
+    // Retry-путь без recovery-boot: abort(Normal) создаёт trial attempt=0,
+    // первый abort даёт Retry{attempt=1}, повтор того же Normal — no-op.
+    let mut store = store_with_current(gen(2));
+    let normal = Activation::Normal { generation: gen(2) };
+    let retry = store.abort(&normal, fault_health()).unwrap();
+    let again = store.abort(&normal, fault_health()).unwrap();
+    assert_eq!(activation_attempt(&retry), 1);
+    assert_eq!(activation_attempt(&again), 1);
 }
 
 #[test]
 fn two_in_process_failures_reach_safe_mode() {
-    let mut store = store_with_trial(gen(2), attempt: 0, current: gen(2));
-    let trial = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap().activation;
-    let retry = store.abort(&trial, fault_health()).unwrap();
-    let safe = store.abort(&retry, fault_health()).unwrap();
+    let mut store = store_with_current(gen(2));
+    let normal = Activation::Normal { generation: gen(2) };
+    let retry = store.abort(&normal, fault_health()).unwrap();   // failed=1, Retry
+    let safe = store.abort(&retry, fault_health()).unwrap();     // failed=2, SafeMode
     assert!(matches!(safe, Activation::SafeMode(SafeMode { reason: SafeModeReason::CrashLoop, attempts: 2, .. })));
 }
 
 #[test]
-fn kill_at_abort_counter_advances_exactly_once() {
-    let mut store = store_with_trial(gen(2), attempt: 1, current: gen(2));
-    let trial = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap().activation;
-    store.abort(&trial, fault_health()).unwrap();
-    assert_eq!(store.trial_attempt().unwrap(), 2);
+fn abort_counter_advances_exactly_once() {
+    // Kill-версия — точка 14 crash-harness; здесь проверяется ровно +1 на abort.
+    let mut store = store_with_current(gen(2));
+    let normal = Activation::Normal { generation: gen(2) };
+    store.abort(&normal, fault_health()).unwrap();
+    assert_eq!(store.trial_attempt().unwrap(), 1);
+    store.abort(&normal, fault_health()).unwrap(); // replay того же Normal
+    assert_eq!(store.trial_attempt().unwrap(), 1);
 }
 
 #[test]
@@ -2489,11 +2499,13 @@ fn release_during_trial_returns_none() {
 
 #[test]
 fn release_during_trial_preserves_trial_across_kill() {
-    let mut store = store_with_trial(gen(2), attempt: 1, current: gen(2));
+    let mut store = store_with_trial(gen(2), attempt: 0, current: gen(2));
+    // write_partial_journal заполняет quarantine_after (см. правило фикстур выше);
+    // без payload recovery вернул бы CorruptJournal.
     write_partial_journal(&store, ChangeKind::Release, ChangePhase::DecisionWritten,
                           None, None, Some(plugin_ref("com.example.a", "1.0.0")));
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
-    assert!(store.read_boot_marker_json().trial.is_some()); // trial сохранён
+    assert!(read_boot_marker_json(&store).trial.is_some()); // trial сохранён
     assert!(matches!(report.activation, Activation::Trial { attempt: 1, .. }));
     assert_journal_absent(&store);
 }
@@ -2623,14 +2635,12 @@ fn disable_third_party_quarantines_every_non_bundled() {
 #[test]
 fn safe_mode_active_set_is_bundle_only() {
     let mut store = store_with_bundled_and_third_party_generations();
-    store.disable_third_party(Some(&spec())).unwrap();
-    store.enter_safe_mode().unwrap();
-    let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
-    assert!(matches!(report.activation, Activation::SafeMode(_)));
-    // Авторитетный набор — отчёт: quarantined/skipped, а не несуществующий plugins().
-    assert!(report.quarantined.iter().any(|q| q.id.as_str() == "com.example.thirdparty"));
-    assert!(report.quarantined.iter().all(|q| q.id.as_str() != "com.android.builtin"));
-    assert!(report.skipped.iter().all(|s| s.plugin.id.as_str() != "com.android.builtin"));
+    let _ = store.disable_third_party(Some(&spec())).unwrap();
+    let safe = store.enter_safe_mode().unwrap();
+    // Explicit не sticky: boot после него не гарантирует SafeMode, поэтому
+    // проверяем сам отчёт действия: disabled содержит только non-bundled.
+    assert!(safe.disabled.iter().all(|d| d.plugin.id.as_str() != "com.android.builtin"));
+    assert!(safe.disabled.iter().any(|d| d.plugin.id.as_str() == "com.example.thirdparty"));
 }
 ```
 
@@ -2947,8 +2957,9 @@ git commit -m "feat(m3): диагностика с allowlist и редакцие
 ### Task 13: host adapter и общие контракты compose
 
 **Files:**
-- Modify: `contracts/fixtures/store/host_adapter.tsv` (векторы §8.1a)
+- Create: `contracts/fixtures/store/host_adapter.tsv` (векторы §8.1a)
 - Create: `crates/fastform-conformance/tests/host_adapter.rs`
+- Create: `crates/fastform-conformance/tests/locking.rs` (`locking_two_processes`)
 - Create: `crates/fastform-compose/tests/store_contract.rs`
 - Create: `crates/fastform-compose/tests/host_pipeline.rs`
 - Modify: `crates/fastform-compose/src/manifest.rs` (общая проекция, если её нет)
@@ -3420,7 +3431,7 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
 | `open_for_report` не пишет | 4 | `open_for_report_refuses_mutators` |
 | `store.dir_fsync` warning | 4 | `missing_dir_fsync_is_a_warning` |
 | corrupt `pending-change.json` | 7 | `corrupt_journal_enters_safe_mode` |
-| `FormatTooNew` на boot | 7 | `manifest_schema_2_rejected_at_boot` → broken + `SafeMode(VersionTooNew)` |
+| `FormatTooNew` на boot | 7 | `manifest_schema_2_rejected_at_boot` → broken + `SafeMode(NoUsableGeneration)`; `VersionTooNew` остаётся только для boot_version |
 | GC fail-closed `gc/identities/meta/quarantine` | 11 | `gc_corrupt_truth_files_fail_closed` |
 | `--restore-data` | 11 | `restore_data_is_unsupported` |
 | `reason=lock` | 6 | `lock_only_change_creates_reason_lock` |
@@ -3510,7 +3521,7 @@ Task 6 — `fallback_last_good_applies_current_quarantine`,
 `broken_trial_fallback_applies_current_quarantine`, `trial_conflict_only_required_plugins`,
 `commit_rechecks_quarantine`, `trial_recovery_applies_current_quarantine`
 (Critical C-N1), `attempt_255_enters_safe_mode`, `abort_twice_same_attempt_is_noop`,
-`two_in_process_failures_reach_safe_mode`, `kill_at_abort_counter_advances_exactly_once`,
+`two_in_process_failures_reach_safe_mode`, `abort_counter_advances_exactly_once`,
 `abort_normal_twice_does_not_reset_counter`, `abort_normal_with_existing_trial_is_noop`;
 Task 8 — `safe_mode_explicit_boot_does_not_write`, `enter_safe_mode_writes_and_clears_trial`,
 `golden_boot_report_safe_mode`; Task 9 — `rollback_plan_rejects_stale_quarantine_hash`,
