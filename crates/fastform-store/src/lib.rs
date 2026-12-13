@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+mod archive;
 mod bundle;
 #[allow(
     clippy::module_name_repetitions,
@@ -23,17 +24,20 @@ mod hash;
 mod id;
 mod limits;
 mod report;
+mod safepath;
+mod tree;
 
+pub use archive::{ExtractedTree, extract_archive};
 pub use bundle::{BundleEntry, BundleInventory};
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{SafeModeReason, SignatureFault, StoreError};
 pub use hash::{
     Hash, HashParseError, QUARANTINE_DOMAIN, SIGNATURE_DOMAIN, TARGET_DOMAIN, TREE_DOMAIN,
-    artifact_hash, bytes_hash,
+    artifact_hash, bytes_hash, tree_hash,
 };
 pub use id::{GenerationId, ProfileName};
 pub use limits::{
-    MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_UNPACKED_BYTES,
+    Limits, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_UNPACKED_BYTES,
     MAX_ARTIFACT_COMPRESSED_BYTES, MAX_BOOT_JSON_BYTES, MAX_CAPABILITIES_PER_PLUGIN,
     MAX_COMPRESSION_RATIO, MAX_CONFIG_TOML_BYTES, MAX_DETAIL_BYTES, MAX_GENERATION_TOML_BYTES,
     MAX_INTERFACES_PER_PLUGIN, MAX_LOCK_TOML_BYTES, MAX_PATH_BYTES, MAX_PATH_COMPONENT_BYTES,
@@ -44,6 +48,7 @@ pub use report::{
     DowngradedPlugin, FailureRecord, QuarantineEntry, QuarantineReason, Recovery, RecoveryKind,
     RetryToken, RollbackReport, SafeAction, SafeMode, SkipReason, SkippedPlugin, TrialToken,
 };
+pub use safepath::SafeRelPath;
 
 /// Version of `generation.toml` written by this build.
 pub const STORE_GEN_VERSION: u32 = 1;

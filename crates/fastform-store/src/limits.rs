@@ -37,3 +37,33 @@ pub const MAX_INTERFACES_PER_PLUGIN: usize = 256;
 pub const MAX_CAPABILITIES_PER_PLUGIN: usize = 256;
 /// Longest free-form detail in a report or an error message.
 pub const MAX_DETAIL_BYTES: usize = 512;
+
+/// Archive bounds used by one extraction.
+///
+/// The defaults are the contract values above. A host may lower them for a
+/// particular installation, but it can never raise them past the constants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// Largest number of entries in one archive.
+    pub max_archive_entries: usize,
+    /// Largest unpacked archive.
+    pub max_archive_unpacked_bytes: u64,
+    /// Largest single file inside an archive.
+    pub max_archive_file_bytes: u64,
+    /// Largest allowed uncompressed-to-compressed ratio.
+    pub max_compression_ratio: u64,
+    /// Largest zstd window declared by a frame header.
+    pub max_zstd_window_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_archive_entries: MAX_ARCHIVE_ENTRIES,
+            max_archive_unpacked_bytes: MAX_ARCHIVE_UNPACKED_BYTES,
+            max_archive_file_bytes: MAX_ARCHIVE_FILE_BYTES,
+            max_compression_ratio: MAX_COMPRESSION_RATIO,
+            max_zstd_window_bytes: MAX_ZSTD_WINDOW_BYTES,
+        }
+    }
+}

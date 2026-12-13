@@ -33,6 +33,9 @@ allow = [
   # Asks rustc for the target's accepted CPU feature names so the ChaCha20
   # backend used by `proptest`'s RNG enables only supported SIMD features.
   "cpufeatures",
+  # Sets file mtimes when `tar` unpacks; `tar` depends on it unconditionally,
+  # and the store only reads raw headers, so the script is inert here.
+  "filetime",
   # Detects MemorySanitizer builds for `tempfile`'s unpredictable temp names.
   "getrandom",
   # Probes rustc compatibility for the digest buffer `sha2` uses; the build

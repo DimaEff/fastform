@@ -1,10 +1,17 @@
 //! `Hash`, domain separators and the raw BLAKE3 helpers (`design/47 §3.1`).
 
 use std::fmt;
+use std::fs;
+use std::io::Read as _;
+use std::path::Path;
 use std::str::FromStr;
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::StoreError;
+use crate::safepath::SafeRelPath;
+use crate::tree::{TreeKind, walk};
 
 /// Domain separator for the canonical tree hash.
 pub const TREE_DOMAIN: &[u8] = b"fastform/tree/v1";
@@ -122,4 +129,69 @@ pub fn artifact_hash(bytes: &[u8]) -> Hash {
 #[must_use]
 pub fn bytes_hash(bytes: &[u8]) -> Hash {
     artifact_hash(bytes)
+}
+
+/// The canonical tree hash of `root` (`design/47 §3.2`).
+///
+/// The preimage is `TREE_DOMAIN` followed by one record per directory and
+/// regular file, sorted by the bytes of the relative path. Time, uid/gid,
+/// creation order and archive order never enter. Exactly the `exclude` path
+/// is omitted, so the signature file cannot make its own bytes part of the
+/// signed tree identity.
+///
+/// # Errors
+///
+/// [`StoreError::Io`] when the tree cannot be read, and the walk's path errors
+/// for symlinks, hardlinks, special files, special modes, non-UTF-8 names or
+/// case/Unicode-normalization collisions.
+pub fn tree_hash(root: &Path, exclude: Option<&SafeRelPath>) -> Result<Hash, StoreError> {
+    let entries = walk(root, exclude)?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(TREE_DOMAIN);
+    let mut buffer = vec![0u8; 64 * 1024];
+
+    for entry in entries {
+        hasher.update(&[match entry.kind {
+            TreeKind::Directory => b'd',
+            TreeKind::File => b'f',
+        }]);
+        let rel_len = u32::try_from(entry.rel.len()).map_err(|_| StoreError::LimitExceeded {
+            limit: "path.length",
+        })?;
+        hasher.update(&rel_len.to_le_bytes());
+        hasher.update(entry.rel.as_bytes());
+        hasher.update(&entry.mode.to_le_bytes());
+        hasher.update(&entry.len.to_le_bytes());
+
+        if entry.kind == TreeKind::File {
+            let mut file = fs::File::open(&entry.path).map_err(|source| StoreError::Io {
+                path: entry.path.clone(),
+                source,
+            })?;
+            let mut written = 0u64;
+            loop {
+                let read = file.read(&mut buffer).map_err(|source| StoreError::Io {
+                    path: entry.path.clone(),
+                    source,
+                })?;
+                if read == 0 {
+                    break;
+                }
+                written += read as u64;
+                if written > entry.len {
+                    return Err(StoreError::Invariant {
+                        check: "tree.length_changed",
+                    });
+                }
+                hasher.update(&buffer[..read]);
+            }
+            if written != entry.len {
+                return Err(StoreError::Invariant {
+                    check: "tree.length_changed",
+                });
+            }
+        }
+    }
+
+    Ok(Hash(*hasher.finalize().as_bytes()))
 }

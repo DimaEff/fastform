@@ -325,6 +325,15 @@ red_status = "not-applicable"
 reason = "greenfield: M2 render"
 
 [[test]]
+path = "crates/fastform-store/src/archive.rs"
+sha256 = "ad8860b0ddd456a736c8a456f8e1ee9154d6941bd44f27c63ea83fcc87896a36"
+kind = "unit"
+invariant = "archive"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store tree and archive"
+
+[[test]]
 path = "crates/fastform-store/src/bundle.rs"
 sha256 = "e647bbb40267b6b55d0c104482c251bcb32b2f974c1d2f8713cd61331ad1af4b"
 kind = "unit"
@@ -361,6 +370,33 @@ red_status = "not-applicable"
 reason = "greenfield: M3 report vocabulary"
 
 [[test]]
+path = "crates/fastform-store/src/safepath.rs"
+sha256 = "70b31325fd895f53e41fe8127db93ce366df05abc5be6d1789e46969fa9fa1ea"
+kind = "unit"
+invariant = "safepath"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store tree and archive"
+
+[[test]]
+path = "crates/fastform-store/src/tree.rs"
+sha256 = "e7baa16bd659babfeec0ace186fdd6786dd188a8e75c30f4a4f8b206b2438929"
+kind = "unit"
+invariant = "tree"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store tree and archive"
+
+[[test]]
+path = "crates/fastform-store/tests/corrupt.rs"
+sha256 = "dde0760054b1896eba3494609a45b9f41fa957b1044173a7cad714a70644b4c0"
+kind = "integration"
+invariant = "corrupt"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store tree and archive"
+
+[[test]]
 path = "crates/fastform-store/tests/error.rs"
 sha256 = "cbfb5138d22dfa8fd4b8911bb12e0d308f8c9b258b5416b62e059db1acba434a"
 kind = "integration"
@@ -386,6 +422,15 @@ invariant = "ids"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/path.rs"
+sha256 = "27bc246d0ad1a03ba1fbaa14b5b18bac18b9f2263ed2a09cc7a49617b015bd67"
+kind = "integration"
+invariant = "path"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/properties.rs"
