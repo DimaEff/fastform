@@ -40,12 +40,12 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
   `plugins/brush-pencil`. M3 использует только `fastform-api`; `Document`/`core` в store
   не попадают (`design/47 §1.1`, P5).
 - `xtask verify --only imports` уже разрешает ребро `store → api`:
-  `xtask/src/checks/imports.rs:464` (`"store" => target_layer == "api"`). Файл **не
+  `xtask/src/checks/imports.rs:463` (`"store" => target_layer == "api"`). Файл **не
   меняется**.
 - `fastform-store` отсутствует на `GREENFIELD_BASE = 5281b19`; после Task 0 он входит в
   `NEW_CRATES`, поэтому red-evidence для нового крейта легален без ослабления гейта.
 - `fastform-conformance/tests/**` уже `tooling:`-путь
-  (`xtask/src/manifest.rs:59`); Task 0 только распространяет маркировку на новые бинарники.
+  (`xtask/src/manifest.rs:60`); Task 0 только распространяет маркировку на новые бинарники.
 
 #### Контрактные дельты v2.1/v2.2 (обязательны для задач)
 
@@ -95,11 +95,13 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
   `design/47 §10.7`. `store-tests` дополнительно вызывает CSV-reporter
   (`xtask store-tests-csv`), иначе строка `reports/store/tests_*.csv` из §10.6 не имеет
   producer; сам прогон остаётся `cargo nextest run --locked -p fastform-store`.
+  До Task 15 reporter — заглушка, которая пишет пустой CSV и выходит 0; гейт
+  `store_test_csv_schema` включается в Task 15, поэтому промежуточные коммиты зелёные.
 - `.config/test-manifest.toml`: записи для `fastform-store/tests/**` генерируются
   `xtask test-manifest generate` в каждом коммите задачи; `crates/fastform-conformance/tests/**`
   получают `reason = "tooling: ..."`.
 - `xtask/src/checks/forbidden_api.rs` **не меняется**: сканер уже обходит `crates/*/src`
-  (строки 34–40) и запрещает `println!`/`eprintln!`/`std::process::Command`; Task 14
+  (строки 38–42) и запрещает `println!`/`eprintln!`/`std::process::Command`; Task 14
   добавляет seeded-тест, что `crates/fastform-store/src/bin/fastform-store-crash.rs` не
   печатает через `println!`.
 - `Cargo.toml` workspace не меняется: `members = ["crates/*", ...]` подхватывает крейт.
@@ -134,7 +136,8 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
    замороженный `fastform_api::InterfaceRef { name, version: u16 }`
    (`crates/fastform-api/src/version.rs:159`). Store не заводит двойника; v2-коллизия
    закрыта спекой (B-R1).
-5. **`static_rust_non_bundled_rejected` в §10.5 назван дважды.** Один тест, один запуск.
+5. **`static_rust_non_bundled_rejected` в §10.5 назван один раз.** Один тест, один запуск;
+   дубликат из ранней прозы удалён.
 6. **Точки 10/11 и `BeforeCurrentSwap`.** v2.1 фиксирует: точка 10 — `AfterTrialWrite`,
    точка 11 — `BeforeCurrentSwap`; re-run на `trial(G, attempt=0), current=old` убивает
    recovery-boot после записи `attempt=1` и до swap, второй recovery-boot возвращает
@@ -219,6 +222,22 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
 - **Нет DB.** Состояние — файлы (§2.1); SQL/миграций нет, `erDiagram` не применим.
 - **Не трогать.** `design/44`, `design/47`, `xtask/src/checks/imports.rs`, M2-golden.
 
+### Test seams (обязательное правило)
+
+`crates/fastform-store/tests/*` — отдельный крейт и **не видит** `pub(crate)`. Поэтому:
+
+- интеграционные тесты работают только через публичный API §1.3 и читают/пишут
+  документированные JSON-файлы (`boot.json`, `quarantine.json`, `pending-change.json`,
+  `generation.toml`) локальными serde-структурами в `tests/support.rs`; публичная
+  поверхность не расширяется;
+- тесты, которым нужны `BootMarker`, `Trial`, `SafeModeRecord`, `PendingChange`,
+  `ChangePhase`, `FailPoint::ALL`, живут inline в `src/<module>.rs` под `#[cfg(test)]`,
+  а не в `tests/`;
+- `FailPoint` и `seed` доступны тестам через feature `crash-harness` или inline-модуль;
+  integration-тесты conformance используют только бинарь и CSV.
+Это правило применяется ко всем задачам; в Files задач 6–12 integration-тесты означают
+`tests/*` с локальными JSON-хелперами, а внутренние — inline.
+
 ## Agent vs human
 
 | Работа | Кто |
@@ -298,7 +317,8 @@ reports/store/
 | 1 → 2, 3, 4 | `src/hash.rs`, `src/id.rs`, `src/error.rs` | 1 → 2/3/4 | Task 1 закрывает `Hash`/`GenerationId`/`ProfileName`/`StoreError`; последующие только добавляют домены/функции, не меняя формы |
 | 2 → 3, 5 | `src/safepath.rs`, `src/tree.rs`, `tree_hash` | 2 → 3/5 | Task 2 публикует `SafeRelPath` и `tree_hash(root, exclude)`; Task 3 использует их в манифесте, Task 5 — при установке |
 | 2, 3 → 13 | `contracts/fixtures/store/*.tsv` | 2 (safe_rel_path), 3 (capability_projection), 13 (host_adapter) | Каждый файл создаётся своей задачей; Task 13 только добавляет `host_adapter.tsv` и потребителей. Файлы не переписываются |
-| 3 → 4, 5, 6 | `GenerationSpec`/`TargetSet`/`BundleInventory` | 3 → 4/5/6 | Task 3 фиксирует входной словарь; `Store::open` (Task 4) принимает `BundleInventory` |
+| 1b → 4, 5, 6, 10 | `BundleInventory`/`BundleEntry`, `Activation`/`SafeMode`/`RecoveryKind`/`QuarantineEntry`/`RollbackReport` | 1b → 4–10 | Task 1b производит весь словарь; Tasks 3–12 только потребляют, не переопределяют |
+| 3 → 4, 5, 6 | `GenerationSpec`/`TargetSet` | 3 → 4/5/6 | Task 3 фиксирует входной словарь; `Store::open` (Task 4) принимает готовый `BundleInventory` из 1b |
 | 3, 4 → 5 | `src/manifest.rs`, `src/pointer.rs`, `src/atomic.rs` | 3/4 → 5 | Task 5 использует manifest-типы и atomic writer; поля не меняются |
 | 2, 5 → 6 | `tests/corrupt.rs`, `tests/identity.rs`, `tests/fixtures/` | 2/5 → 6 | Task 2 создаёт `corrupt.rs` с bomb-тестами, Task 5 добавляет signature-фикстуры, Task 6 дописывает boot-кейсы в конец файла; один писатель на задачу |
 | 6 → 7 → 8 | `src/boot.rs` | 6 → 7 → 8 | Строго последовательно: Task 6 — обычный путь, Task 7 — trial/commit/abort, Task 8 — safe mode/report. Ветки `src/boot.rs` не делятся между worktree |
@@ -403,6 +423,8 @@ git commit -m "infra(m3): контур store, red-база и задачи crash
 pub const STORE_GEN_VERSION: u32 = 1;
 pub const STORE_BOOT_VERSION: u32 = 1;
 pub const STORE_SUPPORTED_MANIFEST_SCHEMA: u32 = 1;
+/// Host API, который понимает store; тот же контракт, что `config.host_api`.
+pub const SUPPORTED_HOST_API: u32 = 1;
 pub const MAX_ATTEMPTS: u8 = 2;
 
 pub const TREE_DOMAIN: &[u8] = b"fastform/tree/v1";
@@ -560,6 +582,62 @@ git commit -m "feat(m3): скелет fastform-store, коды ошибок, id 
 
 ---
 
+### Task 1b: общий словарь отчёта, карантина и bundle
+
+Закрывает C1: все типы, которые используют `Store::open`/`boot`, существуют до первого
+потребителя. Продуктовая логика не добавляется — только формы и `serde`.
+
+**Files:**
+- Create: `src/report.rs` (`Activation`, `SafeMode`, `SafeModeReason`, `SafeAction`,
+  `AvailableAction`, `Recovery`, `RecoveryKind`, `FailureRecord`, `SkippedPlugin`,
+  `DisabledPlugin`, `QuarantineEntry`, `QuarantineReason`, `GcReport`, `KeepEntry`,
+  `PendingDeletion`, `RollbackReport`)
+- Create: `src/bundle.rs` (`BundleEntry`, `BundleInventory` с `new/empty/get`)
+- Modify: `src/lib.rs` (re-exports)
+
+**Interfaces (produced):**
+
+```rust
+pub enum Activation { FirstRun, Normal { generation: GenerationId },
+  Trial { generation: GenerationId, attempt: u8, max_attempts: u8, token: TrialToken },
+  Retry { generation: GenerationId, attempt: u8, max_attempts: u8, token: RetryToken },
+  SafeMode(SafeMode) }
+pub enum SafeModeReason { Explicit, CrashLoop, CorruptBootMarker, CorruptConfig,
+  ConfigInvalid, LockMissing, ArtifactUnavailable, NoUsableGeneration, CorruptJournal,
+  CorruptQuarantine, QuarantineConflict, VersionTooNew }
+pub struct SafeMode { reason, failed_generation, last_good, disabled, attempts,
+  available_actions }
+pub enum RecoveryKind { TrialRetried, TrialExpired, FellBackToLastGood, BrokenGeneration,
+  LastGoodDemoted, CorruptBootMarker, PointerReconciled, QuarantineApplied,
+  StagingCleaned, UncommittedCurrent, SafeModeReconfigured, ArtifactFallback,
+  JournalCompleted, LitterCleaned }
+pub struct QuarantineEntry { id, version, reason, first_seen_at_unix, failures }
+pub enum QuarantineReason { ActivationFailed, HealthFailed, UserSafeMode, Manual }
+pub struct FailureRecord { code, plugin, generation, attempts, detail, at_unix, at }
+pub struct SkippedPlugin { plugin: PluginRef, reason: DisabledReason }
+pub struct DisabledPlugin { plugin: PluginRef, reason: DisabledReason }
+pub enum DisabledReason { NotBundled, Quarantined, ConfigInvalid, NoArtifact,
+  DependencyDisabled }
+pub struct RollbackReport { from, to, config_changed, downgraded, restored }
+pub struct BundleEntry { version, api_level, tree_hash, artifact_hash }
+pub struct BundleInventory(/* BTreeMap<PluginId, BundleEntry> */);
+impl BundleInventory { pub fn new(...); pub fn empty(); pub fn get(&self, id) -> Option<&BundleEntry>; }
+```
+
+- [ ] **Step 1: Write failing tests** — TOML/JSON roundtrip каждого enum, `BundleInventory`
+  `new/empty/get`, `Activation` serde (токены помечены `#[serde(skip)]` и не пишутся).
+- [ ] **Step 2: Run and verify failure** — `cargo test -p fastform-store --lib report`.
+- [ ] **Step 3: Implement** — формы дословно из `design/47 §1.3/§5.4`; `BootReport` остаётся
+  в Task 6, но использует эти типы.
+- [ ] **Step 4: Verify** — `cargo test -p fastform-store --lib report` → PASS;
+  `xtask verify --only public-api` не находит лишних `pub`.
+- [ ] **Step 5: Commit** — `feat(m3): словарь отчёта, карантина и bundle`.
+
+**Acceptance:** `cargo test -p fastform-store --lib report` зелёный; ни один тип из этого
+списка не определяется повторно в Tasks 3–12.
+
+---
+
 ### Task 2: каноническое дерево, `tree_hash`, архив, `SafeRelPath`, общие фикстуры
 
 **Files:**
@@ -624,16 +702,30 @@ fn symlink_in_archive_is_rejected() {
 }
 
 #[test]
-fn hardlink_in_archive_is_rejected() { /* hardlink.tar.zst */ }
+fn hardlink_in_archive_is_rejected() {
+    assert!(matches!(extract_fixture("hardlink.tar.zst").unwrap_err(),
+                     StoreError::InvalidArchive { .. }));
+}
 
 #[test]
-fn pax_xattr_in_archive_is_rejected() { /* pax_xattr.tar.zst */ }
+fn pax_xattr_in_archive_is_rejected() {
+    assert!(matches!(extract_fixture("pax_xattr.tar.zst").unwrap_err(),
+                     StoreError::InvalidArchive { .. }));
+}
 
 #[test]
-fn case_collision_in_archive_is_rejected() { /* case_collision.tar.zst */ }
+fn case_collision_in_archive_is_rejected() {
+    assert!(matches!(extract_fixture("case_collision.tar.zst").unwrap_err(),
+                     StoreError::InvalidArchive { .. }));
+}
 
 #[test]
-fn tree_hash_is_independent_of_walk_order_mtime_and_uid() { /* два дерева, одинаковый Hash */ }
+fn tree_hash_is_independent_of_walk_order_mtime_and_uid() {
+    let a = fixture_tree_with_creation_order(&["z", "a", "m"]);
+    let b = fixture_tree_with_creation_order(&["m", "z", "a"]);
+    set_mtime_and_uid(&b, 42, 1000);
+    assert_eq!(tree_hash(&a, None).unwrap(), tree_hash(&b, None).unwrap());
+}
 
 #[test]
 fn truncated_tree_file_is_hash_mismatch() {
@@ -656,19 +748,34 @@ fn tree_hash_invariant_to_signature_bytes() {
 ```rust
 // tests/corrupt.rs — создаётся здесь, расширяется в Task 6
 #[test]
-fn zstd_bomb_rejected() { /* бомба упирается в квоту, не OOM */ }
+fn zstd_bomb_rejected() {
+    assert!(matches!(extract_fixture("zstd_bomb.tar.zst").unwrap_err(),
+                     StoreError::LimitExceeded { .. }));
+}
 
 #[test]
-fn entry_count_limit() { /* 10_001 запись -> LimitExceeded */ }
+fn entry_count_limit() {
+    assert!(matches!(extract_fixture("entry_count_10001.tar.zst").unwrap_err(),
+                     StoreError::LimitExceeded { .. }));
+}
 
 #[test]
-fn single_file_limit() { /* > 256 MiB -> LimitExceeded */ }
+fn single_file_limit() {
+    assert!(matches!(extract_fixture("single_file_256mib.tar.zst").unwrap_err(),
+                     StoreError::LimitExceeded { .. }));
+}
 
 #[test]
-fn compression_ratio_limit() { /* ratio > 100:1 -> LimitExceeded */ }
+fn compression_ratio_limit() {
+    assert!(matches!(extract_fixture("ratio_101.tar.zst").unwrap_err(),
+                     StoreError::LimitExceeded { .. }));
+}
 
 #[test]
-fn zstd_window_limit() { /* window > 8 MiB -> InvalidArchive */ }
+fn zstd_window_limit() {
+    assert!(matches!(extract_fixture("window_9mib.zst").unwrap_err(),
+                     StoreError::InvalidArchive { .. }));
+}
 ```
 
 - [ ] **Step 2: Run and verify failure**
@@ -715,7 +822,8 @@ git commit -m "feat(m3): каноническое дерево, архив и Sa
 
 **Files:**
 - Create: `src/manifest.rs`, `src/host_adapter.rs`
-- Create: `contracts/fixtures/store/capability_projection.tsv`, `host_adapter.tsv`
+- Create: `contracts/fixtures/store/capability_projection.tsv` (`host_adapter.tsv`
+  создаёт Task 13 — грамматика адаптера)
 - Modify: `src/hash.rs` (`target_set_hash`, `quarantine_hash`)
 - Test: `tests/identity.rs`, `tests/host_adapter.rs`
 - Modify: `Cargo.toml` (`cbor2`, `serde`, `toml`)
@@ -814,20 +922,20 @@ optional-зависимости, ≤ 4096, нормализует set-like ма�
 // tests/identity.rs
 #[test]
 fn target_set_hash_is_invariant_to_plugin_and_set_like_order() {
-    let a = target_set(&[plugin_a(), plugin_b()]);
+    let a = vec![plugin_a(), plugin_b()];
     let mut b = a.clone();
-    b.plugins.reverse();
-    b.plugins[0].interfaces.reverse();
-    b.plugins[1].capabilities.reverse();
-    assert_eq!(target_set_hash(&a.plugins), target_set_hash(&b.plugins));
+    b.reverse();
+    b[0].interfaces.reverse();
+    b[1].capabilities.reverse();
+    assert_eq!(target_set_hash(&a), target_set_hash(&b));
 }
 
 #[test]
 fn target_set_hash_changes_with_interface_version_and_quarantine() {
-    let base = target_set(&[plugin_a()]);
+    let base = vec![plugin_a()];
     let mut changed = base.clone();
-    changed.plugins[0].interfaces[0].version = 2; // frozen api type: u16
-    assert_ne!(target_set_hash(&base.plugins), target_set_hash(&changed.plugins));
+    changed[0].interfaces[0].version = 2; // frozen api type: u16
+    assert_ne!(target_set_hash(&base), target_set_hash(&changed));
     assert_ne!(quarantine_hash(&[]), quarantine_hash(&[entry("com.example.a", "1.0.0")]));
 }
 
@@ -882,26 +990,11 @@ fn tampered_snapshot_bytes_are_rejected() {
                Err(StoreError::ManifestMismatch { field: "config_bytes_hash" }));
 }
 
-#[test]
-fn historical_generation_loads() {
-    let store = seeded_store();
-    let manifest = store.load_generation(GenerationId::new(1).unwrap()).unwrap();
-    assert_eq!(manifest.gen.get(), 1);
-}
+// historical_generation_loads перенесён в Task 4: он требует Store, которого в Task 3 ещё нет.
 ```
 
-```rust
-// tests/host_adapter.rs
-#[test]
-fn host_adapter_vectors() {
-    for row in read_tsv("contracts/fixtures/store/host_adapter.tsv") {
-        let parsed = parse_plugin_ref(&row.id_at_version);
-        assert_eq!(parsed.is_ok(), row.accept, "{}", row.id_at_version);
-        if let Ok(reference) = parsed { assert_eq!(reference.version, row.version); }
-        let interface = parse_interface_ref(&row.interface);
-        assert_eq!(interface.is_ok(), row.accept_interface, "{}", row.interface);
-    }
-}
+// host_adapter_vectors перенесён в Task 13: файл host_adapter.tsv создаётся там же.
+// Task 3 проверяет только чистые parse_* функции inline-юнитами.
 
 #[test]
 fn interface_ref_u16_grammar() {
@@ -1033,8 +1126,15 @@ fn state_dirs_mode_0700() {
     assert_eq!(mode(&root.join("profiles/default/state")) & 0o777, 0o700);
     assert_eq!(mode(&root.join("profiles/default/state/trust/keys")) & 0o777, 0o700);
     assert_eq!(mode(&root.join("data")) & 0o777, 0o700);
-    std::fs::write(root.join("profiles/default/state/probe.json"), b"{}").unwrap();
-    assert_eq!(mode(&root.join("profiles/default/state/probe.json")) & 0o777, 0o600);
+    // Файл 0600 проверяется в Task 12 через публичный export_diagnostics,
+    // а не через std::fs::write, который не задаёт mode.
+}
+
+#[test]
+fn historical_generation_loads() {
+    let store = seeded_store();
+    let manifest = store.load_generation(GenerationId::new(1).unwrap()).unwrap();
+    assert_eq!(manifest.gen.get(), 1);
 }
 
 #[test]
@@ -1063,23 +1163,18 @@ fn locking_second_open() {
                      Err(StoreError::AlreadyOpen)));
 }
 
-#[test]
-fn locking_two_processes() {
-    let root = tempfile::tempdir().unwrap();
-    let mut child = spawn_store_holder(&root);       // conformance helper, std::process в тесте
-    child.wait_ready();
-    assert!(matches!(Store::open(&root, profile("default"), BundleInventory::empty(), &opts()),
-                     Err(StoreError::AlreadyOpen)));
-    child.kill_and_wait();
-    Store::open(&root, profile("default"), BundleInventory::empty(), &opts()).unwrap();
-}
+// locking_two_processes живёт в `crates/fastform-conformance/tests/locking.rs`
+// (store не получает dev-dependency на conformance; процесс запускает драйвер §11).
+// Тест: child открывает store, parent получает AlreadyOpen, после kill parent открывает.
 
 #[test]
 fn atomic_write_orders_fsync_before_rename_and_parent_after() {
-    let log = Arc::new(Mutex::new(Vec::new()));
-    write_atomic_with(&mut RecordingWriter::new(log.clone(), &["file_sync", "rename", "dir_sync"]),
-                      &target, b"new").unwrap();
-    assert_eq!(*log.lock().unwrap(), ["file_sync", "rename", "dir_sync"]);
+    // `pub(crate) trait AtomicDisk` — тестовый шов; публичного API не добавляет.
+    // RecordingDisk фиксирует write_temp/sync_file/rename/sync_dir в порядке вызовов.
+    let disk = RecordingDisk::default();
+    write_atomic_on(&disk, &target, b"new").unwrap();
+    assert_eq!(disk.ops(), ["write_temp", "sync_file", "rename", "sync_dir"]);
+    assert_eq!(std::fs::read(&target).unwrap(), b"new");
 }
 
 #[test]
@@ -1155,17 +1250,8 @@ pub struct Artifact {
     pub artifact_hash: Hash, pub tree_hash: Hash,
     pub size_bytes: u64, pub source: SourceClass,
 }
-pub struct BundleEntry {
-    pub version: PrefixVersion, pub api_level: u32,
-    pub tree_hash: Hash, pub artifact_hash: Hash,
-}
-pub struct BundleInventory(/* BTreeMap<PluginId, BundleEntry> */);
-impl BundleInventory {
-    /// Единственная host-поверхность: собрать trust anchor. Поведения не добавляет.
-    pub fn new(entries: std::collections::BTreeMap<PluginId, BundleEntry>) -> Self;
-    pub fn empty() -> Self;
-    pub fn get(&self, id: &PluginId) -> Option<&BundleEntry>;
-}
+// BundleEntry/BundleInventory произведены Task 1b (`src/bundle.rs`); Task 5 их использует
+// и НЕ переопределяет; читает через `get()` при сверке пинов.
 
 impl Store {
     pub fn install_artifact(&mut self, input: ArtifactInput<'_>) -> Result<Artifact, StoreError>;
@@ -1223,7 +1309,12 @@ fn corrupted_plugin_toml_fails_signature() {
 
 #[test]
 fn artifact_hash_mismatch_is_rejected() {
-    let err = install_file(&seeded_store_with_dev_key(), "artifact_hash_mismatch.tar.zst").unwrap_err();
+    // artifact_hash проверяется только для Builtin против BundleEntry (§9.6);
+    // для не-bundled это content address, а не ожидание.
+    let store = seeded_store_with_bundle_artifact_pin(other_hash());
+    let err = store.install_artifact(ArtifactInput {
+        path: &fixture("plugin.tar.zst"), source: SourceClass::Builtin,
+    }).unwrap_err();
     assert!(matches!(err, StoreError::ArtifactHashMismatch { .. }));
 }
 
@@ -1278,11 +1369,8 @@ fn duplicate_id_version_different_tree_rejected() {
     assert!(matches!(err, StoreError::DuplicateTreeIdentity { .. }));
 }
 
-#[test]
-fn lock_manifest_mismatch_rejected() {
-    let err = install_file(&seeded_store_with_dev_key(), "lock_manifest_mismatch.tar.zst").unwrap_err();
-    assert!(matches!(err, StoreError::ManifestMismatch { .. }));
-}
+// lock↔manifest сверка требует GenerationSpec и выполняется на boot, не в install;
+// тест `lock_manifest_mismatch_rejected` принадлежит Task 6 (см. ниже).
 
 #[test]
 fn tree_symlink_rejected_after_install() {
@@ -1421,8 +1509,11 @@ fn corrupt_generation_toml_falls_back_to_last_good() {
     let mut store = store_with_current(gen(2));
     corrupt_generation_toml(&store, gen(2));
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec_changed())).unwrap();
-    assert!(matches!(report.activation, Activation::Normal { generation } if generation == gen(1)));
+    // §4.2 7.4–7.5: битый current не матчит identity, создаётся новое поколение;
+    // fallback на last_good определён для отсутствующего required-артефакта, не для corrupt current.
+    assert!(matches!(report.activation, Activation::Trial { generation, .. } if generation != gen(2)));
     assert!(recovered_contains(&report, RecoveryKind::BrokenGeneration));
+    assert_eq!(store.last_good().unwrap(), Some(gen(1)));
 }
 
 #[test]
@@ -1437,6 +1528,17 @@ fn generation_exhausted() {
     let mut store = store_with_generation(gen(999_999));
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec_changed())).unwrap();
     assert!(matches!(report.activation, Activation::SafeMode(SafeMode { reason: SafeModeReason::NoUsableGeneration, .. })));
+}
+
+#[test]
+fn lock_manifest_mismatch_rejected() {
+    let mut store = seeded_store_with_dev_key();
+    write_generation_with_manifest_mismatch(&store, gen(2)); // plugin.toml vs spec interfaces
+    match store.boot(&boot_options(), BootInput::Resolved(&spec())) {
+        Err(StoreError::ManifestMismatch { .. }) => {}
+        Ok(report) => assert!(matches!(report.activation, Activation::SafeMode(_))),
+        Err(other) => panic!("unexpected {other:?}"),
+    }
 }
 
 #[test]
@@ -1478,7 +1580,9 @@ fn missing_store_reinstall_artifact_reactivates_same_generation() {
     let mut store = store_with_installed_artifact();
     std::fs::remove_dir_all(store.root().join("store")).unwrap();
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
-    assert!(matches!(report.activation, Activation::Trial { .. } | Activation::Normal { .. }));
+    assert!(matches!(report.activation,
+        Activation::SafeMode(SafeMode { reason: SafeModeReason::ArtifactUnavailable, .. })));
+    assert!(!broken_contains(&store, gen(1))); // cache miss, не broken
     install_file(&mut store, "plugin.tar.zst").unwrap();
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
     assert_eq!(report.generation, Some(gen(1)));
@@ -1497,8 +1601,9 @@ fn bundle_descriptor_tree_installs_and_activates() {
 fn fallback_last_good_applies_current_quarantine() {
     let mut store = store_with_broken_current_quarantine_conflict();
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
+    // Конфликтная ветка НЕ чинит current (это делает только non-conflict fallback).
     assert!(matches!(report.activation, Activation::SafeMode(SafeMode { reason: SafeModeReason::QuarantineConflict, .. })));
-    assert_eq!(store.current().unwrap(), store.last_good().unwrap());
+    assert_ne!(store.current().unwrap(), store.last_good().unwrap());
 }
 
 #[test]
@@ -1530,7 +1635,10 @@ fn parseable_broken_returns_safe_mode_variants() {
 fn manifest_schema_2_rejected_at_boot() {
     let mut store = store_with_manifest_schema(2);
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
-    assert!(matches!(report.activation, Activation::SafeMode(SafeMode { reason: SafeModeReason::ArtifactUnavailable, .. })));
+    // §9.6: schema > 1 -> FormatTooNew -> поколение broken; boot остаётся Ok(SafeMode).
+    assert!(matches!(report.activation,
+        Activation::SafeMode(SafeMode { reason: SafeModeReason::VersionTooNew, .. })));
+    assert!(broken_contains(&store, gen(2)));
 }
 ```
 
@@ -1542,8 +1650,12 @@ fn corrupt_boot_json_enters_safe_mode_and_writes_marker() {
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
     assert!(matches!(report.activation, Activation::SafeMode(SafeMode { reason: SafeModeReason::CorruptBootMarker, .. })));
     assert!(store.read_boot_marker().unwrap().safe_mode.is_some());
-    assert!(store.root().join("profiles/default/state").join("boot.json.corrupt-").exists()
-            == false); // имя с nonce: проверяется префикс
+    let state = store.root().join("profiles/default/state");
+    let moved: Vec<_> = std::fs::read_dir(&state).unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("boot.json.corrupt-"))
+        .collect();
+    assert_eq!(moved.len(), 1); // имя с nonce, префикс проверяется
 }
 
 #[test]
@@ -1610,7 +1722,7 @@ temp.
 - Modify: `src/boot.rs` (trial recovery, `commit`, `abort`)
 - Modify: `src/hash.rs`/`src/manifest.rs` (identity для `safe_mode.failed_identity`)
 - Modify: `tests/boot.rs`, `tests/corrupt.rs`
-- Create: `tests/properties.rs` (identity/quarantine properties уже здесь)
+- Modify: `tests/properties.rs` (создан в Task 1; здесь identity/quarantine properties)
 
 **Interfaces:**
 - Consumes: `BootReport`, `Trial`, `BootMarker`, `GenerationManifest`, `target_set_hash`,
@@ -1618,15 +1730,8 @@ temp.
 - Produces (`design/47 §1.3`, `§4.3–4.4`, `§5.2`):
 
 ```rust
-pub enum Activation {
-    FirstRun,
-    Normal { generation: GenerationId },
-    Trial { generation: GenerationId, attempt: u8, max_attempts: u8, token: TrialToken },
-    Retry { generation: GenerationId, attempt: u8, max_attempts: u8, token: RetryToken },
-    SafeMode(SafeMode),
-}
-pub struct RetryToken(u64);
-pub struct TrialToken(u64);
+// Activation/RetryToken/TrialToken произведены Task 1b (src/report.rs); Task 7 их не
+// переопределяет. Здесь добавляются только fault-типы и методы.
 pub enum ActivationFault {
     Load { plugin: PluginRef, detail: String },
     Health { plugin: Option<PluginRef>, detail: String },
@@ -1640,6 +1745,21 @@ impl Store {
         -> Result<Activation, StoreError>;
 }
 ```
+
+**Counter fixtures (C3 — обязательная арифметика).** `MAX_ATTEMPTS = 2`; `boot`, нашедший
+trial, поднимает `attempt` на 1 *до* возврата `Trial`. Поэтому:
+
+- Retry-тесты (`abort_twice_same_attempt_is_noop`, `kill_at_abort_counter_advances_exactly_once`)
+  стартуют с `Activation::Normal{current}` и вызывают `abort` **без** предварительного
+  recovery-boot: первый abort создаёт trial attempt=0 и возвращает `Retry{attempt=1}`;
+- commit-тесты (`commit_after_trial_is_idempotent_and_sets_last_good`,
+  `commit_rechecks_quarantine`, `commit_rechecks_required_dependents`) стартуют с trial
+  attempt=0, вызывают `boot` (он возвращает `Trial{attempt=1}`) и коммитят этот `Trial`;
+  никогда не вызывают `commit(SafeMode)`;
+- `two_in_process_failures_reach_safe_mode`/`abort_*_evidence` используют Retry-token,
+  полученный из первого abort, а не повторный `Normal`;
+- `abort_normal_with_existing_trial_is_noop` проверяет сохранённый `Retry`/`SafeMode`,
+  который store вернул при первом abort, а не реконструирует attempt из диска.
 
 Recovery trial §4.2 шаг 6: structural load → broken/fallback; cache miss → re-extract;
 текущий quarantine применяется к target, изменение набора → `SafeMode(QuarantineConflict)`;
@@ -1715,8 +1835,9 @@ fn abort_auto_quarantine_keeps_trial_evidence() {
 fn broken_trial_fallback_applies_current_quarantine() {
     let mut store = store_with_broken_trial_and_quarantine_conflict();
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
+    // Конфликтная ветка возвращает safe mode, current остаётся как был.
     assert!(matches!(report.activation, Activation::SafeMode(SafeMode { reason: SafeModeReason::QuarantineConflict, .. })));
-    assert_eq!(store.current().unwrap(), store.last_good().unwrap());
+    assert_ne!(store.current().unwrap(), store.last_good().unwrap());
 }
 
 #[test]
@@ -1953,8 +2074,11 @@ fn golden_boot_report_safe_mode() {
 #[test]
 fn report_fields_are_derived_from_state_not_free_text() {
     let report = fixture_safe_mode_report();
-    assert_eq!(report.generation, report.activation.generation());
-    assert!(report.last_failure.is_some() == report.activation.safe_mode_reason() == Some(SafeModeReason::CrashLoop));
+    let Activation::SafeMode(sm) = &report.activation else { panic!("not safe mode") };
+    assert_eq!(report.generation, sm.failed_generation);
+    assert_eq!(sm.reason, SafeModeReason::CrashLoop);
+    assert!(report.last_failure.is_some());
+    assert!(!report.available_actions.is_empty());
 }
 ```
 
@@ -2004,7 +2128,8 @@ temp. Golden-снимок — не golden-данные `.ffgeom`, подпись
 - Create: `src/journal.rs`
 - Modify: `src/boot.rs` (consume journal на шаге 3), `src/pointer.rs` (swap)
 - Modify: `tests/boot.rs`, `tests/identity.rs`, `tests/corrupt.rs`
-- Modify: `src/lib.rs` (re-exports `RollbackPlan`, `RollbackTarget`)
+- Modify: `src/lib.rs` (re-exports `RollbackPlan`/`RollbackTarget`; hook `open` replay и
+  флаг `journal_corrupt` живут здесь)
 
 **Interfaces:**
 - Consumes: `GenerationManifest`, `GenerationId`, `write_atomic`, `bytes_hash`,
@@ -2249,11 +2374,8 @@ git commit -m "feat(m3): журнальный откат config и lock, rollbac
 - Produces (`design/47 §1.3`, `§5.3`, `§6.2`, `§9.8`):
 
 ```rust
-pub struct QuarantineEntry {
-    pub id: PluginId, pub version: PrefixVersion, pub reason: QuarantineReason,
-    pub first_seen_at_unix: u64, pub failures: u32,
-}
-pub enum QuarantineReason { ActivationFailed, HealthFailed, UserSafeMode, Manual }
+// QuarantineEntry/QuarantineReason произведены Task 1b (src/report.rs); Task 10 их
+// использует и не переопределяет.
 
 pub struct ActionOutcome {
     pub activation: Option<Activation>,   // None — активация не менялась
@@ -2354,6 +2476,17 @@ fn release_during_trial_returns_none() {
     let out = store.release(Some(&spec()), &plugin_id("com.example.a"), version("1.0.0")).unwrap();
     assert!(out.activation.is_none());
     assert!(store.read_boot_marker().unwrap().trial.is_some()); // release trial не трогает
+}
+
+#[test]
+fn release_during_trial_preserves_trial_across_kill() {
+    let mut store = store_with_trial(gen(2), attempt: 1, current: gen(2));
+    write_partial_journal(&store, ChangeKind::Release, ChangePhase::DecisionWritten,
+                          None, None, Some(plugin_ref("com.example.a", "1.0.0")));
+    let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
+    assert!(store.read_boot_marker_json().trial.is_some()); // trial сохранён
+    assert!(matches!(report.activation, Activation::Trial { attempt: 1, .. }));
+    assert_journal_absent(&store);
 }
 
 #[test]
@@ -2482,10 +2615,13 @@ fn disable_third_party_quarantines_every_non_bundled() {
 fn safe_mode_active_set_is_bundle_only() {
     let mut store = store_with_bundled_and_third_party_generations();
     store.disable_third_party(Some(&spec())).unwrap();
+    store.enter_safe_mode().unwrap();
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
-    let active: Vec<_> = report.activation.plugins().iter().filter(|p| p.enabled).collect();
-    assert!(active.iter().all(|p| p.bundled()));
+    assert!(matches!(report.activation, Activation::SafeMode(_)));
+    // Авторитетный набор — отчёт: quarantined/skipped, а не несуществующий plugins().
+    assert!(report.quarantined.iter().any(|q| q.id.as_str() == "com.example.thirdparty"));
     assert!(report.quarantined.iter().all(|q| q.id.as_str() != "com.android.builtin"));
+    assert!(report.skipped.iter().all(|s| s.plugin.id.as_str() != "com.android.builtin"));
 }
 ```
 
@@ -2595,8 +2731,9 @@ fn gc_promoted_generation_survives_stale_tombstone() {
 #[test]
 fn corrupt_pins_aborts_gc() {
     let mut store = store_with_corrupt_pins();
-    let err = store.gc(&gc_options()).unwrap_err();
-    assert!(matches!(err, StoreError::GcIncomplete { .. }));
+    // §7.2: corrupt truth -> GcReport.errors, fail-closed; Err не используется.
+    let report = store.gc(&gc_options()).unwrap();
+    assert!(!report.errors.is_empty());
     assert_no_tree_or_artifact_removed(&store);
 }
 
@@ -2628,9 +2765,12 @@ fn gc_clock_back_no_early_delete() {
 }
 
 #[test]
-fn purge_is_unsupported() {
-    assert_eq!(Store::purge_data(plugin_id("com.example.a")),
-               Err(StoreError::Unsupported { what: "purge" }));
+fn gc_never_touches_plugin_data() {
+    // Публичного purge/purge_data нет (§1.3); `--purge` — M6. Здесь доказываем,
+    // что GC не заходит в data/.
+    let mut store = store_with_data_file();
+    store.gc(&gc_options()).unwrap();
+    assert!(store.data_dir(&plugin_id("com.example.a")).unwrap().join("blob.bin").exists());
 }
 
 #[test]
@@ -2707,9 +2847,10 @@ impl Store {
 #[test]
 fn diagnostics_redacts_sentinel_secret() {
     let store = store_with_secret("SENTINEL-SECRET-42");
-    let out = tempfile::NamedTempFile::new().unwrap();
-    store.export_diagnostics(out.path()).unwrap();
-    let text = std::fs::read_to_string(out.path()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("diag.json"); // ещё не существует: create_new
+    store.export_diagnostics(&out).unwrap();
+    let text = std::fs::read_to_string(&out).unwrap();
     assert!(!text.contains("SENTINEL-SECRET-42"));
     assert!(text.contains("[redacted]"));
 }
@@ -2734,9 +2875,20 @@ fn diagnostics_export_refuses_app_data_path() {
 
 #[test]
 fn diagnostics_file_mode_0600() {
-    let out = tempfile::NamedTempFile::new().unwrap();
-    store.export_diagnostics(out.path()).unwrap();
-    assert_eq!(mode(out.path()) & 0o777, 0o600);
+    let store = seeded_store();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("diag.json");
+    store.export_diagnostics(&out).unwrap();
+    assert_eq!(mode(&out) & 0o777, 0o600);
+}
+
+#[test]
+fn diagnostics_refuses_existing_file() {
+    let store = seeded_store();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("diag.json");
+    std::fs::write(&out, b"occupied").unwrap();
+    assert_eq!(store.export_diagnostics(&out), Err(StoreError::DiagnosticsRefused));
 }
 
 #[test]
@@ -2748,12 +2900,7 @@ fn diagnostics_last_errors_source_defined() {
     assert!(json.get("health_log").is_none());
 }
 
-#[test]
-fn export_file_mode_0600() {
-    let out = tempfile::NamedTempFile::new().unwrap();
-    store.export_diagnostics(out.path()).unwrap();
-    assert_eq!(mode(out.path()) & 0o777, 0o600);
-}
+// export_file_mode_0600 был дубликатом diagnostics_file_mode_0600 — один тест, один запуск.
 ```
 
 - [ ] **Step 2: Run and verify failure**
@@ -3083,6 +3230,10 @@ fn crash_harness_is_not_a_default_feature() {
     let cargo = read_toml("crates/fastform-store/Cargo.toml");
     assert_eq!(cargo["features"]["default"], Vec::<String>::new());
     assert_eq!(cargo["features"]["crash-harness"], Vec::<String>::new());
+    // §10.7: release/CI-команды не включают feature.
+    for file in ["mise.toml", ".github/workflows/ci.yml"] {
+        assert!(!read_text(file).contains("crash-harness"), "{file}");
+    }
 }
 
 #[test]
@@ -3097,7 +3248,19 @@ fn normal_dependencies_exclude_compose_and_plugins() {
 fn store_test_csv_schema() {
     let csv = read_csv("reports/store/tests_<target>.csv");
     assert_eq!(csv.header(), "suite,command,test_count,passed,failed,sha");
-    assert!(csv.rows().len() >= 7); // corrupt, gc, identity, signature, path, host_adapter, boot
+    for suite in ["boot", "corrupt", "gc", "identity", "signature", "path", "report",
+                  "properties", "fresh_root", "locking", "host_adapter"] {
+        assert_eq!(csv.rows_for(suite).len(), 1, "{suite}");
+    }
+}
+
+#[test]
+fn kill9_csv_one_row_per_point_iteration() {
+    let csv = read_csv("reports/store/kill9_<target>.csv");
+    assert_eq!(csv.distinct("point").len(), 30);
+    for point in csv.distinct("point") {
+        assert_eq!(csv.rows_for_point(&point).len(), 100, "{point}");
+    }
 }
 ```
 
@@ -3120,8 +3283,8 @@ tooling-отклонении в report, не тихий пропуск). `cargo 
 
 Run: `cargo test -p xtask --test store_gates` → PASS.
 Run: `cargo run -q -p xtask -- test-manifest check` → ok.
-Run: `cargo run -q -p xtask -- red-check --base main` → ok (или зелёный эквивалент M3-базы).
-Run: `cargo run -q -p xtask -- verify-l2` → exit 0.
+Run: `cargo run -q -p xtask -- red-check --test <new_test> --parent <M3-base> --out target/red.json` → ok.
+Run: `mise run verify-l2` → exit 0.
 Run: `mise run store-tests` → PASS, CSV записан.
 Run: `cargo tree -p fastform-store -e normal` → без compose/core/plugins.
 
@@ -3151,7 +3314,7 @@ git commit -m "chore(m3): test-manifest, red-check и CSV отчётов store" 
 - Produces: `plan/milestones/M3.md` с таблицей «порог / факт / вердикт / CSV / N»;
   задачи `T-0020…T-0036`; `report.md`; пересобранный `tasks/index.md`.
 - Гейты: `xtask test-manifest check`, `xtask tasks check`, `xtask codegen --check`,
-  `xtask agents check`, `xtask milestone_m3`.
+  `cargo test -p xtask --test milestone_m3`, `xtask agents check`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3170,7 +3333,10 @@ fn m3_milestone_lists_every_task_and_every_link_resolves() {
 fn plan_m3_numbers_cite_existing_csv() {
     let m = read_milestone("plan/milestones/M3.md");
     for number in m.number_rows() {
-        if number.verdict == "not measured" { continue; }
+        if number.verdict == "not measured" {
+            assert!(number.human_approved_reason.is_some(), "{}", number.text);
+            continue;
+        }
         assert!(number.csv_path.starts_with("reports/store/"), "{number:?}");
         let csv = std::fs::read_to_string(&number.csv_path).unwrap();
         assert!(csv.lines().count() > number.n);
@@ -3232,6 +3398,33 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
 
 ---
 
+## Дополнительное покрытие r1
+
+Закрывает I19. Каждый пункт — именованный тест в указанной задаче:
+
+| Что | Задача | Тест |
+|---|---|---|
+| `boot_version > 1` | 6 | `boot_version_too_new_enters_safe_mode` |
+| `FirstRun` | 6 | `fresh_root_returns_first_run` |
+| `TrialExpired` (config исправлен) | 6 | `config_fix_expires_trial` |
+| demotion `last_good` | 6 | `broken_last_good_is_demoted_once` |
+| `open_for_report` не пишет | 4 | `open_for_report_refuses_mutators` |
+| `store.dir_fsync` warning | 4 | `missing_dir_fsync_is_a_warning` |
+| corrupt `pending-change.json` | 7 | `corrupt_journal_enters_safe_mode` |
+| `FormatTooNew` на boot | 7 | `manifest_schema_2_rejected_at_boot` → broken + `SafeMode(VersionTooNew)` |
+| GC fail-closed `gc/identities/meta/quarantine` | 11 | `gc_corrupt_truth_files_fail_closed` |
+| `--restore-data` | 11 | `restore_data_is_unsupported` |
+| `reason=lock` | 6 | `lock_only_change_creates_reason_lock` |
+| `NoThirdParty`/`available=false` | 10 | `disable_without_third_party_is_unavailable` |
+| лимиты §2.3 вне архива | 3/6 | `state_file_limits`, `plugin_count_limit`, `interface_capability_limits` |
+| identities cache recovery | 4 | `identities_cache_rebuilt_from_generations` |
+| setuid/FIFO/socket | 2 | `special_file_modes_rejected` |
+| report CSV gate body | 15 | `kill9_csv_one_row_per_point_iteration` |
+| `TargetSet` API | 3 | тесты используют `Vec<GenerationPlugin>` + публичные функции, не поля |
+| property: `boot.json` roundtrip | 7 | `boot_json_roundtrip` |
+| property: GC keep ≥ last_good | 11 | `gc_keep_never_below_last_good` |
+| property: rollback не трогает `data/` | 9 | `rollback_plan_touches_no_data` |
+
 ## Out of scope
 
 Скопировано из `design/47 §0.1`; реализация, которая тянет не-цель, отклоняется:
@@ -3263,8 +3456,8 @@ Tasks 6/14. `BootReport`/`Activation`/`SafeMode` — Tasks 6–8, использ
 `PendingChange`/`RollbackPlan` — Task 9, `QuarantineEntry` — Tasks 3/6/10/12/14.
 `GcReport` — Task 11. `FailPoint`/`Seed` — Task 14. `host_adapter` — Tasks 3/13.
 
-**Dependency order.** `0 → 1 → {2, 4} → 3 → 5 → 6 → 7 → 8 → {9, 10} → 11 → 12 → 13 →
-14 → 15 → 16`; Task 13 может идти параллельно 9–12 после Task 5 (разные файлы), но не
+**Dependency order.** `0 → 1 → 1b → {2, 4} → 3 → 5 → 6 → 7 → 8 → {9, 10} → 11 → 12 →
+13 → 14 → 15 → 16`; Task 13 может идти параллельно 9–12 после Task 5 (разные файлы), но не
 более двух worktree (`design/44 §11`). Task 6 и 7 — один писатель `src/boot.rs`, только
 последовательно. Task 10 после Task 8/9; Task 12 после Task 10. Task 14 — последний
 интеграционный коммит перед гейтами.
@@ -3337,7 +3530,7 @@ Task 8 — `safe_mode_explicit_boot_does_not_write`, `enter_safe_mode_writes_and
 `safe_mode_active_set_is_bundle_only`; Task 11 — `gc_never_removes_last_good_or_its_tree`,
 `gc_promoted_generation_survives_stale_tombstone`, `corrupt_pins_aborts_gc`,
 `unreadable_keep_generation_preserves_trees`, `gc_grace_boundaries`,
-`gc_clock_back_no_early_delete`, `purge_is_unsupported`,
+`gc_clock_back_no_early_delete`, `gc_never_touches_plugin_data`,
 `gc_while_open_does_not_self_block`; Task 12 — `diagnostics_redacts_sentinel_secret`,
 `diagnostics_allowlisted_fields_only`, `diagnostics_export_refuses_app_data_path`,
 `diagnostics_file_mode_0600`, `diagnostics_last_errors_source_defined`,
