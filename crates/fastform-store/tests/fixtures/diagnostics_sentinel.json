@@ -1,0 +1,15 @@
+{
+  "boot_version": 1,
+  "trial": null,
+  "last_good": null,
+  "safe_mode": null,
+  "last_failure": {
+    "code": "store.activation.host",
+    "plugin": null,
+    "generation": 7,
+    "attempts": 1,
+    "detail": "SENTINEL-SECRET-42",
+    "at_unix": 1790000000,
+    "at": "2026-09-21T00:00:00Z"
+  }
+}
