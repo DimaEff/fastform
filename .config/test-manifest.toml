@@ -434,7 +434,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/src/failpoint.rs"
-sha256 = "e9a099b2d50a0179c72a678fa7748259027bf2f1d6b957cdbba01bb2f8c1178a"
+sha256 = "4c4f3ee8f7eef47ef8f8da6729f906b324113f58d51f17d697f6d8656d30f26e"
 kind = "unit"
 invariant = "failpoint"
 red_commit = ""
