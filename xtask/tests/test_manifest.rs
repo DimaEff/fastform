@@ -982,6 +982,55 @@ fn not_applicable_allows_a_test_in_a_new_crate() {
 }
 
 #[test]
+fn m3_store_is_greenfield_but_an_unknown_crate_is_not() {
+    // `fastform-store` is created by M3, so its tests have no product parent
+    // at the M0 base: only the new-crate branch makes red evidence
+    // inapplicable. A new crate the plan did not declare stays refused.
+    let repo = Repo::new();
+    tag_greenfield_base(&repo, repo.seed());
+    repo.add_crate("fastform-store");
+    let store_test = "crates/fastform-store/tests/boot.rs";
+    repo.write(store_test, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(
+            &repo,
+            store_test,
+            "greenfield: M3 store crate",
+        )],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+    assert!(
+        output.status.success(),
+        "a test in the new crate `fastform-store` must be exempt:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let repo = Repo::new();
+    tag_greenfield_base(&repo, repo.seed());
+    repo.add_crate("fastform-unknown");
+    let unknown_test = "crates/fastform-unknown/tests/boot.rs";
+    repo.write(unknown_test, TEST_BODY);
+    write_manifest(
+        &repo,
+        vec![exempt_entry(
+            &repo,
+            unknown_test,
+            "greenfield: arbitrary crate",
+        )],
+    );
+
+    let output = run(&repo, &["test-manifest", "check"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("test-contract-not-greenfield"),
+        "an unknown new crate must not be exempt: {stderr}"
+    );
+}
+
+#[test]
 fn not_applicable_allows_a_greenfield_plugin_test() {
     let repo = Repo::with_members("[\"crates/*\", \"plugins/*\"]");
     tag_greenfield_base(&repo, repo.seed());

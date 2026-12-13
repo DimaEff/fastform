@@ -21,6 +21,8 @@ enum Command {
     TestManifest(xtask::manifest::Args),
     /// Prove that a test fails on its parent revision.
     RedCheck(xtask::red_check::Args),
+    /// Write the machine-readable store test report.
+    StoreTestsCsv(xtask::store_tests_csv::Args),
     /// Reject changes to reviewed tests without a `test-change` commit.
     TestDiffGuard(xtask::test_diff_guard::Args),
     /// Compare or bless the BLAKE3 manifest of the golden data.
@@ -45,6 +47,7 @@ fn main() -> anyhow::Result<()> {
         Command::Verify(args) => xtask::verify::run(&args),
         Command::TestManifest(args) => xtask::manifest::run(&args),
         Command::RedCheck(args) => xtask::red_check::run(&args),
+        Command::StoreTestsCsv(args) => xtask::store_tests_csv::run(&args),
         Command::TestDiffGuard(args) => xtask::test_diff_guard::run(&args),
         Command::Golden(args) => xtask::golden::run(&args),
         Command::GoldenCross(args) => xtask::golden_cross::run(&args),

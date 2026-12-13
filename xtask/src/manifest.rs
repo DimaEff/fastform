@@ -62,12 +62,13 @@ const TOOLING_TEST_DIRS: [&str; 2] = ["xtask/tests", "crates/fastform-conformanc
 /// Crates whose new tests may be exempt from red evidence in M1.
 const GREENFIELD_CRATES: [&str; 2] = ["crates/fastform-api", "crates/fastform-math"];
 
-/// Crates created by M1/M2; only these may use the new-crate branch.
-const NEW_CRATES: [&str; 4] = [
+/// Crates created by M1/M2/M3; only these may use the new-crate branch.
+const NEW_CRATES: [&str; 5] = [
     "fastform-core",
     "fastform-compose",
     "fastform-ffi",
     "fastform-render",
+    "fastform-store",
 ];
 
 /// Plugin directories created by M2; only these may use the plugin branch.

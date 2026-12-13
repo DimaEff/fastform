@@ -11,9 +11,11 @@ blake3 = { version = "1.8", default-features = false }
 fastform-api = { version = "0.1.0", path = "../fastform-api" }
 
 [dev-dependencies]
+fastform-compose = { version = "0.1.0", path = "../fastform-compose" }
 fastform-core = { version = "0.1.0", path = "../fastform-core" }
 fastform-plugin-brush-pencil = { version = "0.1.0", path = "../../plugins/brush-pencil" }
 fastform-render = { version = "0.1.0", path = "../fastform-render" }
+fastform-store = { version = "0.1.0", path = "../fastform-store" }
 proptest = { version = "1", default-features = false, features = ["std"] }
 serde = { version = "1", default-features = false, features = [
   "derive",

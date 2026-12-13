@@ -27,6 +27,19 @@ run = "cargo nextest run --locked -p xtask"
 [tasks.test]
 run = "cargo nextest run --workspace --locked"
 
+# M3 store suite (design/47 §10.6–10.7). `store-tests` is the single entry
+# point for the store tests: nextest, then the CSV reporter that produces
+# `reports/store/tests_<target>.csv`. The crash harness is not a default
+# feature; `store-kill9` runs 30 points × `KILL9_ITERATIONS` (default 100).
+[tasks.store-tests]
+run = "cargo nextest run --locked -p fastform-store && cargo run -q -p xtask -- store-tests-csv"
+
+[tasks.store-kill9]
+run = "cargo test --locked -p fastform-conformance --test kill9 --release -- --nocapture"
+
+[tasks.store-boot-verify]
+run = "cargo test --locked -p fastform-conformance --test boot_verify --release -- --ignored --nocapture"
+
 [tasks.fmt]
 run = "cargo fmt --all"
 
