@@ -112,6 +112,37 @@ pub(crate) fn with_entry(
     entries
 }
 
+/// Unions `additions` into `base`, keeping every existing `(id, version)`.
+///
+/// `disable_third_party` uses this so a manual builtin decision is never
+/// dropped and the action remains idempotent (`design/47 §5.3`, §9.8).
+#[must_use]
+pub(crate) fn union(
+    mut base: Vec<QuarantineEntry>,
+    additions: Vec<QuarantineEntry>,
+) -> Vec<QuarantineEntry> {
+    for entry in additions {
+        base = with_entry(base, entry);
+    }
+    base
+}
+
+/// Removes exactly the `(id, version)` record from `entries`.
+///
+/// `release` is an exact decision: another version of the same plugin stays
+/// quarantined (`design/47 §9.8`).
+#[must_use]
+pub(crate) fn without(
+    entries: Vec<QuarantineEntry>,
+    id: &fastform_api::PluginId,
+    version: PrefixVersion,
+) -> Vec<QuarantineEntry> {
+    entries
+        .into_iter()
+        .filter(|entry| !(entry.id == *id && entry.version == version))
+        .collect()
+}
+
 /// Builds the fail-closed set: every non-bundled plugin of `plugins` quarantined.
 ///
 /// `now` stamps the synthetic entries; the resulting hash is the identity of

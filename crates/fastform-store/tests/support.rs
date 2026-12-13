@@ -418,6 +418,17 @@ pub(crate) fn write_partial_journal_with_plugin(
     let plugin_json = plugin.map(|plugin| PluginRefJson::from(&plugin));
     apply_plugin(&mut quarantine_after, kind, plugin_json.as_ref());
 
+    // A `disable_third_party` journal cancels an existing trial; `quarantine`
+    // does too, but only its real action knows the safe `current_after`. The
+    // fixture never combines a `quarantine` journal with a safe `last_good`.
+    let trial_present = read_boot_marker_json(store)
+        .ok()
+        .and_then(|marker| marker.trial)
+        .is_some();
+    let trial_cancelled = match kind {
+        ChangeKind::DisableThirdParty | ChangeKind::Quarantine => trial_present,
+        ChangeKind::Rollback | ChangeKind::Release => false,
+    };
     let journal = JournalJson {
         change_version: 1,
         kind,
@@ -426,7 +437,7 @@ pub(crate) fn write_partial_journal_with_plugin(
         plugin: plugin_json,
         quarantine_before: None,
         quarantine_after: Some(quarantine_after),
-        trial_cancelled: false,
+        trial_cancelled,
         current_after: None,
         phase,
         created_at_unix: 1_790_000_000,

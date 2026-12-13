@@ -14,6 +14,7 @@ use crate::boot::{
 };
 use crate::error::{SafeModeReason, StoreError, StoreWarning};
 use crate::hash::{quarantine_hash, target_set_hash};
+use crate::journal::{self, ChangeKind, ChangePhase, PendingChange};
 use crate::manifest::{GenerationManifest, GenerationSpec};
 use crate::pointer;
 use crate::quarantine;
@@ -40,6 +41,139 @@ impl Store {
     pub fn enter_safe_mode(&mut self) -> Result<SafeMode, StoreError> {
         self.require_writable()?;
         enter_safe_mode(self)
+    }
+
+    /// Quarantines every non-bundled plugin of the complete inventory
+    /// (`design/47 §5.3`, §9.8).
+    ///
+    /// The set is the union of the current decision (manual builtin records
+    /// included) and every `source != Builtin` plugin of every readable
+    /// generation plus `spec`. An unreadable generation is marked broken and
+    /// the action refuses without writing. When nothing is enumerable the
+    /// report marks the action unavailable with [`ActionUnavailable::NoThirdParty`].
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Unsupported`] on a read-only store, [`StoreError::Invariant`]
+    /// when `boot.json` has a newer format, and [`StoreError::Io`] when state
+    /// cannot be read or written.
+    pub fn disable_third_party(
+        &mut self,
+        spec: Option<&GenerationSpec>,
+    ) -> Result<SafeMode, StoreError> {
+        self.require_writable()?;
+        disable_third_party(self, spec)
+    }
+}
+
+/// The journaled `disable_third_party` action.
+fn disable_third_party(
+    store: &mut Store,
+    spec: Option<&GenerationSpec>,
+) -> Result<SafeMode, StoreError> {
+    let now = store.now_unix();
+    let Some(inventory) = journal::inventory(store, spec)? else {
+        return Ok(refusal(store, spec));
+    };
+    let (base, corrupt) = journal::base_entries(store, &inventory, now)?;
+    let after = quarantine::union(base.clone(), quarantine::fail_closed(&inventory, now));
+
+    // A corrupt decision with nothing to reconstruct is incomplete: never
+    // publish an empty or partial fail-closed set (`design/47 §9.8`).
+    if corrupt && base.is_empty() && after.is_empty() {
+        return Ok(refusal(store, spec));
+    }
+
+    let mut marker = journal::read_or_reconstruct_marker(store)?;
+    let current = store.current()?;
+    let trial_present = marker.trial.is_some();
+    let last_good = match marker.last_good {
+        Some(generation) => Some(generation),
+        None => store.last_good()?,
+    };
+
+    // Nothing to enumerate: the decision is still durable and journaled, so it
+    // releases the latch (`design/47 §5.3`, R-A).
+    if !corrupt && quarantine_hash(&after) == quarantine_hash(&base) {
+        let pending = pending_change(now, current, &base, &after, false);
+        journal::write(store, &pending)?;
+        marker.safe_mode = None;
+        write_marker(store, &marker)?;
+        journal::remove(store)?;
+        return Ok(SafeMode {
+            reason: SafeModeReason::Explicit,
+            failed_generation: current,
+            last_good,
+            disabled: Vec::new(),
+            attempts: 0,
+            available_actions: actions_for(false, last_good),
+        });
+    }
+
+    let mut pending = pending_change(now, current, &base, &after, trial_present);
+    journal::write(store, &pending)?;
+    journal::write_quarantine(store, &after)?;
+    pending.phase = ChangePhase::DecisionWritten;
+    journal::write(store, &pending)?;
+
+    if trial_present {
+        marker.trial = None;
+        let warnings = pointer::clear(&store.profile_dir().join(pointer::CURRENT))?;
+        store.record_warnings(warnings);
+    }
+    marker.safe_mode = None;
+    write_marker(store, &marker)?;
+    pending.phase = ChangePhase::Done;
+    journal::write(store, &pending)?;
+    journal::remove(store)?;
+
+    let disabled = current
+        .or(last_good)
+        .and_then(|generation| journal::effective_view(store, generation, &after))
+        .map_or_default(|view| view.disabled);
+    Ok(SafeMode {
+        reason: SafeModeReason::Explicit,
+        failed_generation: current,
+        last_good,
+        disabled,
+        attempts: 0,
+        available_actions: actions_for(false, last_good),
+    })
+}
+
+/// The `fail-closed` refusal view for an incomplete inventory.
+fn refusal(store: &Store, spec: Option<&GenerationSpec>) -> SafeMode {
+    let last_good = store.last_good().unwrap_or(None);
+    SafeMode {
+        reason: SafeModeReason::CorruptQuarantine,
+        failed_generation: None,
+        last_good,
+        disabled: Vec::new(),
+        attempts: 0,
+        available_actions: actions(store, spec, last_good),
+    }
+}
+
+/// Builds the `disable_third_party` journal record.
+fn pending_change(
+    now: u64,
+    current: Option<GenerationId>,
+    before: &[QuarantineEntry],
+    after: &[QuarantineEntry],
+    trial_cancelled: bool,
+) -> PendingChange {
+    PendingChange {
+        change_version: 1,
+        kind: ChangeKind::DisableThirdParty,
+        from: current,
+        to: None,
+        plugin: None,
+        quarantine_before: Some(journal::keys(before)),
+        quarantine_after: Some(journal::keys(after)),
+        trial_cancelled,
+        current_after: None,
+        phase: ChangePhase::Prepared,
+        created_at_unix: now,
     }
 }
 
@@ -102,10 +236,6 @@ fn enter_safe_mode(store: &mut Store) -> Result<SafeMode, StoreError> {
 ///
 /// Returns whether a record was removed; a missing or corrupt marker has no
 /// record to remove.
-#[allow(
-    dead_code,
-    reason = "Tasks 9–10 wire the journaled explicit actions to this helper"
-)]
 pub(crate) fn clear_latch(store: &mut Store) -> Result<bool, StoreError> {
     let path = store.state_dir().join(BOOT_FILE);
     let mut marker = match read_marker(&path)? {

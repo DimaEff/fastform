@@ -11,7 +11,7 @@ use std::io;
 use std::path::Path;
 
 use crate::StoreError;
-use crate::atomic::{AtomicDisk, SystemDisk, write_atomic_on};
+use crate::atomic::{AtomicDisk, SystemDisk, is_dir_fsync_unsupported, write_atomic_on};
 use crate::error::StoreWarning;
 use crate::id::GenerationId;
 use crate::report::{Recovery, RecoveryKind};
@@ -69,6 +69,31 @@ pub(crate) fn write_pointer_on(
     id: GenerationId,
 ) -> Result<Vec<StoreWarning>, StoreError> {
     write_atomic_on(disk, path, format!("{id}\n").as_bytes())
+}
+
+/// Removes a pointer and flushes its directory, returning fsync warnings.
+///
+/// `quarantine` and `disable_third_party` use this when the journal says
+/// `current_after = null`: the pointer is deleted durably, not left behind
+/// (`design/47 §6.2–6.3`).
+pub(crate) fn clear(path: &Path) -> Result<Vec<StoreWarning>, StoreError> {
+    remove_pointer(path)?;
+    let Some(parent) = path.parent() else {
+        return Ok(Vec::new());
+    };
+    match crate::atomic::fsync_dir(parent) {
+        Ok(()) => Ok(Vec::new()),
+        Err(StoreError::Io { source, .. }) if is_dir_fsync_unsupported(&source) => {
+            Ok(vec![StoreWarning::new(
+                "store.dir_fsync",
+                format!(
+                    "directory fsync is unsupported for {}: {source}",
+                    parent.display()
+                ),
+            )])
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Lists generation directories whose names match `^[0-9]{6}$`.

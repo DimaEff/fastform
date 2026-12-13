@@ -373,10 +373,36 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
     let mut marker = require_marker(store)?;
     // A consumed activation whose trial is already gone is idempotent when
     // the target is the durable last-good.
-    if marker.trial.is_none() && marker.last_good == Some(target) {
-        crate::safe_mode::clear_reconfigured_latch(store, &mut marker, target)?;
-        store.clear_activation_expectation();
-        return Ok(Activation::Normal { generation: target });
+    if marker.trial.is_none() {
+        if marker.last_good == Some(target) {
+            crate::safe_mode::clear_reconfigured_latch(store, &mut marker, target)?;
+            store.clear_activation_expectation();
+            return Ok(Activation::Normal { generation: target });
+        }
+        if let Some(record) = marker.safe_mode
+            && matches!(
+                record.reason,
+                SafeModeReason::QuarantineConflict | SafeModeReason::CorruptQuarantine
+            )
+        {
+            // An explicit action already cancelled the trial and durably latched
+            // safe mode: the stale activation cannot commit, and the quarantine
+            // reason is a refusal, not an invariant violation (`design/47 §5.3`).
+            let last_good = marker.last_good;
+            store.clear_activation_expectation();
+            return Ok(Activation::SafeMode(safe_mode(
+                store,
+                None,
+                record.reason,
+                Some(target),
+                last_good,
+                Vec::new(),
+                record.attempts,
+            )));
+        }
+        return Err(StoreError::Invariant {
+            check: "commit_trial",
+        });
     }
     let Some(trial) = marker.trial.as_ref() else {
         return Err(StoreError::Invariant {
@@ -1057,21 +1083,28 @@ fn boot_state(
             marker.last_failure,
         ));
     }
-    if let JournalRead::Present(journal) = journal_read
-        && journal.kind == ChangeKind::Rollback
-    {
-        // The committed shortcut runs first: a journal at `done` whose durable
-        // postconditions already hold is removed, not replayed.
-        if journal::committed(store, &journal, &marker)? {
-            journal::remove(store)?;
-            recovered.push(recovery(
-                RecoveryKind::JournalCompleted,
-                journal.to,
-                "committed rollback journal removed",
-            ));
-        } else if journal::apply(store, &journal, &mut marker, &mut recovered, now)?
-            == Replay::Corrupt
-        {
+    if let JournalRead::Present(journal) = journal_read {
+        let replay = match journal.kind {
+            ChangeKind::Rollback => {
+                // The committed shortcut runs first: a journal at `done` whose
+                // durable postconditions already hold is removed, not replayed.
+                if journal::committed(store, &journal, &marker)? {
+                    journal::remove(store)?;
+                    recovered.push(recovery(
+                        RecoveryKind::JournalCompleted,
+                        journal.to,
+                        "committed rollback journal removed",
+                    ));
+                    Replay::Completed
+                } else {
+                    journal::apply(store, &journal, &mut marker, &mut recovered, now)?
+                }
+            }
+            ChangeKind::Quarantine | ChangeKind::Release | ChangeKind::DisableThirdParty => {
+                journal::apply_decision(store, &journal, &mut marker, &mut recovered, now)?
+            }
+        };
+        if replay == Replay::Corrupt {
             let last_good = marker.last_good;
             let failed_identity = crate::safe_mode::effective_identity(store, store.current()?);
             marker.trial = None;
@@ -2532,7 +2565,7 @@ fn move_corrupt_marker(path: &Path, now: u64) -> Result<(), StoreError> {
 }
 
 /// Writes the diagnostic of a structurally broken generation once.
-fn mark_broken(
+pub(crate) fn mark_broken(
     store: &Store,
     generation: GenerationId,
     code: &'static str,

@@ -11,14 +11,14 @@ use fastform_store::{
     Activation, ActivationFault, BootInput, BootOptions, BundleEntry, BundleInventory,
     GenerationId, GenerationIdentity, GenerationManifest, GenerationPlugin, GenerationSpec, Hash,
     LockSnapshot, ManifestPlugin, OpenOptions, ProfileName, QuarantineEntry, QuarantineReason,
-    Reason, RecoveryKind, RollbackTarget, SafeAction, SafeModeReason, SourceClass, Store,
+    Reason, RecoveryKind, RollbackTarget, SafeAction, SafeMode, SafeModeReason, SourceClass, Store,
     StoreError, TargetSet, Unresolved, bytes_hash, quarantine_hash, target_set_hash, tree_hash,
 };
 use tempfile::TempDir;
 
 use support::{
     DESCRIPTOR_ARTIFACT_HASH, DESCRIPTOR_TREE_HASH, PLUGIN_ARTIFACT_HASH, PLUGIN_TREE_HASH,
-    fixture_hash, install_file, open_store, seed_dev_key,
+    fixture_hash, install_file, open_store, read_boot_marker_json, seed_dev_key,
 };
 
 fn hash(byte: u8) -> Hash {
@@ -3255,6 +3255,559 @@ fn corrupt_journal_boot_fails_closed_without_touching_files() {
     assert_eq!(
         std::fs::read(store.profile_dir().join("config.toml")).expect("config"),
         live_config
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Task 10: `quarantine`, `release` and `disable_third_party` actions.
+// ---------------------------------------------------------------------------
+
+fn write_marker_json(
+    store: &Store,
+    last_good: Option<GenerationId>,
+    trial: Option<(GenerationId, u8)>,
+    safe_mode: Option<&str>,
+) {
+    let marker = serde_json::json!({
+        "boot_version": 1,
+        "trial": trial.map(|(target, attempt)| serde_json::json!({
+            "target_gen": target.get(),
+            "attempt": attempt,
+            "max_attempts": 2,
+            "started_at_unix": 1_790_000_000u64,
+            "cause": "boot",
+            "boot_nonce": 1
+        })),
+        "last_good": last_good.map(GenerationId::get),
+        "safe_mode": safe_mode.map(|reason| serde_json::json!({
+            "reason": reason,
+            "since_unix": 1_790_000_000u64,
+            "source": "explicit",
+            "failed_identity": null,
+            "attempts": 0
+        })),
+        "last_failure": null
+    });
+    std::fs::write(
+        store.profile_dir().join("state/boot.json"),
+        serde_json::to_vec(&marker).expect("marker json"),
+    )
+    .expect("boot marker");
+}
+
+fn store_with_quarantine(entries: &[(&str, &str)]) -> (TempDir, Store) {
+    let (root, store) = installed();
+    write_quarantine(&store, entries);
+    write_boot_marker(&store, None);
+    (root, store)
+}
+
+fn store_in_safe_mode_with_quarantine(entries: &[(&str, &str)]) -> (TempDir, Store) {
+    let (root, store) = store_with_quarantine(entries);
+    write_marker_json(&store, None, None, Some("explicit"));
+    (root, store)
+}
+
+fn store_with_safe_mode_trial_and_quarantined_plugin() -> (TempDir, Store) {
+    let (root, store) = store_with_quarantine(&[("com.example.demo", "1.0.0")]);
+    write_marker_json(&store, None, Some((gid(1), 0)), Some("explicit"));
+    (root, store)
+}
+
+fn store_with_trial_and_third_party(generation: GenerationId) -> (TempDir, Store, GenerationSpec) {
+    let (root, store) = installed();
+    let third = plugin_named("com.example.thirdparty", true, &[]);
+    let spec = spec_with(vec![plugin(), third], hash(0x11), b"[general]\n");
+    seed_state(&store, generation, &spec, generation, None, Some(0));
+    (root, store, spec)
+}
+
+fn store_with_trial_and_conflicting_last_good(trial_target: GenerationId) -> (TempDir, Store) {
+    let (root, store) = installed();
+    let third = plugin_named("com.example.thirdparty", true, &[]);
+    let good = spec_with(vec![third.clone()], hash(0x11), b"[general]\n# good\n");
+    seed_generation(&store, gid(1), &good, good.target.plugins(), &[]);
+    let target = spec_with(vec![plugin(), third], hash(0x11), b"[general]\n");
+    seed_state(
+        &store,
+        trial_target,
+        &target,
+        trial_target,
+        Some(gid(1)),
+        Some(0),
+    );
+    (root, store)
+}
+
+fn builtin_plugin(id: &str) -> GenerationPlugin {
+    GenerationPlugin {
+        id: plugin_id(id),
+        version: version(1, 0, 0),
+        source: SourceClass::Builtin,
+        tier_label: String::from("core"),
+        required: false,
+        enabled: true,
+        api_level: 1,
+        artifact_hash: hash(0xAA),
+        tree_hash: hash(0xBB),
+        interfaces: Vec::new(),
+        capabilities: Vec::new(),
+        dependencies: Vec::new(),
+        optional_dependencies: Vec::new(),
+        settings_hash: hash(0xCC),
+    }
+}
+
+fn store_with_manual_builtin_quarantine() -> (TempDir, Store) {
+    let (root, store) = installed();
+    let spec = spec_with(
+        vec![
+            builtin_plugin("com.android.builtin"),
+            plugin_named("com.example.thirdparty", false, &[]),
+        ],
+        hash(0x11),
+        b"[general]\n",
+    );
+    seed_state(&store, gid(1), &spec, gid(1), Some(gid(1)), None);
+    write_quarantine_raw(&store, &[entry("com.android.builtin", "1.0.0")]);
+    (root, store)
+}
+
+fn store_with_bundled_and_third_party_generations() -> (TempDir, Store) {
+    let (root, store) = installed();
+    let spec = spec_with(
+        vec![
+            builtin_plugin("com.android.builtin"),
+            plugin_named("com.example.thirdparty", false, &[]),
+        ],
+        hash(0x11),
+        b"[general]\n",
+    );
+    seed_state(&store, gid(1), &spec, gid(1), Some(gid(1)), None);
+    (root, store)
+}
+
+fn store_with_unreadable_generation() -> (TempDir, Store) {
+    let (root, store) = installed();
+    let spec = spec();
+    seed_state(&store, gid(1), &spec, gid(1), Some(gid(1)), None);
+    break_generation_toml(&store, gid(1));
+    (root, store)
+}
+
+fn store_with_third_party_generations(count: u32) -> (TempDir, Store) {
+    assert!(count >= 2, "the fixture needs a previous generation");
+    let (root, store) = installed();
+    let mut live = None;
+    for value in 1..=count {
+        let config = format!("[general]\n# generation {value}\n");
+        let spec = spec_with(
+            vec![plugin_named("com.example.thirdparty", false, &[])],
+            hash(0x10 + u8::try_from(value).expect("generation fits a byte")),
+            config.as_bytes(),
+        );
+        seed_generation(&store, gid(value), &spec, spec.target.plugins(), &[]);
+        if value == count {
+            live = Some(spec);
+        }
+    }
+    let live = live.expect("current generation seeded");
+    write_live_snapshot(&store, &live);
+    write_current(&store, gid(count));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+    (root, store)
+}
+
+fn quarantined_ids(report: &fastform_store::BootReport) -> Vec<&str> {
+    report
+        .quarantined
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect()
+}
+
+fn broken_contains(store: &Store, generation: GenerationId) -> bool {
+    store
+        .profile_dir()
+        .join("state/broken")
+        .join(format!("{generation}.json"))
+        .exists()
+}
+
+#[test]
+fn release_journal_payload_recovers() {
+    let (_root, mut store) = store_in_safe_mode_with_quarantine(&[
+        ("com.example.a", "1.0.0"),
+        ("com.example.b", "1.0.0"),
+    ]);
+    support::write_partial_journal_with_plugin(
+        &store,
+        support::ChangeKind::Release,
+        support::ChangePhase::Prepared,
+        None,
+        None,
+        Some(plugin_ref("com.example.a", "1.0.0")),
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+    assert!(quarantined_ids(&report).contains(&"com.example.b"));
+    assert!(!quarantined_ids(&report).contains(&"com.example.a"));
+}
+
+#[test]
+fn release_during_trial_returns_none() {
+    let (_root, mut store) = store_with_trial(gid(2), 0, gid(2));
+
+    let out = store
+        .release(
+            Some(&spec()),
+            &plugin_id("com.example.demo"),
+            version(1, 0, 0),
+        )
+        .expect("release");
+
+    assert!(out.activation.is_none());
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .trial
+            .is_some()
+    );
+}
+
+#[test]
+fn release_during_trial_preserves_trial_across_kill() {
+    let (_root, mut store) = store_with_trial(gid(2), 0, gid(2));
+    support::write_partial_journal_with_plugin(
+        &store,
+        support::ChangeKind::Release,
+        support::ChangePhase::DecisionWritten,
+        None,
+        None,
+        Some(plugin_ref("com.example.demo", "1.0.0")),
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .trial
+            .is_some()
+    );
+    assert!(matches!(
+        report.activation,
+        Activation::Trial { attempt: 1, .. }
+    ));
+    assert_journal_absent(&store);
+}
+
+#[test]
+fn release_clears_safe_mode_with_trial_returns_none() {
+    let (_root, mut store) = store_with_safe_mode_trial_and_quarantined_plugin();
+
+    let out = store
+        .release(
+            Some(&spec()),
+            &plugin_id("com.example.demo"),
+            version(1, 0, 0),
+        )
+        .expect("release");
+
+    assert!(out.activation.is_none());
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .trial
+            .is_some()
+    );
+}
+
+#[test]
+fn release_exact_version_only_keeps_other_version() {
+    let (_root, mut store) =
+        store_with_quarantine(&[("com.example.a", "1.0.0"), ("com.example.a", "2.0.0")]);
+
+    store
+        .release(Some(&spec()), &plugin_id("com.example.a"), version(1, 0, 0))
+        .expect("release");
+
+    let written = support::read_quarantine_json(&store).expect("quarantine");
+    assert!(
+        !written
+            .iter()
+            .any(|entry| entry.id == "com.example.a"
+                && entry.version == version_key(version(1, 0, 0)))
+    );
+    assert!(
+        written
+            .iter()
+            .any(|entry| entry.id == "com.example.a"
+                && entry.version == version_key(version(2, 0, 0)))
+    );
+}
+
+#[test]
+fn quarantine_journal_clears_trial_before_activation() {
+    let (_root, mut store) = store_with_trial(gid(2), 0, gid(2));
+
+    store
+        .quarantine(
+            Some(&spec()),
+            &plugin_id("com.example.thirdparty"),
+            version(1, 0, 0),
+            QuarantineReason::Manual,
+        )
+        .expect("quarantine");
+
+    assert_eq!(
+        store.current().expect("current"),
+        store.last_good().expect("last good")
+    );
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .trial
+            .is_none()
+    );
+}
+
+#[test]
+fn quarantine_during_trial_cancels_and_commit_refused() {
+    let (_root, mut store) = store_with_trial(gid(2), 0, gid(2));
+    let trial = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+
+    store
+        .quarantine(
+            Some(&spec()),
+            &plugin_id("com.example.thirdparty"),
+            version(1, 0, 0),
+            QuarantineReason::Manual,
+        )
+        .expect("quarantine");
+
+    assert_eq!(
+        store.current().expect("current"),
+        store.last_good().expect("last good")
+    );
+    assert!(matches!(
+        store.commit(&trial).expect("commit"),
+        Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::QuarantineConflict,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn action_return_is_quarantine_checked() {
+    let (_root, mut store) = store_with_trial_and_conflicting_last_good(gid(2));
+
+    let out = store
+        .quarantine(
+            Some(&spec()),
+            &plugin_id("com.example.thirdparty"),
+            version(1, 0, 0),
+            QuarantineReason::Manual,
+        )
+        .expect("quarantine");
+
+    assert!(matches!(
+        out.activation,
+        Some(Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::QuarantineConflict,
+            ..
+        }))
+    ));
+    assert!(store.current().expect("current").is_none());
+}
+
+#[test]
+fn quarantine_is_journaled() {
+    let (_root, mut store) = store_with_current(gid(2));
+    store
+        .quarantine(
+            Some(&spec()),
+            &plugin_id("com.example.demo"),
+            version(1, 0, 0),
+            QuarantineReason::Manual,
+        )
+        .expect("quarantine");
+    support::write_partial_journal_with_plugin(
+        &store,
+        support::ChangeKind::Quarantine,
+        support::ChangePhase::Prepared,
+        None,
+        None,
+        Some(plugin_ref("com.example.demo", "1.0.0")),
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(quarantined_ids(&report).contains(&"com.example.demo"));
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+}
+
+#[test]
+fn quarantine_decision_write_recovers() {
+    let (_root, mut store) = store_with_current(gid(2));
+    store
+        .quarantine(
+            Some(&spec()),
+            &plugin_id("com.example.demo"),
+            version(1, 0, 0),
+            QuarantineReason::Manual,
+        )
+        .expect("quarantine");
+    support::write_partial_journal_with_plugin(
+        &store,
+        support::ChangeKind::Quarantine,
+        support::ChangePhase::DecisionWritten,
+        None,
+        None,
+        Some(plugin_ref("com.example.demo", "1.0.0")),
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(quarantined_ids(&report).contains(&"com.example.demo"));
+    assert_journal_absent(&store);
+}
+
+#[test]
+fn disable_during_trial_kill_matches_completed() {
+    let (_root, mut store, seed_spec) = store_with_trial_and_third_party(gid(2));
+    store
+        .disable_third_party(Some(&seed_spec))
+        .expect("disable");
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .trial
+            .is_none()
+    );
+
+    let (_root, mut store, seed_spec) = store_with_trial_and_third_party(gid(2));
+    support::write_partial_journal(
+        &store,
+        support::ChangeKind::DisableThirdParty,
+        support::ChangePhase::Prepared,
+        None,
+        None,
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&seed_spec))
+        .expect("boot");
+
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .trial
+            .is_none()
+    );
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+}
+
+#[test]
+fn disable_preserves_builtin_quarantine() {
+    let (_root, mut store) = store_with_manual_builtin_quarantine();
+
+    store.disable_third_party(Some(&spec())).expect("disable");
+
+    let written = support::read_quarantine_json(&store).expect("quarantine");
+    assert!(
+        written
+            .iter()
+            .any(|entry| entry.id == "com.android.builtin")
+    );
+    assert!(
+        written
+            .iter()
+            .any(|entry| entry.id == "com.example.thirdparty")
+    );
+}
+
+#[test]
+fn disable_third_party_quarantines_every_non_bundled() {
+    let (_root, mut store) = store_with_bundled_and_third_party_generations();
+
+    store.disable_third_party(Some(&spec())).expect("disable");
+
+    let written = support::read_quarantine_json(&store).expect("quarantine");
+    assert!(
+        written
+            .iter()
+            .any(|entry| entry.id == "com.example.thirdparty")
+    );
+    assert!(
+        !written
+            .iter()
+            .any(|entry| entry.id == "com.android.builtin")
+    );
+}
+
+#[test]
+fn disable_third_party_marks_unreadable_generation_broken() {
+    let (_root, mut store) = store_with_unreadable_generation();
+
+    let safe = store.disable_third_party(Some(&spec())).expect("disable");
+
+    assert_eq!(safe.reason, SafeModeReason::CorruptQuarantine);
+    assert!(broken_contains(&store, gid(1)));
+}
+
+#[test]
+fn disable_then_rollback_plan_keeps_third_party_disabled() {
+    let (_root, mut store) = store_with_third_party_generations(2);
+
+    store.disable_third_party(Some(&spec())).expect("disable");
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    assert!(plan.requires_confirmation);
+    assert!(matches!(
+        store.rollback(&plan, false),
+        Err(StoreError::ConfirmationRequired { .. })
+    ));
+    assert!(quarantined_contains(&store, "com.example.thirdparty"));
+}
+
+#[test]
+fn safe_mode_active_set_is_bundle_only() {
+    let (_root, mut store) = store_with_bundled_and_third_party_generations();
+    let _ = store.disable_third_party(Some(&spec())).expect("disable");
+
+    let safe = store.enter_safe_mode().expect("safe mode");
+
+    assert!(
+        safe.disabled
+            .iter()
+            .all(|disabled| disabled.id.as_str() != "com.android.builtin")
+    );
+    assert!(
+        safe.disabled
+            .iter()
+            .any(|disabled| disabled.id.as_str() == "com.example.thirdparty")
     );
 }
 

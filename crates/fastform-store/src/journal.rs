@@ -9,7 +9,7 @@
 //! host always reads `config.toml`/`lock.toml` from the same generation. `boot`
 //! repeats the replay as an assertion before the safe-mode latch and trial.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,7 @@ use crate::boot::{
     reconstruct_last_good, write_marker,
 };
 use crate::data::read_bounded;
+use crate::error::SafeModeReason;
 use crate::hash::{Hash, bytes_hash, quarantine_hash};
 use crate::id::GenerationId;
 use crate::limits::{
@@ -33,8 +34,9 @@ use crate::manifest::{GenerationManifest, GenerationPlugin, GenerationSpec, Tria
 use crate::pointer;
 use crate::quarantine;
 use crate::report::{
-    Activation, ActivationToken, DowngradedPlugin, QuarantineEntry, QuarantineReason, Recovery,
-    RecoveryKind, RollbackReport, TrialToken,
+    ActionOutcome, Activation, ActivationToken, DisabledPlugin, DowngradedPlugin,
+    GenerationIdentity, QuarantineEntry, QuarantineReason, Recovery, RecoveryKind, RollbackReport,
+    SafeMode, SafeModeRecord, SafeModeSource, SkippedPlugin, TrialToken,
 };
 use crate::safe_mode;
 use crate::store::Store;
@@ -218,6 +220,407 @@ impl Store {
         self.require_writable()?;
         rollback(self, plan, confirmed)
     }
+
+    /// Quarantines exactly one `(id, version)` through the journal
+    /// (`design/47 §5.3`, §6.2).
+    ///
+    /// When a trial is active the trial is cancelled and `current` moves to the
+    /// safe `last_good` (or is removed and the store latches
+    /// `QuarantineConflict`). The returned activation, if any, already passed
+    /// the effective-set check.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Unsupported`] on a read-only store, [`StoreError::Invariant`]
+    /// when `boot.json` has a newer format, and [`StoreError::Io`] when state
+    /// cannot be read or written.
+    pub fn quarantine(
+        &mut self,
+        spec: Option<&GenerationSpec>,
+        id: &PluginId,
+        version: PrefixVersion,
+        reason: QuarantineReason,
+    ) -> Result<ActionOutcome, StoreError> {
+        self.require_writable()?;
+        quarantine(self, spec, id, version, reason)
+    }
+
+    /// Releases exactly one `(id, version)` through the journal
+    /// (`design/47 §5.3`, §6.2).
+    ///
+    /// A trial and `current` are never touched; a corrupt `quarantine.json` is
+    /// first materialized from the complete readable inventory, never from an
+    /// empty map.
+    ///
+    /// # Errors
+    ///
+    /// The same conditions as [`Self::quarantine`].
+    pub fn release(
+        &mut self,
+        spec: Option<&GenerationSpec>,
+        id: &PluginId,
+        version: PrefixVersion,
+    ) -> Result<ActionOutcome, StoreError> {
+        self.require_writable()?;
+        release(self, spec, id, version)
+    }
+}
+
+/// The complete generation inventory of an explicit action.
+///
+/// `None` means at least one generation is unreadable: the action must refuse
+/// rather than publish a partial set (`design/47 §5.3`, §9.8).
+pub(crate) fn inventory(
+    store: &Store,
+    spec: Option<&GenerationSpec>,
+) -> Result<Option<Vec<GenerationPlugin>>, StoreError> {
+    let ids = pointer::scan_generation_ids(&store.profile_dir().join("generations"))?;
+    let mut plugins = Vec::new();
+    let mut complete = true;
+    for id in ids {
+        if let Ok(manifest) = store.load_generation(id) {
+            plugins.extend(manifest.plugins.iter().map(GenerationPlugin::from));
+        } else {
+            crate::boot::mark_broken(
+                store,
+                id,
+                "store.broken_generation",
+                "an explicit action needs the complete generation inventory",
+            )?;
+            complete = false;
+        }
+    }
+    if let Some(spec) = spec {
+        plugins.extend(spec.target.plugins().iter().cloned());
+    }
+    if !complete {
+        return Ok(None);
+    }
+    Ok(Some(dedupe_plugins(plugins)))
+}
+
+/// Merges duplicate `(id, version)` records, preferring a non-builtin source.
+fn dedupe_plugins(plugins: Vec<GenerationPlugin>) -> Vec<GenerationPlugin> {
+    let mut merged: BTreeMap<(String, PrefixVersion), GenerationPlugin> = BTreeMap::new();
+    for plugin in plugins {
+        let key = (plugin.id.as_str().to_owned(), plugin.version);
+        match merged.get(&key) {
+            Some(existing) if !existing.bundled() => {}
+            _ => {
+                merged.insert(key, plugin);
+            }
+        }
+    }
+    merged.into_values().collect()
+}
+
+/// The quarantine decision in force: the user's file or the fail-closed set.
+pub(crate) fn base_entries(
+    store: &Store,
+    inventory: &[GenerationPlugin],
+    now: u64,
+) -> Result<(Vec<QuarantineEntry>, bool), StoreError> {
+    match quarantine::read(&store.state_dir()) {
+        Ok(entries) => Ok((entries, false)),
+        Err(StoreError::CorruptState { .. }) => Ok((quarantine::fail_closed(inventory, now), true)),
+        Err(error) => Err(error),
+    }
+}
+
+/// The quarantine decision as journal keys.
+pub(crate) fn keys(entries: &[QuarantineEntry]) -> Vec<QuarantineKey> {
+    entries.iter().map(QuarantineKey::from).collect()
+}
+
+/// The effective activation of `generation` under `after`.
+pub(crate) struct EffectiveView {
+    /// Identity used to key a conflict latch.
+    pub(crate) identity: GenerationIdentity,
+    /// Plugins the decision disables.
+    pub(crate) disabled: Vec<DisabledPlugin>,
+    /// Plugins excluded from this activation.
+    pub(crate) skipped: Vec<SkippedPlugin>,
+    /// True when a required plugin is disabled by the decision.
+    pub(crate) conflict: bool,
+}
+
+/// Computes [`EffectiveView`] for a readable generation.
+pub(crate) fn effective_view(
+    store: &Store,
+    generation: GenerationId,
+    after: &[QuarantineEntry],
+) -> Option<EffectiveView> {
+    let manifest = store.load_generation(generation).ok()?;
+    let plugins: Vec<GenerationPlugin> = manifest
+        .plugins
+        .iter()
+        .map(GenerationPlugin::from)
+        .collect();
+    let effective = quarantine::apply(&plugins, after);
+    Some(EffectiveView {
+        identity: safe_mode::activation_identity(&manifest, &effective.plugins, after),
+        disabled: effective.disabled,
+        skipped: effective.skipped,
+        conflict: effective.conflict,
+    })
+}
+
+/// A `QuarantineConflict` latch written by an explicit action.
+fn conflict_record(now: u64, identity: Option<GenerationIdentity>) -> SafeModeRecord {
+    SafeModeRecord {
+        reason: SafeModeReason::QuarantineConflict,
+        since_unix: now,
+        source: SafeModeSource::Explicit,
+        failed_identity: identity,
+        attempts: 0,
+    }
+}
+
+/// The outcome of an action that refuses an incomplete inventory.
+fn incomplete_outcome(store: &mut Store) -> ActionOutcome {
+    let last_good = store.last_good().unwrap_or(None);
+    let available_actions = safe_mode::actions(store, None, last_good);
+    let warnings = store.take_warnings();
+    ActionOutcome {
+        activation: Some(Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::CorruptQuarantine,
+            failed_generation: None,
+            last_good,
+            disabled: Vec::new(),
+            attempts: 0,
+            available_actions,
+        })),
+        skipped: Vec::new(),
+        warnings,
+    }
+}
+
+/// Journals and applies a quarantine decision (`design/47 §6.2–6.3`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered journaled action from design/47 §6.2–6.3"
+)]
+fn quarantine(
+    store: &mut Store,
+    spec: Option<&GenerationSpec>,
+    id: &PluginId,
+    version: PrefixVersion,
+    reason: QuarantineReason,
+) -> Result<ActionOutcome, StoreError> {
+    let now = store.now_unix();
+    let Some(inventory) = inventory(store, spec)? else {
+        return Ok(incomplete_outcome(store));
+    };
+    let (base, corrupt) = base_entries(store, &inventory, now)?;
+    if corrupt && base.is_empty() {
+        return Ok(incomplete_outcome(store));
+    }
+    let after = quarantine::with_entry(
+        base.clone(),
+        QuarantineEntry {
+            id: id.clone(),
+            version,
+            reason,
+            first_seen_at_unix: now,
+            failures: 0,
+        },
+    );
+
+    let mut marker = read_or_reconstruct_marker(store)?;
+    let current_before = store.current()?;
+    let trial_present = marker.trial.is_some();
+    let last_good = match marker.last_good {
+        Some(generation) => Some(generation),
+        None => store.last_good()?,
+    };
+
+    let mut current_after = None;
+    let mut conflict = false;
+    let mut conflict_identity = None;
+    let mut conflict_disabled = Vec::new();
+    if trial_present {
+        match last_good.and_then(|generation| effective_view(store, generation, &after)) {
+            Some(view) if !view.conflict => current_after = last_good,
+            Some(view) => {
+                conflict = true;
+                conflict_identity = Some(view.identity);
+                conflict_disabled = view.disabled;
+            }
+            None => {
+                conflict = true;
+                if let Some(view) =
+                    current_before.and_then(|generation| effective_view(store, generation, &after))
+                {
+                    conflict_identity = Some(view.identity);
+                    conflict_disabled = view.disabled;
+                }
+            }
+        }
+        // Key the sticky latch to the abandoned trial target, which is the
+        // activation the same `config.toml`/`lock.toml` would boot again; a
+        // conflicting `last_good` may have different snapshot hashes.
+        if conflict
+            && let Some(view) =
+                current_before.and_then(|generation| effective_view(store, generation, &after))
+        {
+            conflict_identity = Some(view.identity);
+        }
+    }
+
+    let mut journal = PendingChange {
+        change_version: 1,
+        kind: ChangeKind::Quarantine,
+        from: current_before,
+        to: None,
+        plugin: Some(PluginRef {
+            id: id.clone(),
+            version,
+        }),
+        quarantine_before: Some(keys(&base)),
+        quarantine_after: Some(keys(&after)),
+        trial_cancelled: trial_present,
+        current_after,
+        phase: ChangePhase::Prepared,
+        created_at_unix: now,
+    };
+    write(store, &journal)?;
+    write_quarantine(store, &after)?;
+    journal.phase = ChangePhase::DecisionWritten;
+    write(store, &journal)?;
+
+    if trial_present {
+        marker.trial = None;
+        if let Some(generation) = current_after {
+            swap_current(store, generation)?;
+        } else {
+            let warnings = pointer::clear(&store.profile_dir().join(pointer::CURRENT))?;
+            store.record_warnings(warnings);
+        }
+    }
+    marker.safe_mode = if conflict {
+        Some(conflict_record(now, conflict_identity))
+    } else {
+        None
+    };
+    write_marker(store, &marker)?;
+    journal.phase = ChangePhase::Done;
+    write(store, &journal)?;
+    remove(store)?;
+
+    let mut skipped = Vec::new();
+    let activation = if trial_present {
+        if conflict {
+            let available_actions = safe_mode::actions(store, spec, marker.last_good);
+            Some(Activation::SafeMode(SafeMode {
+                reason: SafeModeReason::QuarantineConflict,
+                failed_generation: current_before,
+                last_good: marker.last_good,
+                disabled: conflict_disabled,
+                attempts: 0,
+                available_actions,
+            }))
+        } else if let Some(generation) = current_after {
+            skipped = effective_view(store, generation, &after).map_or_default(|view| view.skipped);
+            Some(Activation::Normal { generation })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let warnings = store.take_warnings();
+    Ok(ActionOutcome {
+        activation,
+        skipped,
+        warnings,
+    })
+}
+
+/// Journals and applies a release decision (`design/47 §6.2–6.3`).
+fn release(
+    store: &mut Store,
+    spec: Option<&GenerationSpec>,
+    id: &PluginId,
+    version: PrefixVersion,
+) -> Result<ActionOutcome, StoreError> {
+    let now = store.now_unix();
+    let Some(inventory) = inventory(store, spec)? else {
+        return Ok(incomplete_outcome(store));
+    };
+    let (base, corrupt) = base_entries(store, &inventory, now)?;
+    if corrupt && base.is_empty() {
+        return Ok(incomplete_outcome(store));
+    }
+    let after = quarantine::without(base.clone(), id, version);
+
+    let mut marker = read_or_reconstruct_marker(store)?;
+    let current = store.current()?;
+    let trial_present = marker.trial.is_some();
+    let had_safe_mode = marker.safe_mode.is_some();
+
+    let mut journal = PendingChange {
+        change_version: 1,
+        kind: ChangeKind::Release,
+        from: None,
+        to: None,
+        plugin: Some(PluginRef {
+            id: id.clone(),
+            version,
+        }),
+        quarantine_before: Some(keys(&base)),
+        quarantine_after: Some(keys(&after)),
+        trial_cancelled: false,
+        current_after: None,
+        phase: ChangePhase::Prepared,
+        created_at_unix: now,
+    };
+    write(store, &journal)?;
+    write_quarantine(store, &after)?;
+    journal.phase = ChangePhase::DecisionWritten;
+    write(store, &journal)?;
+
+    // An explicit action always releases the durable latch, even when the
+    // decision enumerates nothing (`design/47 §5.3`).
+    marker.safe_mode = None;
+    safe_mode::clear_latch(store)?;
+    journal.phase = ChangePhase::Done;
+    write(store, &journal)?;
+    remove(store)?;
+
+    let mut activation = None;
+    let mut skipped = Vec::new();
+    // A trial has priority: release never touches the trial or `current`.
+    if !trial_present
+        && had_safe_mode
+        && let Some(generation) = current
+    {
+        match effective_view(store, generation, &after) {
+            Some(view) if view.conflict => {
+                marker.safe_mode = Some(conflict_record(now, Some(view.identity)));
+                write_marker(store, &marker)?;
+                let available_actions = safe_mode::actions(store, spec, marker.last_good);
+                activation = Some(Activation::SafeMode(SafeMode {
+                    reason: SafeModeReason::QuarantineConflict,
+                    failed_generation: Some(generation),
+                    last_good: marker.last_good,
+                    disabled: view.disabled,
+                    attempts: 0,
+                    available_actions,
+                }));
+            }
+            Some(view) => {
+                skipped = view.skipped;
+                activation = Some(Activation::Normal { generation });
+            }
+            None => {}
+        }
+    }
+    let warnings = store.take_warnings();
+    Ok(ActionOutcome {
+        activation,
+        skipped,
+        warnings,
+    })
 }
 
 /// Resolves the plan without mutating the store.
@@ -549,7 +952,10 @@ fn restore_snapshot(
 }
 
 /// Writes the quarantine decision and verifies the resulting hash.
-fn write_quarantine(store: &Store, entries: &[QuarantineEntry]) -> Result<(), StoreError> {
+pub(crate) fn write_quarantine(
+    store: &Store,
+    entries: &[QuarantineEntry],
+) -> Result<(), StoreError> {
     let expected = quarantine_hash(entries);
     let warnings = quarantine::write(&store.state_dir(), entries)?;
     store.record_warnings(warnings);
@@ -572,7 +978,7 @@ fn swap_current(store: &Store, generation: GenerationId) -> Result<(), StoreErro
 }
 
 /// Reads the marker, reconstructing `last_good` when it was lost.
-fn read_or_reconstruct_marker(store: &Store) -> Result<BootMarker, StoreError> {
+pub(crate) fn read_or_reconstruct_marker(store: &Store) -> Result<BootMarker, StoreError> {
     match read_marker(&store.state_dir().join(BOOT_FILE))? {
         MarkerRead::Present(marker) => Ok(marker),
         MarkerRead::Missing | MarkerRead::Corrupt => {
@@ -657,7 +1063,7 @@ fn valid_keys(keys: &[QuarantineKey]) -> bool {
 }
 
 /// Writes the journal atomically, bounded by the state-file limit.
-fn write(store: &Store, journal: &PendingChange) -> Result<(), StoreError> {
+pub(crate) fn write(store: &Store, journal: &PendingChange) -> Result<(), StoreError> {
     let bytes = serde_json::to_vec(journal).map_err(|_| StoreError::Invariant {
         check: "pending_change_serialize",
     })?;
@@ -690,10 +1096,6 @@ pub(crate) fn replay_on_open(store: &mut Store) -> Result<bool, StoreError> {
     let JournalRead::Present(journal) = read(&store.state_dir())? else {
         return Ok(false);
     };
-    if journal.kind != ChangeKind::Rollback {
-        // `quarantine`/`release`/`disable_third_party` recovery is Task 10.
-        return Ok(false);
-    }
     // A newer `boot.json` is an environmental state, not an error: leave the
     // journal untouched and let `boot` report `SafeMode(VersionTooNew)`
     // (`design/47 §4.1`). `open` never fails or guesses on it.
@@ -706,6 +1108,20 @@ pub(crate) fn replay_on_open(store: &mut Store) -> Result<bool, StoreError> {
         }
         MarkerRead::TooNew(_) => return Ok(false),
     };
+    if journal.kind != ChangeKind::Rollback {
+        // The decision kinds replay before the host resolves the profile, so a
+        // kill between `prepared` and `done` never leaves a mixed decision.
+        return match apply_decision(
+            store,
+            &journal,
+            &mut marker,
+            &mut Vec::new(),
+            store.now_unix(),
+        )? {
+            Replay::Completed => Ok(false),
+            Replay::Corrupt => Ok(true),
+        };
+    }
     if committed(store, &journal, &marker)? {
         remove(store)?;
         return Ok(false);
@@ -827,6 +1243,86 @@ pub(crate) fn apply(
         generation: Some(to),
         plugin: None,
         detail: String::from("pending rollback journal completed"),
+    });
+    Ok(Replay::Completed)
+}
+
+/// Applies a `quarantine`/`release`/`disable_third_party` journal idempotently
+/// and removes it (`design/47 §6.3`).
+///
+/// Recovery writes `quarantine_after` verbatim, then applies `trial_cancelled`
+/// exactly as recorded: `true` cancels the trial and sets `current` to
+/// `current_after` (including `null`), `false` leaves both untouched. A
+/// quarantine that recorded no safe current latches `QuarantineConflict`, so a
+/// kill produces the same durable outcome as a clean run.
+pub(crate) fn apply_decision(
+    store: &mut Store,
+    journal: &PendingChange,
+    marker: &mut BootMarker,
+    recovered: &mut Vec<Recovery>,
+    now: u64,
+) -> Result<Replay, StoreError> {
+    let Some(keys) = journal.quarantine_after.as_ref() else {
+        return Ok(Replay::Corrupt);
+    };
+    // The payload fields have one legal shape per kind (`design/47 §6.2`).
+    // A parseable but inconsistent journal is unknown intent: fail closed
+    // before touching any file.
+    let consistent = match journal.kind {
+        ChangeKind::Release => !journal.trial_cancelled && journal.current_after.is_none(),
+        ChangeKind::DisableThirdParty => journal.current_after.is_none(),
+        ChangeKind::Quarantine => journal.trial_cancelled || journal.current_after.is_none(),
+        ChangeKind::Rollback => true,
+    };
+    if !consistent {
+        return Ok(Replay::Corrupt);
+    }
+    let after = keys_to_entries(keys);
+
+    let already = match quarantine::read(&store.state_dir()) {
+        Ok(entries) => quarantine_hash(&entries) == quarantine_hash(&after),
+        Err(StoreError::CorruptState { .. }) => false,
+        Err(error) => return Err(error),
+    };
+    if !already {
+        write_quarantine(store, &after)?;
+    }
+
+    let current_before = store.current()?;
+    let conflict = journal.kind == ChangeKind::Quarantine
+        && journal.trial_cancelled
+        && journal.current_after.is_none();
+    let conflict_identity = if conflict {
+        journal
+            .from
+            .or(current_before)
+            .and_then(|generation| effective_view(store, generation, &after))
+            .map(|view| view.identity)
+    } else {
+        None
+    };
+
+    if journal.trial_cancelled {
+        marker.trial = None;
+        if let Some(generation) = journal.current_after {
+            swap_current(store, generation)?;
+        } else {
+            let warnings = pointer::clear(&store.profile_dir().join(pointer::CURRENT))?;
+            store.record_warnings(warnings);
+        }
+    }
+    marker.safe_mode = if conflict {
+        Some(conflict_record(now, conflict_identity))
+    } else {
+        None
+    };
+    write_marker(store, marker)?;
+    remove(store)?;
+    recovered.push(Recovery {
+        kind: RecoveryKind::JournalCompleted,
+        generation: journal.current_after.or(journal.to),
+        plugin: journal.plugin.clone(),
+        detail: String::from("pending change journal completed"),
     });
     Ok(Replay::Completed)
 }

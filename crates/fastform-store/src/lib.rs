@@ -70,7 +70,7 @@ pub use manifest::{
     validate_lock_against_manifest, validate_snapshot,
 };
 pub use report::{
-    ActionUnavailable, Activation, AvailableAction, DisabledPlugin, DisabledReason,
+    ActionOutcome, ActionUnavailable, Activation, AvailableAction, DisabledPlugin, DisabledReason,
     DowngradedPlugin, FailureRecord, GenerationIdentity, QuarantineEntry, QuarantineReason,
     Recovery, RecoveryKind, RetryToken, RollbackReport, SafeAction, SafeMode, SkipReason,
     SkippedPlugin, TrialToken,

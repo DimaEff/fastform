@@ -12,7 +12,7 @@ use fastform_api::{PluginId, PluginRef, PrefixVersion};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::error::SafeModeReason;
+use crate::error::{SafeModeReason, StoreWarning};
 use crate::limits::MAX_DETAIL_BYTES;
 use crate::{GenerationId, Hash};
 
@@ -160,6 +160,20 @@ pub struct SkippedPlugin {
     pub plugin: PluginRef,
     /// Why it was skipped.
     pub reason: SkipReason,
+}
+
+/// The result of a journaled quarantine action (`design/47 §1.3`, §5.3).
+///
+/// `activation` names the activation the action changed (for example a trial it
+/// cancelled), or `None` when the action did not move the activation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionOutcome {
+    /// The activation the action changed, if any.
+    pub activation: Option<Activation>,
+    /// Optional plugins the quarantine disabled.
+    pub skipped: Vec<SkippedPlugin>,
+    /// Warnings collected while writing the decision.
+    pub warnings: Vec<StoreWarning>,
 }
 
 /// Why a plugin was skipped.

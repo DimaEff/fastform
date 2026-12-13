@@ -8,10 +8,12 @@ mod support;
 
 use std::path::Path;
 
+use fastform_api::{PluginId, PrefixVersion};
 use fastform_store::{
     Activation, BootInput, BootOptions, BundleEntry, BundleInventory, GenerationId,
-    GenerationManifest, GenerationSpec, Hash, LockSnapshot, Reason, RollbackTarget, SafeMode,
-    SafeModeReason, SourceClass, StoreError, TargetSet, bytes_hash, target_set_hash,
+    GenerationManifest, GenerationPlugin, GenerationSpec, Hash, LockSnapshot, ManifestPlugin,
+    Reason, RollbackTarget, SafeMode, SafeModeReason, SourceClass, Store, StoreError, TargetSet,
+    bytes_hash, target_set_hash,
 };
 use support::{
     DESCRIPTOR_ARTIFACT_HASH, PLUGIN_TREE_HASH, fixture_hash, install_file, open_store,
@@ -361,6 +363,185 @@ fn rollback_plan_to_a_broken_generation_refuses() {
         store.rollback_plan(RollbackTarget::Generation(broken), None),
         Err(StoreError::BrokenGeneration(_) | StoreError::GenerationNotFound(_))
     ));
+}
+
+// ---------------------------------------------------------------------------
+// Task 10: fail-closed release from a corrupt `quarantine.json`.
+// ---------------------------------------------------------------------------
+
+fn plugin_id(text: &str) -> PluginId {
+    PluginId::new(text).expect("plugin id")
+}
+
+fn plugin(text: &str) -> GenerationPlugin {
+    GenerationPlugin {
+        id: plugin_id(text),
+        version: PrefixVersion::new(1, 0, 0),
+        source: SourceClass::File,
+        tier_label: String::from("local"),
+        required: false,
+        enabled: true,
+        api_level: 1,
+        artifact_hash: Hash::from_bytes([0xAA; 32]),
+        tree_hash: Hash::from_bytes([0xBB; 32]),
+        interfaces: Vec::new(),
+        capabilities: Vec::new(),
+        dependencies: Vec::new(),
+        optional_dependencies: Vec::new(),
+        settings_hash: Hash::from_bytes([0xCC; 32]),
+    }
+}
+
+fn seed_plugin_generation(root: &Path, value: u32, plugins: &[GenerationPlugin]) -> GenerationId {
+    let generation = GenerationId::new(value).expect("generation");
+    let dir = root
+        .join("profiles/default/generations")
+        .join(generation.to_string());
+    std::fs::create_dir_all(&dir).expect("generation dir");
+    let manifest = GenerationManifest {
+        gen_version: 1,
+        r#gen: generation,
+        parent_gen: None,
+        created_at: String::from("2026-12-13T00:00:00Z"),
+        host_api: 1,
+        config_hash: Hash::from_bytes([1; 32]),
+        lock_hash: Hash::from_bytes([2; 32]),
+        config_bytes_hash: bytes_hash(b""),
+        lock_bytes_hash: bytes_hash(b""),
+        quarantine_hash: Hash::from_bytes([3; 32]),
+        target_set_hash: target_set_hash(plugins),
+        reason: Reason::Boot,
+        plugins: plugins.iter().map(ManifestPlugin::from).collect(),
+    };
+    std::fs::write(
+        dir.join("generation.toml"),
+        manifest.to_toml().expect("generation toml"),
+    )
+    .expect("generation.toml");
+    std::fs::write(dir.join("config.toml"), b"").expect("config");
+    std::fs::write(dir.join("lock.toml"), b"").expect("lock");
+    generation
+}
+
+fn corrupt_quarantine(root: &Path) {
+    std::fs::write(
+        root.join("profiles/default/state/quarantine.json"),
+        b"not json",
+    )
+    .expect("corrupt quarantine");
+}
+
+fn store_with_corrupt_quarantine_and_generations(ids: &[&str]) -> (tempfile::TempDir, Store) {
+    let root = tempfile::tempdir().expect("tempdir");
+    let store = open_store(root.path(), BundleInventory::empty(), true);
+    let mut first = None;
+    let mut current = None;
+    for (index, id) in ids.iter().enumerate() {
+        let value = u32::try_from(index + 1).expect("generation fits");
+        let generation = seed_plugin_generation(root.path(), value, &[plugin(id)]);
+        first.get_or_insert(generation);
+        current = Some(generation);
+    }
+    let profile = root.path().join("profiles/default");
+    if let Some(current) = current {
+        std::fs::write(profile.join("current"), format!("{current}\n")).expect("current pointer");
+    }
+    if let Some(first) = first {
+        std::fs::write(profile.join("last-good"), format!("{first}\n")).expect("last-good pointer");
+    }
+    corrupt_quarantine(root.path());
+    (root, store)
+}
+
+fn store_with_corrupt_quarantine_and_no_generations() -> (tempfile::TempDir, Store) {
+    let root = tempfile::tempdir().expect("tempdir");
+    let store = open_store(root.path(), BundleInventory::empty(), true);
+    corrupt_quarantine(root.path());
+    (root, store)
+}
+
+fn break_generation(root: &Path, generation: GenerationId) {
+    std::fs::write(
+        root.join("profiles/default/generations")
+            .join(generation.to_string())
+            .join("generation.toml"),
+        b"not toml",
+    )
+    .expect("broken generation");
+}
+
+fn assert_no_quarantine_write(root: &Path) {
+    assert_eq!(
+        std::fs::read(root.join("profiles/default/state/quarantine.json"))
+            .expect("quarantine file"),
+        b"not json",
+        "a refused action must not touch quarantine.json"
+    );
+}
+
+#[test]
+fn corrupt_quarantine_release_one_keeps_others_quarantined() {
+    let (_root, mut store) =
+        store_with_corrupt_quarantine_and_generations(&["com.example.a", "com.example.b"]);
+
+    store
+        .release(
+            Some(&empty_spec()),
+            &plugin_id("com.example.a"),
+            PrefixVersion::new(1, 0, 0),
+        )
+        .expect("release");
+
+    let written = support::read_quarantine_json(&store).expect("quarantine");
+    assert!(!written.iter().any(|entry| entry.id == "com.example.a"));
+    assert!(written.iter().any(|entry| entry.id == "com.example.b"));
+    assert!(!written.is_empty(), "an empty map must not be published");
+}
+
+#[test]
+fn release_without_inventory_refuses() {
+    let (root, mut store) = store_with_corrupt_quarantine_and_no_generations();
+
+    let out = store
+        .release(
+            Some(&empty_spec()),
+            &plugin_id("com.example.a"),
+            PrefixVersion::new(1, 0, 0),
+        )
+        .expect("release");
+
+    assert!(matches!(
+        out.activation,
+        Some(Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::CorruptQuarantine,
+            ..
+        }))
+    ));
+    assert_no_quarantine_write(root.path());
+}
+
+#[test]
+fn release_from_corrupt_refuses_on_partial_inventory() {
+    let (root, mut store) =
+        store_with_corrupt_quarantine_and_generations(&["com.example.a", "com.example.b"]);
+    break_generation(root.path(), GenerationId::new(1).expect("generation"));
+
+    let out = store
+        .release(
+            Some(&empty_spec()),
+            &plugin_id("com.example.a"),
+            PrefixVersion::new(1, 0, 0),
+        )
+        .expect("release");
+
+    assert!(matches!(
+        out.activation,
+        Some(Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::CorruptQuarantine,
+            ..
+        }))
+    ));
+    assert_no_quarantine_write(root.path());
 }
 
 #[test]
