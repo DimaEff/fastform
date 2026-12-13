@@ -766,6 +766,15 @@ red_status = "not-applicable"
 reason = "tooling: gate check"
 
 [[test]]
+path = "xtask/tests/milestone_m3.rs"
+sha256 = "1646cdee9ce8c3b4469b47ef391b7758b73eecbb6a4dd7ed6d21049bb4a7252f"
+kind = "integration"
+invariant = "milestone_m3"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M3 milestone package gates"
+
+[[test]]
 path = "xtask/tests/store_gates.rs"
 sha256 = "ddfc9747b48a4a385807c04f25bbc478f1c5eff681f2fa71e1bcd700c4c7c242"
 kind = "integration"
