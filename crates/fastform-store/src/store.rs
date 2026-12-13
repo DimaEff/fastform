@@ -23,6 +23,7 @@ use crate::limits::{
 };
 use crate::manifest::{GenerationManifest, parse_generation_toml, validate_snapshot};
 use crate::pointer;
+use crate::report::ActivationToken;
 
 /// M3 opens exactly this profile (`design/47 §2.1`).
 const DEFAULT_PROFILE: &str = "default";
@@ -47,6 +48,8 @@ pub struct Store {
     lock: Option<File>,
     read_only: bool,
     journal_corrupt: bool,
+    /// The token of the activation the store returned last (`design/47 §4.4`).
+    expected_activation: Option<ActivationToken>,
     warnings: Mutex<Vec<StoreWarning>>,
 }
 
@@ -104,6 +107,7 @@ impl Store {
             lock: None,
             read_only: false,
             journal_corrupt: false,
+            expected_activation: None,
             warnings: Mutex::new(Vec::new()),
         };
         store.create_layout()?;
@@ -137,6 +141,7 @@ impl Store {
             lock: None,
             read_only: true,
             journal_corrupt: false,
+            expected_activation: None,
             warnings: Mutex::new(Vec::new()),
         };
         store.journal_corrupt = store.read_journal_flag()?;
@@ -232,6 +237,21 @@ impl Store {
             return Err(StoreError::Unsupported { what: "read_only" });
         }
         Ok(())
+    }
+
+    /// Records the activation token that `commit`/`abort` will expect next.
+    pub(crate) fn expect_activation(&mut self, token: ActivationToken) {
+        self.expected_activation = Some(token);
+    }
+
+    /// The token `commit`/`abort` currently expect, if any.
+    pub(crate) fn expected_activation(&self) -> Option<ActivationToken> {
+        self.expected_activation
+    }
+
+    /// Forgets the expected token; the returned activation is consumed.
+    pub(crate) fn clear_activation_expectation(&mut self) {
+        self.expected_activation = None;
     }
 
     /// Records warnings for the next boot report.

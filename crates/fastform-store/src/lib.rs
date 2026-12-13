@@ -42,7 +42,7 @@ mod signature;
 mod store;
 mod tree;
 
-pub use boot::{BootInput, BootOptions, BootReport, Unresolved};
+pub use boot::{ActivationFault, BootInput, BootOptions, BootReport, Unresolved};
 pub use bundle::{BundleEntry, BundleInventory};
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{SafeModeReason, SignatureFault, StoreError, StoreWarning};

@@ -6,13 +6,13 @@ mod support;
 
 use std::path::Path;
 
-use fastform_api::{InterfaceName, InterfaceRef, PluginId, PrefixVersion};
+use fastform_api::{InterfaceName, InterfaceRef, PluginId, PluginRef, PrefixVersion};
 use fastform_store::{
-    Activation, BootInput, BootOptions, BundleEntry, BundleInventory, GenerationId,
-    GenerationManifest, GenerationPlugin, GenerationSpec, Hash, LockSnapshot, ManifestPlugin,
-    OpenOptions, ProfileName, QuarantineEntry, QuarantineReason, Reason, RecoveryKind,
-    SafeModeReason, SourceClass, Store, StoreError, TargetSet, Unresolved, bytes_hash,
-    quarantine_hash, target_set_hash, tree_hash,
+    Activation, ActivationFault, BootInput, BootOptions, BundleEntry, BundleInventory,
+    GenerationId, GenerationIdentity, GenerationManifest, GenerationPlugin, GenerationSpec, Hash,
+    LockSnapshot, ManifestPlugin, OpenOptions, ProfileName, QuarantineEntry, QuarantineReason,
+    Reason, RecoveryKind, SafeModeReason, SourceClass, Store, StoreError, TargetSet, Unresolved,
+    bytes_hash, quarantine_hash, target_set_hash, tree_hash,
 };
 use tempfile::TempDir;
 
@@ -1149,4 +1149,665 @@ fn seed_quarantine_entry(store: &Store, entries: &[QuarantineEntry]) {
 )]
 fn demo_quarantine() -> QuarantineEntry {
     quarantine_entry("com.example.demo", "1.0.0")
+}
+
+// ---------------------------------------------------------------------------
+// Task 7: trial recovery, `commit`, `abort` and Retry tokens.
+// ---------------------------------------------------------------------------
+
+fn plugin_named(id: &str, required: bool, dependencies: &[&str]) -> GenerationPlugin {
+    GenerationPlugin {
+        id: plugin_id(id),
+        version: version(1, 0, 0),
+        source: SourceClass::File,
+        tier_label: String::from("local"),
+        required,
+        enabled: true,
+        api_level: 1,
+        artifact_hash: hash(0xAA),
+        tree_hash: hash(0xBB),
+        interfaces: Vec::new(),
+        capabilities: Vec::new(),
+        dependencies: dependencies
+            .iter()
+            .map(|dependency| PluginRef {
+                id: plugin_id(dependency),
+                version: version(1, 0, 0),
+            })
+            .collect(),
+        optional_dependencies: Vec::new(),
+        settings_hash: hash(0xCC),
+    }
+}
+
+fn write_quarantine_raw(store: &Store, entries: &[QuarantineEntry]) {
+    std::fs::write(
+        store.profile_dir().join("state/quarantine.json"),
+        serde_json::to_vec(entries).expect("quarantine json"),
+    )
+    .expect("quarantine");
+}
+
+fn entry(id: &str, version: &str) -> QuarantineEntry {
+    quarantine_entry(id, version)
+}
+
+fn quarantined_contains(store: &Store, id: &str) -> bool {
+    support::read_quarantine_json(store)
+        .expect("quarantine")
+        .iter()
+        .any(|entry| entry.id == id)
+}
+
+fn activation_attempt(activation: &Activation) -> u8 {
+    match activation {
+        Activation::Trial { attempt, .. } | Activation::Retry { attempt, .. } => *attempt,
+        Activation::SafeMode(safe_mode) => safe_mode.attempts,
+        Activation::FirstRun | Activation::Normal { .. } => 0,
+    }
+}
+
+fn fault_health() -> ActivationFault {
+    ActivationFault::Health {
+        plugin: None,
+        detail: String::from("health check failed"),
+    }
+}
+
+fn fault_health_plugin(id: &str) -> ActivationFault {
+    fault_health_plugin_at(id, version(1, 0, 0))
+}
+
+fn fault_health_plugin_at(id: &str, version: PrefixVersion) -> ActivationFault {
+    ActivationFault::Health {
+        plugin: Some(PluginRef {
+            id: plugin_id(id),
+            version,
+        }),
+        detail: String::from("health check failed"),
+    }
+}
+
+/// Seeds `generation` with `spec`, an optional trial, and the given pointers.
+fn seed_state(
+    store: &Store,
+    generation: GenerationId,
+    spec: &GenerationSpec,
+    current: GenerationId,
+    last_good: Option<GenerationId>,
+    trial_attempt: Option<u8>,
+) {
+    seed_generation(store, generation, spec, spec.target.plugins(), &[]);
+    write_live_snapshot(store, spec);
+    write_current(store, current);
+    if let Some(good) = last_good {
+        write_last_good(store, good);
+    }
+    match trial_attempt {
+        Some(attempt) => write_boot_marker_with_trial(store, last_good, generation, attempt),
+        None => write_boot_marker(store, last_good),
+    }
+}
+
+fn store_with_trial(
+    generation: GenerationId,
+    attempt: u8,
+    current: GenerationId,
+) -> (TempDir, Store) {
+    let (root, store) = installed();
+    seed_state(&store, generation, &spec(), current, None, Some(attempt));
+    (root, store)
+}
+
+fn store_with_current(generation: GenerationId) -> (TempDir, Store) {
+    let (root, store) = installed();
+    seed_state(
+        &store,
+        generation,
+        &spec(),
+        generation,
+        Some(generation),
+        None,
+    );
+    (root, store)
+}
+
+fn bundle_spec() -> GenerationSpec {
+    spec_with(
+        vec![descriptor_plugin(fixture_hash(DESCRIPTOR_TREE_HASH))],
+        hash(0x31),
+        b"[general]\n",
+    )
+}
+
+fn store_with_bundle_current() -> (TempDir, Store, GenerationId) {
+    let root = tempfile::tempdir().expect("tempdir");
+    let bundle = BundleInventory::new([(
+        plugin_id("com.fastform.descriptor"),
+        BundleEntry {
+            version: version(0, 1, 0),
+            api_level: 1,
+            tree_hash: fixture_hash(DESCRIPTOR_TREE_HASH),
+            artifact_hash: fixture_hash(DESCRIPTOR_ARTIFACT_HASH),
+        },
+    )]);
+    let mut store = open(root.path(), bundle);
+    install_file(&mut store, "descriptor.tar.zst", SourceClass::Builtin).expect("descriptor");
+    let generation = gid(1);
+    seed_state(
+        &store,
+        generation,
+        &bundle_spec(),
+        generation,
+        Some(generation),
+        None,
+    );
+    (root, store, generation)
+}
+
+fn store_with_trial_quarantined_required() -> (TempDir, Store, GenerationId) {
+    let (root, store) = installed();
+    let quaranined = plugin_named("com.example.thirdparty", true, &[]);
+    let spec = spec_with(vec![plugin(), quaranined], hash(0x11), b"[general]\n");
+    let generation = gid(2);
+    seed_state(&store, generation, &spec, generation, None, Some(0));
+    write_quarantine_raw(&store, &[entry("com.example.thirdparty", "1.0.0")]);
+    (root, store, generation)
+}
+
+fn store_with_trial_required_dependent_conflict() -> (TempDir, Store) {
+    let (root, store) = installed();
+    let dependency = plugin_named("com.example.dep", false, &[]);
+    let dependent = plugin_named("com.example.dependent", true, &["com.example.dep"]);
+    let spec = spec_with(vec![dependency, dependent], hash(0x11), b"[general]\n");
+    seed_state(&store, gid(2), &spec, gid(2), None, Some(0));
+    write_quarantine_raw(&store, &[entry("com.example.dep", "1.0.0")]);
+    (root, store)
+}
+
+fn store_with_trial_optional_quarantined_plugin() -> (TempDir, Store) {
+    let (root, store) = installed();
+    let optional = plugin_named("com.example.optional", false, &[]);
+    let spec = spec_with(vec![plugin(), optional], hash(0x11), b"[general]\n");
+    seed_state(&store, gid(2), &spec, gid(2), None, Some(0));
+    write_quarantine_raw(&store, &[entry("com.example.optional", "1.0.0")]);
+    (root, store)
+}
+
+/// A trial target that is structurally broken, plus a quarantine conflict on
+/// the last-good fallback candidate.
+fn store_with_broken_trial_and_quarantine_conflict() -> (TempDir, Store) {
+    let (root, store) = installed();
+    let spec = spec();
+    seed_generation(&store, gid(1), &spec, spec.target.plugins(), &[]);
+    seed_generation(&store, gid(2), &spec, spec.target.plugins(), &[]);
+    std::fs::write(
+        store
+            .profile_dir()
+            .join("generations/000002/generation.toml"),
+        b"not toml",
+    )
+    .expect("corrupt trial target");
+    write_live_snapshot(&store, &spec);
+    write_current(&store, gid(2));
+    write_last_good(&store, gid(1));
+    write_boot_marker_with_trial(&store, Some(gid(1)), gid(2), 0);
+    write_quarantine_raw(&store, &[entry("com.example.demo", "1.0.0")]);
+    (root, store)
+}
+
+/// Seeds a generation whose required plugin depends on a non-required one.
+fn store_with_required_dependent(generation: GenerationId) -> (TempDir, Store) {
+    let (root, store) = installed();
+    let dependency = plugin_named("com.example.dep", false, &[]);
+    let dependent = plugin_named("com.example.dependent", true, &["com.example.dep"]);
+    let spec = spec_with(vec![dependency, dependent], hash(0x11), b"[general]\n");
+    seed_state(&store, generation, &spec, generation, None, None);
+    (root, store)
+}
+
+fn write_boot_marker_with_safe_mode(
+    store: &Store,
+    last_good: Option<GenerationId>,
+    identity: GenerationIdentity,
+    reason: &str,
+) {
+    let marker = serde_json::json!({
+        "boot_version": 1,
+        "trial": null,
+        "last_good": last_good.map(GenerationId::get),
+        "safe_mode": {
+            "reason": reason,
+            "since_unix": 1_790_000_000u64,
+            "source": "automatic",
+            "failed_identity": serde_json::to_value(identity).expect("identity json"),
+            "attempts": 0
+        },
+        "last_failure": null
+    });
+    std::fs::write(
+        store.profile_dir().join("state/boot.json"),
+        serde_json::to_vec(&marker).expect("marker json"),
+    )
+    .expect("boot marker");
+}
+
+#[test]
+fn trial_recovery_repairs_current_and_returns_attempt_plus_one() {
+    let (_root, mut store) = store_with_trial(gid(2), 0, gid(1));
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(report.activation, Activation::Trial { generation, attempt: 1, .. } if generation == gid(2)),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(store.current().expect("current"), Some(gid(2)));
+}
+
+#[test]
+fn trial_recovery_applies_current_quarantine() {
+    let (_root, mut store, target) = store_with_trial_quarantined_required();
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::QuarantineConflict,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(store.current().expect("current"), Some(target));
+}
+
+#[test]
+fn required_dependent_of_quarantined_conflicts() {
+    let (_root, mut store) = store_with_trial_required_dependent_conflict();
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::QuarantineConflict,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+}
+
+#[test]
+fn commit_after_trial_is_idempotent_and_sets_last_good() {
+    let (_root, mut store) = store_with_trial(gid(2), 0, gid(2));
+    let activation = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+
+    assert_eq!(
+        store.commit(&activation).expect("commit"),
+        Activation::Normal { generation: gid(2) }
+    );
+    assert_eq!(
+        store.commit(&activation).expect("idempotent commit"),
+        Activation::Normal { generation: gid(2) }
+    );
+    assert_eq!(store.last_good().expect("last good"), Some(gid(2)));
+}
+
+#[test]
+fn abort_builtin_failure_not_auto_quarantined() {
+    let (_root, mut store, generation) = store_with_bundle_current();
+    let normal = Activation::Normal { generation };
+    let fault = fault_health_plugin_at("com.fastform.descriptor", version(0, 1, 0));
+
+    let retry = store.abort(&normal, fault.clone()).expect("first abort");
+    let _safe = store.abort(&retry, fault).expect("second abort");
+
+    assert_eq!(
+        support::read_quarantine_json(&store).expect("quarantine"),
+        Vec::new()
+    );
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&bundle_spec()))
+        .expect("boot");
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+}
+
+#[test]
+fn abort_auto_quarantine_keeps_trial_evidence() {
+    let (_root, mut store) = store_with_current(gid(2));
+    let normal = Activation::Normal { generation: gid(2) };
+
+    let retry = store
+        .abort(&normal, fault_health_plugin("com.example.demo"))
+        .expect("first abort");
+    let safe = store
+        .abort(&retry, fault_health_plugin("com.example.demo"))
+        .expect("second abort");
+
+    assert!(
+        matches!(
+            safe,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                attempts: 2,
+                ..
+            })
+        ),
+        "{safe:?}"
+    );
+    assert_eq!(support::trial_attempt_json(&store).expect("trial"), 2);
+    assert!(quarantined_contains(&store, "com.example.demo"));
+    assert_eq!(store.current().expect("current"), Some(gid(2)));
+
+    // The latch identity is computed under the quarantine that auto-quarantine
+    // just applied, so the next boot with the same set stays in safe mode (F9).
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                attempts: 2,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+}
+
+#[test]
+fn abort_auto_quarantine_unions_user_entries() {
+    let (_root, mut store) = store_with_current(gid(2));
+    write_quarantine_raw(&store, &[entry("com.example.other", "1.0.0")]);
+    let normal = Activation::Normal { generation: gid(2) };
+
+    let retry = store
+        .abort(&normal, fault_health_plugin("com.example.demo"))
+        .expect("first abort");
+    store
+        .abort(&retry, fault_health_plugin("com.example.demo"))
+        .expect("second abort");
+
+    let entries = support::read_quarantine_json(&store).expect("quarantine");
+    assert!(entries.iter().any(|entry| entry.id == "com.example.other"));
+    assert!(entries.iter().any(|entry| entry.id == "com.example.demo"));
+    assert_eq!(entries.len(), 2);
+}
+
+#[test]
+fn broken_trial_fallback_applies_current_quarantine() {
+    let (_root, mut store) = store_with_broken_trial_and_quarantine_conflict();
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::QuarantineConflict,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert_ne!(
+        store.current().expect("current"),
+        store.last_good().expect("last good")
+    );
+}
+
+#[test]
+fn trial_conflict_only_required_plugins() {
+    let (_root, mut store) = store_with_trial_optional_quarantined_plugin();
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::Trial { .. } | Activation::Normal { .. }
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|skipped| skipped.plugin.id.as_str() == "com.example.optional")
+    );
+}
+
+#[test]
+fn commit_rechecks_quarantine() {
+    let (_root, mut store) = store_with_trial(gid(2), 0, gid(2));
+    let trial = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+    write_quarantine_raw(&store, &[entry("com.example.demo", "1.0.0")]);
+
+    let result = store.commit(&trial).expect("commit");
+
+    assert!(
+        matches!(
+            result,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::QuarantineConflict,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    assert_ne!(store.last_good().expect("last good"), Some(gid(2)));
+}
+
+#[test]
+fn commit_rechecks_required_dependents() {
+    // The fixtures contain one verifiable third-party plugin, so boot cannot
+    // prepare an arbitrary dependency edge. `abort(Normal)` yields a genuine
+    // Retry activation for the dependent generation without running prepare.
+    let (_root, mut store) = store_with_required_dependent(gid(2));
+    let retry = store
+        .abort(&Activation::Normal { generation: gid(2) }, fault_health())
+        .expect("abort");
+    assert_eq!(activation_attempt(&retry), 1);
+    write_quarantine_raw(&store, &[entry("com.example.dep", "1.0.0")]);
+
+    let result = store.commit(&retry).expect("commit");
+
+    assert!(
+        matches!(
+            result,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::QuarantineConflict,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    assert_ne!(store.last_good().expect("last good"), Some(gid(2)));
+}
+
+#[test]
+fn attempt_255_enters_safe_mode() {
+    let (_root, mut store) = store_with_trial(gid(2), 255, gid(2));
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                attempts: 255,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(support::trial_evidence_json(&store).is_some());
+}
+
+#[test]
+fn abort_twice_same_attempt_is_noop() {
+    let (_root, mut store) = store_with_current(gid(2));
+    let normal = Activation::Normal { generation: gid(2) };
+
+    let retry = store.abort(&normal, fault_health()).expect("first abort");
+    let again = store
+        .abort(&normal, fault_health())
+        .expect("repeated abort");
+
+    assert_eq!(activation_attempt(&retry), 1);
+    assert_eq!(activation_attempt(&again), 1);
+}
+
+#[test]
+fn two_in_process_failures_reach_safe_mode() {
+    let (_root, mut store) = store_with_current(gid(2));
+    let normal = Activation::Normal { generation: gid(2) };
+
+    let retry = store.abort(&normal, fault_health()).expect("first abort");
+    let safe = store.abort(&retry, fault_health()).expect("second abort");
+
+    assert!(
+        matches!(
+            safe,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                attempts: 2,
+                ..
+            })
+        ),
+        "{safe:?}"
+    );
+}
+
+#[test]
+fn kill_at_abort_counter_advances_exactly_once() {
+    let (_root, mut store) = store_with_current(gid(2));
+    let normal = Activation::Normal { generation: gid(2) };
+
+    store.abort(&normal, fault_health()).expect("first abort");
+    assert_eq!(support::trial_attempt_json(&store).expect("trial"), 1);
+    store
+        .abort(&normal, fault_health())
+        .expect("replayed abort");
+    assert_eq!(support::trial_attempt_json(&store).expect("trial"), 1);
+}
+
+#[test]
+fn abort_normal_twice_does_not_reset_counter() {
+    let (_root, mut store) = store_with_current(gid(2));
+    let normal = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+    assert_eq!(normal, Activation::Normal { generation: gid(2) });
+
+    let first = store.abort(&normal, fault_health()).expect("first abort");
+    let second = store.abort(&normal, fault_health()).expect("second abort");
+
+    assert_eq!(activation_attempt(&first), 1);
+    assert_eq!(activation_attempt(&second), 1);
+}
+
+#[test]
+fn abort_normal_with_existing_trial_is_noop() {
+    let (_root, mut store) = store_with_trial(gid(2), 1, gid(2));
+    let normal = Activation::Normal { generation: gid(2) };
+
+    let got = store.abort(&normal, fault_health()).expect("abort");
+
+    assert_eq!(activation_attempt(&got), 1);
+}
+
+#[test]
+fn commit_normal_is_noop_only_with_matching_last_good() {
+    let (_root, mut store) = store_with_current(gid(2));
+    let normal = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+
+    assert_eq!(
+        store.commit(&normal).expect("commit normal"),
+        Activation::Normal { generation: gid(2) }
+    );
+    assert!(matches!(
+        store.commit(&Activation::Normal { generation: gid(3) }),
+        Err(StoreError::InvalidArgument { what: "activation" })
+    ));
+}
+
+#[test]
+fn commit_same_identity_latch_returns_safe_mode_required_and_writes_nothing() {
+    let (_root, mut store) = store_with_current(gid(2));
+    let spec = spec();
+    let identity = GenerationIdentity {
+        config_hash: spec.config_hash,
+        lock_hash: spec.lock_hash,
+        target_set_hash: target_set_hash(spec.target.plugins()),
+        quarantine_hash: quarantine_hash(&[]),
+    };
+    write_boot_marker_with_safe_mode(&store, Some(gid(2)), identity, "crash_loop");
+
+    let normal = Activation::Normal { generation: gid(2) };
+    let retry = store.abort(&normal, fault_health()).expect("abort");
+    let marker = store.profile_dir().join("state/boot.json");
+    let before = std::fs::read(&marker).expect("marker before");
+
+    let result = store.commit(&retry);
+
+    assert!(
+        matches!(
+            result,
+            Err(StoreError::SafeModeRequired {
+                reason: SafeModeReason::CrashLoop
+            })
+        ),
+        "{result:?}"
+    );
+    let after = std::fs::read(&marker).expect("marker after");
+    assert_eq!(before, after, "a refused commit must not mutate boot.json");
+    assert_eq!(store.last_good().expect("last good"), Some(gid(2)));
 }

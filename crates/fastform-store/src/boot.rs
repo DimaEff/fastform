@@ -17,7 +17,7 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fastform_api::PluginId;
+use fastform_api::{PluginId, PluginRef};
 use serde::{Deserialize, Serialize};
 
 use crate::StoreError;
@@ -35,9 +35,9 @@ use crate::manifest::{
 use crate::pointer;
 use crate::quarantine;
 use crate::report::{
-    ActionUnavailable, Activation, AvailableAction, DisabledPlugin, FailureRecord,
-    GenerationIdentity, QuarantineEntry, Recovery, RecoveryKind, SafeAction, SafeMode,
-    SafeModeRecord, SafeModeSource, SkipReason, SkippedPlugin, TrialToken,
+    ActionUnavailable, Activation, ActivationToken, AvailableAction, DisabledPlugin, FailureRecord,
+    GenerationIdentity, QuarantineEntry, QuarantineReason, Recovery, RecoveryKind, RetryToken,
+    SafeAction, SafeMode, SafeModeRecord, SafeModeSource, SkipReason, SkippedPlugin, TrialToken,
 };
 use crate::signature::{SignaturePolicy, TrustStore};
 use crate::store::Store;
@@ -115,6 +115,38 @@ pub struct BootReport {
     pub available_actions: Vec<AvailableAction>,
     /// A rollback report, when boot completed one.
     pub rollback: Option<crate::RollbackReport>,
+}
+
+/// Why the host aborted an activation (`design/47 §4.4`).
+///
+/// The fault is recorded as `last_failure` and, once the trial is exhausted,
+/// drives the automatic quarantine of a non-builtin plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActivationFault {
+    /// A plugin failed to load.
+    Load {
+        /// The plugin that failed.
+        plugin: PluginRef,
+        /// Bounded human-readable detail.
+        detail: String,
+    },
+    /// A health check failed.
+    Health {
+        /// The plugin the failure is attributed to, if any.
+        plugin: Option<PluginRef>,
+        /// Bounded human-readable detail.
+        detail: String,
+    },
+    /// Activation timed out.
+    Timeout {
+        /// The plugin the timeout is attributed to, if any.
+        plugin: Option<PluginRef>,
+    },
+    /// A host-side failure with no plugin attribution.
+    Host {
+        /// Bounded human-readable detail.
+        detail: String,
+    },
 }
 
 /// The persisted crash counter and current trial (`design/47 §5.2`).
@@ -242,6 +274,570 @@ impl Store {
         report.warnings.extend(self.take_warnings());
         Ok(report)
     }
+
+    /// Commits the activation the store returned last (`design/47 §4.3`).
+    ///
+    /// On success the trial is cleared, `last_good` is durably pointed at the
+    /// target and the safe-mode latch is released unless it was written for the
+    /// same identity. A repeated commit of a consumed activation is idempotent.
+    /// A quarantine recorded after activation is rechecked first; if it breaks
+    /// the required target set, the store durably enters safe mode with
+    /// [`SafeModeReason::QuarantineConflict`] instead of committing.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidArgument`] for an activation `commit` cannot take,
+    /// [`StoreError::Invariant`] for a token or trial that does not match the
+    /// durable state, [`StoreError::SafeModeRequired`] when the latch names the
+    /// same identity, and [`StoreError::Io`] when state cannot be read or
+    /// written.
+    pub fn commit(&mut self, activation: &Activation) -> Result<Activation, StoreError> {
+        self.require_writable()?;
+        commit(self, activation)
+    }
+
+    /// Records an activation failure and applies the crash counter
+    /// (`design/47 §4.4`).
+    ///
+    /// A `Normal` activation first materializes a durable trial at attempt `0`;
+    /// a repeated `Normal` with an existing trial is a no-op that returns the
+    /// saved activation. A `Trial`/`Retry` activation must carry the token the
+    /// store minted; a stale token is a no-op. Below [`MAX_ATTEMPTS`] the
+    /// counter advances by exactly one and the store returns
+    /// [`Activation::Retry`]; at the threshold it durably enters
+    /// [`SafeModeReason::CrashLoop`], keeping the trial as evidence and
+    /// auto-quarantining a named non-builtin plugin.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidArgument`] for an activation `abort` cannot take,
+    /// [`StoreError::Invariant`] when the durable trial does not match the
+    /// activation's generation, and [`StoreError::Io`] when state cannot be
+    /// read or written.
+    pub fn abort(
+        &mut self,
+        activation: &Activation,
+        fault: ActivationFault,
+    ) -> Result<Activation, StoreError> {
+        self.require_writable()?;
+        abort(self, activation, fault)
+    }
+}
+
+/// Validates and performs a commit (`design/47 §4.3`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered commit checklist from design/47 §4.3"
+)]
+fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, StoreError> {
+    let target = match activation {
+        Activation::Trial {
+            generation, token, ..
+        } => {
+            if !expects_trial(store, *token) {
+                return commit_stale(store, *generation);
+            }
+            *generation
+        }
+        Activation::Retry {
+            generation, token, ..
+        } => {
+            if !expects_retry(store, *token) {
+                return commit_stale(store, *generation);
+            }
+            *generation
+        }
+        Activation::Normal { generation } => {
+            let marker = require_marker(store)?;
+            if marker.last_good == Some(*generation) && marker.trial.is_none() {
+                return Ok(Activation::Normal {
+                    generation: *generation,
+                });
+            }
+            return Err(StoreError::InvalidArgument { what: "activation" });
+        }
+        Activation::FirstRun | Activation::SafeMode(_) => {
+            return Err(StoreError::InvalidArgument { what: "activation" });
+        }
+    };
+
+    // Step 2: the durable trial must describe this target.
+    let mut marker = require_marker(store)?;
+    let Some(trial) = marker.trial.as_ref() else {
+        // A consumed activation whose trial is already gone is idempotent when
+        // the target is the durable last-good.
+        if marker.last_good == Some(target) {
+            store.clear_activation_expectation();
+            return Ok(Activation::Normal { generation: target });
+        }
+        return Err(StoreError::Invariant {
+            check: "commit_trial",
+        });
+    };
+    if trial.target_gen != target {
+        return Err(StoreError::Invariant {
+            check: "commit_trial",
+        });
+    }
+
+    // Step 3: boot/abort already swapped `current`; this is an assertion.
+    if store.current()? != Some(target) {
+        return Err(StoreError::Invariant {
+            check: "commit_current",
+        });
+    }
+
+    // Step 4: a quarantine recorded after activation must not silently leave a
+    // required plugin disabled in the generation we are about to commit.
+    let manifest = store.load_generation(target)?;
+    let plugins: Vec<GenerationPlugin> = manifest
+        .plugins
+        .iter()
+        .map(GenerationPlugin::from)
+        .collect();
+    let entries = match quarantine::read(&store.state_dir()) {
+        Ok(entries) => entries,
+        Err(StoreError::CorruptState { .. }) => {
+            // Fail closed. The trial stays untouched as evidence; the latch is
+            // keyed to the synthetic fail-closed target so the next boot with
+            // the same corrupt file stays in safe mode.
+            let now = store.now_unix();
+            let synthetic = quarantine::fail_closed(&plugins, now);
+            let effective = quarantine::apply(&plugins, &synthetic);
+            marker.safe_mode = Some(SafeModeRecord {
+                reason: SafeModeReason::CorruptQuarantine,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity: Some(identity_of(&manifest, &effective.plugins, &synthetic)),
+                attempts: 0,
+            });
+            write_marker(store, &marker)?;
+            store.clear_activation_expectation();
+            return Ok(Activation::SafeMode(safe_mode(
+                store,
+                None,
+                SafeModeReason::CorruptQuarantine,
+                Some(target),
+                marker.last_good,
+                effective.disabled,
+                0,
+            )));
+        }
+        Err(error) => return Err(error),
+    };
+    let effective = quarantine::apply(&plugins, &entries);
+    if effective.conflict {
+        // Do not commit the trial or write `last_good`; the trial remains as
+        // evidence and the durable latch blocks the next boot.
+        marker.safe_mode = Some(SafeModeRecord {
+            reason: SafeModeReason::QuarantineConflict,
+            since_unix: store.now_unix(),
+            source: SafeModeSource::Automatic,
+            failed_identity: Some(identity_of(&manifest, &effective.plugins, &entries)),
+            attempts: 0,
+        });
+        write_marker(store, &marker)?;
+        store.clear_activation_expectation();
+        return Ok(Activation::SafeMode(safe_mode(
+            store,
+            None,
+            SafeModeReason::QuarantineConflict,
+            Some(target),
+            marker.last_good,
+            effective.disabled,
+            0,
+        )));
+    }
+    let identity = identity_of(&manifest, &effective.plugins, &entries);
+
+    // Step 5: a latch for the same identity means the profile still needs
+    // safe mode; refuse before mutating the marker.
+    if let Some(record) = marker.safe_mode
+        && record.failed_identity == Some(identity)
+    {
+        return Err(StoreError::SafeModeRequired {
+            reason: record.reason,
+        });
+    }
+
+    // Step 6: fix the durable marker, then the pointer.
+    marker.trial = None;
+    marker.last_good = Some(target);
+    marker.safe_mode = None;
+    marker.last_failure = None;
+    write_marker(store, &marker)?;
+    write_last_good(store, Some(target))?;
+
+    // Step 8: a pending change aimed at this target is now complete.
+    remove_committed_journal(store, target)?;
+
+    store.clear_activation_expectation();
+    Ok(Activation::Normal { generation: target })
+}
+
+/// Documents that the token is consumed and the target already last-good.
+fn commit_stale(store: &Store, target: GenerationId) -> Result<Activation, StoreError> {
+    let marker = require_marker(store)?;
+    if marker.last_good == Some(target) && marker.trial.is_none() {
+        return Ok(Activation::Normal { generation: target });
+    }
+    Err(StoreError::Invariant {
+        check: "commit_token",
+    })
+}
+
+/// Validates and performs an abort (`design/47 §4.4`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered abort checklist from design/47 §4.4"
+)]
+fn abort(
+    store: &mut Store,
+    activation: &Activation,
+    fault: ActivationFault,
+) -> Result<Activation, StoreError> {
+    let now = store.now_unix();
+    let mut marker = require_marker(store)?;
+    let (target, attempt) = match activation {
+        Activation::Normal { generation } => {
+            if store.current()? != Some(*generation) {
+                return Err(StoreError::Invariant {
+                    check: "abort_current",
+                });
+            }
+            if marker
+                .trial
+                .as_ref()
+                .is_some_and(|trial| trial.target_gen == *generation)
+            {
+                // A trial for this generation already exists: return the saved
+                // activation without resetting the counter (`design/47 §4.4`).
+                return saved_activation(store, &marker, *generation);
+            }
+            // `abort(Normal)` starts a durable trial before counting the
+            // failure, so a kill before the counter write is recoverable.
+            marker.trial = Some(Trial {
+                target_gen: *generation,
+                attempt: 0,
+                max_attempts: MAX_ATTEMPTS,
+                started_at_unix: now,
+                cause: TrialCause::Boot,
+                boot_nonce: next_nonce(store),
+            });
+            write_marker(store, &marker)?;
+            (*generation, 0)
+        }
+        Activation::Trial {
+            generation, token, ..
+        } => {
+            if !expects_trial(store, *token) {
+                return saved_activation(store, &marker, *generation);
+            }
+            let Some(trial) = marker.trial.as_ref() else {
+                return saved_activation(store, &marker, *generation);
+            };
+            if trial.target_gen != *generation {
+                return Err(StoreError::Invariant {
+                    check: "abort_trial_target",
+                });
+            }
+            (*generation, trial.attempt)
+        }
+        Activation::Retry {
+            generation, token, ..
+        } => {
+            if !expects_retry(store, *token) {
+                return saved_activation(store, &marker, *generation);
+            }
+            let Some(trial) = marker.trial.as_ref() else {
+                return saved_activation(store, &marker, *generation);
+            };
+            if trial.target_gen != *generation {
+                return Err(StoreError::Invariant {
+                    check: "abort_trial_target",
+                });
+            }
+            (*generation, trial.attempt)
+        }
+        Activation::FirstRun | Activation::SafeMode(_) => {
+            return Err(StoreError::InvalidArgument { what: "activation" });
+        }
+    };
+
+    let failed = attempt.saturating_add(1);
+    let (code, plugin, detail) = fault_parts(fault);
+    marker.last_failure = Some(FailureRecord {
+        code,
+        plugin: plugin.clone(),
+        generation: Some(target),
+        attempts: failed,
+        detail: bounded(&detail),
+        at_unix: now,
+        at: store.now_rfc3339(),
+    });
+
+    if failed >= MAX_ATTEMPTS {
+        // Step 5a: auto-quarantine a named non-builtin plugin before the
+        // marker write, unioning the user's decisions and keeping the trial.
+        if let Some(plugin) = plugin.as_ref()
+            && is_non_builtin(store, target, plugin)
+        {
+            auto_quarantine(store, plugin, failed, now)?;
+        }
+
+        // Step 5b–5c: the trial stays as evidence; the identity is computed
+        // under the quarantine that now applies.
+        let (identity, disabled) = effective_for_abort(store, target);
+        let mut trial = marker.trial.clone().unwrap_or(Trial {
+            target_gen: target,
+            attempt: 0,
+            max_attempts: MAX_ATTEMPTS,
+            started_at_unix: now,
+            cause: TrialCause::Boot,
+            boot_nonce: next_nonce(store),
+        });
+        trial.attempt = failed;
+        marker.trial = Some(trial);
+        marker.safe_mode = Some(SafeModeRecord {
+            reason: SafeModeReason::CrashLoop,
+            since_unix: now,
+            source: SafeModeSource::Automatic,
+            failed_identity: identity,
+            attempts: failed,
+        });
+        write_marker(store, &marker)?;
+        store.clear_activation_expectation();
+        return Ok(Activation::SafeMode(safe_mode(
+            store,
+            None,
+            SafeModeReason::CrashLoop,
+            Some(target),
+            marker.last_good,
+            disabled,
+            failed,
+        )));
+    }
+
+    // Step 6: advance the counter and mint the retry capability.
+    let mut trial = marker.trial.clone().unwrap_or(Trial {
+        target_gen: target,
+        attempt: 0,
+        max_attempts: MAX_ATTEMPTS,
+        started_at_unix: now,
+        cause: TrialCause::Boot,
+        boot_nonce: next_nonce(store),
+    });
+    trial.attempt = failed;
+    trial.boot_nonce = next_nonce(store);
+    marker.trial = Some(trial);
+    write_marker(store, &marker)?;
+    let token = RetryToken::mint();
+    store.expect_activation(ActivationToken::Retry(token));
+    Ok(Activation::Retry {
+        generation: target,
+        attempt: failed,
+        max_attempts: MAX_ATTEMPTS,
+        token,
+    })
+}
+
+/// The saved activation a repeated/stale `abort` returns without a write.
+fn saved_activation(
+    store: &mut Store,
+    marker: &BootMarker,
+    generation: GenerationId,
+) -> Result<Activation, StoreError> {
+    if let Some(record) = marker.safe_mode {
+        store.clear_activation_expectation();
+        return Ok(Activation::SafeMode(safe_mode(
+            store,
+            None,
+            record.reason,
+            Some(generation),
+            marker.last_good,
+            Vec::new(),
+            record.attempts,
+        )));
+    }
+    let Some(trial) = marker.trial.as_ref() else {
+        // The activation was already committed: the stale abort is a no-op.
+        if marker.last_good == Some(generation) {
+            return Ok(Activation::Normal { generation });
+        }
+        return Err(StoreError::Invariant {
+            check: "abort_without_trial",
+        });
+    };
+    if trial.target_gen != generation {
+        return Err(StoreError::Invariant {
+            check: "abort_trial_target",
+        });
+    }
+    let token = RetryToken::mint();
+    store.expect_activation(ActivationToken::Retry(token));
+    Ok(Activation::Retry {
+        generation,
+        attempt: trial.attempt,
+        max_attempts: normalized_attempts(trial.max_attempts),
+        token,
+    })
+}
+
+/// True when `token` is the trial token the store minted last.
+fn expects_trial(store: &Store, token: TrialToken) -> bool {
+    store.expected_activation() == Some(ActivationToken::Trial(token))
+}
+
+/// True when `token` is the retry token the store minted last.
+fn expects_retry(store: &Store, token: RetryToken) -> bool {
+    store.expected_activation() == Some(ActivationToken::Retry(token))
+}
+
+/// Reads the durable marker, requiring it to exist in a usable form.
+fn require_marker(store: &Store) -> Result<BootMarker, StoreError> {
+    match read_marker(&store.state_dir().join(BOOT_FILE))? {
+        MarkerRead::Present(marker) => Ok(marker),
+        MarkerRead::Missing | MarkerRead::Corrupt | MarkerRead::TooNew(_) => {
+            Err(StoreError::Invariant {
+                check: "boot_marker",
+            })
+        }
+    }
+}
+
+/// The failure code, plugin attribution and detail of a fault.
+fn fault_parts(fault: ActivationFault) -> (&'static str, Option<PluginRef>, String) {
+    match fault {
+        ActivationFault::Load { plugin, detail } => ("store.activation.load", Some(plugin), detail),
+        ActivationFault::Health { plugin, detail } => ("store.activation.health", plugin, detail),
+        ActivationFault::Timeout { plugin } => (
+            "store.activation.timeout",
+            plugin,
+            String::from("activation timed out"),
+        ),
+        ActivationFault::Host { detail } => ("store.activation.host", None, detail),
+    }
+}
+
+/// Whether the named plugin exists in the target and is not builtin.
+///
+/// An unknown plugin is never quarantined: its provenance cannot be proven, so
+/// the conservative answer keeps the user's decision set untouched.
+fn is_non_builtin(store: &Store, target: GenerationId, plugin: &PluginRef) -> bool {
+    let Ok(manifest) = store.load_generation(target) else {
+        return false;
+    };
+    manifest
+        .plugins
+        .iter()
+        .find(|candidate| candidate.id == plugin.id && candidate.version == plugin.version)
+        .is_some_and(|candidate| !matches!(candidate.source, SourceClass::Builtin))
+}
+
+/// Adds the automatic quarantine record for `plugin`, unioning existing ones.
+fn auto_quarantine(
+    store: &mut Store,
+    plugin: &PluginRef,
+    failures: u8,
+    now: u64,
+) -> Result<(), StoreError> {
+    let entries = match quarantine::read(&store.state_dir()) {
+        Ok(entries) => entries,
+        Err(StoreError::CorruptState { .. }) => {
+            // Fail closed: leave the corrupt decision untouched. The next boot
+            // turns it into SafeMode(CorruptQuarantine).
+            store.record_warnings(vec![StoreWarning::new(
+                "store.quarantine_corrupt",
+                "quarantine.json is corrupt; automatic quarantine was skipped",
+            )]);
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let entries = quarantine::with_entry(
+        entries,
+        QuarantineEntry {
+            id: plugin.id.clone(),
+            version: plugin.version,
+            reason: QuarantineReason::ActivationFailed,
+            first_seen_at_unix: now,
+            failures: u32::from(failures),
+        },
+    );
+    let warnings = quarantine::write(&store.state_dir(), &entries)?;
+    store.record_warnings(warnings);
+    Ok(())
+}
+
+/// The identity and disabled set of the target under the current quarantine.
+fn effective_for_abort(
+    store: &Store,
+    target: GenerationId,
+) -> (Option<GenerationIdentity>, Vec<DisabledPlugin>) {
+    let Ok(manifest) = store.load_generation(target) else {
+        return (None, Vec::new());
+    };
+    let plugins: Vec<GenerationPlugin> = manifest
+        .plugins
+        .iter()
+        .map(GenerationPlugin::from)
+        .collect();
+    let Ok(entries) = quarantine::read(&store.state_dir()) else {
+        return (None, Vec::new());
+    };
+    let effective = quarantine::apply(&plugins, &entries);
+    (
+        Some(identity_of(&manifest, &effective.plugins, &entries)),
+        effective.disabled,
+    )
+}
+
+/// A trial's `max_attempts` clamped to the documented range.
+fn normalized_attempts(value: u8) -> u8 {
+    if (1..=8).contains(&value) {
+        value
+    } else {
+        MAX_ATTEMPTS
+    }
+}
+
+/// Truncates a detail to the documented byte ceiling.
+fn bounded(detail: &str) -> String {
+    detail.chars().take(crate::MAX_DETAIL_BYTES).collect()
+}
+
+/// Removes `pending-change.json` when its target is now committed.
+///
+/// A malformed or unreadable journal is left for boot to fail closed on; only a
+/// journal that unambiguously names `target` is deleted.
+fn remove_committed_journal(store: &Store, target: GenerationId) -> Result<(), StoreError> {
+    #[derive(Deserialize)]
+    struct PendingChange {
+        #[serde(default)]
+        to: Option<GenerationId>,
+    }
+
+    let path = store.state_dir().join("pending-change.json");
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
+        Ok(_) => return Ok(()),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => {
+            return Err(StoreError::Io { path, source });
+        }
+    }
+    let bytes = fs::read(&path).map_err(|source| StoreError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let Ok(journal) = serde_json::from_slice::<PendingChange>(&bytes) else {
+        return Ok(());
+    };
+    if journal.to == Some(target) {
+        remove_file(&path)?;
+        fsync_dir(store, &store.state_dir())?;
+    }
+    Ok(())
 }
 
 /// Runs the ordered boot steps, returning a report whose warnings are filled
@@ -258,6 +854,9 @@ fn boot_state(
     if let BootInput::Resolved(spec) = input {
         spec.validate()?;
     }
+    // Any activation from a previous boot is consumed by this one; only a
+    // token minted below is expected by `commit`/`abort`.
+    store.clear_activation_expectation();
     let now = store.now_unix();
     let marker_path = store.state_dir().join(BOOT_FILE);
     let history = has_history(store)?;
@@ -819,6 +1418,8 @@ fn recover_trial(
         Some(target),
         "trial recovered; the attempt counter advanced",
     ));
+    let token = TrialToken::mint();
+    store.expect_activation(ActivationToken::Trial(token));
     Ok(Some(report(
         store,
         input,
@@ -826,7 +1427,7 @@ fn recover_trial(
             generation: target,
             attempt: failed,
             max_attempts: MAX_ATTEMPTS,
-            token: TrialToken::mint(),
+            token,
         },
         marker.last_good,
         recovered.clone(),
@@ -1154,6 +1755,8 @@ fn normal_path(
     write_current(store, generation)?;
 
     // 7.8: trial token is in memory only.
+    let token = TrialToken::mint();
+    store.expect_activation(ActivationToken::Trial(token));
     Ok(report(
         store,
         input,
@@ -1161,7 +1764,7 @@ fn normal_path(
             generation,
             attempt: 0,
             max_attempts: MAX_ATTEMPTS,
-            token: TrialToken::mint(),
+            token,
         },
         marker.last_good,
         recovered.clone(),

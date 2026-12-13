@@ -9,9 +9,9 @@ mod support;
 use std::path::Path;
 
 use fastform_store::{
-    BootInput, BootOptions, BundleEntry, BundleInventory, GenerationId, GenerationManifest,
-    GenerationSpec, Hash, LockSnapshot, Reason, SafeModeReason, SourceClass, StoreError, TargetSet,
-    bytes_hash, target_set_hash,
+    Activation, BootInput, BootOptions, BundleEntry, BundleInventory, GenerationId,
+    GenerationManifest, GenerationSpec, Hash, LockSnapshot, Reason, SafeMode, SafeModeReason,
+    SourceClass, StoreError, TargetSet, bytes_hash, target_set_hash,
 };
 use support::{
     DESCRIPTOR_ARTIFACT_HASH, PLUGIN_TREE_HASH, fixture_hash, install_file, open_store,
@@ -301,6 +301,42 @@ fn missing_boot_json_with_state_enters_safe_mode() {
             .last_good
             .is_some()
     );
+}
+
+#[test]
+fn commit_with_corrupt_quarantine_fails_closed() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let mut store = open_store(root.path(), BundleInventory::empty(), true);
+    let spec = empty_spec();
+    let trial = store
+        .boot(&boot_options(), BootInput::Resolved(&spec))
+        .expect("boot")
+        .activation;
+    assert!(
+        matches!(trial, Activation::Trial { .. }),
+        "first boot must start a trial: {trial:?}"
+    );
+    let last_good_before = store.last_good().expect("last good");
+
+    std::fs::write(
+        root.path().join("profiles/default/state/quarantine.json"),
+        b"not json",
+    )
+    .expect("corrupt quarantine");
+
+    let result = store.commit(&trial).expect("commit");
+
+    assert!(
+        matches!(
+            result,
+            Activation::SafeMode(SafeMode {
+                reason: SafeModeReason::CorruptQuarantine,
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    assert_eq!(store.last_good().expect("last good"), last_good_before);
 }
 
 #[test]

@@ -20,7 +20,8 @@ use std::path::Path;
 
 use fastform_api::PrefixVersion;
 
-use crate::error::StoreError;
+use crate::atomic::write_atomic_collecting;
+use crate::error::{StoreError, StoreWarning};
 use crate::limits::{MAX_PLUGINS, MAX_STATE_FILE_BYTES};
 use crate::manifest::GenerationPlugin;
 use crate::report::{
@@ -67,6 +68,48 @@ pub(crate) fn read(state: &Path) -> Result<Vec<QuarantineEntry>, StoreError> {
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(source) => Err(io_error(&path, source)),
     }
+}
+
+/// Writes `quarantine.json` durably, returning directory-fsync warnings.
+///
+/// The set is bounded like [`read`]; serialization cannot fail for the concrete
+/// entry type.
+///
+/// # Errors
+///
+/// [`StoreError::LimitExceeded`] above [`MAX_PLUGINS`] and [`StoreError::Io`]
+/// when the file cannot be replaced.
+pub(crate) fn write(
+    state: &Path,
+    entries: &[QuarantineEntry],
+) -> Result<Vec<StoreWarning>, StoreError> {
+    if entries.len() > MAX_PLUGINS {
+        return Err(StoreError::LimitExceeded {
+            limit: "quarantine",
+        });
+    }
+    let bytes = serde_json::to_vec(entries).map_err(|_| StoreError::Invariant {
+        check: "quarantine_serialize",
+    })?;
+    write_atomic_collecting(&state.join(QUARANTINE_FILE), &bytes)
+}
+
+/// Adds `entry` unless an `(id, version)` record already exists.
+///
+/// Auto-quarantine is a union: existing user decisions are never overwritten
+/// (`design/47 §4.4` step 5a).
+#[must_use]
+pub(crate) fn with_entry(
+    mut entries: Vec<QuarantineEntry>,
+    entry: QuarantineEntry,
+) -> Vec<QuarantineEntry> {
+    let exists = entries
+        .iter()
+        .any(|existing| existing.id == entry.id && existing.version == entry.version);
+    if !exists {
+        entries.push(entry);
+    }
+    entries
 }
 
 /// Builds the fail-closed set: every non-bundled plugin of `plugins` quarantined.

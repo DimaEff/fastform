@@ -28,7 +28,6 @@ pub struct TrialToken(u64);
 
 impl TrialToken {
     /// Mints a fresh, nonzero token.
-    #[allow(dead_code, reason = "Task 7 mints tokens; this task fixes the form")]
     pub(crate) fn mint() -> Self {
         Self(NEXT_TOKEN.fetch_add(1, Ordering::Relaxed))
     }
@@ -42,10 +41,22 @@ pub struct RetryToken(u64);
 
 impl RetryToken {
     /// Mints a fresh, nonzero token.
-    #[allow(dead_code, reason = "Task 7 mints tokens; this task fixes the form")]
     pub(crate) fn mint() -> Self {
         Self(NEXT_TOKEN.fetch_add(1, Ordering::Relaxed))
     }
+}
+
+/// The activation token the store minted last and still expects back.
+///
+/// Tokens are in-memory capabilities: only the exact activation the store
+/// returned is accepted by `commit`/`abort`; a repeated or forged activation
+/// is a stale no-op or an invariant violation (`design/47 §4.3–4.4`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActivationToken {
+    /// A token returned with [`Activation::Trial`].
+    Trial(TrialToken),
+    /// A token returned with [`Activation::Retry`].
+    Retry(RetryToken),
 }
 
 /// The activation state machine's last answer (`design/47 §4.4`).

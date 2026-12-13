@@ -5,8 +5,50 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use fastform_store::{GenerationId, Hash, ProfileName, SafeRelPath, tree_hash};
+use fastform_api::{PluginId, PrefixVersion};
+use fastform_store::{
+    GenerationId, GenerationIdentity, GenerationPlugin, Hash, ProfileName, QuarantineEntry,
+    QuarantineReason, SafeRelPath, SourceClass, quarantine_hash, target_set_hash, tree_hash,
+};
 use proptest::prelude::*;
+
+fn plugin(id: &str, enabled: bool) -> GenerationPlugin {
+    GenerationPlugin {
+        id: PluginId::new(id).expect("plugin id"),
+        version: PrefixVersion::new(1, 0, 0),
+        source: SourceClass::File,
+        tier_label: String::from("local"),
+        required: true,
+        enabled,
+        api_level: 1,
+        artifact_hash: Hash::from_bytes([1; 32]),
+        tree_hash: Hash::from_bytes([2; 32]),
+        interfaces: Vec::new(),
+        capabilities: Vec::new(),
+        dependencies: Vec::new(),
+        optional_dependencies: Vec::new(),
+        settings_hash: Hash::from_bytes([3; 32]),
+    }
+}
+
+fn quarantine(id: &str) -> QuarantineEntry {
+    QuarantineEntry {
+        id: PluginId::new(id).expect("plugin id"),
+        version: PrefixVersion::new(1, 0, 0),
+        reason: QuarantineReason::ActivationFailed,
+        first_seen_at_unix: 0,
+        failures: 0,
+    }
+}
+
+fn identity(plugins: &[GenerationPlugin], entries: &[QuarantineEntry]) -> GenerationIdentity {
+    GenerationIdentity {
+        config_hash: Hash::from_bytes([4; 32]),
+        lock_hash: Hash::from_bytes([5; 32]),
+        target_set_hash: target_set_hash(plugins),
+        quarantine_hash: quarantine_hash(entries),
+    }
+}
 
 proptest! {
     #[test]
@@ -59,6 +101,45 @@ proptest! {
         prop_assert_eq!(
             tree_hash(a.path(), None).expect("hash a"),
             tree_hash(b.path(), None).expect("hash b")
+        );
+    }
+
+    #[test]
+    fn target_set_hash_is_order_independent(reverse in any::<bool>()) {
+        let mut plugins = vec![plugin("com.example.a", true), plugin("com.example.b", false)];
+        if reverse {
+            plugins.reverse();
+        }
+        let canonical = [plugin("com.example.a", true), plugin("com.example.b", false)];
+        prop_assert_eq!(target_set_hash(&plugins), target_set_hash(&canonical));
+    }
+
+    #[test]
+    fn target_set_hash_includes_enabled(enabled in any::<bool>()) {
+        let on = plugin("com.example.a", enabled);
+        let off = plugin("com.example.a", !enabled);
+        prop_assert_ne!(target_set_hash(&[on]), target_set_hash(&[off]));
+    }
+
+    #[test]
+    fn quarantine_hash_is_order_independent(reverse in any::<bool>()) {
+        let mut entries = vec![quarantine("com.example.a"), quarantine("com.example.b")];
+        if reverse {
+            entries.reverse();
+        }
+        let canonical = [quarantine("com.example.a"), quarantine("com.example.b")];
+        prop_assert_eq!(quarantine_hash(&entries), quarantine_hash(&canonical));
+    }
+
+    #[test]
+    fn identity_changes_when_quarantine_gains_an_entry(extra in "[a-z0-9]{1,16}") {
+        let plugins = [plugin("com.example.a", true)];
+        let base = [quarantine("com.example.base")];
+        let mut extended = base.to_vec();
+        extended.push(quarantine(&format!("com.example.extra.{extra}")));
+        prop_assert_ne!(
+            identity(&plugins, &base),
+            identity(&plugins, &extended)
         );
     }
 
