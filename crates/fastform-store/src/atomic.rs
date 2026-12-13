@@ -291,6 +291,43 @@ mod tests {
         }
     }
 
+    struct FailingSync;
+
+    impl AtomicDisk for FailingSync {
+        fn write_temp(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            SystemDisk.write_temp(path, bytes)
+        }
+
+        fn sync_file(&self, _path: &Path) -> io::Result<()> {
+            Err(io::Error::other("sync failed"))
+        }
+
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            SystemDisk.rename(from, to)
+        }
+
+        fn sync_dir(&self, dir: &Path) -> io::Result<()> {
+            SystemDisk.sync_dir(dir)
+        }
+
+        fn remove_file(&self, path: &Path) -> io::Result<()> {
+            SystemDisk.remove_file(path)
+        }
+    }
+
+    #[test]
+    fn failed_sync_removes_the_temp_file() {
+        let dir = tempdir().expect("tempdir");
+        let target = dir.path().join("state.json");
+        fs::write(&target, b"old").expect("old target");
+
+        let result = write_atomic_on(&FailingSync, &target, b"new");
+
+        assert!(result.is_err());
+        assert_eq!(fs::read(&target).expect("old target survives"), b"old");
+        assert_no_temp_files(dir.path());
+    }
+
     #[test]
     fn short_write_never_replaces_target() {
         let dir = tempdir().expect("tempdir");

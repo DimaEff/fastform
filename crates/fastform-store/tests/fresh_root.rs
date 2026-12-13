@@ -150,6 +150,120 @@ fn symlinked_state_dir_is_rejected() {
 }
 
 #[test]
+fn open_cleans_writer_temp_names_everywhere() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let state = root.path().join("profiles/default/state");
+    let generation = root.path().join("profiles/default/generations/000001");
+    let store = root.path().join("store");
+    std::fs::create_dir_all(&state).expect("state dir");
+    std::fs::create_dir_all(&generation).expect("generation dir");
+    std::fs::create_dir_all(store.join(".tmp-1-2-3")).expect("store litter");
+
+    for path in [
+        state.join(".boot.json.tmp-1-2-3"),
+        state.join(".pending-change.json.tmp-1-2-3"),
+        store.join(".gc.json.tmp-1-2-3"),
+        generation.join(".generation.toml.tmp-1-2-3"),
+    ] {
+        std::fs::write(&path, b"partial").expect("temp file");
+    }
+    std::fs::write(state.join("boot.json"), b"{}").expect("real boot marker");
+    std::fs::write(state.join("pending-change.json"), b"{}").expect("real journal");
+    std::fs::write(store.join("gc.json"), b"{}").expect("real gc");
+
+    let opened = open(root.path());
+
+    for path in [
+        state.join(".boot.json.tmp-1-2-3"),
+        state.join(".pending-change.json.tmp-1-2-3"),
+        store.join(".gc.json.tmp-1-2-3"),
+        generation.join(".generation.toml.tmp-1-2-3"),
+        store.join(".tmp-1-2-3"),
+    ] {
+        assert!(!path.exists(), "litter survived: {}", path.display());
+    }
+    assert!(state.join("boot.json").is_file());
+    assert!(state.join("pending-change.json").is_file());
+    assert!(store.join("gc.json").is_file());
+    assert!(generation.is_dir());
+    drop(opened);
+}
+
+#[cfg(unix)]
+#[test]
+fn preexisting_state_dirs_become_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    for path in [
+        root.path().join("profiles/default/state"),
+        root.path().join("data"),
+    ] {
+        std::fs::create_dir_all(&path).expect("dir");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("loosen mode");
+    }
+
+    let store = open(root.path());
+
+    for path in [
+        root.path().join("profiles/default/state"),
+        root.path().join("data"),
+    ] {
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700, "{}", path.display());
+    }
+    drop(store);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_lock_is_rejected_without_touching_outside() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let outside = tempfile::tempdir().expect("tempdir");
+    let target = outside.path().join("lock-target");
+    std::fs::write(&target, b"outside").expect("outside target");
+    std::os::unix::fs::symlink(&target, root.path().join("store.lock")).expect("symlink lock");
+
+    let result = Store::open(
+        root.path(),
+        profile("default"),
+        BundleInventory::empty(),
+        &opts(),
+    );
+
+    assert!(matches!(
+        result,
+        Err(StoreError::PathEscape { path: "store.lock" })
+    ));
+    assert_eq!(
+        std::fs::read(&target).expect("outside survives"),
+        b"outside"
+    );
+
+    let dangling_root = tempfile::tempdir().expect("tempdir");
+    let missing = outside.path().join("never-created");
+    std::os::unix::fs::symlink(&missing, dangling_root.path().join("store.lock"))
+        .expect("dangling symlink");
+
+    let result = Store::open(
+        dangling_root.path(),
+        profile("default"),
+        BundleInventory::empty(),
+        &opts(),
+    );
+
+    assert!(matches!(
+        result,
+        Err(StoreError::PathEscape { path: "store.lock" })
+    ));
+    assert!(!missing.exists(), "dangling target was created");
+}
+
+#[test]
 fn open_for_report_writes_nothing() {
     let root = tempfile::tempdir().expect("tempdir");
 

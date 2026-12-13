@@ -11,7 +11,8 @@ use std::io;
 use std::path::Path;
 
 use crate::StoreError;
-use crate::atomic::write_atomic;
+use crate::atomic::{AtomicDisk, SystemDisk, write_atomic_on};
+use crate::error::StoreWarning;
 use crate::id::GenerationId;
 use crate::report::{Recovery, RecoveryKind};
 
@@ -20,26 +21,54 @@ pub(crate) const CURRENT: &str = "current";
 /// File name of the last-good-generation pointer.
 pub(crate) const LAST_GOOD: &str = "last-good";
 
-/// Reads a pointer, returning `None` when it is absent or does not match the
-/// six-digit grammar.
+/// Reads a pointer, returning `None` when it is absent or invalid.
 ///
-/// A symlink or a non-file is treated as an invalid pointer, never followed
-/// (`design/47 §2.1` invariant 8).
+/// Callers that render diagnostics use [`read_pointer_reported`] to also get
+/// the `store.pointer_corrupt` warning.
 pub(crate) fn read_pointer(path: &Path) -> Result<Option<GenerationId>, StoreError> {
+    read_pointer_reported(path, "pointer").map(|(pointer, _warning)| pointer)
+}
+
+/// Reads a pointer, reporting an invalid one as a warning.
+///
+/// A symlink, a non-file or content outside `^[0-9]{6}\n$` yields `None` plus
+/// a warning; a missing file yields `None` without one. Nothing is followed
+/// (`design/47 §2.1` invariant 8).
+pub(crate) fn read_pointer_reported(
+    path: &Path,
+    role: &'static str,
+) -> Result<(Option<GenerationId>, Option<StoreWarning>), StoreError> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Ok(None),
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            Ok((None, Some(corrupt_warning(role))))
+        }
         Ok(_) => {
             let bytes = fs::read(path).map_err(|source| io_error(path, source))?;
-            Ok(parse_pointer(&bytes))
+            match parse_pointer(&bytes) {
+                Some(id) => Ok((Some(id), None)),
+                None => Ok((None, Some(corrupt_warning(role)))),
+            }
         }
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok((None, None)),
         Err(source) => Err(io_error(path, source)),
     }
 }
 
 /// Writes a pointer durably in the six-digit form.
-pub(crate) fn write_pointer(path: &Path, id: GenerationId) -> Result<(), StoreError> {
-    write_atomic(path, format!("{id}\n").as_bytes())
+pub(crate) fn write_pointer(
+    path: &Path,
+    id: GenerationId,
+) -> Result<Vec<StoreWarning>, StoreError> {
+    write_pointer_on(&SystemDisk, path, id)
+}
+
+/// Writes a pointer through `disk`, returning write warnings.
+pub(crate) fn write_pointer_on(
+    disk: &impl AtomicDisk,
+    path: &Path,
+    id: GenerationId,
+) -> Result<Vec<StoreWarning>, StoreError> {
+    write_atomic_on(disk, path, format!("{id}\n").as_bytes())
 }
 
 /// Lists generation directories whose names match `^[0-9]{6}$`.
@@ -78,24 +107,47 @@ pub(crate) fn scan_generation_ids(generations: &Path) -> Result<Vec<GenerationId
 /// Reconciles `current`/`last-good` with the durable boot marker.
 ///
 /// The marker is authoritative for `last-good`; the pointer is rewritten when
-/// it differs. A `current` that does not parse or names no existing generation
+/// it differs. A marker or pointer that names no existing generation is
+/// ignored. A `current` that does not parse or names no existing generation
 /// falls back to `last-good`, or is removed when there is no fallback. The
 /// function is idempotent: a second call after reconciliation returns no
-/// recoveries.
+/// recoveries. Directory-fsync warnings from the repairs are returned for
+/// `BootReport.warnings`.
 pub(crate) fn reconcile_pointers(
     profile: &Path,
     marker_last_good: Option<GenerationId>,
-) -> Result<Vec<Recovery>, StoreError> {
+) -> Result<(Vec<Recovery>, Vec<StoreWarning>), StoreError> {
     let generations = profile.join("generations");
     let current_path = profile.join(CURRENT);
     let last_good_path = profile.join(LAST_GOOD);
-    let current = read_pointer(&current_path)?;
-    let pointer_last_good = read_pointer(&last_good_path)?;
+    let (current, current_warning) = read_pointer_reported(&current_path, CURRENT)?;
+    let (pointer_last_good, last_good_warning) = read_pointer_reported(&last_good_path, LAST_GOOD)?;
     let mut recovered = Vec::new();
+    let mut warnings: Vec<StoreWarning> = [current_warning, last_good_warning]
+        .into_iter()
+        .flatten()
+        .collect();
+
+    let pointer_last_good = match pointer_last_good {
+        Some(id) if generation_present(&generations, id)? => Some(id),
+        _ => None,
+    };
+    let marker_last_good = match marker_last_good {
+        Some(id) if generation_present(&generations, id)? => Some(id),
+        Some(_) => {
+            recovered.push(recovery(
+                None,
+                "boot marker names a missing generation; ignored",
+            ));
+            None
+        }
+        None => None,
+    };
 
     let effective_last_good = if let Some(marker) = marker_last_good {
         if pointer_last_good != Some(marker) {
-            write_pointer(&last_good_path, marker)?;
+            remove_obstruction(&last_good_path)?;
+            warnings.extend(write_pointer(&last_good_path, marker)?);
             recovered.push(recovery(
                 Some(marker),
                 "last-good pointer rewritten from boot marker",
@@ -117,7 +169,8 @@ pub(crate) fn reconcile_pointers(
     if !current_valid {
         match effective_last_good {
             Some(good) => {
-                write_pointer(&current_path, good)?;
+                remove_obstruction(&current_path)?;
+                warnings.extend(write_pointer(&current_path, good)?);
                 recovered.push(recovery(
                     Some(good),
                     "current pointer reconciled with last-good",
@@ -132,7 +185,7 @@ pub(crate) fn reconcile_pointers(
         }
     }
 
-    Ok(recovered)
+    Ok((recovered, warnings))
 }
 
 /// Parses exactly six ASCII digits followed by one newline.
@@ -163,12 +216,38 @@ fn path_present(path: &Path) -> Result<bool, StoreError> {
     }
 }
 
+/// Removes a symlink or directory occupying a pointer path so a repair can be
+/// written; a regular file is left for the atomic rename to replace.
+fn remove_obstruction(path: &Path) -> Result<(), StoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            remove_pointer(path)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Removes an invalid pointer file, symlink or directory without following it.
 fn remove_pointer(path: &Path) -> Result<(), StoreError> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+            fs::remove_dir_all(path).map_err(|source| io_error(path, source))
+        }
+        Ok(_) => match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(io_error(path, source)),
+        },
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(source) => Err(io_error(path, source)),
     }
+}
+
+fn corrupt_warning(role: &'static str) -> StoreWarning {
+    StoreWarning::new(
+        "store.pointer_corrupt",
+        format!("{role} pointer is not a regular file with six digits and a newline"),
+    )
 }
 
 fn recovery(generation: Option<GenerationId>, detail: &str) -> Recovery {
@@ -190,12 +269,17 @@ fn io_error(path: &Path, source: io::Error) -> StoreError {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io;
     use std::path::Path;
 
     use tempfile::tempdir;
 
-    use super::{LAST_GOOD, read_pointer, reconcile_pointers, scan_generation_ids, write_pointer};
+    use super::{
+        LAST_GOOD, read_pointer, reconcile_pointers, scan_generation_ids, write_pointer,
+        write_pointer_on,
+    };
     use crate::GenerationId;
+    use crate::atomic::{AtomicDisk, SystemDisk};
     use crate::report::RecoveryKind;
 
     fn generation(value: u32) -> GenerationId {
@@ -251,6 +335,45 @@ mod tests {
         );
     }
 
+    struct NoDirSync;
+
+    impl AtomicDisk for NoDirSync {
+        fn write_temp(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            SystemDisk.write_temp(path, bytes)
+        }
+
+        fn sync_file(&self, path: &Path) -> io::Result<()> {
+            SystemDisk.sync_file(path)
+        }
+
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            SystemDisk.rename(from, to)
+        }
+
+        fn sync_dir(&self, _dir: &Path) -> io::Result<()> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+
+        fn remove_file(&self, path: &Path) -> io::Result<()> {
+            SystemDisk.remove_file(path)
+        }
+    }
+
+    #[test]
+    fn pointer_write_reports_missing_dir_fsync() {
+        let root = tempdir().expect("tempdir");
+        let path = root.path().join("current");
+
+        let warnings = write_pointer_on(&NoDirSync, &path, generation(1)).expect("write");
+
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.code == "store.dir_fsync")
+        );
+        assert_eq!(fs::read(&path).expect("pointer"), b"000001\n");
+    }
+
     #[test]
     fn generation_scan_six_digits_only() {
         let root = tempdir().expect("tempdir");
@@ -274,12 +397,18 @@ mod tests {
         fs::write(profile.join("current"), b"junk\n").expect("current");
         fs::write(profile.join(LAST_GOOD), b"000002\n").expect("last-good");
 
-        let recovered = reconcile_pointers(&profile, Some(generation(2))).expect("reconcile");
+        let (recovered, warnings) =
+            reconcile_pointers(&profile, Some(generation(2))).expect("reconcile");
 
         assert!(
             recovered
                 .iter()
                 .any(|recovery| recovery.kind == RecoveryKind::PointerReconciled)
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.code == "store.pointer_corrupt")
         );
         assert_eq!(
             read_pointer(&profile.join("current")).expect("current"),
@@ -295,7 +424,8 @@ mod tests {
         fs::write(profile.join("current"), b"000002\n").expect("current");
         fs::write(profile.join(LAST_GOOD), b"000001\n").expect("last-good");
 
-        let recovered = reconcile_pointers(&profile, Some(generation(2))).expect("reconcile");
+        let (recovered, _warnings) =
+            reconcile_pointers(&profile, Some(generation(2))).expect("reconcile");
 
         assert!(
             recovered
@@ -313,6 +443,59 @@ mod tests {
     }
 
     #[test]
+    fn marker_naming_a_missing_generation_is_ignored() {
+        let root = tempdir().expect("tempdir");
+        let profile = profile_dir(root.path());
+        seed_generation_dirs(root.path(), &["000002"]);
+        fs::write(profile.join("current"), b"000002\n").expect("current");
+        fs::write(profile.join(LAST_GOOD), b"000002\n").expect("last-good");
+
+        let (recovered, _warnings) =
+            reconcile_pointers(&profile, Some(generation(9))).expect("reconcile");
+
+        assert!(
+            recovered
+                .iter()
+                .any(|recovery| recovery.detail.contains("missing generation"))
+        );
+        assert_eq!(
+            read_pointer(&profile.join(LAST_GOOD)).expect("last-good"),
+            Some(generation(2))
+        );
+        assert_eq!(
+            read_pointer(&profile.join("current")).expect("current"),
+            Some(generation(2))
+        );
+    }
+
+    #[test]
+    fn directory_valued_pointer_is_a_recovery_not_an_error() {
+        let root = tempdir().expect("tempdir");
+        let profile = profile_dir(root.path());
+        seed_generation_dirs(root.path(), &["000002"]);
+        fs::create_dir(profile.join("current")).expect("directory current");
+        fs::write(profile.join(LAST_GOOD), b"000002\n").expect("last-good");
+
+        let (recovered, warnings) =
+            reconcile_pointers(&profile, Some(generation(2))).expect("reconcile");
+
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.code == "store.pointer_corrupt")
+        );
+        assert!(
+            recovered
+                .iter()
+                .any(|recovery| recovery.kind == RecoveryKind::PointerReconciled)
+        );
+        assert_eq!(
+            read_pointer(&profile.join("current")).expect("current"),
+            Some(generation(2))
+        );
+    }
+
+    #[test]
     fn reconcile_is_idempotent() {
         let root = tempdir().expect("tempdir");
         let profile = profile_dir(root.path());
@@ -321,7 +504,8 @@ mod tests {
         fs::write(profile.join(LAST_GOOD), b"000002\n").expect("last-good");
 
         reconcile_pointers(&profile, Some(generation(2))).expect("first reconcile");
-        let second = reconcile_pointers(&profile, Some(generation(2))).expect("second reconcile");
+        let (second, _warnings) =
+            reconcile_pointers(&profile, Some(generation(2))).expect("second reconcile");
 
         assert!(second.is_empty(), "{second:?}");
     }

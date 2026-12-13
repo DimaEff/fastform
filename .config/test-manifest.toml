@@ -335,7 +335,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/src/atomic.rs"
-sha256 = "8d2355de403a1840cc28b4fb3643a09a91c80a3f62ecc5da6635f347fe12fd79"
+sha256 = "fa9635c251158e688898a456f695bac8993340455d8533ea595afaebc15d177c"
 kind = "unit"
 invariant = "atomic"
 red_commit = ""
@@ -407,7 +407,7 @@ reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/src/pointer.rs"
-sha256 = "41fef0754109b217a70c3b046060f8e18f67ecd1017d7016ba141a6dc2d2922d"
+sha256 = "753629910cf14571f7163b02e1ba2c51f14a7b0467cd1f57f6fa7f9853d982e1"
 kind = "unit"
 invariant = "pointer"
 red_commit = ""
@@ -434,7 +434,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/src/store.rs"
-sha256 = "88a10caeda38ba8d4aef539476fb4fb5a00fe2c03c7ec084db0aa4b609f3cd71"
+sha256 = "6ef8226fed2a855653d4aac41ed5617ed45b62b25e9ba48decf26e3991405aae"
 kind = "unit"
 invariant = "store"
 red_commit = ""
@@ -461,7 +461,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/tests/fresh_root.rs"
-sha256 = "4151eaa52a9ce9f8125d3c645439fd995e968735efdabd5390f9eb1ce07e7841"
+sha256 = "5e5b2af2fe086708b74e7398bdfba6c1e04e3e1957ddbd9599992dbf1d0ae67b"
 kind = "integration"
 invariant = "fresh_root"
 red_commit = ""

@@ -283,26 +283,33 @@ impl Store {
         let data = self.root.join("data");
         create_dir_mode(&data, 0o700)?;
 
-        for dir in [
-            &profiles,
-            &profile,
-            &generations,
-            &state,
-            &trust,
-            &keys,
-            &broken,
-            &data,
-        ] {
+        for dir in [&profiles, &profile, &generations] {
             ensure_layout_dir(dir)?;
+        }
+        for dir in [&state, &trust, &keys, &broken, &data] {
+            ensure_private_dir(dir)?;
         }
         Ok(())
     }
 
     /// Takes the exclusive `store.lock` and keeps the guard until `Drop`.
+    ///
+    /// A symlink or a non-file at the lock path is rejected before opening, so
+    /// the lock can never be created outside the root; on Unix the open also
+    /// carries `O_NOFOLLOW` to close the check/open race.
     fn acquire_lock(&self) -> Result<File, StoreError> {
         let path = self.root.join("store.lock");
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return Err(StoreError::PathEscape { path: "store.lock" });
+            }
+            Ok(_) => {}
+            Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => return Err(io_error(&path, source)),
+        }
         let mut options = fs::OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
+        set_no_follow(&mut options);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -319,20 +326,41 @@ impl Store {
     }
 
     /// Removes crash litter left by earlier writers (`design/47 §2.5`).
+    ///
+    /// Matches both `.tmp-*` staging names and the atomic writer's own
+    /// `.<file>.tmp-<nanos>-<pid>-<counter>` names. Scanned locations: the
+    /// profile root, `generations/` and every generation directory, `state/`
+    /// (including `trust/keys` and `broken`), and the `store/` root; staging
+    /// and trash lose all their children.
     fn clean_litter(&self) -> Result<(), StoreError> {
-        remove_matching(&self.profile_dir().join("generations"), |name| {
-            name.starts_with(".tmp-")
-        })?;
-        remove_matching(&self.state_dir(), |name| name.starts_with(".tmp-"))?;
-        remove_matching(&self.profile_dir(), |name| name.contains(".tmp-"))?;
-        remove_children(&self.store_dir().join("staging"))?;
-        remove_children(&self.store_dir().join("trash"))?;
+        let generations = self.profile_dir().join("generations");
+        remove_matching(&generations, is_temp_name)?;
+        remove_in_child_dirs(&generations, is_temp_name)?;
+        let state = self.state_dir();
+        remove_matching(&state, is_temp_name)?;
+        remove_matching(&state.join("trust"), is_temp_name)?;
+        remove_matching(&state.join("trust").join("keys"), is_temp_name)?;
+        remove_matching(&state.join("broken"), is_temp_name)?;
+        remove_matching(&self.profile_dir(), is_temp_name)?;
+        let store = self.store_dir();
+        remove_matching(&store, is_temp_name)?;
+        remove_children(&store.join("staging"))?;
+        remove_children(&store.join("trash"))?;
         Ok(())
     }
 
     /// Detects a corrupt `pending-change.json` without touching it.
     fn read_journal_flag(&self) -> Result<bool, StoreError> {
-        let path = self.state_dir().join("pending-change.json");
+        let state = self.state_dir();
+        match fs::symlink_metadata(&state) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Ok(true);
+            }
+            Ok(_) => {}
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(source) => return Err(io_error(&state, source)),
+        }
+        let path = state.join("pending-change.json");
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Ok(true),
             Ok(metadata) if metadata.len() > MAX_STATE_FILE_BYTES => Ok(true),
@@ -354,6 +382,41 @@ fn ensure_layout_dir(path: &Path) -> Result<(), StoreError> {
         Err(source) => Err(io_error(path, source)),
     }
 }
+
+/// Enforces a private directory, including a pre-existing one.
+fn ensure_private_dir(path: &Path) -> Result<(), StoreError> {
+    ensure_layout_dir(path)?;
+    set_dir_mode(path, 0o700)
+}
+
+#[cfg(unix)]
+fn set_dir_mode(path: &Path, mode: u32) -> Result<(), StoreError> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        .map_err(|source| io_error(path, source))
+}
+
+#[cfg(not(unix))]
+fn set_dir_mode(_path: &Path, _mode: u32) -> Result<(), StoreError> {
+    Ok(())
+}
+
+/// `O_NOFOLLOW` on the Unix families this build ships for.
+#[cfg(all(unix, any(target_os = "macos", target_os = "ios")))]
+const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(all(unix, target_os = "linux"))]
+const O_NOFOLLOW: i32 = 0o400000;
+
+/// Adds `O_NOFOLLOW` where the constant is known; the `symlink_metadata`
+/// check in [`Store::acquire_lock`] is the portable guard.
+#[cfg(all(unix, any(target_os = "macos", target_os = "ios", target_os = "linux")))]
+fn set_no_follow(options: &mut fs::OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.custom_flags(O_NOFOLLOW);
+}
+
+#[cfg(not(all(unix, any(target_os = "macos", target_os = "ios", target_os = "linux"))))]
+fn set_no_follow(_options: &mut fs::OpenOptions) {}
 
 /// M3 supports exactly one profile.
 fn require_default_profile(profile: &ProfileName) -> Result<(), StoreError> {
@@ -392,8 +455,18 @@ fn structural_error(error: StoreError, id: GenerationId) -> StoreError {
     }
 }
 
+/// True for crash-litter names: `.tmp-*` and `.<file>.tmp-<nonce>`.
+fn is_temp_name(name: &str) -> bool {
+    name.contains(".tmp-")
+}
+
+/// True for every name; used to empty staging and trash.
+fn every_name(_name: &str) -> bool {
+    true
+}
+
 /// Removes entries whose UTF-8 name satisfies `predicate`.
-fn remove_matching(dir: &Path, predicate: impl Fn(&str) -> bool) -> Result<(), StoreError> {
+fn remove_matching(dir: &Path, predicate: fn(&str) -> bool) -> Result<(), StoreError> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -412,9 +485,28 @@ fn remove_matching(dir: &Path, predicate: impl Fn(&str) -> bool) -> Result<(), S
     Ok(())
 }
 
+/// Applies `predicate` inside every non-symlink child directory of `parent`.
+fn remove_in_child_dirs(parent: &Path, predicate: fn(&str) -> bool) -> Result<(), StoreError> {
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(io_error(parent, source)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|source| io_error(parent, source))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|source| io_error(&entry.path(), source))?;
+        if file_type.is_dir() && !file_type.is_symlink() {
+            remove_matching(&entry.path(), predicate)?;
+        }
+    }
+    Ok(())
+}
+
 /// Removes every entry inside `dir`, keeping `dir` itself.
 fn remove_children(dir: &Path) -> Result<(), StoreError> {
-    remove_matching(dir, |_name| true)
+    remove_matching(dir, every_name)
 }
 
 /// Removes a file, symlink or directory tree without following symlinks.
