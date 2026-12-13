@@ -1372,7 +1372,11 @@ quarantined (включая required-зависимых от него), дейс
 trial/current и возвращает `activation: None`; если release снимает safe mode, возвращается
 `Normal{current}` только после той же проверки, иначе `SafeMode(QuarantineConflict)`.
 `ActionOutcome.activation` без такой проверки запрещён контрактом, это L2-тест
-`action_return_is_quarantine_checked`.
+`action_return_is_quarantine_checked`. Если `last_good` сам конфликтует с `Q_after`,
+`quarantine` не оставляет `current` на нём: указатель удаляется durably (или остаётся
+`None`), и store входит в `SafeMode(QuarantineConflict)`; «безопасного кандидата нет»
+не означает «оставить конфликтный current». Этот же инвариант проверяется
+`quarantine_during_trial_cancels_and_commit_refused`.
 
 ### 5.4 Модель отчёта: человеку всё выводимо из состояния
 
