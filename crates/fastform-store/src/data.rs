@@ -105,6 +105,33 @@ pub(crate) fn rebuild_identities(
     Ok(warnings)
 }
 
+/// Rejects a `(id, version)` that already maps to a different tree.
+///
+/// Installation calls this before publishing so a conflicting reinstall does
+/// not leave a verified but unreferenced tree and artifact in the cache
+/// (`design/47 §3.5` step 9, §9.6).
+pub(crate) fn check_identity(
+    store: &Path,
+    id: &PluginId,
+    version: PrefixVersion,
+    tree_hash: Hash,
+) -> Result<(), StoreError> {
+    let cache = read_identities_cache(&store.join(IDENTITIES_FILE))?;
+    let version = version_text(version);
+    if let Some(existing) = cache
+        .entries
+        .iter()
+        .find(|entry| entry.id == id.as_str() && entry.version == version)
+        && existing.tree_hash != tree_hash
+    {
+        return Err(StoreError::DuplicateTreeIdentity {
+            id: id.as_str().to_owned(),
+            version,
+        });
+    }
+    Ok(())
+}
+
 /// Records `(id, version) -> tree_hash` in the identities cache.
 ///
 /// The pair maps to exactly one tree: recording a second, different tree for

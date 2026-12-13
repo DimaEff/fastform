@@ -735,6 +735,35 @@ fn signature_file_cannot_exclude_signed_content() {
 }
 
 #[test]
+fn signature_conflicts_use_the_canonical_collision_key() {
+    let component = "blake3:0000000000000000000000000000000000000000000000000000000000000000";
+    let case_entry = format!(
+        "[entry]\nkind = \"wasm-component\"\npath = \"bin/Plugin.wasm\"\n\
+         component_hash = \"{component}\"\n"
+    );
+    // NFC and NFD spellings of the same accented name.
+    let nfc_entry = format!(
+        "[entry]\nkind = \"wasm-component\"\npath = \"\u{e9}.wasm\"\n\
+         component_hash = \"{component}\"\n"
+    );
+
+    for (extra, file) in [
+        ("", "PLUGIN.TOML"),
+        (case_entry.as_str(), "bin/plugin.wasm"),
+        (nfc_entry.as_str(), "e\u{301}.wasm"),
+    ] {
+        let text = format!("schema = 1\n{extra}[signature]\nfile = \"{file}\"\n");
+        assert_eq!(
+            parse_manifest(&text),
+            Err(StoreError::ManifestMismatch {
+                field: "signature.file"
+            }),
+            "{file}"
+        );
+    }
+}
+
+#[test]
 fn a_distinct_signature_file_is_accepted() {
     let manifest = plugin_manifest("schema = 1\n[signature]\nfile = \"plugin.minisig\"\n");
     assert_eq!(

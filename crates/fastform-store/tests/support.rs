@@ -35,6 +35,12 @@ pub(crate) const DESCRIPTOR_TREE_HASH: &str =
 /// Content address of `descriptor.tar.zst`.
 pub(crate) const DESCRIPTOR_ARTIFACT_HASH: &str =
     "77f9ff5db5f61da46ea26ec47ff8c5c2f005801c884b800e1ed1efedbf030da5";
+/// Canonical tree hash of `plugin_rebuilt_different_tree.tar.zst`.
+pub(crate) const REBUILT_TREE_HASH: &str =
+    "4bc6f6438e76f8afdcd45ca18429ac55208aa671b51db44576a6164adc2e9254";
+/// Content address of `plugin_rebuilt_different_tree.tar.zst`.
+pub(crate) const REBUILT_ARTIFACT_HASH: &str =
+    "047ad1f2a463d493954a63297ed1e8e1b25f3bcf4ed36e0eea427334305d3767";
 
 /// Absolute path of a fixture in this crate.
 #[must_use]

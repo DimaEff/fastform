@@ -28,6 +28,7 @@ use crate::limits::{
 };
 use crate::report::GenerationIdentity;
 use crate::safepath::SafeRelPath;
+use crate::tree::collision_key;
 use crate::{STORE_GEN_VERSION, STORE_SUPPORTED_MANIFEST_SCHEMA, SUPPORTED_HOST_API};
 
 /// Where a plugin came from. This is the only trust bit in a target set.
@@ -1116,8 +1117,13 @@ fn validate_asset_paths(table: &toml::Table) -> Result<(), StoreError> {
 
 /// True when excluding `signature` from `tree_hash` would hide signed
 /// content: the manifest itself, the entry artifact or an asset.
+///
+/// Comparison uses the canonical collision key (NFD + full casefold), because
+/// APFS maps `PLUGIN.TOML` and `plugin.toml`, or NFC and NFD spellings, onto
+/// one file. Exact string equality would let a signature path hide signed
+/// content on the default macOS filesystem.
 fn signature_conflicts(table: &toml::Table, signature: &SafeRelPath) -> bool {
-    if signature.as_str() == "plugin.toml" {
+    if collision_key(signature.as_str()) == collision_key("plugin.toml") {
         return true;
     }
 
@@ -1142,16 +1148,18 @@ fn signature_conflicts(table: &toml::Table, signature: &SafeRelPath) -> bool {
 
 /// Compares a candidate manifest path with the signature path.
 ///
-/// A candidate that is not a valid [`SafeRelPath`] still blocks a raw match;
-/// install validates those paths separately.
+/// A candidate that is not a valid [`SafeRelPath`] is compared verbatim;
+/// install validates those paths separately. Valid candidates are normalized
+/// only for a leading `./` and then compared by the canonical collision key.
 fn path_matches(signature: &SafeRelPath, candidate: &str) -> bool {
     if candidate.is_empty() {
         return false;
     }
-    match SafeRelPath::parse(candidate) {
-        Ok(path) => path.as_str() == signature.as_str(),
-        Err(_) => candidate == signature.as_str(),
-    }
+    let candidate = match SafeRelPath::parse(candidate) {
+        Ok(path) => path.as_str().to_owned(),
+        Err(_) => candidate.to_owned(),
+    };
+    collision_key(signature.as_str()) == collision_key(&candidate)
 }
 
 /// Projects both capability sections of a parsed manifest.

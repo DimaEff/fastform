@@ -362,7 +362,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/src/data.rs"
-sha256 = "08cc80300f1cb44aa980c43d4170c866ca523d182e3515f9377fe93f631929f6"
+sha256 = "129f20284bd7961254f8af53bf2677ac8ea76220b8f1b21077f55fced5c22355"
 kind = "unit"
 invariant = "data"
 red_commit = ""
@@ -397,8 +397,17 @@ red_status = "not-applicable"
 reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
+path = "crates/fastform-store/src/install.rs"
+sha256 = "ff343f0fb357c4b9107d675aaaec15fe113452cd9b440e45ae9223a0e36cc06a"
+kind = "unit"
+invariant = "install"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 install, signature and bundle pins"
+
+[[test]]
 path = "crates/fastform-store/src/manifest.rs"
-sha256 = "1c64cda5231e78a09b1da8683a18f880ac6838a13d6dc262f7da786b6be5337a"
+sha256 = "c0ddf8161664aa3f8e50a041a598b48160508f3bd76663b6dc991384f7dfabba"
 kind = "unit"
 invariant = "manifest"
 red_commit = ""
@@ -506,7 +515,7 @@ reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/tests/identity.rs"
-sha256 = "cc607fbca7631f7e7b062f8b3d18c55ece1ba64bda1e36aa94f3ed5d8c2cb73e"
+sha256 = "4bc105a77434e05a1694e9312c6595c0d1e8f0ea496403d05bddaf35aa916988"
 kind = "integration"
 invariant = "identity"
 red_commit = ""
@@ -551,7 +560,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/tests/signature.rs"
-sha256 = "8f110cbe52d1a7476190f241f0a93f273010e94819f712c62b1fd7771839fd15"
+sha256 = "9d40ee47917abd1c55fd6840cdf349a687640749c68defb3420660d39620ff19"
 kind = "integration"
 invariant = "signature"
 red_commit = ""
@@ -560,7 +569,7 @@ reason = "greenfield: M3 install, signature and bundle pins"
 
 [[test]]
 path = "crates/fastform-store/tests/support.rs"
-sha256 = "0d5d1de65d4faa022c194ad3da808de8dd418e3701d89ad03c5611ef90adf4cd"
+sha256 = "42df7659630b2f2228dbc8b36ed8c2e285b4e44064b8bcda6e55cb60b64ce41f"
 kind = "integration"
 invariant = "support"
 red_commit = ""

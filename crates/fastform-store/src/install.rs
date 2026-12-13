@@ -24,9 +24,9 @@ use crate::StoreError;
 use crate::archive::extract_archive;
 use crate::atomic::{self, write_atomic_collecting};
 use crate::bundle::BundleEntry;
-use crate::data::{create_dir_mode, read_bounded, register_identity};
+use crate::data::{check_identity, create_dir_mode, read_bounded, register_identity};
 use crate::error::{SignatureFault, StoreWarning};
-use crate::hash::{Hash, artifact_hash, tree_hash};
+use crate::hash::{Hash, tree_hash};
 use crate::limits::{Limits, MAX_ARCHIVE_FILE_BYTES, MAX_ARTIFACT_COMPRESSED_BYTES};
 use crate::manifest::{
     ManifestEntry, PluginIdentity, PluginManifest, SourceClass, check_source_tier, parse_manifest,
@@ -151,8 +151,11 @@ fn install(store: &mut Store, input: ArtifactInput<'_>) -> Result<Artifact, Stor
     result
 }
 
-/// Streams the compressed artifact through BLAKE3 without buffering it.
-fn hash_artifact(path: &Path) -> Result<Hash, StoreError> {
+/// Streams a bounded file through BLAKE3 without buffering it.
+///
+/// The cap is enforced while reading, not only from the metadata, so a file
+/// that grows after the size check still cannot exceed the contract limit.
+fn hash_file(path: &Path, limit: u64, limit_name: &'static str) -> Result<Hash, StoreError> {
     let mut file = File::open(path).map_err(|source| io_error(path, source))?;
     let mut hasher = blake3::Hasher::new();
     let mut buffer = vec![0u8; 64 * 1024];
@@ -166,13 +169,18 @@ fn hash_artifact(path: &Path) -> Result<Hash, StoreError> {
         }
         total = total
             .checked_add(read as u64)
-            .ok_or(StoreError::LimitExceeded { limit: "artifact" })?;
-        if total > MAX_ARTIFACT_COMPRESSED_BYTES {
-            return Err(StoreError::LimitExceeded { limit: "artifact" });
+            .ok_or(StoreError::LimitExceeded { limit: limit_name })?;
+        if total > limit {
+            return Err(StoreError::LimitExceeded { limit: limit_name });
         }
         hasher.update(&buffer[..read]);
     }
     Ok(Hash::from_bytes(*hasher.finalize().as_bytes()))
+}
+
+/// Streams the compressed artifact through BLAKE3 without buffering it.
+fn hash_artifact(path: &Path) -> Result<Hash, StoreError> {
+    hash_file(path, MAX_ARTIFACT_COMPRESSED_BYTES, "artifact")
 }
 
 /// Enforces the source policy of `design/47 §9.1`.
@@ -247,8 +255,17 @@ fn stage_and_publish(
 
     check_component(staging, entry)?;
 
+    // Fail before any cache write: a conflicting identity must not leave a
+    // verified tree/artifact that no generation can reference.
+    check_identity(
+        &store.store_cache_dir(),
+        &identity.id,
+        identity.version,
+        tree,
+    )?;
+
     let mut warnings = sync_tree(staging)?;
-    warnings.extend(publish_tree(store, staging, tree)?);
+    warnings.extend(publish_tree(store, staging, tree, source)?);
     warnings.extend(publish_artifact(
         store,
         artifact_path,
@@ -421,11 +438,8 @@ fn check_component(staging: &Path, entry: &ManifestEntry) -> Result<(), StoreErr
             limit: "archive.file",
         });
     }
-    let bytes = fs::read(&component).map_err(|source| StoreError::Io {
-        path: component.clone(),
-        source,
-    })?;
-    if artifact_hash(&bytes) != entry.component_hash {
+    let actual = hash_file(&component, MAX_ARCHIVE_FILE_BYTES, "archive.file")?;
+    if actual != entry.component_hash {
         return Err(StoreError::ManifestMismatch {
             field: "component_hash",
         });
@@ -490,13 +504,18 @@ fn sync_dir(dir: &Path, warnings: &mut Vec<StoreWarning>) -> Result<(), StoreErr
 
 /// Publishes the staged tree at its content address.
 ///
-/// A valid existing tree with the same hash is reused. An invalid one is moved
-/// to `store/trash` before the fresh staging tree is renamed in, so a broken
-/// cache entry can never shadow a verified artifact.
+/// An existing tree with the same hash is reused only after the same checks
+/// the staged tree passed: canonical hash, signature (non-`Builtin`) and
+/// component hash. An invalid one is moved to `store/trash` before the fresh
+/// staging tree is renamed in, so a hash-valid tree with a garbage signature
+/// can never be reported as installed and can never shadow a verified
+/// artifact. `Builtin` trusts the inventory pins already checked against the
+/// staged tree: the existing tree has the same `tree_hash`, so those pins hold.
 fn publish_tree(
     store: &Store,
     staging: &Path,
     tree: Hash,
+    source: SourceClass,
 ) -> Result<Vec<StoreWarning>, StoreError> {
     let trees = store.store_cache_dir().join("trees").join("blake3");
     create_dir_mode(&trees, 0o755)?;
@@ -504,7 +523,7 @@ fn publish_tree(
 
     match fs::symlink_metadata(&destination) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
-            if verify_tree_at(&destination, tree).is_err() {
+            if validate_existing_tree(store, &destination, tree, source).is_err() {
                 move_to_trash(store, &destination)?;
                 rename_into(staging, &destination)?;
             }
@@ -522,6 +541,38 @@ fn publish_tree(
     let mut warnings = Vec::new();
     sync_dir(&trees, &mut warnings)?;
     Ok(warnings)
+}
+
+/// Re-runs the activation-relevant checks on a hash-valid existing tree.
+///
+/// `tree_hash` excludes the signature file, so a cached tree can hash to the
+/// expected value while carrying garbage signature bytes. Reuse therefore
+/// repeats the signature check, and the component check, exactly as the fresh
+/// staging tree did.
+fn validate_existing_tree(
+    store: &Store,
+    tree_path: &Path,
+    tree: Hash,
+    source: SourceClass,
+) -> Result<(), StoreError> {
+    verify_tree_at(tree_path, tree)?;
+    let toml_bytes = read_bounded(
+        &tree_path.join("plugin.toml"),
+        MAX_PLUGIN_TOML_BYTES,
+        "plugin.toml",
+    )?;
+    let text = std::str::from_utf8(&toml_bytes).map_err(|_| StoreError::Parse {
+        file: "plugin.toml",
+    })?;
+    let manifest = parse_manifest(text)?;
+    let entry = manifest
+        .entry
+        .as_ref()
+        .ok_or(StoreError::ManifestMismatch { field: "entry" })?;
+    if !matches!(source, SourceClass::Builtin) {
+        verify_signature(store, tree_path, &manifest, &toml_bytes, tree)?;
+    }
+    check_component(tree_path, entry)
 }
 
 fn rename_into(staging: &Path, destination: &Path) -> Result<(), StoreError> {
@@ -653,5 +704,82 @@ fn io_error(path: &Path, source: io::Error) -> StoreError {
     StoreError::Io {
         path: path.to_path_buf(),
         source,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::tempdir;
+
+    use super::{MAX_ARCHIVE_FILE_BYTES, check_component, hash_file};
+    use crate::manifest::ManifestEntry;
+    use crate::safepath::SafeRelPath;
+    use crate::{Hash, StoreError};
+
+    fn entry(path: &str, hash: Hash) -> ManifestEntry {
+        ManifestEntry {
+            kind: String::from("wasm-component"),
+            path: Some(SafeRelPath::parse(path).expect("safe path")),
+            component_hash: hash,
+        }
+    }
+
+    #[test]
+    fn component_within_the_cap_is_hashed() {
+        let dir = tempdir().expect("tempdir");
+        let bytes = b"component bytes";
+        fs::write(dir.path().join("plugin.wasm"), bytes).expect("component");
+
+        let expected = hash_file(
+            &dir.path().join("plugin.wasm"),
+            MAX_ARCHIVE_FILE_BYTES,
+            "archive.file",
+        )
+        .expect("hash");
+
+        check_component(dir.path(), &entry("plugin.wasm", expected)).expect("component matches");
+    }
+
+    #[test]
+    fn component_over_the_cap_is_rejected_before_reading() {
+        let dir = tempdir().expect("tempdir");
+        let component = dir.path().join("plugin.wasm");
+        let file = fs::File::create(&component).expect("create");
+        file.set_len(MAX_ARCHIVE_FILE_BYTES + 1)
+            .expect("sparse size");
+
+        assert_eq!(
+            check_component(dir.path(), &entry("plugin.wasm", Hash::from_bytes([0; 32]))),
+            Err(StoreError::LimitExceeded {
+                limit: "archive.file"
+            })
+        );
+    }
+
+    #[test]
+    fn component_hash_mismatch_is_rejected() {
+        let dir = tempdir().expect("tempdir");
+        fs::write(dir.path().join("plugin.wasm"), b"component bytes").expect("component");
+
+        assert_eq!(
+            check_component(dir.path(), &entry("plugin.wasm", Hash::from_bytes([0; 32]))),
+            Err(StoreError::ManifestMismatch {
+                field: "component_hash"
+            })
+        );
+    }
+
+    #[test]
+    fn hash_file_enforces_the_cap_while_reading() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("data");
+        fs::write(&path, b"0123456789").expect("data");
+
+        assert_eq!(
+            hash_file(&path, 9, "test.cap"),
+            Err(StoreError::LimitExceeded { limit: "test.cap" })
+        );
     }
 }
