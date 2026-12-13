@@ -1287,7 +1287,10 @@ effective-поколения>}` и снимает trial, поэтому след
 возвращает `SafeMode(Explicit)`, а не `Normal`. Один enum-вариант, две
 задокументированные семантики; тесты `safe_mode_explicit_boot_does_not_write`,
 `enter_safe_mode_writes_and_clears_trial`,
-`enter_safe_mode_latches_the_next_plain_boot`.
+`enter_safe_mode_latches_the_next_plain_boot`,
+`enter_safe_mode_on_fresh_root_latches_resolved_boot`,
+`enter_safe_mode_replaces_an_existing_record`,
+`explicit_action_clear_latch_removes_the_record`.
 `SafeModeRecord` остаётся на диске, пока его не снимет:
 
 - успешный `commit` поколения с identity, отличной от `failed_identity`
@@ -1298,6 +1301,15 @@ effective-поколения>}` и снимает trial, поэтому след
 `reason=Explicit`, `failed_identity` = identity текущего effective-поколения или `None`
 на fresh root; trial снимается. Запись с `failed_identity=None` латчит любой Resolved
 boot до явного действия. `--safe-mode` записи не создаёт и остаётся одномоментным.
+
+`failed_identity` может оказаться `None` не только на fresh root, но и когда текущее
+поколение или `quarantine.json` нечитаемы: `effective_identity` тогда ничего не выводит.
+Это безопасно — boot в таких состояниях уже входит в safe mode
+(`NoUsableGeneration`/`CorruptQuarantine`), — и durable `Explicit` становится
+action-only: снять его может только явное действие (или ручной ремонт `boot.json`, §5.3).
+`abort(Normal)` под `Explicit`+`None` тоже блокирует retry и возвращает сохранённый
+`SafeMode`; fresh root до этой ветки не доходит, потому что `abort(Normal)` требует
+`current == generation`, а нечитаемый current/quarantine уже означает safe mode.
 
 Обычный boot со sticky-причиной и той же identity возвращает `SafeMode(stored.reason)` и
 **не трогает trial, current и поколения**. Identity здесь — одна manifest-derived identity
@@ -1372,6 +1384,15 @@ trial и начинают счёт заново. `release` — исключен�
 | Карантин одного плагина | `quarantine(spec: Option<&GenerationSpec>, id, version, reason)` | журнал → одна запись `quarantine.json`; во время Trial — снятие trial и repair `current=last_good` | не правит `config.toml`/`data/` |
 | Откатиться на last-good | `rollback_plan(LastGood)` + `rollback` | журнал → снимки config/lock, trial{Rollback}, указатель | не трогает `data/` |
 | Экспорт диагностики | `export_diagnostics(path)` | один JSON: версии, boot, поколения, quarantine, последний failure, инвентарь | не содержит секретов и приватных ключей |
+
+**Явное действие снимает durable `Explicit`-запись всегда**, включая `failed_identity=None`
+(fresh root или нечитаемый current/quarantine), даже когда перечислять нечего:
+`NoThirdParty`, пустой quarantine или отсутствие поколений не отменяют снятие латча —
+действие journaled, и его решение (включая «ничего не карантинить») durable. Иначе
+пользователь остался бы в safe mode без доступного действия. Аварийный ручной выход
+(документированный, не API): при остановленном хосте заменить `safe_mode` в
+`state/boot.json` на `null`, остальные поля не трогать; boot восстановит `last_good` и
+продолжит.
 
 `disable_third_party` перечисляет id не из `config.toml` (он может быть битым), а из
 **всех** каталогов поколений профиля (включая `enabled=false`) и, если доступен,
@@ -2404,6 +2425,10 @@ fallback). Набор:
 `confirmation_required_blocks_rollback`, `rollback_restores_config_and_lock_byte_for_byte`,
 `export_file_mode_0600`, `safe_mode_explicit_boot_does_not_write`,
 `enter_safe_mode_writes_and_clears_trial`,
+`enter_safe_mode_latches_the_next_plain_boot`,
+`enter_safe_mode_on_fresh_root_latches_resolved_boot`,
+`enter_safe_mode_replaces_an_existing_record`,
+`explicit_action_clear_latch_removes_the_record`,
 `parseable_broken_returns_safe_mode_variants`, `release_journal_payload_recovers`,
 `rollback_journal_payload_restores_quarantine_after`,
 `quarantine_is_journaled`,

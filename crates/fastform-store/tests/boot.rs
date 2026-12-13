@@ -2128,6 +2128,37 @@ fn enter_safe_mode_writes_and_clears_trial() {
 }
 
 #[test]
+fn enter_safe_mode_replaces_an_existing_record() {
+    let (_root, mut store) = store_with_current(gid(2));
+    write_boot_marker_with_latch(
+        &store,
+        Some(gid(2)),
+        None,
+        Some(("crash_loop", spec_identity())),
+    );
+
+    let safe = store.enter_safe_mode().expect("enter safe mode");
+    assert_eq!(safe.reason, SafeModeReason::Explicit);
+
+    let marker = support::read_boot_marker_json(&store).expect("marker");
+    let record = marker.safe_mode.expect("durable record");
+    assert_eq!(
+        record.source,
+        support::SafeModeSource::Explicit,
+        "the last writer wins: the automatic record is replaced"
+    );
+
+    // `safe_mode` is one JSON object in the marker, so replacement cannot
+    // leave a duplicate behind.
+    let bytes = std::fs::read(store.profile_dir().join("state/boot.json")).expect("read boot.json");
+    let raw: serde_json::Value = serde_json::from_slice(&bytes).expect("boot.json is valid json");
+    assert!(
+        raw["safe_mode"].is_object(),
+        "safe_mode stays a single object"
+    );
+}
+
+#[test]
 fn enter_safe_mode_on_fresh_root_latches_resolved_boot() {
     let (_root, mut store) = fresh();
     let entered = store.enter_safe_mode().expect("enter safe mode");

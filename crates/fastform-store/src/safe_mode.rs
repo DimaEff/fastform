@@ -65,15 +65,19 @@ fn enter_safe_mode(store: &mut Store) -> Result<SafeMode, StoreError> {
 
     marker.trial = None;
     let current = store.current()?;
+    let effective = effective_activation(store, current);
     // Key the durable record to the current effective identity so the next
     // plain boot with the same profile stays in safe mode instead of re-arming
     // the plugins the user just disabled. A different identity is a deliberate
     // reconfiguration and is released through `SafeModeReconfigured` + commit.
+    // If the identity cannot be derived (no current, unreadable generation or
+    // quarantine), the record stays `None` and latches unconditionally until an
+    // explicit action; boot already safe-modes in those states.
     marker.safe_mode = Some(SafeModeRecord {
         reason: SafeModeReason::Explicit,
         since_unix: store.now_unix(),
         source: SafeModeSource::Explicit,
-        failed_identity: effective_identity(store, current),
+        failed_identity: effective.identity,
         attempts: 0,
     });
     write_marker(store, &marker)?;
@@ -83,7 +87,7 @@ fn enter_safe_mode(store: &mut Store) -> Result<SafeMode, StoreError> {
         reason: SafeModeReason::Explicit,
         failed_generation: failed_generation(SafeModeReason::Explicit, None, current, last_good),
         last_good,
-        disabled: disabled_for(store, current),
+        disabled: effective.disabled,
         attempts: 0,
         available_actions: actions(store, None, last_good),
     })
@@ -278,37 +282,70 @@ pub(crate) fn activation_identity(
     }
 }
 
-/// The identity of the current effective activation of `generation`.
+/// The current effective activation of `generation`: identity, disabled set
+/// and third-party flag, all from one manifest read under one quarantine read.
 ///
-/// Manifest-derived: the plugin set is the persisted one (including every
-/// `enabled=false` that `prepare` recorded), filtered by the quarantine in
-/// force. This is the set boot step 5, `abort` and `enter_safe_mode` compare;
-/// a spec-derived identity would include an optional plugin that prepare has
-/// already disabled and release the latch early.
-pub(crate) fn effective_identity(
+/// This is the single "current effective activation" computation. Every latch
+/// writer and reader (`enter_safe_mode`, boot step 5, `abort`, `commit`) goes
+/// through it or [`activation_identity`], so an optional plugin that `prepare`
+/// disabled because its artifact was unavailable cannot make the stored and
+/// compared identities diverge: `enabled` is part of `target_set_hash`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EffectiveActivation {
+    /// Manifest-derived identity; `None` when the generation or quarantine
+    /// cannot be read (the latch then becomes action-only for `Explicit`).
+    pub(crate) identity: Option<GenerationIdentity>,
+    /// Plugins the quarantine disables for the report.
+    pub(crate) disabled: Vec<DisabledPlugin>,
+    /// Whether the persisted generation contains a non-builtin plugin.
+    pub(crate) third_party: bool,
+}
+
+/// The one manifest-derived computation of the current effective activation.
+pub(crate) fn effective_activation(
     store: &Store,
     generation: Option<GenerationId>,
-) -> Option<GenerationIdentity> {
-    let id = generation?;
-    let manifest = store.load_generation(id).ok()?;
+) -> EffectiveActivation {
+    let Some(id) = generation else {
+        return EffectiveActivation::default();
+    };
+    let Ok(manifest) = store.load_generation(id) else {
+        return EffectiveActivation::default();
+    };
     let plugins: Vec<GenerationPlugin> = manifest
         .plugins
         .iter()
         .map(GenerationPlugin::from)
         .collect();
-    let entries = applied_quarantine(store, &plugins)?;
+    let third_party = plugins.iter().any(|plugin| !plugin.bundled());
+    let Some(entries) = applied_quarantine(store, &plugins) else {
+        return EffectiveActivation {
+            identity: None,
+            disabled: Vec::new(),
+            third_party,
+        };
+    };
     let effective = quarantine::apply(&plugins, &entries);
-    Some(activation_identity(&manifest, &effective.plugins, &entries))
+    EffectiveActivation {
+        identity: Some(activation_identity(&manifest, &effective.plugins, &entries)),
+        disabled: effective.disabled,
+        third_party,
+    }
+}
+
+/// Convenience view for callers that only need the identity.
+pub(crate) fn effective_identity(
+    store: &Store,
+    generation: Option<GenerationId>,
+) -> Option<GenerationIdentity> {
+    effective_activation(store, generation).identity
 }
 
 /// The quarantine entries in force: the user's file or the fail-closed set.
 ///
 /// A corrupt quarantine uses the same synthetic set boot applies. An I/O
 /// failure is not rewritten; callers treat `None` as "cannot derive".
-fn applied_quarantine(
-    store: &Store,
-    plugins: &[crate::GenerationPlugin],
-) -> Option<Vec<QuarantineEntry>> {
+fn applied_quarantine(store: &Store, plugins: &[GenerationPlugin]) -> Option<Vec<QuarantineEntry>> {
     match quarantine::read(&store.state_dir()) {
         Ok(entries) => Some(entries),
         Err(StoreError::CorruptState { .. }) => {
@@ -316,28 +353,6 @@ fn applied_quarantine(
         }
         Err(_) => None,
     }
-}
-
-/// The plugins the current quarantine disables for `generation`.
-///
-/// A corrupt quarantine uses the same fail-closed set boot applies, so the
-/// report does not silently claim that nothing is disabled.
-fn disabled_for(store: &Store, generation: Option<GenerationId>) -> Vec<DisabledPlugin> {
-    let Some(id) = generation else {
-        return Vec::new();
-    };
-    let Ok(manifest) = store.load_generation(id) else {
-        return Vec::new();
-    };
-    let plugins: Vec<crate::GenerationPlugin> = manifest
-        .plugins
-        .iter()
-        .map(crate::GenerationPlugin::from)
-        .collect();
-    let Some(entries) = applied_quarantine(store, &plugins) else {
-        return Vec::new();
-    };
-    quarantine::apply(&plugins, &entries).disabled
 }
 
 #[cfg(test)]

@@ -416,7 +416,11 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
                 reason: SafeModeReason::CorruptQuarantine,
                 since_unix: now,
                 source: SafeModeSource::Automatic,
-                failed_identity: Some(identity_of(&manifest, &effective.plugins, &synthetic)),
+                failed_identity: Some(crate::safe_mode::activation_identity(
+                    &manifest,
+                    &effective.plugins,
+                    &synthetic,
+                )),
                 attempts: 0,
             });
             write_marker(store, &marker)?;
@@ -441,7 +445,11 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
             reason: SafeModeReason::QuarantineConflict,
             since_unix: store.now_unix(),
             source: SafeModeSource::Automatic,
-            failed_identity: Some(identity_of(&manifest, &effective.plugins, &entries)),
+            failed_identity: Some(crate::safe_mode::activation_identity(
+                &manifest,
+                &effective.plugins,
+                &entries,
+            )),
             attempts: 0,
         });
         write_marker(store, &marker)?;
@@ -456,7 +464,7 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
             0,
         )));
     }
-    let identity = identity_of(&manifest, &effective.plugins, &entries);
+    let identity = crate::safe_mode::activation_identity(&manifest, &effective.plugins, &entries);
 
     // Step 5: a latch for the same identity means the profile still needs
     // safe mode; refuse before mutating the marker.
@@ -523,7 +531,7 @@ fn abort(
             if let Some(record) = marker.safe_mode
                 && crate::safe_mode::is_sticky(record.reason)
             {
-                let effective = effective_for_abort(store, *generation);
+                let effective = crate::safe_mode::effective_activation(store, Some(*generation));
                 let blocks = if record.reason == SafeModeReason::Explicit
                     && record.failed_identity.is_none()
                 {
@@ -617,7 +625,7 @@ fn abort(
 
         // Step 5b–5c: the trial stays as evidence; the identity is computed
         // under the quarantine that now applies.
-        let effective = effective_for_abort(store, target);
+        let effective = crate::safe_mode::effective_activation(store, Some(target));
         let mut trial = marker.trial.clone().unwrap_or(Trial {
             target_gen: target,
             attempt: 0,
@@ -797,65 +805,6 @@ fn auto_quarantine(
     Ok(())
 }
 
-/// The effective target of an abort, used for the safe-mode view and latch.
-struct AbortEffective {
-    /// Identity under the applied quarantine; `None` only when the target
-    /// manifest itself cannot be loaded (nothing to derive it from).
-    identity: Option<GenerationIdentity>,
-    /// Plugins the quarantine disables.
-    disabled: Vec<DisabledPlugin>,
-    /// Whether the target contains a non-builtin plugin.
-    third_party: bool,
-}
-
-/// The identity, disabled set and third-party flag of the target under the
-/// current quarantine.
-///
-/// A corrupt or unreadable `quarantine.json` falls back to the same synthetic
-/// fail-closed set boot uses, so the latch identity is still derivable and the
-/// next boot with the same state stays in safe mode (`design/47 §9.8`).
-fn effective_for_abort(store: &Store, target: GenerationId) -> AbortEffective {
-    let Ok(manifest) = store.load_generation(target) else {
-        return AbortEffective {
-            identity: None,
-            disabled: Vec::new(),
-            third_party: false,
-        };
-    };
-    let plugins: Vec<GenerationPlugin> = manifest
-        .plugins
-        .iter()
-        .map(GenerationPlugin::from)
-        .collect();
-    let third_party = plugins.iter().any(|plugin| !plugin.bundled());
-    let entries = match quarantine::read(&store.state_dir()) {
-        Ok(entries) => entries,
-        Err(StoreError::CorruptState { .. }) => {
-            store.record_warnings(vec![StoreWarning::new(
-                "store.quarantine_corrupt",
-                "quarantine.json is corrupt; the latch uses the fail-closed set",
-            )]);
-            quarantine::fail_closed(&plugins, store.now_unix())
-        }
-        Err(_) => {
-            // An I/O failure is not a user decision we may rewrite, but the
-            // identity of the applied state is still derivable from the
-            // synthetic set; keying the latch to it is safer than `None`.
-            store.record_warnings(vec![StoreWarning::new(
-                "store.quarantine_corrupt",
-                "quarantine.json is unreadable; the latch uses the fail-closed set",
-            )]);
-            quarantine::fail_closed(&plugins, store.now_unix())
-        }
-    };
-    let effective = quarantine::apply(&plugins, &entries);
-    AbortEffective {
-        identity: Some(identity_of(&manifest, &effective.plugins, &entries)),
-        disabled: effective.disabled,
-        third_party,
-    }
-}
-
 /// A trial's `max_attempts` clamped to the documented range.
 fn normalized_attempts(value: u8) -> u8 {
     if (1..=8).contains(&value) {
@@ -952,7 +901,7 @@ fn boot_state(
         MarkerRead::Corrupt => {
             let last_good = reconstruct_last_good(store)?;
             move_corrupt_marker(&marker_path, now)?;
-            let failed_identity = identity_for_input(store, input, now)?;
+            let failed_identity = crate::safe_mode::effective_identity(store, store.current()?);
             let fresh = BootMarker {
                 boot_version: STORE_BOOT_VERSION,
                 trial: None,
@@ -1040,7 +989,7 @@ fn boot_state(
         },
         MarkerRead::Missing => {
             let last_good = reconstruct_last_good(store)?;
-            let failed_identity = identity_for_input(store, input, now)?;
+            let failed_identity = crate::safe_mode::effective_identity(store, store.current()?);
             let fresh = BootMarker {
                 boot_version: STORE_BOOT_VERSION,
                 trial: None,
@@ -1097,7 +1046,7 @@ fn boot_state(
     // Step 3: a corrupt journal is unknown intent; fail closed.
     if store.journal_corrupt() {
         let last_good = marker.last_good;
-        let failed_identity = identity_for_input(store, input, now)?;
+        let failed_identity = crate::safe_mode::effective_identity(store, store.current()?);
         marker.trial = None;
         marker.safe_mode = Some(SafeModeRecord {
             reason: SafeModeReason::CorruptJournal,
@@ -1284,7 +1233,11 @@ fn recover_trial(
                 reason: SafeModeReason::CorruptQuarantine,
                 since_unix: now,
                 source: SafeModeSource::Automatic,
-                failed_identity: Some(identity_of(&manifest, &effective.plugins, &synthetic)),
+                failed_identity: Some(crate::safe_mode::activation_identity(
+                    &manifest,
+                    &effective.plugins,
+                    &synthetic,
+                )),
                 attempts: 0,
             });
             write_marker(store, marker)?;
@@ -1316,7 +1269,7 @@ fn recover_trial(
             reason: SafeModeReason::QuarantineConflict,
             since_unix: now,
             source: SafeModeSource::Automatic,
-            failed_identity: Some(identity_of(
+            failed_identity: Some(crate::safe_mode::activation_identity(
                 &manifest,
                 &effective.plugins,
                 &quarantine_entries,
@@ -1394,7 +1347,7 @@ fn recover_trial(
                 reason: SafeModeReason::QuarantineConflict,
                 since_unix: now,
                 source: SafeModeSource::Automatic,
-                failed_identity: Some(identity_of(
+                failed_identity: Some(crate::safe_mode::activation_identity(
                     &manifest,
                     &effective.plugins,
                     &quarantine_entries,
@@ -1443,7 +1396,7 @@ fn recover_trial(
             reason: SafeModeReason::CrashLoop,
             since_unix: now,
             source: SafeModeSource::Automatic,
-            failed_identity: Some(identity_of(
+            failed_identity: Some(crate::safe_mode::activation_identity(
                 &manifest,
                 &prepared.plugins,
                 &quarantine_entries,
@@ -1480,7 +1433,7 @@ fn recover_trial(
             reason: SafeModeReason::CrashLoop,
             since_unix: now,
             source: SafeModeSource::Automatic,
-            failed_identity: Some(identity_of(
+            failed_identity: Some(crate::safe_mode::activation_identity(
                 &manifest,
                 &prepared.plugins,
                 &quarantine_entries,
@@ -2009,7 +1962,11 @@ fn fallback_from_manifest(
                 reason: SafeModeReason::CorruptQuarantine,
                 since_unix: now,
                 source: SafeModeSource::Automatic,
-                failed_identity: Some(identity_of(&manifest, &effective.plugins, &synthetic)),
+                failed_identity: Some(crate::safe_mode::activation_identity(
+                    &manifest,
+                    &effective.plugins,
+                    &synthetic,
+                )),
                 attempts: 0,
             });
             write_marker(store, marker)?;
@@ -2030,7 +1987,7 @@ fn fallback_from_manifest(
             reason: SafeModeReason::QuarantineConflict,
             since_unix: now,
             source: SafeModeSource::Automatic,
-            failed_identity: Some(identity_of(
+            failed_identity: Some(crate::safe_mode::activation_identity(
                 &manifest,
                 &effective.plugins,
                 &quarantine_entries,
@@ -2056,7 +2013,7 @@ fn fallback_from_manifest(
                 reason: SafeModeReason::QuarantineConflict,
                 since_unix: now,
                 source: SafeModeSource::Automatic,
-                failed_identity: Some(identity_of(
+                failed_identity: Some(crate::safe_mode::activation_identity(
                     &manifest,
                     &effective.plugins,
                     &quarantine_entries,
@@ -2661,35 +2618,6 @@ fn identity_of_spec(
         target_set_hash: target_set_hash(plugins),
         quarantine_hash: quarantine_hash(quarantine_entries),
     }
-}
-
-/// The `GenerationIdentity` of a manifest under an effective target.
-fn identity_of(
-    manifest: &GenerationManifest,
-    plugins: &[GenerationPlugin],
-    quarantine_entries: &[QuarantineEntry],
-) -> GenerationIdentity {
-    crate::safe_mode::activation_identity(manifest, plugins, quarantine_entries)
-}
-
-/// Identity of a resolved input, or `None` for `Unresolved`.
-fn identity_for_input(
-    store: &Store,
-    input: BootInput<'_>,
-    now: u64,
-) -> Result<Option<GenerationIdentity>, StoreError> {
-    let Some(spec) = spec_of(input) else {
-        return Ok(None);
-    };
-    let (entries, _) = match quarantine::read(&store.state_dir()) {
-        Ok(entries) => (entries, false),
-        Err(StoreError::CorruptState { .. }) => {
-            (quarantine::fail_closed(spec.target.plugins(), now), true)
-        }
-        Err(error) => return Err(error),
-    };
-    let effective = quarantine::apply(spec.target.plugins(), &entries);
-    Ok(Some(identity_of_spec(spec, &effective.plugins, &entries)))
 }
 
 /// Selects the generation that a structural failure makes broken.
