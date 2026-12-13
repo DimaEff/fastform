@@ -3295,6 +3295,40 @@ fn write_marker_json(
     .expect("boot marker");
 }
 
+fn conflict_latch_identity(spec: &GenerationSpec) -> GenerationIdentity {
+    GenerationIdentity {
+        config_hash: spec.config_hash,
+        lock_hash: spec.lock_hash,
+        target_set_hash: target_set_hash(spec.target.plugins()),
+        quarantine_hash: quarantine_hash(&[]),
+    }
+}
+
+fn write_boot_marker_with_conflict_latch(
+    store: &Store,
+    generation: GenerationId,
+    failed: GenerationIdentity,
+) {
+    let marker = serde_json::json!({
+        "boot_version": 1,
+        "trial": null,
+        "last_good": generation.get(),
+        "safe_mode": {
+            "reason": "quarantine_conflict",
+            "since_unix": 1_790_000_000u64,
+            "source": "automatic",
+            "failed_identity": serde_json::to_value(failed).expect("identity json"),
+            "attempts": 0
+        },
+        "last_failure": null
+    });
+    std::fs::write(
+        store.profile_dir().join("state/boot.json"),
+        serde_json::to_vec(&marker).expect("marker json"),
+    )
+    .expect("boot marker");
+}
+
 fn store_with_quarantine(entries: &[(&str, &str)]) -> (TempDir, Store) {
     let (root, store) = installed();
     write_quarantine(&store, entries);
@@ -3784,6 +3818,52 @@ fn quarantine_conflict_blocks_idempotent_commit() {
     // never let a stale activation report Normal (`design/47 §4.3`).
     assert!(matches!(
         store.commit(&trial),
+        Ok(Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::QuarantineConflict,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn released_conflict_latch_does_not_block_normal_commit() {
+    let (_root, mut store) = store_with_current(gid(2));
+    let mut failed = conflict_latch_identity(&spec());
+    // A different activation: boot step 5 releases this latch as reconfigured.
+    failed.config_hash = hash(0x99);
+    write_boot_marker_with_conflict_latch(&store, gid(2), failed);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+    assert!(
+        matches!(report.activation, Activation::Normal { generation } if generation == gid(2)),
+        "{:?}",
+        report.activation
+    );
+
+    assert_eq!(
+        store
+            .commit(&Activation::Normal { generation: gid(2) })
+            .expect("commit"),
+        Activation::Normal { generation: gid(2) }
+    );
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .safe_mode
+            .is_none(),
+        "commit must release the reconfigured latch"
+    );
+}
+
+#[test]
+fn applicable_conflict_latch_still_refuses_normal_commit() {
+    let (_root, mut store) = store_with_current(gid(2));
+    write_boot_marker_with_conflict_latch(&store, gid(2), conflict_latch_identity(&spec()));
+
+    assert!(matches!(
+        store.commit(&Activation::Normal { generation: gid(2) }),
         Ok(Activation::SafeMode(SafeMode {
             reason: SafeModeReason::QuarantineConflict,
             ..

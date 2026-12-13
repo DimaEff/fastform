@@ -356,6 +356,7 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
             let mut marker = require_marker(store)?;
             if let Some(record) = marker.safe_mode
                 && quarantine_refusal(record.reason)
+                && latch_applies(store, record, *generation)
             {
                 return Ok(quarantine_refusal_activation(
                     store,
@@ -526,6 +527,19 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
     Ok(Activation::Normal { generation: target })
 }
 
+/// Whether a durable latch still names this generation's effective identity.
+///
+/// A latch written for a different identity is exactly what boot step 5
+/// released as `SafeModeReconfigured`; refusing its commit would leave the
+/// boot -> Normal -> commit -> `SafeMode` loop with no way out. The Trial/Retry
+/// path is deliberately not scoped: an explicit action cancels the trial
+/// before `commit` sees it.
+fn latch_applies(store: &Store, record: SafeModeRecord, generation: GenerationId) -> bool {
+    record.failed_identity.is_none_or(|failed| {
+        crate::safe_mode::effective_identity(store, Some(generation)) == Some(failed)
+    })
+}
+
 /// True for the safe-mode reasons that refuse a commit (`design/47 §4.3` step 4).
 fn quarantine_refusal(reason: SafeModeReason) -> bool {
     matches!(
@@ -558,6 +572,7 @@ fn commit_stale(store: &mut Store, target: GenerationId) -> Result<Activation, S
     let marker = require_marker(store)?;
     if let Some(record) = marker.safe_mode
         && quarantine_refusal(record.reason)
+        && latch_applies(store, record, target)
     {
         return Ok(quarantine_refusal_activation(
             store,
