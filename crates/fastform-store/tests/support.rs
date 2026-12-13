@@ -18,6 +18,9 @@ use fastform_store::{GenerationId, StoreError};
 use serde::{Deserialize, Serialize};
 
 /// Access to the on-disk root a test opened with `Store::open`.
+///
+/// The `impl` for `Store` belongs in this file: Task 6 adds it once the store
+/// type exists, so every integration test sees the same blanket access.
 pub trait StoreRoot {
     /// The root path passed to `Store::open`.
     fn store_root(&self) -> &Path;
@@ -288,14 +291,38 @@ pub fn write_partial_journal(
     from: impl Into<Option<GenerationId>>,
     to: impl Into<Option<GenerationId>>,
 ) -> Result<(), StoreError> {
+    write_partial_journal_with_plugin(store, kind, phase, from, to, None)
+}
+
+/// Writes a partial journal that names the plugin the action acts on.
+///
+/// The complete `quarantine_after` reflects the kind: `quarantine` adds the
+/// plugin, `release` removes it, and the other kinds keep the current set.
+/// `trial_cancelled` and `current_after` keep the neutral values.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Io`] when the file cannot be written.
+pub fn write_partial_journal_with_plugin(
+    store: &impl StoreRoot,
+    kind: ChangeKind,
+    phase: ChangePhase,
+    from: impl Into<Option<GenerationId>>,
+    to: impl Into<Option<GenerationId>>,
+    plugin: Option<PluginRef>,
+) -> Result<(), StoreError> {
+    let mut quarantine_after = current_quarantine_keys(store)?;
+    let plugin_json = plugin.map(|plugin| PluginRefJson::from(&plugin));
+    apply_plugin(&mut quarantine_after, kind, plugin_json.as_ref());
+
     let journal = JournalJson {
         change_version: 1,
         kind,
         from: from.into().map(GenerationId::get),
         to: to.into().map(GenerationId::get),
-        plugin: None,
+        plugin: plugin_json,
         quarantine_before: None,
-        quarantine_after: Some(current_quarantine_keys(store)?),
+        quarantine_after: Some(quarantine_after),
         trial_cancelled: false,
         current_after: None,
         phase,
@@ -306,8 +333,8 @@ pub fn write_partial_journal(
 
 /// Writes a partial journal with an explicit plugin and `current_after`.
 ///
-/// `trial_cancelled` is always true. For a `quarantine` action the plugin is
-/// appended to the complete `quarantine_after` set.
+/// `trial_cancelled` is always true; `quarantine_after` follows the same
+/// kind-specific rule as [`write_partial_journal_with_plugin`].
 ///
 /// # Errors
 ///
@@ -321,17 +348,7 @@ pub fn write_partial_journal_with_current(
 ) -> Result<(), StoreError> {
     let mut quarantine_after = current_quarantine_keys(store)?;
     let plugin_json = plugin.map(|plugin| PluginRefJson::from(&plugin));
-    if kind == ChangeKind::Quarantine
-        && let Some(plugin) = &plugin_json
-    {
-        let key = QuarantineKeyJson {
-            id: plugin.id.clone(),
-            version: plugin.version.clone(),
-        };
-        if !quarantine_after.contains(&key) {
-            quarantine_after.push(key);
-        }
-    }
+    apply_plugin(&mut quarantine_after, kind, plugin_json.as_ref());
 
     let journal = JournalJson {
         change_version: 1,
@@ -347,6 +364,30 @@ pub fn write_partial_journal_with_current(
         created_at_unix: 1_790_000_000,
     };
     write_journal(store, &journal)
+}
+
+/// Applies the plugin to the quarantine set according to the journal kind.
+fn apply_plugin(
+    quarantine_after: &mut Vec<QuarantineKeyJson>,
+    kind: ChangeKind,
+    plugin: Option<&PluginRefJson>,
+) {
+    let Some(plugin) = plugin else {
+        return;
+    };
+    let key = QuarantineKeyJson {
+        id: plugin.id.clone(),
+        version: plugin.version.clone(),
+    };
+    match kind {
+        ChangeKind::Quarantine => {
+            if !quarantine_after.contains(&key) {
+                quarantine_after.push(key);
+            }
+        }
+        ChangeKind::Release => quarantine_after.retain(|entry| entry != &key),
+        ChangeKind::Rollback | ChangeKind::DisableThirdParty => {}
+    }
 }
 
 fn current_quarantine_keys(store: &impl StoreRoot) -> Result<Vec<QuarantineKeyJson>, StoreError> {

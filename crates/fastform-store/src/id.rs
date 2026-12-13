@@ -11,8 +11,9 @@ use crate::StoreError;
 /// A generation number, in `1..=999_999`.
 ///
 /// The display form is always six ASCII digits; it is the pointer-file form.
-/// The integer form used by `generation.toml` and `boot.json` is a separate
-/// serde representation added by the tasks that write those files.
+/// Serde uses the integer form of `generation.toml` and `boot.json` and
+/// validates the range on deserialize. Pointer writers compose the six-digit
+/// text explicitly instead of relying on serde.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GenerationId(u32);
 

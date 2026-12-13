@@ -4,24 +4,49 @@
 //! `quarantine` produce these values; rendering and persistence consume them.
 //! Activation tokens are in-memory capabilities and are never serialized.
 
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
 use fastform_api::{PluginId, PluginRef, PrefixVersion};
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::SafeModeReason;
+use crate::limits::MAX_DETAIL_BYTES;
 use crate::{GenerationId, Hash};
+
+/// Process-wide source of token values; `0` is reserved for the sentinel.
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 /// An opaque capability minted when a trial starts.
 ///
 /// The value lives only in memory: serializing an [`Activation`] skips it and
-/// deserializing restores the default token.
+/// deserializing restores the sentinel `0`, which [`Self::mint`] never returns.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TrialToken(u64);
 
+impl TrialToken {
+    /// Mints a fresh, nonzero token.
+    #[allow(dead_code, reason = "Task 7 mints tokens; this task fixes the form")]
+    pub(crate) fn mint() -> Self {
+        Self(NEXT_TOKEN.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// An opaque capability minted when a failed activation becomes a retry.
 ///
-/// Like [`TrialToken`], it is never serialized.
+/// Like [`TrialToken`], it is never serialized and the sentinel is `0`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RetryToken(u64);
+
+impl RetryToken {
+    /// Mints a fresh, nonzero token.
+    #[allow(dead_code, reason = "Task 7 mints tokens; this task fixes the form")]
+    pub(crate) fn mint() -> Self {
+        Self(NEXT_TOKEN.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 /// The activation state machine's last answer (`design/47 §4.4`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,8 +230,8 @@ pub enum QuarantineReason {
 /// A recorded activation failure (`design/47 §5.4`).
 ///
 /// `code` is a static `store.*` string. The manual [`Deserialize`] impl below
-/// leaks the bounded code read from `boot.json` once per boot so the
-/// documented `&'static str` shape does not force an owned field.
+/// interns the bounded code read from `boot.json` in a process-wide set, so
+/// repeated reads share one `&'static str` instead of leaking a copy each time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FailureRecord {
     /// Stable `store.*` failure code.
@@ -244,8 +269,16 @@ impl<'de> Deserialize<'de> for FailureRecord {
         }
 
         let repr = Repr::deserialize(deserializer)?;
+        if repr.code.len() > MAX_DETAIL_BYTES {
+            return Err(D::Error::custom("failure code is longer than 512 bytes"));
+        }
+        if repr.detail.len() > MAX_DETAIL_BYTES {
+            return Err(D::Error::custom("failure detail is longer than 512 bytes"));
+        }
+        let code = intern_code(&repr.code)
+            .ok_or_else(|| D::Error::custom("failure code intern table is full"))?;
         Ok(Self {
-            code: Box::leak(repr.code.into_boxed_str()),
+            code,
             plugin: repr.plugin,
             generation: repr.generation,
             attempts: repr.attempts,
@@ -254,6 +287,34 @@ impl<'de> Deserialize<'de> for FailureRecord {
             at: repr.at,
         })
     }
+}
+
+/// Upper bound on distinct interned failure codes.
+///
+/// The documented vocabulary is closed and small; the cap keeps a hostile
+/// `boot.json` from growing the intern set without limit.
+const MAX_INTERNED_CODES: usize = 4096;
+
+/// Returns one process-wide `&'static str` per distinct failure code.
+///
+/// The code is capped at [`MAX_DETAIL_BYTES`] by the caller before interning.
+/// Interning makes repeated reads share the same allocation; the set itself is
+/// capped at [`MAX_INTERNED_CODES`] distinct values.
+fn intern_code(code: &str) -> Option<&'static str> {
+    static INTERNED: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
+    let mut interned = INTERNED
+        .get_or_init(|| Mutex::new(BTreeSet::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(existing) = interned.get(code) {
+        return Some(*existing);
+    }
+    if interned.len() >= MAX_INTERNED_CODES {
+        return None;
+    }
+    let leaked: &'static str = Box::leak(code.to_owned().into_boxed_str());
+    interned.insert(leaked);
+    Some(leaked)
 }
 
 /// One recovery the store performed during boot.
@@ -434,15 +495,27 @@ mod prefix_version_serde {
     {
         let text = String::deserialize(deserializer)?;
         let mut parts = text.split('.');
-        let major = parts.next().and_then(|part| part.parse::<u16>().ok());
-        let minor = parts.next().and_then(|part| part.parse::<u16>().ok());
-        let patch = parts.next().and_then(|part| part.parse::<u16>().ok());
+        let major = parts.next().and_then(parse_component);
+        let minor = parts.next().and_then(parse_component);
+        let patch = parts.next().and_then(parse_component);
         match (major, minor, patch, parts.next()) {
             (Some(major), Some(minor), Some(patch), None) => {
                 Ok(PrefixVersion::new(major, minor, patch))
             }
             _ => Err(D::Error::custom("invalid prefix version")),
         }
+    }
+
+    /// Parses one canonical decimal component: digits only, no leading zero
+    /// unless the component is exactly `"0"`.
+    fn parse_component(text: &str) -> Option<u16> {
+        if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        if text.len() > 1 && text.starts_with('0') {
+            return None;
+        }
+        text.parse().ok()
     }
 }
 
@@ -552,6 +625,12 @@ mod tests {
         value: T,
     }
 
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct VersionWrapper {
+        #[serde(with = "super::prefix_version_serde")]
+        version: PrefixVersion,
+    }
+
     fn json_roundtrip<T>(value: &T)
     where
         T: Serialize + DeserializeOwned + PartialEq + Debug,
@@ -651,6 +730,60 @@ mod tests {
                 token: RetryToken::default(),
             }
         );
+    }
+
+    #[test]
+    fn token_mint_is_nonzero_unique_and_default_is_sentinel() {
+        let first = TrialToken::mint();
+        let second = TrialToken::mint();
+        let retry = RetryToken::mint();
+
+        assert_ne!(first.0, 0);
+        assert_ne!(second.0, 0);
+        assert_ne!(retry.0, 0);
+        assert_ne!(first.0, second.0);
+        assert_ne!(first.0, retry.0);
+        assert_ne!(second.0, retry.0);
+        assert_eq!(TrialToken::default().0, 0);
+        assert_eq!(RetryToken::default().0, 0);
+    }
+
+    #[test]
+    fn deserialized_activation_carries_the_sentinel_token() {
+        let forged = r#"{"retry":{"generation":7,"attempt":1,"max_attempts":2,"token":123}}"#;
+        let activation: Activation = serde_json::from_str(forged).expect("deserialize retry");
+        match activation {
+            Activation::Retry { token, .. } => assert_eq!(token.0, 0),
+            other => panic!("unexpected activation: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn prefix_version_serde_is_canonical() {
+        let wrapper = VersionWrapper {
+            version: PrefixVersion::new(0, 1, 2),
+        };
+        assert_eq!(
+            serde_json::to_string(&wrapper).expect("serialize version"),
+            r#"{"version":"0.1.2"}"#
+        );
+
+        let parse = |text: &str| {
+            serde_json::from_str::<VersionWrapper>(&format!(r#"{{"version":"{text}"}}"#))
+                .map(|parsed| parsed.version)
+        };
+        assert_eq!(parse("0.0.0").expect("zero"), PrefixVersion::new(0, 0, 0));
+        assert_eq!(parse("1.2.3").expect("exact"), PrefixVersion::new(1, 2, 3));
+        assert_eq!(
+            parse("65535.65535.65535").expect("max"),
+            PrefixVersion::new(65_535, 65_535, 65_535)
+        );
+
+        for text in [
+            "01.2.3", "1.02.3", "1.2.03", "+1.2.3", "1.2", "1.2.3.4", "1.2.x", "",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
     }
 
     #[test]
@@ -790,6 +923,46 @@ mod tests {
         };
         json_roundtrip(&value);
         toml_roundtrip(&value);
+    }
+
+    #[test]
+    fn failure_record_rejects_oversized_code_and_detail() {
+        let base = serde_json::json!({
+            "code": "store.activation.health",
+            "plugin": null,
+            "generation": null,
+            "attempts": 0,
+            "detail": "",
+            "at_unix": 0,
+            "at": ""
+        });
+        let too_long = "x".repeat(MAX_DETAIL_BYTES + 1);
+
+        let mut oversized_code = base.clone();
+        oversized_code["code"] = serde_json::Value::String(too_long.clone());
+        assert!(serde_json::from_value::<FailureRecord>(oversized_code).is_err());
+
+        let mut oversized_detail = base;
+        oversized_detail["detail"] = serde_json::Value::String(too_long);
+        assert!(serde_json::from_value::<FailureRecord>(oversized_detail).is_err());
+    }
+
+    #[test]
+    fn failure_code_is_interned_across_records() {
+        let record = serde_json::json!({
+            "code": "store.activation.health",
+            "plugin": null,
+            "generation": null,
+            "attempts": 0,
+            "detail": "",
+            "at_unix": 0,
+            "at": ""
+        });
+        let first: FailureRecord = serde_json::from_value(record.clone()).expect("first record");
+        let second: FailureRecord = serde_json::from_value(record).expect("second record");
+
+        assert_eq!(first.code, second.code);
+        assert_eq!(first.code.as_ptr(), second.code.as_ptr());
     }
 
     #[test]

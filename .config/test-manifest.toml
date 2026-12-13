@@ -353,7 +353,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/src/report.rs"
-sha256 = "c24e4a788f257790ae59cb78965a0336edfbcfa182bbffcc040a1c2bb42c86f7"
+sha256 = "313ae078e821f8a72fab16fe54cda0192637c2c410d839ae421cd6d06b62f4c8"
 kind = "unit"
 invariant = "report"
 red_commit = ""
@@ -398,7 +398,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/tests/support.rs"
-sha256 = "1e726af3a5c6613834f2c85a3c17532216d0a341618c6e966fe551b39aa30606"
+sha256 = "b5b98eca2ca965c86f924269e704d22a33fadbf1524c4ba2ad14e2850931897e"
 kind = "integration"
 invariant = "support"
 red_commit = ""
