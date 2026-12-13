@@ -1,15 +1,17 @@
 # Canonical capability projection shared by fastform-compose (lock writer) and
 # fastform-store (manifest checker), design/47 §9.6.
 #
-# Three tab-separated columns:
+# Four tab-separated columns:
 #   name      fixture row name
 #   toml      a plugin.toml fragment; \n, \t, \r, \0 and \\ are escapes
-#   expected  JSON array of projected strings, sorted bytewise
+#   expected  JSON array of projected strings, sorted bytewise; empty on error
+#   error     empty on success, otherwise `manifest_mismatch:<field>`
 #
 # The projection walks [capabilities] and [permissions]; the latter gets the
 # `permissions.` prefix. Leaves: string/int/enum -> path=value, bool true ->
 # bare path, bool false/null/empty array/empty table -> omitted. Non-empty
-# arrays are sorted as strings and duplicates are rejected.
+# arrays are sorted as strings; duplicates and empty strings are rejected
+# because `[""]` would render as the ambiguous `path=[]`.
 empty_capabilities	schema = 1	[]
 false_omitted	[capabilities.document]\nhistory = false\nread = "all"	["document.read=all"]
 empty_array_omitted	[capabilities.interop]\nother_plugin = []	[]
@@ -21,3 +23,5 @@ permissions_array_sorted	[permissions]\nnetwork = ["b.example", "a.example"]	["p
 mixed_nested	[capabilities.document]\nread = "selection"\nwrite = "own-layer"\n[capabilities.ai]\ninvoke = false\n[permissions]\nfilesystem = "data-dir"	["document.read=selection","document.write=own-layer","permissions.filesystem=data-dir"]
 empty_table_omitted	[capabilities.empty]	[]
 single_element_array	[capabilities.interop]\nother_plugin = ["com.example.a"]	["interop.other_plugin=[com.example.a]"]
+array_empty_string_rejected	[permissions]\nnetwork = [""]		manifest_mismatch:capabilities
+array_duplicate_rejected	[permissions]\nnetwork = ["a", "a"]		manifest_mismatch:capabilities

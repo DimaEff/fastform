@@ -217,6 +217,11 @@ pub fn target_set_hash(plugins: &[GenerationPlugin]) -> Hash {
 /// set; records sort by `(id, version)`.
 #[must_use]
 pub fn quarantine_hash(entries: &[QuarantineEntry]) -> Hash {
+    Hash(*blake3::hash(&quarantine_preimage(entries)).as_bytes())
+}
+
+/// `QUARANTINE_DOMAIN || canonical_cbor(sorted [(id, version)])`.
+fn quarantine_preimage(entries: &[QuarantineEntry]) -> Vec<u8> {
     let mut sorted: Vec<&QuarantineEntry> = entries.iter().collect();
     sorted.sort_by(|left, right| {
         (left.id.as_str(), left.version).cmp(&(right.id.as_str(), right.version))
@@ -234,7 +239,7 @@ pub fn quarantine_hash(entries: &[QuarantineEntry]) -> Hash {
 
     let mut preimage = Vec::from(QUARANTINE_DOMAIN);
     preimage.extend_from_slice(&cbor_array(items));
-    Hash(*blake3::hash(&preimage).as_bytes())
+    preimage
 }
 
 /// `TARGET_DOMAIN || canonical_cbor(sorted plugins)`.
@@ -471,5 +476,371 @@ mod tests {
         let encoded = map.into_bytes();
         // map(2), "a", 1, "b", 2
         assert_eq!(encoded, [0xa2, 0x61, b'a', 0x01, 0x61, b'b', 0x02]);
+    }
+
+    #[test]
+    fn encoded_key_order_is_not_text_order() {
+        // Text order puts "aa" first; the RFC 8949 §4.2.1 encoded order puts
+        // the one-byte key "b" first. A text-order regression must fail.
+        let mut map = CborMap::new();
+        map.put("aa", cbor_uint(2));
+        map.put("b", cbor_uint(1));
+        let encoded = map.into_bytes();
+        assert_eq!(encoded, [0xa2, 0x61, b'b', 0x01, 0x62, b'a', b'a', 0x02]);
+
+        let reference = cbor2::to_canonical_vec(&cbor2::Value::Map(vec![
+            (reference_text("aa"), reference_uint(2)),
+            (reference_text("b"), reference_uint(1)),
+        ]))
+        .expect("canonical CBOR");
+        assert_eq!(encoded, reference);
+    }
+
+    // Golden vectors pin the identity bytes. They are deliberately explicit:
+    // a change here means every existing generation becomes a new goal and
+    // must be a reviewed format decision, not an incidental refactor.
+
+    fn golden_plugin_a() -> GenerationPlugin {
+        GenerationPlugin {
+            id: plugin_id("com.example.a"),
+            version: PrefixVersion::new(0, 9, 0),
+            source: SourceClass::Builtin,
+            tier_label: String::from("core"),
+            required: true,
+            enabled: true,
+            api_level: 1,
+            artifact_hash: hash(0xa0),
+            tree_hash: hash(0xa1),
+            interfaces: vec![
+                InterfaceRef {
+                    name: InterfaceName::new("fastform:brush").expect("valid"),
+                    version: 2,
+                },
+                InterfaceRef {
+                    name: InterfaceName::new("fastform:selection").expect("valid"),
+                    version: 1,
+                },
+            ],
+            capabilities: vec![
+                String::from("storage.own"),
+                String::from("document.read=all"),
+                String::from("permissions.network=[a.example,b.example]"),
+            ],
+            dependencies: vec![PluginRef {
+                id: plugin_id("com.example.zz"),
+                version: PrefixVersion::new(1, 0, 0),
+            }],
+            optional_dependencies: vec![PluginRef {
+                id: plugin_id("com.example.optional"),
+                version: PrefixVersion::new(2, 3, 4),
+            }],
+            settings_hash: hash(0xa2),
+        }
+    }
+
+    fn golden_plugin_b() -> GenerationPlugin {
+        GenerationPlugin {
+            id: plugin_id("com.example.zz"),
+            version: PrefixVersion::new(1, 0, 0),
+            source: SourceClass::Local,
+            tier_label: String::from("local"),
+            required: false,
+            enabled: true,
+            api_level: 1,
+            artifact_hash: hash(0xb0),
+            tree_hash: hash(0xb1),
+            interfaces: Vec::new(),
+            capabilities: Vec::new(),
+            dependencies: Vec::new(),
+            optional_dependencies: Vec::new(),
+            settings_hash: hash(0xb2),
+        }
+    }
+
+    /// Ids of equal length exercise a stable sort; the long id exercises
+    /// lengths above one byte of CBOR text head.
+    fn golden_plugin_c() -> GenerationPlugin {
+        GenerationPlugin {
+            id: plugin_id("com.example.equal.aa"),
+            version: PrefixVersion::new(3, 4, 5),
+            source: SourceClass::File,
+            tier_label: String::from("local"),
+            required: false,
+            enabled: false,
+            api_level: 1,
+            artifact_hash: hash(0xc0),
+            tree_hash: hash(0xc1),
+            interfaces: Vec::new(),
+            capabilities: vec![String::from("ui.panel=none")],
+            dependencies: Vec::new(),
+            optional_dependencies: Vec::new(),
+            settings_hash: hash(0xc2),
+        }
+    }
+
+    fn golden_plugin_d() -> GenerationPlugin {
+        GenerationPlugin {
+            id: plugin_id("com.example.equal.bb"),
+            version: PrefixVersion::new(3, 4, 5),
+            source: SourceClass::Channel,
+            tier_label: String::from("community"),
+            required: true,
+            enabled: true,
+            api_level: 1,
+            artifact_hash: hash(0xd0),
+            tree_hash: hash(0xd1),
+            interfaces: vec![InterfaceRef {
+                name: InterfaceName::new("fastform:geometry").expect("valid"),
+                version: 65_535,
+            }],
+            capabilities: Vec::new(),
+            dependencies: Vec::new(),
+            optional_dependencies: Vec::new(),
+            settings_hash: hash(0xd2),
+        }
+    }
+
+    fn golden_plugin_long() -> GenerationPlugin {
+        GenerationPlugin {
+            id: plugin_id("com.example.a.very.long.reverse.dns.plugin.identifier.for.identity"),
+            version: PrefixVersion::new(65_535, 65_535, 65_535),
+            source: SourceClass::Local,
+            tier_label: String::from("local"),
+            required: true,
+            enabled: true,
+            api_level: 1,
+            artifact_hash: hash(0xe0),
+            tree_hash: hash(0xe1),
+            interfaces: Vec::new(),
+            capabilities: Vec::new(),
+            dependencies: Vec::new(),
+            optional_dependencies: Vec::new(),
+            settings_hash: hash(0xe2),
+        }
+    }
+
+    fn golden_target_sets() -> Vec<(&'static str, Vec<GenerationPlugin>)> {
+        vec![
+            ("empty", Vec::new()),
+            ("single", vec![golden_plugin_a()]),
+            (
+                "pair",
+                vec![golden_plugin_b(), golden_plugin_long(), golden_plugin_a()],
+            ),
+            (
+                "equal-length-ids",
+                vec![
+                    golden_plugin_d(),
+                    golden_plugin_c(),
+                    golden_plugin_a(),
+                    golden_plugin_b(),
+                ],
+            ),
+        ]
+    }
+
+    fn golden_entry(
+        id: &str,
+        version: PrefixVersion,
+        failures: u32,
+    ) -> crate::report::QuarantineEntry {
+        crate::report::QuarantineEntry {
+            id: plugin_id(id),
+            version,
+            reason: crate::report::QuarantineReason::Manual,
+            first_seen_at_unix: 1_790_000_000,
+            failures,
+        }
+    }
+
+    fn golden_quarantine_sets() -> Vec<(&'static str, Vec<crate::report::QuarantineEntry>)> {
+        vec![
+            ("empty", Vec::new()),
+            (
+                "pair",
+                vec![
+                    golden_entry("com.example.zz", PrefixVersion::new(1, 0, 0), 2),
+                    golden_entry("com.example.a", PrefixVersion::new(0, 9, 0), 1),
+                ],
+            ),
+            (
+                "version-order",
+                vec![
+                    golden_entry("com.example.a", PrefixVersion::new(2, 0, 0), 3),
+                    golden_entry("com.example.a", PrefixVersion::new(1, 0, 0), 1),
+                ],
+            ),
+        ]
+    }
+
+    fn reference_uint(value: u64) -> cbor2::Value {
+        cbor2::Value::Integer(cbor2::value::Integer::from(value))
+    }
+
+    fn reference_text(value: &str) -> cbor2::Value {
+        cbor2::Value::Text(value.to_owned())
+    }
+
+    fn reference_version(version: PrefixVersion) -> cbor2::Value {
+        cbor2::Value::Array(vec![
+            reference_uint(u64::from(version.major)),
+            reference_uint(u64::from(version.minor)),
+            reference_uint(u64::from(version.patch)),
+        ])
+    }
+
+    fn reference_dependencies(dependencies: &[PluginRef]) -> cbor2::Value {
+        let mut sorted: Vec<&PluginRef> = dependencies.iter().collect();
+        sorted.sort_by(|left, right| {
+            (left.id.as_str(), left.version).cmp(&(right.id.as_str(), right.version))
+        });
+        cbor2::Value::Array(
+            sorted
+                .into_iter()
+                .map(|dependency| {
+                    cbor2::Value::Map(vec![
+                        (reference_text("id"), reference_text(dependency.id.as_str())),
+                        (
+                            reference_text("version"),
+                            reference_version(dependency.version),
+                        ),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    fn reference_plugin(plugin: &GenerationPlugin) -> cbor2::Value {
+        let mut interfaces: Vec<&InterfaceRef> = plugin.interfaces.iter().collect();
+        interfaces.sort_by(|left, right| {
+            (left.name.as_str(), left.version).cmp(&(right.name.as_str(), right.version))
+        });
+        let interfaces = cbor2::Value::Array(
+            interfaces
+                .into_iter()
+                .map(|interface| {
+                    cbor2::Value::Map(vec![
+                        (
+                            reference_text("name"),
+                            reference_text(interface.name.as_str()),
+                        ),
+                        (
+                            reference_text("version"),
+                            reference_uint(u64::from(interface.version)),
+                        ),
+                    ])
+                })
+                .collect(),
+        );
+
+        let mut capabilities = plugin.capabilities.clone();
+        capabilities.sort();
+        let capabilities = cbor2::Value::Array(
+            capabilities
+                .iter()
+                .map(|capability| reference_text(capability))
+                .collect(),
+        );
+
+        cbor2::Value::Map(vec![
+            (reference_text("id"), reference_text(plugin.id.as_str())),
+            (reference_text("version"), reference_version(plugin.version)),
+            (
+                reference_text("source"),
+                reference_text(plugin.source.as_str()),
+            ),
+            (
+                reference_text("enabled"),
+                cbor2::Value::Bool(plugin.enabled),
+            ),
+            (
+                reference_text("required"),
+                cbor2::Value::Bool(plugin.required),
+            ),
+            (
+                reference_text("api_level"),
+                reference_uint(u64::from(plugin.api_level)),
+            ),
+            (
+                reference_text("tree_hash"),
+                cbor2::Value::Bytes(plugin.tree_hash.as_bytes().to_vec()),
+            ),
+            (
+                reference_text("settings_hash"),
+                cbor2::Value::Bytes(plugin.settings_hash.as_bytes().to_vec()),
+            ),
+            (reference_text("interfaces"), interfaces),
+            (reference_text("capabilities"), capabilities),
+            (
+                reference_text("dependencies"),
+                reference_dependencies(&plugin.dependencies),
+            ),
+            (
+                reference_text("optional_dependencies"),
+                reference_dependencies(&plugin.optional_dependencies),
+            ),
+        ])
+    }
+
+    fn reference_target(plugins: &[GenerationPlugin]) -> Vec<u8> {
+        let mut sorted: Vec<&GenerationPlugin> = plugins.iter().collect();
+        sorted.sort_by(|left, right| {
+            (left.id.as_str(), left.version).cmp(&(right.id.as_str(), right.version))
+        });
+        let items: Vec<cbor2::Value> = sorted.into_iter().map(reference_plugin).collect();
+        cbor2::to_canonical_vec(&cbor2::Value::Array(items)).expect("canonical target CBOR")
+    }
+
+    fn reference_quarantine(entries: &[crate::report::QuarantineEntry]) -> Vec<u8> {
+        let mut sorted: Vec<&crate::report::QuarantineEntry> = entries.iter().collect();
+        sorted.sort_by(|left, right| {
+            (left.id.as_str(), left.version).cmp(&(right.id.as_str(), right.version))
+        });
+        let items: Vec<cbor2::Value> = sorted
+            .into_iter()
+            .map(|entry| {
+                cbor2::Value::Array(vec![
+                    reference_text(entry.id.as_str()),
+                    reference_version(entry.version),
+                ])
+            })
+            .collect();
+        cbor2::to_canonical_vec(&cbor2::Value::Array(items)).expect("canonical quarantine CBOR")
+    }
+
+    #[test]
+    fn manual_preimage_matches_cbor2_rfc8949_bytewise_order() {
+        for (name, plugins) in golden_target_sets() {
+            let preimage = target_preimage(&plugins);
+            let cbor = preimage.strip_prefix(TARGET_DOMAIN).expect("domain");
+            assert_eq!(cbor, reference_target(&plugins), "target set {name}");
+        }
+        for (name, entries) in golden_quarantine_sets() {
+            let preimage = quarantine_preimage(&entries);
+            let cbor = preimage.strip_prefix(QUARANTINE_DOMAIN).expect("domain");
+            assert_eq!(cbor, reference_quarantine(&entries), "quarantine {name}");
+        }
+    }
+
+    #[test]
+    fn golden_identity_hashes_are_pinned() {
+        let mut actual = Vec::new();
+        for (_, plugins) in golden_target_sets() {
+            actual.push(target_set_hash(&plugins).to_string());
+        }
+        for (_, entries) in golden_quarantine_sets() {
+            actual.push(quarantine_hash(&entries).to_string());
+        }
+
+        let expected = vec![
+            "blake3:8464d321a14bf1c3af15d104f8238faefaf30d7f78a6ca4d3b8f068fe1b739df",
+            "blake3:f1a807347c14ee9a390a7dd012e23d4dac248588d5ac4f45f916b09d76772f16",
+            "blake3:520ffcde634d1fd818a2eb97adaf752a8cc061c5489b0160249136d25ce777c0",
+            "blake3:864e3cb4382f875f43484f728c72486a15584b422adb8269a0c9881ff7070e2e",
+            "blake3:5893a661531c5305c657d3be91c952f3bac92a6bb9e2e97a8830124f6f222972",
+            "blake3:b9b4d10860b462a9459e2be57b4d0819aaba87de625f8f020a43fabf2ed128c4",
+            "blake3:517da3a0131820037b3e91bd2cb3eaccb33be3e75ecc035596c31d8f43ac9f35",
+        ];
+        assert_eq!(actual, expected, "{actual:#?}");
     }
 }

@@ -11,7 +11,6 @@
 //! `design/47 §9.6` compares and rejects anything that is present but
 //! malformed.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -570,12 +569,19 @@ impl GenerationManifest {
 
     /// Structural validation from `design/47 §4.6`, without the live profile.
     ///
+    /// Re-applies every [`TargetSet::new`] invariant (unique ids, normalized
+    /// set-like arrays without duplicates, exact dependency versions and
+    /// topological order), requires each plugin to target `host_api`, and
+    /// finally recomputes `target_set_hash`.
+    ///
     /// # Errors
     ///
     /// [`StoreError::FormatTooNew`] for a newer `gen_version`,
-    /// [`StoreError::LimitExceeded`] for too many plugins, and
-    /// [`StoreError::ManifestMismatch`] for duplicate ids or a
-    /// `target_set_hash` that does not match the plugin list.
+    /// [`StoreError::LimitExceeded`] for too many plugins,
+    /// [`StoreError::ManifestMismatch`] for the [`TargetSet::new`] invariants
+    /// (duplicate id or set-like entry, missing or inexact dependency,
+    /// dependency order), an `api_level` that differs from `host_api`, or a
+    /// `target_set_hash` that does not match the plugins.
     pub fn validate_structure(&self) -> Result<(), StoreError> {
         if self.gen_version > STORE_GEN_VERSION {
             return Err(StoreError::FormatTooNew {
@@ -583,20 +589,23 @@ impl GenerationManifest {
                 version: self.gen_version,
             });
         }
-        if self.plugins.len() > MAX_PLUGINS {
-            return Err(StoreError::LimitExceeded { limit: "plugins" });
-        }
-
-        let mut ids = BTreeSet::new();
-        for plugin in &self.plugins {
-            if !ids.insert(&plugin.id) {
-                return Err(StoreError::ManifestMismatch { field: "plugins" });
-            }
-        }
 
         let plugins: Vec<GenerationPlugin> =
             self.plugins.iter().map(GenerationPlugin::from).collect();
-        if crate::hash::target_set_hash(&plugins) != self.target_set_hash {
+        let target = TargetSet::new(plugins).map_err(|error| match error {
+            // A persisted generation is not host input: report a structural
+            // mismatch, not a caller-argument error.
+            StoreError::InvalidArgument { what } => StoreError::ManifestMismatch { field: what },
+            other => other,
+        })?;
+
+        for plugin in target.plugins() {
+            if plugin.api_level != self.host_api {
+                return Err(StoreError::ManifestMismatch { field: "api_level" });
+            }
+        }
+
+        if crate::hash::target_set_hash(target.plugins()) != self.target_set_hash {
             return Err(StoreError::ManifestMismatch {
                 field: "target_set_hash",
             });
@@ -619,6 +628,10 @@ impl GenerationManifest {
 
 /// Parses `generation.toml` and checks it describes `expected`.
 ///
+/// The version is read before the schema is decoded, so a future file reports
+/// [`StoreError::FormatTooNew`] even when it also contains fields this build
+/// does not know.
+///
 /// # Errors
 ///
 /// [`StoreError::Parse`] for malformed TOML or an unknown field,
@@ -628,15 +641,33 @@ pub fn parse_generation_toml(
     text: &str,
     expected: GenerationId,
 ) -> Result<GenerationManifest, StoreError> {
+    let value: toml::Value = text.parse().map_err(|_| StoreError::Parse {
+        file: "generation.toml",
+    })?;
+    let table = value.as_table().ok_or(StoreError::Parse {
+        file: "generation.toml",
+    })?;
+    let gen_version = table
+        .get("gen_version")
+        .and_then(toml::Value::as_integer)
+        .filter(|version| *version >= 0)
+        .ok_or(StoreError::Parse {
+            file: "generation.toml",
+        })?;
+    if gen_version > i64::from(STORE_GEN_VERSION) {
+        return Err(StoreError::FormatTooNew {
+            file: "generation.toml",
+            version: u32::try_from(gen_version).unwrap_or(u32::MAX),
+        });
+    }
+
     let manifest: GenerationManifest = toml::from_str(text).map_err(|_| StoreError::Parse {
         file: "generation.toml",
     })?;
-    if manifest.gen_version > STORE_GEN_VERSION {
-        return Err(StoreError::FormatTooNew {
-            file: "generation.toml",
-            version: manifest.gen_version,
-        });
-    }
+    debug_assert_eq!(
+        manifest.gen_version,
+        u32::try_from(gen_version).unwrap_or(u32::MAX)
+    );
     if manifest.r#gen != expected {
         return Err(StoreError::ManifestMismatch { field: "gen" });
     }
@@ -684,8 +715,10 @@ pub struct PluginIdentity {
 /// # Errors
 ///
 /// [`StoreError::Parse`] for malformed TOML or a known field of the wrong
-/// type, [`StoreError::FormatTooNew`] for a newer schema, and
-/// [`StoreError::ManifestMismatch`] when the capability projection is invalid.
+/// type, [`StoreError::FormatTooNew`] for a newer schema,
+/// [`StoreError::ManifestMismatch`] when the capability projection is invalid
+/// or `[signature].file` collides with `plugin.toml`, an entry path or an
+/// asset path, and the [`SafeRelPath`] errors for an escaping signature path.
 pub fn parse_manifest(text: &str) -> Result<PluginManifest, StoreError> {
     let value: toml::Value = text.parse().map_err(|_| parse_error())?;
     let table = value.as_table().ok_or_else(parse_error)?;
@@ -727,6 +760,13 @@ pub fn parse_manifest(text: &str) -> Result<PluginManifest, StoreError> {
         .map(parse_signature_file)
         .transpose()?
         .flatten();
+    if let Some(signature) = &signature_file
+        && signature_conflicts(table, signature)
+    {
+        return Err(StoreError::ManifestMismatch {
+            field: "signature.file",
+        });
+    }
 
     Ok(PluginManifest {
         schema,
@@ -960,9 +1000,49 @@ fn parse_signature_file(value: &toml::Value) -> Result<Option<SafeRelPath>, Stor
         .map(|file| {
             file.as_str()
                 .ok_or_else(parse_error)
-                .and_then(|text| SafeRelPath::parse(text).map_err(|_| parse_error()))
+                .and_then(SafeRelPath::parse)
         })
         .transpose()
+}
+
+/// True when excluding `signature` from `tree_hash` would hide signed
+/// content: the manifest itself, the entry artifact or an asset.
+fn signature_conflicts(table: &toml::Table, signature: &SafeRelPath) -> bool {
+    if signature.as_str() == "plugin.toml" {
+        return true;
+    }
+
+    let mut reserved = Vec::new();
+    if let Some(entry) = table.get("entry").and_then(toml::Value::as_table)
+        && let Some(path) = entry.get("path").and_then(toml::Value::as_str)
+    {
+        reserved.push(path);
+    }
+    if let Some(assets) = table.get("assets").and_then(toml::Value::as_table) {
+        for key in ["icons", "params"] {
+            if let Some(path) = assets.get(key).and_then(toml::Value::as_str) {
+                reserved.push(path);
+            }
+        }
+    }
+
+    reserved
+        .into_iter()
+        .any(|candidate| path_matches(signature, candidate))
+}
+
+/// Compares a candidate manifest path with the signature path.
+///
+/// A candidate that is not a valid [`SafeRelPath`] still blocks a raw match;
+/// install validates those paths separately.
+fn path_matches(signature: &SafeRelPath, candidate: &str) -> bool {
+    if candidate.is_empty() {
+        return false;
+    }
+    match SafeRelPath::parse(candidate) {
+        Ok(path) => path.as_str() == signature.as_str(),
+        Err(_) => candidate == signature.as_str(),
+    }
 }
 
 /// Projects both capability sections of a parsed manifest.
@@ -1032,7 +1112,13 @@ fn project_array(
     };
     let mut values = Vec::with_capacity(items.len());
     for item in items {
-        values.push(item.as_str().ok_or_else(invalid)?.to_owned());
+        let value = item.as_str().ok_or_else(invalid)?;
+        if value.is_empty() {
+            // `[""]` would render as `path=[]`, indistinguishable from an
+            // empty array (which is omitted), so reject it.
+            return Err(invalid());
+        }
+        values.push(value.to_owned());
     }
     values.sort();
     if values.windows(2).any(|pair| pair[0] == pair[1]) {

@@ -362,7 +362,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/src/hash.rs"
-sha256 = "76fa5f9a671b50fdf61f603137826657abc4aa0f4a98c5273920a3bb6ef6a483"
+sha256 = "2169392f13981e5d96ae2a63573bf31d39828bf68d5197bc3d01f8b06efc5b2f"
 kind = "unit"
 invariant = "hash"
 red_commit = ""
@@ -380,7 +380,7 @@ reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/src/manifest.rs"
-sha256 = "671ca319112e05cbfcebffd96f907ce503aca026c8b3e58c97caff52e70411a2"
+sha256 = "d0a73f440859c4412c799e1e01c57e98e6f18ad8c262ebfe2fdebf79feaef0db"
 kind = "unit"
 invariant = "manifest"
 red_commit = ""
@@ -443,7 +443,7 @@ reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/tests/identity.rs"
-sha256 = "f112935ac653a3d4fb9714f2873d021af3da994440ef7044edf3b9917ab59947"
+sha256 = "dcd70dffbc6593323126823efd5808844070bdefc79dd2a9bc319898af6003bb"
 kind = "integration"
 invariant = "identity"
 red_commit = ""

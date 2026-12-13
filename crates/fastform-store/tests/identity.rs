@@ -6,10 +6,11 @@ use std::path::Path;
 use fastform_api::{InterfaceName, InterfaceRef, PluginId, PluginRef, PrefixVersion};
 use fastform_store::{
     GenerationId, GenerationManifest, GenerationPlugin, GenerationSpec, Hash, LockSnapshot,
-    ManifestPlugin, QuarantineEntry, QuarantineReason, Reason, SourceClass, StoreError, TargetSet,
-    bytes_hash, parse_manifest, project_capabilities, quarantine_hash, target_set_hash,
-    validate_lock_against_manifest, validate_snapshot,
+    ManifestPlugin, QuarantineEntry, QuarantineReason, Reason, SafeRelPath, SourceClass,
+    StoreError, TargetSet, bytes_hash, parse_manifest, project_capabilities, quarantine_hash,
+    target_set_hash, validate_lock_against_manifest, validate_snapshot,
 };
+use proptest::prelude::*;
 
 fn plugin_id(text: &str) -> PluginId {
     PluginId::new(text).expect("valid plugin id")
@@ -120,21 +121,29 @@ fn entry(id: &str, version: PrefixVersion) -> QuarantineEntry {
 }
 
 fn generation_manifest(config: &[u8], lock: &[u8]) -> GenerationManifest {
-    let plugin = plugin_a();
+    generation_manifest_with(&[plugin_a()], 1, config, lock)
+}
+
+fn generation_manifest_with(
+    plugins: &[GenerationPlugin],
+    host_api: u32,
+    config: &[u8],
+    lock: &[u8],
+) -> GenerationManifest {
     GenerationManifest {
         gen_version: 1,
         r#gen: generation(1),
         parent_gen: None,
         created_at: String::from("2026-12-13T00:00:00Z"),
-        host_api: 1,
+        host_api,
         config_hash: hash(1),
         lock_hash: hash(2),
         config_bytes_hash: bytes_hash(config),
         lock_bytes_hash: bytes_hash(lock),
         quarantine_hash: quarantine_hash(&[]),
-        target_set_hash: target_set_hash(std::slice::from_ref(&plugin)),
+        target_set_hash: target_set_hash(plugins),
         reason: Reason::Boot,
-        plugins: vec![ManifestPlugin::from(&plugin)],
+        plugins: plugins.iter().map(ManifestPlugin::from).collect(),
     }
 }
 
@@ -213,6 +222,7 @@ struct ProjectionRow {
     name: String,
     toml: String,
     expected: Vec<String>,
+    error: Option<String>,
 }
 
 fn unescape(text: &str) -> String {
@@ -238,7 +248,7 @@ fn unescape(text: &str) -> String {
     out
 }
 
-fn capitalize_projection_fixture() -> Vec<ProjectionRow> {
+fn projection_fixture() -> Vec<ProjectionRow> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../contracts/fixtures/store/capability_projection.tsv");
     let text = std::fs::read_to_string(&path).expect("capability projection fixture");
@@ -248,14 +258,25 @@ fn capitalize_projection_fixture() -> Vec<ProjectionRow> {
             let mut columns = line.split('\t');
             let name = columns.next().expect("name column").to_owned();
             let toml = unescape(columns.next().expect("toml column"));
-            let expected: Vec<String> =
-                serde_json::from_str(columns.next().expect("expected column"))
-                    .expect("expected column is a JSON string array");
+            let expected_text = columns.next().expect("expected column");
+            let error_text = columns.next().unwrap_or("");
             assert!(columns.next().is_none(), "{name}: extra column");
+
+            let expected = if expected_text.is_empty() {
+                Vec::new()
+            } else {
+                serde_json::from_str(expected_text).expect("expected column is a JSON string array")
+            };
+            let error = if error_text.is_empty() {
+                None
+            } else {
+                Some(error_text.to_owned())
+            };
             ProjectionRow {
                 name,
                 toml,
                 expected,
+                error,
             }
         })
         .collect()
@@ -263,13 +284,26 @@ fn capitalize_projection_fixture() -> Vec<ProjectionRow> {
 
 #[test]
 fn capability_projection_vectors() {
-    for row in capitalize_projection_fixture() {
-        assert_eq!(
-            project_capabilities(&row.toml).expect("projection"),
-            row.expected,
-            "{}",
-            row.name
-        );
+    for row in projection_fixture() {
+        match &row.error {
+            None => assert_eq!(
+                project_capabilities(&row.toml).expect("projection"),
+                row.expected,
+                "{}",
+                row.name
+            ),
+            Some(error) => {
+                assert_eq!(error, "manifest_mismatch:capabilities", "{}", row.name);
+                assert_eq!(
+                    project_capabilities(&row.toml),
+                    Err(StoreError::ManifestMismatch {
+                        field: "capabilities"
+                    }),
+                    "{}",
+                    row.name
+                );
+            }
+        }
     }
 }
 
@@ -576,4 +610,182 @@ fn generation_toml_rejects_a_newer_gen_version() {
         fastform_store::parse_generation_toml(&text, manifest.r#gen),
         Err(StoreError::FormatTooNew { .. })
     ));
+}
+
+#[test]
+fn newer_gen_version_wins_over_unknown_fields() {
+    // A future file may contain fields this build does not know. It must
+    // report "too new", not "cannot parse".
+    assert_eq!(
+        fastform_store::parse_generation_toml("gen_version = 2\nfuture = true\n", generation(1)),
+        Err(StoreError::FormatTooNew {
+            file: "generation.toml",
+            version: 2,
+        })
+    );
+    assert_eq!(
+        fastform_store::parse_generation_toml("gen_version = 4294967296\n", generation(1)),
+        Err(StoreError::FormatTooNew {
+            file: "generation.toml",
+            version: u32::MAX,
+        })
+    );
+}
+
+#[test]
+fn generation_structure_rejects_duplicate_set_like_entries() {
+    let mut plugins = vec![plugin_a()];
+    plugins[0].capabilities.push(String::from("storage.own"));
+    let manifest = generation_manifest_with(&plugins, 1, b"config", b"lock");
+
+    assert_eq!(
+        manifest.validate_structure(),
+        Err(StoreError::ManifestMismatch {
+            field: "duplicate_capability"
+        })
+    );
+}
+
+#[test]
+fn generation_structure_rejects_a_missing_dependency() {
+    let mut plugin = plugin_a();
+    plugin.dependencies = vec![plugin_ref("com.example.missing", version(1, 0, 0))];
+    let manifest = generation_manifest_with(&[plugin], 1, b"config", b"lock");
+
+    assert_eq!(
+        manifest.validate_structure(),
+        Err(StoreError::ManifestMismatch {
+            field: "dependency_missing"
+        })
+    );
+}
+
+#[test]
+fn generation_structure_rejects_an_inexact_dependency_version() {
+    let mut dependent = plugin_a();
+    dependent.dependencies = vec![plugin_ref("com.example.b", version(1, 0, 0))];
+    let manifest = generation_manifest_with(&[dependent, plugin_b()], 1, b"config", b"lock");
+
+    assert_eq!(
+        manifest.validate_structure(),
+        Err(StoreError::ManifestMismatch {
+            field: "dependency_version"
+        })
+    );
+}
+
+#[test]
+fn generation_structure_rejects_an_api_level_mismatch() {
+    let mut plugin = plugin_a();
+    plugin.api_level = 2;
+    let manifest = generation_manifest_with(&[plugin], 1, b"config", b"lock");
+
+    assert_eq!(
+        manifest.validate_structure(),
+        Err(StoreError::ManifestMismatch { field: "api_level" })
+    );
+}
+
+#[test]
+fn signature_file_must_be_a_safe_relative_path() {
+    for file in ["../plugin.minisig", "/plugin.minisig", "a//b", "a/../b"] {
+        let text = format!("schema = 1\n[signature]\nfile = \"{file}\"\n");
+        assert_eq!(
+            parse_manifest(&text),
+            Err(StoreError::PathEscape { path: "path" }),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn signature_file_cannot_exclude_signed_content() {
+    for (extra, file) in [
+        ("", "plugin.toml"),
+        ("[entry]\npath = \"bin/plugin.wasm\"\n", "bin/plugin.wasm"),
+        ("[entry]\npath = \"./bin/plugin.wasm\"\n", "bin/plugin.wasm"),
+        (
+            "[assets]\nicons = \"icons/icon.png\"\nparams = \"params.json\"\n",
+            "params.json",
+        ),
+        (
+            "[assets]\nicons = \"icons/icon.png\"\nparams = \"params.json\"\n",
+            "icons/icon.png",
+        ),
+    ] {
+        let text = format!("schema = 1\n{extra}[signature]\nfile = \"{file}\"\n");
+        assert_eq!(
+            parse_manifest(&text),
+            Err(StoreError::ManifestMismatch {
+                field: "signature.file"
+            }),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn a_distinct_signature_file_is_accepted() {
+    let manifest = plugin_manifest("schema = 1\n[signature]\nfile = \"plugin.minisig\"\n");
+    assert_eq!(
+        manifest.signature_file.as_ref().map(SafeRelPath::as_str),
+        Some("plugin.minisig")
+    );
+}
+
+fn permute<T>(items: &mut [T], seed: u64) {
+    let mut state = seed | 1;
+    for index in (1..items.len()).rev() {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let bound = u64::try_from(index + 1).unwrap_or(u64::MAX);
+        let swap = usize::try_from((state >> 33) % bound).unwrap_or(0);
+        items.swap(index, swap);
+    }
+}
+
+fn plugin_with_sets() -> GenerationPlugin {
+    let mut plugin = plugin_a();
+    plugin.id = plugin_id("com.example.permuted");
+    plugin.dependencies = vec![
+        plugin_ref("com.example.b", version(2, 0, 0)),
+        plugin_ref("com.example.c", version(1, 0, 0)),
+    ];
+    plugin.optional_dependencies = vec![
+        plugin_ref("com.example.d", version(3, 0, 0)),
+        plugin_ref("com.example.e", version(4, 0, 0)),
+    ];
+    plugin
+}
+
+proptest! {
+    #[test]
+    fn identity_is_permutation_invariant_but_value_sensitive(seed in any::<u64>()) {
+        let base = vec![plugin_with_sets(), plugin_b(), plugin_a()];
+        let mut permuted = base.clone();
+        permute(&mut permuted, seed);
+        for plugin in &mut permuted {
+            permute(&mut plugin.interfaces, seed ^ 0x11);
+            permute(&mut plugin.capabilities, seed ^ 0x22);
+            permute(&mut plugin.dependencies, seed ^ 0x33);
+            permute(&mut plugin.optional_dependencies, seed ^ 0x44);
+        }
+        prop_assert_eq!(target_set_hash(&base), target_set_hash(&permuted));
+
+        let mut version_changed = base.clone();
+        version_changed[0].interfaces[0].version =
+            version_changed[0].interfaces[0].version.wrapping_add(1);
+        prop_assert_ne!(target_set_hash(&base), target_set_hash(&version_changed));
+
+        let mut source_changed = base.clone();
+        source_changed[0].source = match source_changed[0].source {
+            SourceClass::Builtin => SourceClass::File,
+            _ => SourceClass::Builtin,
+        };
+        prop_assert_ne!(target_set_hash(&base), target_set_hash(&source_changed));
+
+        let quarantined = [entry("com.example.a", version(1, 0, 0))];
+        prop_assert_ne!(quarantine_hash(&[]), quarantine_hash(&quarantined));
+    }
 }
