@@ -22,7 +22,7 @@ RFC 3339 — только для отображения; все решения �
 
 Входит (2 недели): крейт `fastform-store`; поколения и указатели; durable safe mode и его три
 действия; trial с Retry-token; crash-счётчик; журнал отката; GC с tombstone и fail-closed;
-dev-подпись minisign; provenance из источника; машина failpoint и `kill -9` 21 × 100.
+dev-подпись minisign; provenance из источника; машина failpoint и `kill -9` 24 × 100.
 
 Не входит: WASM-рантайм и загрузка плагинов (M6); реальный health check (его выполняет хост,
 store только фиксирует результат); сеть, канал, индекс и его подпись (M6); **любая работа
@@ -51,7 +51,7 @@ Store касается периметра безопасности: он про�
 | 4 | `abort` принимает текущий `Activation` с Retry-token; повторный вызов не двигает счётчик, новая неудача после Retry двигает ровно на 1 | §1.3, §4.4 |
 | 5 | Rollback — prepare/commit с журналом `pending-change.json`: оба снимка (config и lock) восстанавливаются из одного immutable поколения, убийство между ними завершается на следующем boot | §6 |
 | 6 | Quarantine — часть identity поколения и применяется до `target_set_hash`; quarantined `(id, version)` не активируется, dependents отключаются | §3.4, §9.8 |
-| 7 | Provenance — из источника, не из заявленного tier. Store несёт `bundled: bool`; safe mode активен только для bundle-pinned id; `core` из локального файла отвергается | §9.1 |
+| 7 | Provenance — из источника, не из заявленного tier. Store несёт `source: SourceClass`; safe mode активен только для bundle-pinned id; `core` из локального файла отвергается | §9.1 |
 | 8 | Подпись покрывает `plugin.toml || tree_hash`, а `tree_hash` **исключает ровно** `[signature].file`. Самоссылочности нет; файл подписи остаётся в дереве и переживает GC | §3.3 |
 | 9 | Lock — локальная истина хоста, но store сверяет его с подписанным `plugin.toml` (api_level, tier, interfaces, capabilities, dependencies). `artifact_hash` — не identity | §9.6 |
 | 10 | M3 гарантирует process-crash (SIGKILL) consistency, не power-loss. `File::sync_all` — это `fsync(2)`, не `F_FULLFSYNC`. Power-loss — отдельный именованный гейт | §4.5 |
@@ -96,7 +96,7 @@ Store не копирует типы compose. Он определяет толь
 (`GenerationSpec`, `TargetSet`, `GenerationPlugin`, `LockSnapshot`); конверсия — адаптер хоста.
 Единственный общий словарь — `PluginId`/`PrefixVersion`, которые уже заморожены в
 `fastform-api` (`design/45 §2.3`). `Tier` из compose не переносится: store моделирует
-`bundled: bool` (свойство источника) и `tier_label: String` (только диагностика).
+`source: SourceClass` (происхождение) и `tier_label: String` (только диагностика).
 
 Для проверки подписи и lock↔manifest store читает `plugin.toml` в приватное
 `BoundedManifest`-представление: только поля, которые он сверяет (`plugin.id/version/
@@ -118,6 +118,10 @@ pub struct GenerationSpec {
     pub snapshot: LockSnapshot,        // байты, которые откат вернёт как есть
 }
 
+impl GenerationSpec {
+    pub fn validate(&self) -> Result<(), StoreError>;
+}
+
 pub struct TargetSet { /* Vec<GenerationPlugin>, проверен конструктором */ }
 
 impl TargetSet {
@@ -128,17 +132,27 @@ impl TargetSet {
 pub struct GenerationPlugin {
     pub id: PluginId,
     pub version: PrefixVersion,
-    pub bundled: bool,                 // источник = bundle; единственный trust-бит
+    pub source: SourceClass,           // единственный trust-бит: Builtin = bundle
     pub tier_label: String,            // "core"|"verified"|"community"|"local", диагностика
     pub required: bool,                // хост: обязательный или необязательный
     pub enabled: bool,
     pub api_level: u32,
     pub artifact_hash: Hash,           // адрес сжатого файла, не identity активации
     pub tree_hash: Hash,               // identity активации; покрыт подписью
-    pub interfaces: Vec<InterfaceName>,
+    pub interfaces: Vec<InterfaceRef>, // name + version; версия входит в identity
     pub capabilities: Vec<String>,     // канонический словарь §9.6
     pub dependencies: Vec<PluginRef>,  // точные id@version
+    pub optional_dependencies: Vec<PluginRef>, // точные id@version, могут отсутствовать
     pub settings_hash: Hash,           // opaque, считает хост
+}
+
+impl GenerationPlugin {
+    pub fn bundled(&self) -> bool { matches!(self.source, SourceClass::Builtin) }
+}
+
+pub struct InterfaceRef {
+    pub name: InterfaceName,           // "namespace:name", без версии
+    pub version: PrefixVersion,        // из lock-формы "namespace:name@x.y.z"
 }
 
 pub struct LockSnapshot {
@@ -162,18 +176,44 @@ pub struct Artifact {
     pub source: SourceClass,
 }
 
-pub struct BundleInventory(/* BTreeSet<PluginId>, host-provided */);
+pub struct BundleEntry {
+    pub version: PrefixVersion,
+    pub api_level: u32,
+    pub tree_hash: Hash,               // пин descriptor-дерева из bundle
+    pub artifact_hash: Hash,           // адрес упакованного descriptor tree
+}
+
+pub struct BundleInventory(/* BTreeMap<PluginId, BundleEntry>, host-provided */);
 ```
 
+`BundleInventory` — trust anchor бандла, а не просто список id: он пинит версию,
+`api_level`, `tree_hash` и `artifact_hash` каждого bundled-плагина. Для T0 (статический
+Rust в бандле, `design/41 §5.3`) bundle поставляет **descriptor tree**: каталог с
+`plugin.toml`, assets и (при наличии) файлом подписи, но без исполняемого кода — код T0
+уже слинкован в приложение. Хост материализует этот каталог через `install_artifact` с
+`source = Builtin`; store хеширует его как любое другое дерево и сверяет `tree_hash` /
+`artifact_hash` / `api_level` с `BundleEntry`. Store никогда не загружает и не исполняет
+T0: для него это такое же дерево метаданных, как у T1. Это делает `GenerationPlugin`
+валидным для bundled-плагина без исключений из §3.5, а safe mode, fixture «bundle-плагин»
+и `BundleInventory`-проверки получают определённое представление.
+
 `GenerationManifest` — persisted-форма поколения; `plugins` — `Vec<ManifestPlugin>`, где
-`ManifestPlugin` содержит все поля `GenerationPlugin` плюс `signature_key_id: Option<String>`
-и `signature_hash: Option<Hash>` (заполняются store при проверке). Это store-owned формат
-`generation.toml`, а не входной тип.
+`ManifestPlugin` содержит все поля `GenerationPlugin` (включая `source`) плюс
+`signature_key_id: Option<String>` и `signature_hash: Option<Hash>` (заполняются store при
+проверке; для `Builtin` — `None`). Это store-owned формат `generation.toml`, а не входной
+тип.
 
 Проверки `TargetSet::new`: `id` уникален (одна версия на id в наборе), `id`/`version` валидны,
-`tree_hash` уникален для `(id, version)`, зависимости существуют в наборе и идут раньше
-зависимых (топосортировка хоста), размер набора ≤ 4096. Нарушение — `Err(InvalidArgument)`:
-это ошибка конвертации хоста, а не environmental-состояние.
+`tree_hash` уникален для `(id, version)`, зависимости существуют в наборе **с точной
+`(id, version)`** и идут раньше зависимых (топосортировка хоста), optional-зависимость, если
+присутствует, — тоже с точной версией, размер набора ≤ 4096. Нарушение —
+`Err(InvalidArgument)`: это ошибка конвертации хоста, а не environmental-состояние.
+`GenerationSpec::validate` дополнительно требует `plugin.api_level == spec.host_api` для
+каждого плагина: store сам решает, что активирует, и не полагается только на проверку
+адаптера (N5/C-v2). Конструктор также нормализует set-like массивы: `interfaces` сортируется
+по `(name, version)`, `capabilities` — по строке, `dependencies`/`optional_dependencies` — по
+`(id, version)`, дубликаты отвергаются. Порядок входа хоста не влияет ни на сравнение, ни на
+`target_set_hash` (N4/B-v2).
 
 `GenerationSpec.host_api != SUPPORTED_HOST_API` — тоже ошибка контракта (`Err(Unsupported)`).
 Store не гадает, что делать с чужим API.
@@ -345,7 +385,8 @@ impl StoreError {
 
 ### 1.5 Версии, идентификаторы, сериализация
 
-- `STORE_GEN_VERSION: u32 = 1`, `STORE_BOOT_VERSION: u32 = 1`. M3 пишет только их.
+- `STORE_GEN_VERSION: u32 = 1`, `STORE_BOOT_VERSION: u32 = 1`,
+  `STORE_SUPPORTED_MANIFEST_SCHEMA: u32 = 1`. M3 пишет только их.
   `gen_version > 1` — структурная невалидность поколения (broken, fallback);
   `boot_version > 1` — `SafeMode(VersionTooNew)` без записи (нельзя понижать чужой маркер).
   `config_version`/`lock_version` — забота хоста.
@@ -585,8 +626,11 @@ executable-бита.
 
 `component_hash` из `plugin.toml` сверяется с фактическим файлом `entry.path` после
 распаковки в staging и **до** `rename` в `store/trees` (`design/41 §4.2` шаг 5).
-`entry.kind = "declarative"` в M3 отвергается при установке (`Unsupported`): store не отдаёт
-декларативный payload хосту как загружаемый (B-D5, C-D-04).
+Политика `entry.kind` (N6/C-v2): `bundled` (`source == Builtin`) допускает
+`core`/`static-rust` и `wasm-component`; не-bundled — только `wasm-component`;
+`declarative` отвергается при установке (`Unsupported`), как и любой неизвестный kind.
+Статический Rust — код, слинкованный в хост; локальный артефакт не может его подменить или
+объявить, даже если M3 его не исполняет. Тест `static_rust_non_bundled_rejected`.
 
 ### 3.3 Подпись: исключение ровно одного пути и подписываемое сообщение
 
@@ -619,13 +663,22 @@ r1 был самоссылочным: `plugin.minisig` лежал внутри �
 
 ```text
 BLAKE3(TARGET_DOMAIN || canonical_cbor(sorted [
-  {id, version, bundled, enabled, required, api_level,
-   tree_hash, settings_hash, interfaces, capabilities, dependencies}
+  {id, version, source, enabled, required, api_level,
+   tree_hash, settings_hash,
+   interfaces: sorted [{name, version}],
+   capabilities: sorted [string],
+   dependencies: sorted [{id, version}],
+   optional_dependencies: sorted [{id, version}]}
 ]))
 ```
 
 Включены все поля, которые меняют активируемый набор или права; `artifact_hash` не входит
 (пересборка другим компрессором не меняет identity), `tier_label` не входит (диагностика).
+`interfaces`, `capabilities` и `dependencies` — set-like: они сортируются канонически и в
+preimage, и при сравнении, поэтому перестановка элементов внутри массива не меняет
+`target_set_hash` (N4/B-v2). `SourceClass` в preimage — строка `builtin`/`local`/`file`/
+`channel`; `InterfaceRef` — `{name: tstr, version: tstr}`. Версия интерфейса — часть
+identity: `fastform:brush@1` и `fastform:brush@2` различаются.
 
 `quarantine_hash = BLAKE3(QUARANTINE_DOMAIN || canonical_cbor(sorted [(id, version)]))` по
 всем записям `quarantine.json`, включая версии, которых нет в текущем target set. Это делает
@@ -634,16 +687,13 @@ BLAKE3(TARGET_DOMAIN || canonical_cbor(sorted [
 `GenerationIdentity` — то, что сравнивается при переиспользовании поколения:
 
 ```text
-{ config_hash, lock_hash, config_bytes_hash, lock_bytes_hash,
-  target_set_hash, quarantine_hash }
+{ config_hash, lock_hash, target_set_hash, quarantine_hash }
 ```
 
 ```rust
 pub struct GenerationIdentity {
-    pub config_hash: Hash,
+    pub config_hash: Hash,        // семантический хеш compose (§8), не сырые байты
     pub lock_hash: Hash,
-    pub config_bytes_hash: Hash,
-    pub lock_bytes_hash: Hash,
     pub target_set_hash: Hash,
     pub quarantine_hash: Hash,
 }
@@ -666,25 +716,31 @@ pub struct GenerationManifest {
 
 pub struct ManifestPlugin {
     /* все поля GenerationPlugin */ 
-    pub signature_key_id: Option<String>,   // только для bundled == false
+    pub signature_key_id: Option<String>,   // только для source != Builtin
     pub signature_hash: Option<Hash>,
 }
 ```
 
-Все шесть полей `GenerationIdentity` обязаны совпасть. Следствия:
+Все четыре поля `GenerationIdentity` обязаны совпасть. Следствия:
 
 - изменение только lock (тот же target set, другой `lock_hash`) → новое поколение с
   `reason = lock` (C-K10);
-- изменение config, не меняющее target set (например, настройки) → новое поколение
-  (`config_hash`/`config_bytes_hash`), а не «переиспользовать current»;
+- изменение config, меняющее `config_hash` (семантику), но не target set (например,
+  настройки) → новое поколение (`config_hash`), а не «переиспользовать current»;
+- **косметическая** правка config/lock (комментарий, форматирование, порядок ключей), не
+  меняющая семантический `config_hash`/`lock_hash`, переиспользует current: нового
+  поколения и trial нет (N3/B-v2);
 - изменение quarantine → новое поколение и новый trial (MF5/A, B-C7);
 - пересборка артефакта с тем же деревом → identity не меняется.
 
 `generation.toml` хранит `config_hash`, `lock_hash`, `config_bytes_hash`, `lock_bytes_hash`,
 `quarantine_hash`, `target_set_hash`, `gen_version`, `parent_gen`, `host_api`, `created_at`,
-`reason` и список плагинов с `signature_key_id`/`signature_hash` для каждого не-bundled
-плагина. `config_bytes_hash`/`lock_bytes_hash` — store-owned integrity снимков; при
-`load_generation` они пересчитываются по файлам `generations/<id>/config.toml` и `lock.toml`.
+`reason` и список плагинов с `source`, `signature_key_id`/`signature_hash` (для не-bundled).
+`config_bytes_hash`/`lock_bytes_hash` — **integrity снимков**, не identity: они не входят в
+`GenerationIdentity` и потому не создают поколение при косметической правке. При
+`load_generation` и перед откатом они пересчитываются по файлам
+`generations/<id>/config.toml` и `lock.toml`; несовпадение — `ManifestMismatch`/повреждение
+поколения, а не повод для нового trial (N3/B-v2).
 
 ### 3.5 Порядок проверки артефакта и поколения
 
@@ -698,7 +754,10 @@ pub struct ManifestPlugin {
    `[signature].file`, `assets.icons`, `assets.params`, пути команд) проходят `SafeRelPath`
    (C-K2).
 4. `tree_hash` с исключением `[signature].file`.
-5. Проверка подписи (для не-bundled) по trust store; для bundled подпись не требуется.
+5. Проверка подписи (для не-bundled) по trust store; для `Builtin` подпись не требуется, но
+   `version`, `api_level`, `tree_hash` и `artifact_hash` обязаны совпасть с `BundleEntry`
+   из `BundleInventory`, иначе `TreeHashMismatch`/`TierMismatch`. Это единственная
+   разрешённая форма установки без подписи.
 6. `component_hash` файла `entry.path`.
 7. `fsync` файлов staging и каталога; публикация дерева: `rename` в
    `store/trees/blake3/<tree_hash>`; `fsync` родителя.
@@ -707,7 +766,8 @@ pub struct ManifestPlugin {
 9. `identities.json` обновляется атомарно; конфликт `(id, version)` с другим `tree_hash` —
    `DuplicateTreeIdentity` (C-MF-04).
 
-Boot (`§4.6`) для каждого `enabled` плагина:
+Boot (`§4.6`) для каждого `enabled` плагина, включая bundled: descriptor tree T0
+материализован хостом по §1.2, поэтому проверки одинаковы для всех источников.
 
 1. дерево `store/trees/blake3/<tree_hash>` существует и его `tree_hash` (с исключением
    подписи) совпадает;
@@ -715,7 +775,9 @@ Boot (`§4.6`) для каждого `enabled` плагина:
    спецификацией;
 3. `interfaces.provides`, `capabilities` (каноническая проекция), `dependencies` совпадают с
    lock-производной спецификацией (§9.6);
-4. подпись не-bundled проверена доверенным ключом; файл подписи на месте;
+4. для не-bundled подпись проверена доверенным ключом, файл подписи на месте; для
+   `source == Builtin` id ∈ `BundleInventory` и `version`/`api_level`/`tree_hash` совпадают
+   с `BundleEntry` (подпись не требуется);
 5. `component_hash` совпадает с файлом;
 6. `identities.json` согласован; при расхождении — пересчёт/ошибка.
 
@@ -781,7 +843,10 @@ boot(options, input):
                    если input = Resolved(spec), иначе None}, last_failure: None},
                   затем SafeMode(CorruptBootMarker).
        битый/слишком большой JSON -> переименовать в boot.json.corrupt-<nonce>,
-         durable записать свежий маркер, SafeMode(CorruptBootMarker).
+         durable записать свежий маркер с восстановленным last_good и
+         failed_identity = identity(spec), если input = Resolved(spec), иначе None,
+         затем SafeMode(CorruptBootMarker). Без failed_identity следующий Resolved-boot
+         считал бы identity «другой» и снова входил в цикл (N11/A-v2).
        boot_version > 1 -> SafeMode(VersionTooNew), ничего не писать.
   2. прочитать current и last-good (кеш); reconcile last_good с boot.json.
        boot.json побеждает; указатель переписывается durable, если расходится.
@@ -808,13 +873,23 @@ boot(options, input):
                      last_good валиден -> durable repair current=last_good,
                        durable boot.json.last_good=last_good, Normal{last_good};
                      иначе -> durable SafeMode(NoUsableGeneration).
+            cache miss (дерево отсутствует/не совпало):
+                     артефакт есть -> re-extract по §3.5 и продолжить trial recovery;
+                     артефакта нет -> снять trial durable, fallback/ArtifactUnavailable,
+                       поколение НЕ помечать broken.
+       a2. применить **текущий** quarantine к target (effective set, §9.8):
+             если набор меняется (quarantined-плагин был бы включён) ->
+               durable SafeMode(QuarantineConflict), trial снять, current не менять,
+               target не активировать. Это защищает recovery-Trial от обхода
+               карантина, даже если поколение создано до `disable_third_party`.
        b. если живые config.toml/lock.toml байт-в-байт не равны снимкам поколения
           trial -> снять trial durable, Recovery::TrialExpired, перейти к шагу 7.
           (Человек исправил конфиг — его правка побеждает trial.)
        c. attempts = trial.attempt; если attempts >= MAX_ATTEMPTS или attempts == 255
           -> durable SafeMode(CrashLoop, attempts), trial сохранить как evidence.
        d. failed = attempts.saturating_add(1);
-          если failed >= MAX_ATTEMPTS -> durable SafeMode(CrashLoop, failed).
+          если failed >= MAX_ATTEMPTS -> durable SafeMode(CrashLoop, failed),
+            trial остаётся с attempt=failed (evidence; §5.4 attempts согласован).
        e. durable boot.json: trial.attempt = failed, boot_nonce = новый.
        f. если current != target -> durable swap current=target (тот же atomic writer,
           что шаг 7.6; no-op, если уже target).
@@ -829,15 +904,20 @@ boot(options, input):
                  dependents выключенных quarantine-плагинов выключаются с
                  DisabledReason::Dependency.
              7.2 проверить деревья/подписи/манифесты effective target (§3.5):
-                   артефакт/дерево недоступны:
-                     required=true -> fallback:
-                        last_good структурно валиден -> durable repair current=last_good,
-                          Recovery::ArtifactFallback, Normal{last_good};
-                        иначе -> durable SafeMode(ArtifactUnavailable);
-                     required=false -> исключить из activation, BootReport.skipped,
-                          Warning; identity пересчитать без него.
-             7.3 identity = {config_hash, lock_hash, config_bytes_hash,
-                             lock_bytes_hash, target_set_hash, quarantine_hash}.
+                   дерево отсутствует/не совпало (cache miss):
+                     артефакт есть и валиден -> re-extract по §3.5, проверить tree_hash,
+                       опубликовать и продолжить (поколение остаётся reusable);
+                     артефакта нет/не совпал:
+                       required=true -> fallback:
+                          last_good структурно валиден -> durable repair current=last_good,
+                            Recovery::ArtifactFallback, Normal{last_good};
+                          иначе -> durable SafeMode(ArtifactUnavailable);
+                       required=false -> исключить из activation, BootReport.skipped,
+                            Warning; identity пересчитать без него.
+                   манифест/подпись/component_hash/identity не валидны -> structural failure,
+                     broken/<G>, fallback (не cache miss).
+             7.3 identity = {config_hash, lock_hash, target_set_hash,
+                             quarantine_hash}.
              7.4 если current структурно валиден и identity(current) == identity(spec)
                  -> Normal{current}, ничего не писать.
              7.5 найти переиспользуемое поколение с той же identity, не в state/broken/:
@@ -870,13 +950,18 @@ MF8/A).
 
 ```text
 commit(activation):
-  1. допустить только Activation::Trial{..} или Activation::Retry{..};
+  1. допустить Activation::Trial{..} или Activation::Retry{..};
+     Activation::Normal{g} — только если last_good == g и trial снят: Ok (no-op,
+     идемпотентное повторение); иначе InvalidArgument. Обычный Normal-путь commit
+     не требует.
      target = generation; токен обязан совпадать с текущим ожиданием store.
      Устаревший токен: если last_good == target и trial снят -> Ok (идемпотентно);
      иначе Conflict/Invariant.
   2. прочитать durable boot.json; require trial.target == target.
   3. require current == target (assertion; swap уже сделан boot/abort-путём).
-  4. durable boot.json: trial=None, last_good=target, safe_mode=None,
+  4. durable boot.json: trial=None, last_good=target,
+     safe_mode=None только если identity(target) != safe_mode.failed_identity;
+     если совпала — SafeModeRequired (sticky-latch не снимается тем же identity),
      last_failure=None, boot_nonce=новый.
   5. durable last-good pointer = target (temp + fsync + rename + fsync профиля).
   6. если pending-change.json указывает на target — удалить журнал durable.
@@ -915,8 +1000,10 @@ abort(activation, fault):
   1. target = activation.generation (Trial/Retry/Normal).
   2. если activation — Normal{g}:
        require current == g;
-       durable записать trial{g, attempt:0, cause:Boot, max_attempts, token};
-       текущий attempt = 0.
+       если durable trial с target == g уже существует:
+         вернуть сохранённый Activation (Retry/SafeMode) — no-op, attempt не сбрасывать;
+       иначе durable записать trial{g, attempt:0, cause:Boot, max_attempts, token};
+         текущий attempt = 0.
      иначе:
        токен должен совпадать с ожиданием store; устаревший токен ->
        вернуть текущий сохранённый Activation (no-op, не Invariant).
@@ -948,7 +1035,10 @@ abort(activation, fault):
 - Обычный `kill -9` вне trial счётчик не увеличивает: принудительное завершение при
   рисовании — не crash loop.
 - `Activation::Normal` получает abort-путь: load/trap после нормального boot учитывается, а не
-  теряется (A-C2, MF2d).
+  теряется (A-C2, MF2d). Повторный `abort(Normal{g})` при уже существующем trial не пишет
+  `attempt=0` заново, а возвращает сохранённый `Retry`/`SafeMode`; иначе хост, повторивший
+  ту же `Normal`-активацию, обнулял бы счётчик и никогда не дошёл до safe mode
+  (`abort_normal_twice_does_not_reset_counter`, N7/C-v2, N9/A-v2).
 
 ### 4.5 Durability: что именно гарантируется
 
@@ -990,8 +1080,17 @@ Write)` возвращает ошибку после половины байт; 
 4. `quarantine_hash` присутствует и используется как часть identity; он **не**
    пересчитывается из текущего `quarantine.json` — это снимок решения на момент
    поколения, а не функция от manifest-плагинов;
-5. все `enabled` записи проходят §3.5 (дерево, манифест, подпись, component_hash);
+5. манифест, подпись, `component_hash` и identity-поля валидны. **Наличие и целостность
+   дерева — не structural-валидность, а cache availability** (N1/A-v2): дерево
+   отсутствует или его `tree_hash` не совпал — это cache miss;
 6. identity-поля согласованы между собой.
+
+Cache miss обрабатывается re-extract из сжатого артефакта по протоколу §3.5 (staging →
+`tree_hash` → публикация), после чего проверка повторяется. Если артефакт отсутствует или
+тоже не совпал — `ArtifactUnavailable`/fallback, **не** `BrokenGeneration`. В
+`state/broken/` попадают только отказы манифеста, подписи, `component_hash` и identity;
+поэтому после переустановки артефакта или восстановления `store/` то же поколение снова
+активируется (MF11/A-v2).
 
 Сравнение с текущими `config.toml`/`lock.toml` профиля — только в boot-шаге «является ли это
 текущей целью?» (§4.2 7.4) и в проверке trial (§4.2 6b). Это позволяет `rollback_plan`
@@ -1026,7 +1125,7 @@ Corrupt `state/broken/<id>.json` трактуется как «поколени�
 | `boot.json` битый | нет счётчика | move aside + свежий маркер durable → SafeMode(CorruptBootMarker) |
 | `boot.json` потерян, состояние есть | нет счётчика | свежий маркер durable → SafeMode(CorruptBootMarker) |
 | `boot.json` потерян, состояния нет | пусто | FirstRun |
-| `store/` удалён | деревьев нет | артефакты переустанавливаются; trial abort → SafeMode(ArtifactUnavailable), пока артефакты не установлены |
+| `store/` удалён | деревьев нет | cache miss: после переустановки артефакта то же поколение активируется; без артефакта — fallback на `last_good`, иначе `SafeMode(ArtifactUnavailable)` (broken не ставится) |
 | trial указывает на отсутствующее поколение | битый target | broken, trial снят, fallback/safe |
 | trial указывает на broken-поколение | broken tombstone | не переиспользовать; fallback/safe |
 | trial, конфиг исправлен | снимок trial ≠ живые байты | trial снят, обычный resolve |
@@ -1106,13 +1205,18 @@ pub(crate) struct SafeModeRecord {
 
 Автоматические причины: `CrashLoop`, `CorruptBootMarker`, `CorruptConfig`, `ConfigInvalid`,
 `LockMissing`, `ArtifactUnavailable`, `NoUsableGeneration`, `CorruptJournal`,
-`CorruptQuarantine`, `VersionTooNew`. Явная: `Explicit` (только на этот boot, запись не
-создаётся). Sticky — только `CrashLoop`, `CorruptBootMarker`, `CorruptJournal`,
-`CorruptQuarantine`: повторный boot с той же identity не должен возвращаться в тот же цикл.
+`CorruptQuarantine`, `QuarantineConflict`, `VersionTooNew`. Явная: `Explicit` (только на этот
+boot, запись не создаётся). Sticky — `CrashLoop`, `CorruptBootMarker`, `CorruptJournal`,
+`CorruptQuarantine`, `QuarantineConflict`: повторный boot с той же identity не должен
+возвращаться в тот же цикл.
 `CorruptConfig`/`ConfigInvalid`/`LockMissing`/`ArtifactUnavailable`/`NoUsableGeneration`
 пересчитываются каждым boot (иначе переустановка артефакта или исправление конфига не
-выпустили бы пользователя из safe mode). `SafeModeRecord` остаётся на диске, пока его не
-снимет:
+выпустили бы пользователя из safe mode). Два явных пути различаются (N11/C-v2):
+`--safe-mode` (reason `Explicit`) действует только на этот boot и записи не создаёт;
+`enter_safe_mode()` — действие, которое durable пишет `SafeModeRecord{source: Explicit,
+reason: Explicit}` и снимает trial. Один enum-вариант, две задокументированные семантики;
+тесты `safe_mode_explicit_boot_does_not_write`, `enter_safe_mode_writes_and_clears_trial`.
+`SafeModeRecord` остаётся на диске, пока его не снимет:
 
 - успешный `commit` поколения с identity, отличной от `failed_identity`
   (`Recovery::SafeModeReconfigured`); или
@@ -1304,7 +1408,7 @@ pub enum SkipReason {
 pub enum SafeModeReason {
     Explicit, CrashLoop, CorruptBootMarker, CorruptConfig, ConfigInvalid,
     LockMissing, ArtifactUnavailable, NoUsableGeneration, CorruptJournal,
-    CorruptQuarantine, VersionTooNew,
+    CorruptQuarantine, QuarantineConflict, VersionTooNew,
 }
 
 pub enum SignatureFault { Malformed, BadSignature, KeyMismatch, MissingSignature }
@@ -1345,7 +1449,8 @@ pub struct RollbackPlan {
     pub to: GenerationId,
     pub downgraded: Vec<DowngradedPlugin>,   // version to < version from
     pub config_changed: bool,                // снимок to != живые байты
-    pub requires_confirmation: bool,        // downgraded непуст || config_changed
+    pub re_enabled: Vec<PluginRef>,          // quarantined, которые откат вернул бы
+    pub requires_confirmation: bool,         // downgraded || config_changed || re_enabled
     pub message_key: &'static str,          // "store.rollback.confirm"
 }
 
@@ -1361,10 +1466,17 @@ pub struct DowngradedPlugin {
 проверяются структурно (§4.6). Версия, которую не удалось разобрать, считается downgrade
 (безопасное направление) (C-MF-14).
 
+`rollback_plan` пересчитывает effective set цели под **текущий** quarantine (§9.8), а не
+только исторические `enabled`-флаги: каждый quarantined-плагин, который откат вернул бы в
+строй, попадает в `re_enabled` и делает `requires_confirmation=true`. Это закрывает сценарий
+«disable all third-party → rollback возвращает всё обратно» (C-N1).
+
 `rollback(plan, confirmed)`: если `requires_confirmation && !confirmed` →
-`ConfirmationRequired`. Восстановление данных (`--restore-data`) в M3 — `Unsupported`;
-`SnapshotId` и `RestoreData` отсутствуют в API (B-#12). Текст подтверждения расширен и
-обязателен:
+`ConfirmationRequired`. Подтверждение не является скрытым release: для каждой записи
+`re_enabled` требуется явный `release` (или `confirmed` вместе с перечислением, что store
+записывает в журнал как `quarantine_after`, §6.2). Без этого откат отвергается. Восстановление
+данных (`--restore-data`) в M3 — `Unsupported`; `SnapshotId` и `RestoreData` отсутствуют в API
+(B-#12). Текст подтверждения расширен и обязателен:
 
 > «Код плагинов и настройки откатятся к состоянию от <дата>. Данные, созданные после этого,
 > останутся — но плагины старых версий могут их не понять. Текущие правки `config.toml` будут
@@ -1381,6 +1493,8 @@ pub struct DowngradedPlugin {
   "from": 7,
   "to": 5,
   "plugin": null,
+  "quarantine_before": null,
+  "quarantine_after": null,
   "phase": "prepared",
   "created_at_unix": 1790000000
 }
@@ -1390,6 +1504,21 @@ pub struct DowngradedPlugin {
 `prepared` → `config_restored` → `lock_restored` → `trial_written` → `done`.
 Для `release`/`disable_third_party` фазы: `prepared` → `decision_written` → `done`, где
 `decision_written` означает, что `quarantine.json` уже заменён.
+
+Payload для действий с карантином определён (N10/C-v2), иначе kill между `prepared` и
+`decision_written` не знает, что писать:
+
+- `release`: `plugin = {id, version}` и `quarantine_after` — полный целевой набор
+  `(id, version)` после снятия записи. Если `quarantine.json` был corrupt, набор строится
+  по fail-closed базе §9.8, а не из пустой карты;
+- `disable_third_party`: `plugin = null`, `quarantine_after` — полный набор, где
+  quarantined все `source != Builtin`;
+- `rollback`: `plugin = null`, `quarantine_after` — текущий quarantine плюс явно
+  разрешённые `release`-записи, если план их требовал (§9.8); recovery применяет этот набор
+  до `trial{to}`, поэтому откат не включает карантинный плагин.
+
+`quarantine_before` нужен для диагностики/отката действия; `quarantine_after` — истина для
+recovery. Списки ограничены 4096 записями, журнал — 1 MiB.
 
 Журнал пишется atomic writer (temp + fsync + rename + fsync `state/`) **до** первого
 изменения. Он bounded 1 MiB и строго парсится.
@@ -1417,8 +1546,10 @@ pub struct DowngradedPlugin {
   (идемпотентно), проверить byte-hash, durable swap `current=to`, durable
   `trial{Rollback{to}}` (если ещё нет), затем продолжить обычный trial recovery. Никогда не
   возникает «новый config + старый lock»/`LockStale`: оба снимка из одного поколения.
-- `release`/`disable_third_party` и `phase != done`: завершить запись `quarantine.json`,
-  снять trial, снять safe mode, `phase=done`.
+- `release`/`disable_third_party` и `phase != done`: записать `quarantine_after` из журнала
+  (не пересчитывать заново и не начинать с пустой карты), снять trial, снять safe mode,
+  `phase=done`. Если `quarantine_after` отсутствует/невалиден — `SafeMode(CorruptJournal)`,
+  файл не трогать.
 - `phase == done` или `last_good == to` и trial снят: удалить журнал, продолжить Normal.
 - битый журнал: `SafeMode(CorruptJournal)`, файлы не трогать. Это лучше, чем угадать
   намерение и перезаписать конфиг.
@@ -1563,7 +1694,7 @@ pub struct KeepEntry {
     pub reason: KeepReason,
 }
 
-pub enum KeepReason { Current, LastGood, Trial, Recent, Pinned, Quarantined }
+pub enum KeepReason { Current, LastGood, Trial, Recent, Pinned }
 
 pub struct GcError {
     pub path: PathBuf,
@@ -1572,9 +1703,11 @@ pub struct GcError {
 }
 ```
 
-`kept` объясняет каждое сохранение (`Current`, `LastGood`, `Trial`, `Recent`, `Pinned`,
-`Quarantined`) — это нужно отчёту человеку и тесту «GC не трогает last-good». Времена в
-`PendingDeletion`/`KeepEntry` — `*_unix`; RFC3339 только в рендере (B-C5, B-#6).
+`kept` объясняет каждое сохранение (`Current`, `LastGood`, `Trial`, `Recent`, `Pinned`) —
+это нужно отчёту человеку и тесту «GC не трогает last-good». Карантинные записи не являются
+кандидатами на удаление и потому не нуждаются в `KeepReason::Quarantined` (N7/B-v2): GC их
+просто не рассматривает. Времена в `PendingDeletion`/`KeepEntry` — `*_unix`; RFC3339 только
+в рендере (B-C5, B-#6).
 
 ## 8. Host pipeline: config, lock, presets, `--frozen`
 
@@ -1594,12 +1727,36 @@ pub struct GcError {
    `DependencyMissing`/`DependencyDisabled`.
 6. Топосортировка DFS; при равенстве — по `id`; цикл → `DependencyCycle`.
 7. `yanked=true` разрешён: он уже в lock.
-8. Собрать `GenerationPlugin` (добавив `bundled` из источника, `required`, `api_level`,
-   `dependencies`, `interfaces`, `capabilities`) → `TargetSet::new`.
+8. Собрать `GenerationPlugin` (добавив `source` из источника, `required`, `api_level`,
+   `dependencies`, `optional_dependencies`, `interfaces`, `capabilities`) →
+   `TargetSet::new`. `capabilities` берутся из lock, а lock-писатель обязан использовать ту
+   же проекцию §9.6, включая `[permissions]`; иначе `ManifestMismatch` на первом boot.
 9. Установить недостающие артефакты через `install_artifact`; затем `boot(spec)`.
 
 Ошибки 1–7 — это `Unresolved { code }`, а не `Err` store: хост передаёт их в `boot`, store
 возвращает `SafeMode` с отчётом (C-K8). Сеть в M3 не используется.
+
+### 8.1a Грамматика адаптера хоста (N6/B-v2)
+
+Замороженные типы `fastform-api` не несут версий в `PluginRef`/`InterfaceName`, а lock
+`design/41 §3.2` пишет `id@x.y.z` и `namespace:name@v`. Адаптер хоста — единственное место,
+где строки lock превращаются в store-owned типы; грамматика фиксирована:
+
+- `id@version` → `PluginRef`/`PluginId` + `PrefixVersion`; `@` обязателен, иначе
+  `InvalidArgument`. `version` — только `[0-9]+(\.[0-9]+)*` (та же грамматика, что
+  `PrefixVersion::new` в `fastform-api`).
+- `namespace:name@version` → `InterfaceRef { name: InterfaceName, version: PrefixVersion }`;
+  `InterfaceName` получает часть без `@version`. Отсутствие `@version` — `InvalidArgument`,
+  не «версия по умолчанию».
+- Версия интерфейса **входит** в identity (`target_set_hash`, §3.4) и в сравнение с
+  `plugin.toml` (§9.6); нормализации «снять версию» нет.
+- `capabilities` lock уже плоские строки; проекция `plugin.toml` в них — §9.6 и общий
+  golden (N5/B-v2).
+
+Векторы конверсии лежат в `contracts/fixtures/store/host_adapter.tsv` (входная строка →
+`TargetSet`-поле или ошибка); тест `host_adapter_vectors` в `crates/fastform-store/tests/`
+читает файл и обязан пройти вместе с compose-стороной. Неизвестный синтаксис — ошибка
+адаптера до `install_artifact`, не молчаливый пропуск.
 
 ### 8.2 Пресеты
 
@@ -1610,7 +1767,9 @@ pub struct GcError {
 
 Триггер полной поддержки — первый пользовательский пресет в UI (M4): раскрытие
 `plugins`/`extends`/`disable`/`set` с сохранением позиции в compose, тест «read-only не
-активирует полный набор».
+активирует полный набор». Именованный host-тест `non_full_preset_rejected` обязан доказать,
+что не-`full` пресет возвращает `Unsupported` и **ни один** `GenerationSpec` не строится
+(N7/B-v2).
 
 ### 8.3 `--frozen`
 
@@ -1630,11 +1789,12 @@ Boot никогда не пишет lock (`design/45 §9`). `--frozen` — ре�
 
 ### 8.4 Lock-only изменение
 
-`lock_hash` входит в `GenerationIdentity` (§3.4), поэтому перегенерация lock с тем же набором
-пакетов создаёт новое поколение с `reason=lock`, а не «переиспользует current с устаревшим
-снимком». `config_hash`, записанный внутри lock, тоже входит в `lock_hash`; изменение
-не-target полей конфига меняет и `config_hash`, и identity. Это устраняет мёртвый
-`reason=lock` и порчу current (C-K10).
+`lock_hash` (семантический, а не байтовый) входит в `GenerationIdentity` (§3.4), поэтому
+изменение целевого набора или `config_hash`, записанного внутри lock, создаёт новое
+поколение с `reason=lock`, а не «переиспользует current с устаревшим снимком». Косметическая
+перегенерация lock (комментарии, форматирование) даёт тот же `lock_hash` и переиспользует
+current; байтовое расхождение ловится integrity-проверкой снимка, но trial не создаёт
+(N3/B-v2). Это устраняет мёртвый `reason=lock` и порчу current (C-K10).
 
 ### 8.5 `write_lock` отложен
 
@@ -1651,22 +1811,29 @@ M3 читает lock из сборки и проверяет его против
 `compose/src/manifest.rs` прямо говорит: «Claimed promotion tier; the host verifies it against
 the source». Store следует этому:
 
-- `GenerationSpec`/`ArtifactInput` несут `SourceClass { Builtin, Local, File, Channel }`.
-- `bundled = (source == Builtin)`; `tier_label` — только диагностика.
+- `GenerationPlugin.source` и `ArtifactInput.source` несут
+  `SourceClass { Builtin, Local, File, Channel }`; `bundled()` — производное
+  (`source == Builtin`). Отдельного `bundled: bool`, который мог бы разойтись с источником,
+  нет (N2/B-v2).
 - Потолок tier по источнику: `Builtin → core`, `Local/File → local`, `Channel → verified`
   или `community` только с подписанным индексом (M6). Заявленный tier выше потолка —
-  `TierMismatch`.
-- `install_artifact`: `Builtin` разрешён только для id из `BundleInventory` (host-provided
-  список bundle-pinned id) и не требует подписи; `Local`/`File` — только при
-  `allow_local_sources`; `Channel`/`https` в M3 — `SourceNotAllowed`. Инвариант источника:
-  `bundled == id ∈ BundleInventory`; `SourceClass::Builtin` для id вне инвентаря или
+  `TierMismatch`. Проверка выполняется при создании поколения и на каждом boot по
+  **persisted `source`** из `generation.toml` и `tier` из подписанного `plugin.toml`.
+- `install_artifact`: `Builtin` разрешён только для id из `BundleInventory` с совпадающими
+  `version`/`api_level`/`tree_hash`/`artifact_hash` и не требует подписи; `Local`/`File` —
+  только при `allow_local_sources`; `Channel`/`https` в M3 — `SourceNotAllowed`. Инвариант
+  источника: `source == Builtin ⟺ id ∈ BundleInventory`; `Builtin` для id вне инвентаря или
   `Local`/`File` для id внутри инвентаря — `TierMismatch`. Поэтому локальный артефакт не
   может «стать core», даже если его `plugin.toml` это заявляет.
-- Safe mode активирует только `bundled == true` и id из `BundleInventory`; «что угодно, что
-  назвалось core» — не trust anchor.
-- `disable_third_party` карантинит только `bundled == false`.
-- Store отвергает `bundled != (source class == bundle)` и не принимает `bundled=true` для
-  id вне инвентаря.
+- Boot может проверить только то, что у него есть: `source` из durable `generation.toml`
+  плюс `BundleInventory` и пины `BundleEntry`. Для `Builtin` он обязан проверить членство в
+  инвентаре и совпадение пинов; для не-bundled — подпись и доверенный ключ. Заново вывести
+  `SourceClass` из lock на boot нельзя (в lock источника нет), и текст это не утверждает.
+- Safe mode активирует только `source == Builtin` и id из `BundleInventory`; «что угодно,
+  что назвалось core» — не trust anchor.
+- `disable_third_party` карантинит только `source != Builtin`.
+- Store отвергает `source == Builtin` для id вне инвентаря и не принимает
+  `source != Builtin` для id внутри инвентаря.
 
 Тесты: `local_artifact_claiming_core_rejected`, `safe_mode_active_set_is_bundle_only`,
 `allow_local_sources_false_rejects_before_generation_write`, `channel_source_rejected_in_m3`.
@@ -1677,8 +1844,11 @@ the source». Store следует этому:
 - Подписываемое сообщение — §3.3. Подпись покрывает `plugin.toml` и `tree_hash`, не
   `artifact_hash`.
 - Trust store: `state/trust/keys/<key_id>.pub`; `key_id = BLAKE3(public_key_bytes)` (hex,
-  первые 16 байт для имени файла). `[signature].public_key` в манифесте — копия; байты
-  обязаны совпасть с доверенным ключом. Неизвестный ключ — `UnknownSigningKey`.
+  первые 16 байт для имени файла). `public_key_bytes` — **декодированный** minisign
+  public-key material (32+2 байта), а не ASCII/base64-строка из `plugin.toml`; при чтении
+  файла trust store его имя сверяется с хешем содержимого, имя не является непроверенным
+  alias (N12/C-v2). `[signature].public_key` в манифесте — копия; байты обязаны совпасть с
+  доверенным ключом. Неизвестный ключ — `UnknownSigningKey`.
 - M3 trust — **TOFU**: доверенным считается ключ, уже лежащий в trust store; ротации,
   отзыва и прозрачности нет (M6). Store не называет local/file-артефакты
   `verified`/`community`.
@@ -1716,7 +1886,11 @@ the source». Store следует этому:
 замороженные типы `fastform-api`; `ProfileName` — новый store-owned newtype. `PluginId`
 проверяется ещё раз внутри store, даже если хост уже проверил (C-K6, C-MF-06). Та же чистая
 функция `SafeRelPath` живёт в compose для проверки на входе; store не зависит от compose и
-потому реализует её сам — это дублирование маленького валидатора, а не второй источник схемы.
+потому реализует её сам — это дублирование маленького валидатора, а не второй источник
+схемы. Чтобы копии не разошлись, обе реализации обязаны пройти один файл
+`contracts/fixtures/store/safe_rel_path.tsv` (accept/reject/нормализация, включая абсолютные
+пути, `..`, NUL, `\`, NFC/NFD, длину); расхождение любой стороны с фикстуром — падение
+теста (N5/B-v2).
 
 Резолв внутри дерева — `symlink_metadata` + component-wise containment; симлинк, hardlink и
 не-regular цель отвергаются. `canonicalize` не используется: он резолвит симлинки и создаёт
@@ -1751,14 +1925,35 @@ TOCTOU (A-R8, C-MF-23).
 Lock — локальная истина хоста, но store не доверяет ему слепо. На установке и на каждом boot
 store парсит `plugin.toml` из дерева и требует:
 
+- `plugin.schema == STORE_SUPPORTED_MANIFEST_SCHEMA (1)`; `schema > 1` — `FormatTooNew` на
+  установке и на boot. Неизвестные поля допустимы только внутри schema 1 (их покрывает
+  подпись); bump schema без понимания store не активируется (N4/C-v2);
 - `plugin.id`, `plugin.version`, `plugin.api_level` совпадают со спецификацией;
-- `interfaces.provides` совпадает с `GenerationPlugin.interfaces` (как множество);
+- `interfaces.provides` совпадает с `GenerationPlugin.interfaces` как множество пар
+  `(name, version)`; версия разбирается по грамматике §8.1a и не отбрасывается;
 - `dependencies` (id → version) совпадает с `GenerationPlugin.dependencies`;
 - `capabilities` в канонической проекции совпадает с `GenerationPlugin.capabilities`.
-  Проекция: все leaf-пути таблицы `[capabilities]` в отсортированном порядке; scalar/enum/
-  bool рендерится как `path=value`, массив — как `path=[sorted values]`; результат
-  сравнивается как множество строк с lock-списком. Это тот же словарь, что у
-  `capabilities` в lock (`design/41 §3.2`), поэтому расхождение — `ManifestMismatch`;
+  Проекция определена полностью (N3/C-v2), чтобы валидный артефакт не отвергался и поле
+  не могло исчезнуть из проверки:
+  - обходятся таблицы `[capabilities]` **и** `[permissions]`; путь второго получает
+    префикс `permissions.` (`permissions.network=[a,b]`, `permissions.filesystem=data-dir`,
+    `permissions.clipboard=none`). `[limits]` в проекцию не входит: это runtime-квоты,
+    а не права активации, и они не меняют target set;
+  - листья в отсортированном порядке; `string`/`int`/`enum` → `path=value`; `bool true` →
+    голый `path`; `bool false`, `null` и пустой массив/таблица **опускаются** (поэтому
+    `document.history=false`, `ai.invoke=false`, `interop.other_plugin=[]` не появляются);
+  - непустой массив → `path=[v1,v2,...]`, значения сортируются как строки, дубликаты —
+    `ManifestMismatch`;
+  - результат сравнивается как множество строк с lock-списком. Это тот же словарь, что у
+    `capabilities` в lock (`design/41 §3.2`), поэтому расхождение — `ManifestMismatch`.
+  Обе стороны — compose (писатель lock) и store (проверяющий) — обязаны пройти общий
+  фикстур `contracts/fixtures/store/capability_projection.tsv` (фрагмент `plugin.toml` →
+  ожидаемые строки); намеренно разошедшаяся проекция валит фикстур-тест (N5/B-v2).
+  Негативные кейсы — `capability_false_omitted`, `capability_empty_array_omitted`,
+  `permission_escalation_detected`;
+- `dependencies` сравнивается как множество точных `(id, version)`; `[optional_dependencies]`
+  идёт отдельным полем `GenerationPlugin.optional_dependencies` (тоже точные пары) и
+  сравнивается отдельно — optional-версия не может быть подменена или забыта (N3/C-v2);
 - `plugin.tier` не выше потолка источника (§9.1), а `tier_label` совпадает с заявленным;
 - `tree_hash` — тот, под которым подпись проверяется; подмена `tree_hash` ломает подпись;
 - `artifact_hash` **не** сравнивается с `plugin.toml`: это content address для дедупликации,
@@ -1778,8 +1973,12 @@ store парсит `plugin.toml` из дерева и требует:
 - `$APP_DATA`, `state/`, `trust/` — 0700; state-файлы и ключи — 0600; деревья плагинов —
   нормализованные 0644/0755.
 - Диагностика: allowlist полей, редакция секретов, отказ писать внутрь `$APP_DATA`, файл
-  0600, источник «последних ошибок» — `boot.json.last_failure` + `broken/*.json` + инвентарь,
-  а не удаляемый лог (C-MF-16).
+  0600, открытие с `create_new` (существующий файл не перезаписывается; ошибка —
+  `DiagnosticsRefused`), источник «последних ошибок» — `boot.json.last_failure` +
+  `broken/*.json` + инвентарь, а не удаляемый лог (C-MF-16, N8/C-v2). Приёмка:
+  `diagnostics_redacts_sentinel_secret`, `diagnostics_allowlisted_fields_only`,
+  `diagnostics_export_refuses_app_data_path`, `diagnostics_file_mode_0600`,
+  `diagnostics_last_errors_source_defined`.
 - Store не пишет в `data/` и не читает чужие пути.
 
 ### 9.8 Quarantine: fail-closed
@@ -1787,11 +1986,24 @@ store парсит `plugin.toml` из дерева и требует:
 `quarantine.json` — истина решения пользователя. Порча/нечитаемость **не** означают «пусто»:
 
 - при corrupt/unreadable `quarantine.json` boot возвращает `SafeMode(CorruptQuarantine)` и
-  считает quarantined все `bundled == false` (эквивалент «отключить все сторонние»).
+  считает quarantined все `source != Builtin` (эквивалент «отключить все сторонние»).
   Sticky-причина `CorruptQuarantine` не даёт прочитать файл снова до явного действия;
-  `disable_third_party`/`release` перезаписывают его атомарно;
+- **база для release из corrupt-файла** (N2/C-v2): `release` не начинает с пустой карты.
+  Сначала материализуется fail-closed набор — все `(id, version)` с `source != Builtin` из
+  читаемых поколений и текущего spec, затем из него удаляется запрошенная запись, и только
+  потом атомарная запись. Если инвентарь построить нельзя, `release` возвращает
+  `SafeMode(CorruptQuarantine)` и **ничего не пишет**; пустой набор никогда не публикуется.
+  `disable_third_party` уже пишет полный набор, поэтому корректен и из corrupt-состояния;
 - при корректном файле quarantined `(id, version)` принудительно получает `enabled=false`
   **до** вычисления `target_set_hash`; dependents выключаются с `DependencyDisabled`;
+- правило действует на **любой** путь активации, включая trial recovery и rollback (N1/C-v2):
+  `rollback_plan` пересчитывает effective set цели под текущий quarantine; если rollback
+  вернул бы в строй quarantined-плагин, план помечается `requires_confirmation` со списком
+  «будет включено», и без явного `release` этих записей откат отвергается
+  (`QuarantineConflict`). Recovery-Trial применяет текущий quarantine к цели; если набор
+  меняется, trial не возвращается как активный — `SafeMode(QuarantineConflict)`, старое
+  поколение и указатель не трогаются. Идентификатор rollback-цели сам по себе не является
+  разрешением обойти карантин;
 - `release` снимает ровно `(id, version)`; новая версия — новое решение;
 - `quarantine_hash` входит в identity, поэтому изменение quarantine создаёт новое поколение
   и trial; поколение с другим `quarantine_hash` не переиспользуется;
@@ -1812,7 +2024,7 @@ C-MF-13).
 | GC, last-good, fail-closed, promoted generation | `fastform-store/tests/gc.rs` | L2 |
 | Lock identity, quarantine identity, historical generations | `fastform-store/tests/identity.rs` | L2 |
 | Fresh root, locking, report golden | `fastform-store/tests/` | L2 |
-| `kill -9` по 21 точке | `fastform-conformance/tests/kill9.rs` | L3 |
+| `kill -9` по 24 точкам | `fastform-conformance/tests/kill9.rs` | L3 |
 | Host adapter (compose → GenerationSpec) без линковки compose в store | `fastform-conformance/tests/host_adapter.rs` | L2 |
 
 `kill -9` — L3, потому что это тысячи процессов; в L2 он не входит.
@@ -1855,7 +2067,7 @@ fastform-store-crash --root <tmp> --profile default --op <op> \
 затем бинарь ищется в `target/<profile>/fastform-store-crash`. Каждая итерация пересеивает
 root заново.
 
-### 10.3 Двадцать одна точка и ожидаемый исход
+### 10.3 Двадцать четыре точки и ожидаемый исход
 
 | # | op | FailPoint | Ожидаемый исход recovery-boot |
 |---|---|---|---|
@@ -1880,10 +2092,19 @@ root заново.
 | 19 | gc | `BeforeGcTombstoneWrite` | Old; ничего не удалено |
 | 20 | gc | `AfterGcDelete` | Old; last_good и keep целы; следующий GC завершает |
 | 21 | rollback | `AfterRollbackConfigRestore` | журнал завершает restore, Trial(to), commit Ok |
+| 22 | rollback | `AfterRollbackLockRestore` | журнал завершает trial/swap, Trial(to), commit Ok |
+| 23 | rollback | `AfterRollbackTrialWrite` | Trial(to), current repaired, commit Ok |
+| 24 | release | `AfterReleaseJournalWrite` | журнал пишет `quarantine_after`; снят ровно запрошенный, остальные quarantined; safe mode снят |
 
-21 точка × 100 итераций. «Old» означает `Normal{old}` или `Trial{old}` в зависимости от
-seed, но **без нового поколения** при неизменной identity; «New» — `Normal{G}`;
-«Safe(reason)» — законный `Ok(BootReport)`, а не ошибка.
+22–24 добавлены по N6/N10 (A/C-v2): журнал отката идемпотентен, но kill между фазами должен
+иметь точку, а release без payload не восстановим. Точки 10/11 дополнительно прогоняются
+с `--op boot --failpoint BeforeCurrentSwap` на состоянии `trial(G), current=old` — это
+проверяет recovery-boot, который сам убит между записью attempt и swap (N7/A-v2), без
+отдельной строки в матрице.
+
+24 точки × 100 итераций. «Old» в `expected` раскрывается в конкретную активацию
+(`Normal{old}` или `Trial{old}`) по seed, но **без нового поколения** при неизменной
+identity; «New» — `Normal{G}`; «Safe(reason)» — законный `Ok(BootReport)`, а не ошибка.
 
 ### 10.4 Инварианты после каждого kill
 
@@ -1920,6 +2141,8 @@ cargo nextest run --locked -p fastform-store --test gc
 cargo nextest run --locked -p fastform-store --test identity
 cargo nextest run --locked -p fastform-store --test signature
 cargo nextest run --locked -p fastform-store --test path
+cargo nextest run --locked -p fastform-store --test host_adapter
+cargo nextest run --locked -p fastform-compose --test store_contract
 ```
 
 Критерий формулируется честно: «испорченное поколение **не активируется**; активируется
@@ -1945,13 +2168,38 @@ fallback). Набор:
 `gc_promoted_generation_survives_stale_tombstone`, `corrupt_pins_aborts_gc`,
 `unreadable_keep_generation_preserves_trees`, `purge_is_unsupported`,
 `historical_generation_loads`, `rollback_recovers_from_kill_between_restores`,
-`abort_twice_same_attempt_is_noop`, `two_in_process_failures_reach_safe_mode`.
+`abort_twice_same_attempt_is_noop`, `two_in_process_failures_reach_safe_mode`,
+`identity_comment_only_edit_reuses_current`, `tampered_snapshot_bytes_are_rejected`,
+`bundle_descriptor_tree_installs_and_activates`, `bundle_pin_mismatch_rejected`,
+`gc_grace_boundaries`, `gc_clock_back_no_early_delete`, `host_adapter_vectors`,
+`safe_rel_path_vectors`, `capability_projection_vectors`,
+`disable_then_rollback_keeps_third_party_disabled`,
+`rollback_requires_release_for_quarantined_plugin`,
+`trial_recovery_applies_current_quarantine`,
+`corrupt_quarantine_release_one_keeps_others_quarantined`,
+`release_without_inventory_refuses`, `manifest_schema_2_rejected`,
+`api_level_mismatch_rejected_by_store`, `dependency_version_mismatch_rejected_by_store`,
+`static_rust_non_bundled_rejected`, `diagnostics_redacts_sentinel_secret`,
+`diagnostics_allowlisted_fields_only`, `diagnostics_export_refuses_app_data_path`,
+`diagnostics_file_mode_0600`, `diagnostics_last_errors_source_defined`,
+`abort_normal_twice_does_not_reset_counter`, `abort_normal_with_existing_trial_is_noop`,
+`capability_false_omitted`, `capability_empty_array_omitted`,
+`permission_escalation_detected`, `manifest_schema_unknown_fields_within_schema_1`,
+`partial_tree_with_valid_artifact_reextracts_and_activates`,
+`missing_store_reinstall_artifact_reactivates_same_generation`,
+`confirmation_required_blocks_rollback`, `rollback_restores_config_and_lock_byte_for_byte`,
+`export_file_mode_0600`, `safe_mode_explicit_boot_does_not_write`,
+`enter_safe_mode_writes_and_clears_trial`,
+`parseable_broken_returns_safe_mode_variants`, `release_journal_payload_recovers`,
+`rollback_journal_payload_restores_quarantine_after`, `static_rust_non_bundled_rejected`,
+`manifest_schema_2_rejected_at_boot`.
 
 Property-тесты: `Hash`/`GenerationId` roundtrip; `tree_hash` не зависит от порядка обхода,
 mtime и uid/gid; изменение одного байта меняет хеш; `target_set_hash` инвариантен к порядку
-`[[plugin]]` и меняется от quarantine; `boot.json` JSON-roundtrip; GC не уменьшает keep-set
-ниже `last_good`; `rollback_plan` не содержит операций над `data/`; atomic writer при
-short-write не заменяет target.
+`[[plugin]]` **и к перестановкам внутри `interfaces`/`capabilities`/`dependencies`** (N4),
+меняется от версии интерфейса и от quarantine; `boot.json` JSON-roundtrip; GC не уменьшает
+keep-set ниже `last_good`; `rollback_plan` не содержит операций над `data/`; atomic writer
+при short-write не заменяет target.
 
 ### 10.6 Артефакты чисел: схема, producer, gate
 
@@ -1960,11 +2208,15 @@ short-write не заменяет target.
 `reports/store/kill9_aarch64-apple-darwin.csv`:
 
 ```text
-point,iteration,outcome,expected,activation,current,last_good,config_unchanged,commit_ok
+point,iteration,outcome,expected,activation,current,last_good,config_unchanged,commit_ok,next_boot,next_boot_new_generation,safe_mode_reason,trial_attempt
 ```
 
-Ровно `21 × N` строк, по `N` на точку; `outcome` совпадает с `expected` из таблицы §10.3.
-Producer: `mise run store-kill9`. Gate: `kill9_csv_one_row_per_point_iteration`.
+`next_boot`/`next_boot_new_generation` доказывают инвариант §10.4.7 (второй boot —
+`Normal{G}` без нового поколения), `safe_mode_reason`/`trial_attempt` — совпадение
+`SafeMode.attempts` и trial evidence (N5/A-v2). Ровно `22 × N` строк, по `N` на точку;
+`outcome` совпадает с `expected` из таблицы §10.3 и несёт конкретную активацию, а не
+коарсное «Old» (N8/A-v2). Producer: `mise run store-kill9`. Gate:
+`kill9_csv_one_row_per_point_iteration`.
 
 `reports/store/boot_verify_aarch64-apple-darwin.csv`:
 
@@ -2039,9 +2291,13 @@ crates/fastform-store/
   src/fixtures.rs                # seed (cfg test/crash-harness)
   src/bin/fastform-store-crash.rs
   tests/boot.rs, corrupt.rs, gc.rs, identity.rs, signature.rs, path.rs, report.rs,
-        properties.rs, fresh_root.rs, locking.rs
+        properties.rs, fresh_root.rs, locking.rs, host_adapter.rs
+contracts/fixtures/store/
+  capability_projection.tsv         # общий вход compose и store (§9.6, N5)
+  safe_rel_path.tsv                 # общий accept/reject (§9.3, N5)
+  host_adapter.tsv                  # грамматика id@v / ns:name@v (§8.1a, N6)
 crates/fastform-conformance/tests/kill9.rs
-crates/fastform-conformance/tests/host_adapter.rs
+crates/fastform-conformance/tests/host_adapter.rs   # lock-fixture → TargetSet e2e
 crates/fastform-conformance/tests/boot_verify.rs
 ```
 
@@ -2056,7 +2312,10 @@ crates/fastform-conformance/tests/boot_verify.rs
 
 Изменения вне крейта: `Cargo.toml` workspace (member подхватывается `crates/*`);
 `crates/fastform-conformance/Cargo.toml` — dev-dependencies на store и compose;
-`mise.toml` — задачи `store-tests`, `store-kill9`, `store-boot-verify`;
+`crates/fastform-compose/tests/store_contract.rs` — общие фикстуры capability projection и
+`SafeRelPath` (плюс `host_pipeline.rs` для `frozen_*`/`non_full_preset_rejected`);
+`contracts/fixtures/store/*.tsv`; `mise.toml` — задачи `store-tests`, `store-kill9`,
+`store-boot-verify`;
 `.config/test-manifest.toml` — записи store; `reports/store/*.csv`;
 `plan/milestones/M3.md`. `xtask/src/checks/imports.rs` **не меняется**: ребро
 `store → api` уже разрешено. `.config/supply-chain.toml` не меняется: новые зависимости не
@@ -2114,7 +2373,7 @@ store принимает `commit`/`abort`. `plan/58` пишется с этой 
 
 **P7. Дополнительные поля `generation.toml`.** К `design/41 §4.3` добавлены `gen_version`,
 `config_bytes_hash`, `lock_bytes_hash`, `quarantine_hash`, `target_set_hash`,
-`signature_key_id`, `signature_hash`, `bundled`, `required`, `api_level`, `dependencies`.
+`signature_key_id`, `signature_hash`, `source`, `required`, `api_level`, `dependencies`.
 Поля аддитивны, но строгая схема (`deny_unknown_fields`) означает, что старый хост их
 отвергнет; M3 — первый store, цена нулевая.
 
@@ -2130,13 +2389,20 @@ store принимает `commit`/`abort`. `plan/58` пишется с этой 
 не меняется.
 
 **P10. Identity и lock/quarantine.** `design/41 §4.4` шаг 8 сравнивает только target set;
-здесь identity включает `config_hash`, `lock_hash`, `config_bytes_hash`, `lock_bytes_hash`,
-`target_set_hash`, `quarantine_hash`. Это делает `reason=lock` достижимым и не оставляет
-current со старым снимком. Требуется фиксация в `design/41`.
+здесь identity переиспользования включает `config_hash`, `lock_hash`, `target_set_hash`,
+`quarantine_hash`. Байтовые `config_bytes_hash`/`lock_bytes_hash` остаются в манифесте как
+integrity снимков, но в identity не входят: косметическая правка config не должна создавать
+поколение и trial. Это делает `reason=lock` достижимым и не оставляет current со старым
+снимком. Требуется фиксация в `design/41`.
 
 **P11. Данные и `--purge`.** `design/41 §3.1/§4.8` обещают 30-дневную грацию и `--purge`.
 В M3 эти операции отсутствуют (`Unsupported`), данные не удаляются. Требуется подтверждение
 safe cut и триггера возврата (M6).
+
+**P12. Lock и полная проекция прав.** `design/41 §3.2` показывает в lock только
+`capabilities`; M3 добавляет в ту же проекцию `[permissions]` (с префиксом `permissions.`) и
+`optional_dependencies` как отдельный список. Требуется фиксация в `design/41 §3.2`, иначе
+lock, собранный старым писателем, не покроет внешние права и optional-зависимости.
 
 ### 12.3 Что нужно от человека
 
@@ -2146,27 +2412,31 @@ safe cut и триггера возврата (M6).
    отображением в `ErrorCode` до выхода в C ABI (M4).
 3. **Ключи**: подтвердить путь `~/.config/fastform/dev/` для приватного dev-ключа и
    `state/trust/keys/` для публичных; кто и когда устанавливает публичный ключ (TOFU).
-4. **Bundle inventory**: подтвердить, что список bundle-pinned id — host-provided trust
-   anchor для safe mode, и что safe mode активирует только `bundled == true`.
+4. **Bundle inventory**: подтвердить, что `BundleInventory` (`id → version/api_level/
+   tree_hash/artifact_hash`) — host-provided trust anchor для safe mode, T0 представлен
+   descriptor tree без кода, и safe mode активирует только `source == Builtin` из инвентаря.
 5. **Safe cuts**: подтвердить отложенные `write_lock`, rate limiting, multi-profile GC,
    post-commit streak, `wit_hash`, сеть/индекс, `--purge`/GC данных, API pins — с триггерами
    из Приложения C.
 6. **Профили**: M3 поддерживает ровно один профиль `default`; мультипрофильность — M4+.
 7. **P9**: подтвердить правило исключения файла подписи из `tree_hash` (уточнение
    `design/41 §4.2`).
+8. **P12**: подтвердить расширение lock-проекции на `[permissions]` и
+   `optional_dependencies` (`design/41 §3.2`).
 
 ## 13. Приёмка M3
 
 | Пункт `design/43` | Проверка | Критерий |
 |---|---|---|
-| `kill -9` в каждой стадии активации | `mise run store-kill9` | 21 точка × 100 итераций, 100/100 каждая; CSV §10.6; declared outcomes |
+| `kill -9` в каждой стадии активации | `mise run store-kill9` | 24 точки × 100 итераций, 100/100 каждая; CSV §10.6; declared outcomes |
 | Испорченный манифест не активируется | `cargo nextest run -p fastform-store --test corrupt` | испорченное поколение не активируется; активируется last_good; отчёт называет файл и поколение |
 | GC не трогает last-good | `cargo nextest run -p fastform-store --test gc` | артефакт и дерево last-good на месте; promoted generation переживает stale tombstone |
 | Отчёт по сбоям | golden `BootReport` + `fastform-store-crash --report` | есть «что сломалось», «что восстановилось», «что увидел пользователь», «доступные действия»; все поля выводимы из состояния |
-| Поколения и lock | host tests `frozen_`, store `identity` | `--frozen` падает до boot; boot не пишет lock; lock-only изменение создаёт поколение `reason=lock` |
+| Поколения и lock | `cargo nextest run -p fastform-compose --test host_pipeline` (`frozen_*`, `non_full_preset_rejected`), `cargo nextest run -p fastform-store --test identity --test host_adapter` | `--frozen` падает до boot; boot не пишет lock; lock-only изменение создаёт поколение `reason=lock`; комментарий в config не создаёт поколение |
 | Dev-подпись | `cargo nextest run -p fastform-store --test signature` | неверная подпись/чужой ключ отвергнуты до установки дерева; `tree_hash` не зависит от байтов подписи |
 | Безопасность путей и архива | `--test path`, `--test corrupt` | traversal, symlink/hardlink, PAX, bomb, case/NFC-NFD отвергнуты |
-| Provenance | `--test identity` | local-артефакт с `tier=core` отвергнут; safe mode bundle-only |
+| Provenance | `--test identity` | local-артефакт с `tier=core` отвергнут; safe mode bundle-only; `static-rust` не-bundled отвергнут |
+| Диагностика | `--test report` (`diagnostics_*`) | allowlist, sentinel-секрет отредактирован, `$APP_DATA` отвергнут, файл 0600, `create_new` |
 | Данные | `purge_is_unsupported` | M3 не удаляет `data/`; `--purge` → `Unsupported` |
 | Числа | `plan_m3_numbers_cite_existing_csv` | каждое число в `plan/milestones/M3.md` имеет CSV-строку |
 
@@ -2195,7 +2465,7 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | A-MF9 | §4.6, §4.2 (7.5) | broken-поколение никогда не переиспользуется |
 | A-MF10 | §7.1–7.3, §2.4 | fresh keep, fail-closed, lock lifetime, promoted generation |
 | A-MF11 | §3.5, §7.3, §2.5 | атомарная публикация/удаление через staging/trash |
-| A-MF12 | §10.2–10.6 | 21 точка, declared outcomes, per-point инварианты, CSV |
+| A-MF12 | §10.2–10.6 | 24 точки, declared outcomes, per-point инварианты, CSV |
 
 ### A.2 Суд B — API/integration (15)
 
@@ -2307,3 +2577,54 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | Snapshot / `--restore-data` (C-D-11) | нет миграций | M6 | `Unsupported` в M3 |
 | iCloud / Windows reserved names (C-D-12) | вне M3 | платформенный milestone | ADR + path tests |
 | Power-loss / F_FULLFSYNC (A-R2) | SIGKILL-гейт не доказывает порядок | человек требует power-loss | отдельный `store-power-loss` gate |
+
+## Приложение D. Delta-карта v2 → v2.1
+
+Ответы на замечания второго прохода. Каждый пункт либо закрыт в тексте, либо явно
+переклассифицирован.
+
+### D.1 Суд A (crash), v2
+
+| ID | Статус | Где |
+|---|---|---|
+| A-N1 / MF11 | closed | §4.6: cache miss отделён от structural; re-extract по §3.5; §4.2 6a/7.2; тесты `partial_tree_with_valid_artifact_reextracts_and_activates`, `missing_store_reinstall_artifact_reactivates_same_generation` |
+| A-N2 | closed | §4.7: строка `store/` удалён |
+| A-N3 | closed | §4.2 6d: trial остаётся с `attempt=failed` |
+| A-N4 | closed | §4.3 шаг 4: latch снимается только при другой identity |
+| A-N5 | closed | §10.6: `next_boot`, `next_boot_new_generation`, `safe_mode_reason`, `trial_attempt` |
+| A-N6 | closed | §10.3 точки 22–23 |
+| A-N7 | closed | §10.3: прогон 10/11 на `trial(G), current=old` с `BeforeCurrentSwap` |
+| A-N8 | closed | §10.3/§10.6: `expected` несёт конкретную активацию |
+| A-N9 | closed | §4.4: повторный `abort(Normal)` — no-op |
+| A-N10 | closed | §4.3 шаг 1: `commit(Normal)` контракт |
+| A-N11 | closed | §4.2 шаг 1: corrupt `boot.json` пишет `failed_identity` |
+
+### D.2 Суд B (API), v2
+
+| ID | Статус | Где |
+|---|---|---|
+| B-N1 | closed | §1.2 `BundleEntry` + descriptor tree T0; §3.5 шаги 5/4; тест `bundle_descriptor_tree_installs_and_activates` |
+| B-N2 | closed | `GenerationPlugin.source`; `bundled()` производный; §9.1 boot-проверки честные |
+| B-N3 | closed | §3.4: byte-хеши вне identity; `identity_comment_only_edit_reuses_current`, `tampered_snapshot_bytes_are_rejected` |
+| B-N4 | closed | §1.2/§3.4: set-like сортировка; property-тест перестановок |
+| B-N5 | closed | §9.3/§9.6/§11: общие фикстуры `contracts/fixtures/store/*.tsv` |
+| B-N6 | closed | §8.1a: грамматика `id@v`, `ns:name@v`; `host_adapter.tsv` |
+| B-N7 | closed | `KeepReason::Quarantined` удалён; тесты добавлены; §13 называет команды |
+
+### D.3 Суд C (security/simplicity), v2
+
+| ID | Статус | Где |
+|---|---|---|
+| C-N1 (Critical) | closed | §9.8: quarantine применяется к rollback/trial recovery; `QuarantineConflict`; payload журнала |
+| C-N2 (Critical) | closed | §9.8: release из corrupt строит fail-closed базу; §6.2 payload |
+| C-N3 | closed | §9.6: полная проекция capabilities/permissions; optional deps; негативные тесты |
+| C-N4 | closed | §9.6: `plugin.schema == 1`; `manifest_schema_2_rejected` |
+| C-N5 | closed | §1.2 `GenerationSpec::validate`; `api_level`/точные версии |
+| C-N6 | closed | §3.2: `entry.kind` политика; `static_rust_non_bundled_rejected` |
+| C-N7 | closed | §4.4: `abort(Normal)` идемпотентен |
+| C-N8 | closed | §9.7/§10.5/§13: diagnostics-тесты, `create_new` |
+| C-N9 | closed | §9.3/§9.6: общий corpus |
+| C-N10 | closed | §6.2 payload release/disable/rollback; точка 24 |
+| C-N11 | closed | §5.1: две семантики Explicit |
+| C-N12 | closed | §9.2: `public_key_bytes` определён |
+| C-N13 | closed | §1.2: `BundleInventory` пинит версии/хеши |
