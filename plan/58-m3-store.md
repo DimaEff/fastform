@@ -3044,7 +3044,7 @@ git commit -m "test(m3): crash-harness 30 точек × 100 и boot verify" \
 ```
 
 **Risks / rollback:** «зелёный» harness, который не убивает процесс или пропускает точку,
-хуже отсутствия harness; `every_failpoint_hit_once`, watchdog и `kill9_matrix_covers_all_29_points`
+хуже отсутствия harness; `every_failpoint_hit_once`, watchdog и `kill9_matrix_covers_all_30_points`
 блокируют. Откат — revert; CSV — артефакты прогона, не golden.
 
 ---
@@ -3303,6 +3303,7 @@ Task 6 — `fallback_last_good_applies_current_quarantine`,
 `corrupt_boot_json_enters_safe_mode_and_writes_marker`,
 `missing_boot_json_with_state_enters_safe_mode`, `oversized_boot_json_rejected`,
 `identity_comment_only_edit_reuses_current`; Task 7 — `abort_builtin_failure_not_auto_quarantined`,
+`commit_rechecks_required_dependents`, `required_dependent_of_quarantined_conflicts`,
 `abort_auto_quarantine_keeps_trial_evidence`,
 `broken_trial_fallback_applies_current_quarantine`, `trial_conflict_only_required_plugins`,
 `commit_rechecks_quarantine`, `trial_recovery_applies_current_quarantine`
@@ -3311,6 +3312,7 @@ Task 6 — `fallback_last_good_applies_current_quarantine`,
 `abort_normal_twice_does_not_reset_counter`, `abort_normal_with_existing_trial_is_noop`;
 Task 8 — `safe_mode_explicit_boot_does_not_write`, `enter_safe_mode_writes_and_clears_trial`,
 `golden_boot_report_safe_mode`; Task 9 — `rollback_plan_rejects_stale_quarantine_hash`,
+`rollback_plan_incomplete_inventory_refuses`,
 `rollback_forward_writes_quarantine_after`,
 `rollback_kill_at_lock_restored_with_re_enabled_applies_quarantine`,
 `rollback_journal_done_requires_snapshots`,
@@ -3320,6 +3322,11 @@ Task 8 — `safe_mode_explicit_boot_does_not_write`, `enter_safe_mode_writes_and
 `rollback_journal_payload_restores_quarantine_after`,
 `rollback_requires_release_for_quarantined_plugin` (Critical C-N1),
 `disable_then_rollback_keeps_third_party_disabled`; Task 10 —
+`action_return_is_quarantine_checked`, `release_during_trial_returns_none`,
+`release_during_trial_preserves_trial_across_kill`, `disable_preserves_builtin_quarantine`,
+`auto_quarantine_unions_existing`, `quarantine_decision_write_recovers`,
+`disable_during_trial_kill_matches_completed`,
+`release_clears_safe_mode_with_trial_returns_none`,
 `release_from_corrupt_refuses_on_partial_inventory`,
 `release_exact_version_only_keeps_other_version`,
 `quarantine_journal_clears_trial_before_activation`,
@@ -3338,7 +3345,7 @@ Task 8 — `safe_mode_explicit_boot_does_not_write`, `enter_safe_mode_writes_and
 `safe_rel_path_vectors` (compose), `capability_projection_vectors` (compose),
 `frozen_mismatch_fails_before_boot`, `boot_never_writes_lock`, `non_full_preset_rejected`;
 Task 14 — `every_failpoint_hit_once`, `kill9_csv_one_row_per_point_iteration`,
-`kill9_matrix_covers_all_29_points`; Task 15 — `store_manifest_covers_every_new_test`,
+`kill9_matrix_covers_all_30_points`; Task 15 — `store_manifest_covers_every_new_test`,
 `crash_harness_is_not_a_default_feature`, `normal_dependencies_exclude_compose_and_plugins`,
 `store_test_csv_schema`; Task 16 — `m3_milestone_lists_every_task_and_every_link_resolves`,
 `plan_m3_numbers_cite_existing_csv`.
