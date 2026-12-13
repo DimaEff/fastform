@@ -36,17 +36,20 @@ run = "cargo nextest run --locked -p fastform-store && cargo run -q -p xtask -- 
 
 [tasks.store-kill9]
 # The matrix is `#[ignore]` so L2/nextest never spawns thousands of processes,
-# and `--ignored` runs it here. A zero-test run must fail: without that guard a
-# renamed attribute or a dropped flag would turn acceptance into a no-op.
+# and `--ignored` runs it here. The two non-ignored tests in this target mean a
+# plain `N passed` check is not enough: without `--ignored` they pass and the
+# matrix is skipped. Require the matrix test's own `... ok` line (present for
+# full and subset runs), and keep a red run's output and exit code.
 run = """
+set +e
 out=$(cargo test --locked -p fastform-conformance --test kill9 --release -- --ignored --nocapture 2>&1)
 status=$?
 printf '%s\\n' "$out"
 if [ "$status" -ne 0 ]; then exit "$status"; fi
-if printf '%s\\n' "$out" | grep -qE 'test result: ok\\. [1-9][0-9]* passed'; then
+if printf '%s\\n' "$out" | grep -Fq 'test kill9_every_point_recovers_to_old_new_or_safe ... ok'; then
     exit 0
 fi
-echo "store-kill9: the crash matrix did not run (zero tests); check #[ignore] and --ignored" >&2
+echo "store-kill9: the crash matrix did not run; check #[ignore] and --ignored" >&2
 exit 1
 """
 

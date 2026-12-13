@@ -122,7 +122,7 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
    `AfterDisableDecisionWrite`, `AfterQuarantineDecisionWrite`) входят в те же 30, а не
    добавляются сверх CSV. Re-run точки 11 (`BeforeCurrentSwap`) на
    `trial(G, attempt=0), current=old` объявлен как `SafeMode(CrashLoop, 2)`; его строки
-   используют тот же ключ `point=boot/BeforeCurrentSwap`, поэтому строк `31 × N`, а
+   используют тот же ключ `point=BeforeCurrentSwap`, поэтому строк `31 × N`, а
    гейт требует `2N` для этого ключа.
 
 2. **§8.1a/§11 `host_adapter_vectors` в `crates/fastform-store/tests/` против §1.1 «store
@@ -3202,7 +3202,7 @@ trial_attempt`); `next_boot` доказывает §10.4.7, `safe_mode_reason`/`
 согласованность evidence. Re-run точки 11 на `trial(G, attempt=0), current=old` объявляет
 `expected=SafeMode(CrashLoop, 2)`: первый recovery-boot убит после `attempt=1` до swap,
 второй видит `attempt=1` и возвращает safe mode; это отдельные строки с тем же ключом
-`point=boot/BeforeCurrentSwap` внутри тех же 30 точек, поэтому различных ключей — 30, а
+`point=BeforeCurrentSwap` внутри тех же 30 точек, поэтому различных ключей — 30, а
 строк — `31 × N` (`2N` у `BeforeCurrentSwap`; гейт Task 15 это и требует). Новые
 точки 25–30 объявлены в таблице §10.3 и не увеличивают счётчик сверх 30. `pending-change.json` — единственное исключение из
 §10.4.8: durable журнал явного действия может снять safe mode, и это записано в CSV. `boot_verify` пишет `machine,os,toolchain,target,N,p50_us,
@@ -3307,7 +3307,7 @@ fn kill9_csv_one_row_per_point_iteration() {
     for point in csv.distinct("point") {
         // The declared re-run of BeforeCurrentSwap writes N more rows under the
         // same key: 100 normal + 100 re-run.
-        let expected = if point == "boot/BeforeCurrentSwap" { 200 } else { 100 };
+        let expected = if point == "BeforeCurrentSwap" { 200 } else { 100 };
         assert_eq!(csv.rows_for_point(&point).len(), expected, "{point}");
     }
 }

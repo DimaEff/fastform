@@ -2508,7 +2508,7 @@ point,iteration,outcome,expected,activation,current,last_good,config_unchanged,c
 `Normal{G}` без нового поколения), `safe_mode_reason`/`trial_attempt` — совпадение
 `SafeMode.attempts` и trial evidence (N5/A-v2). Обычный прогон даёт `30 × N` строк, по `N`
 на точку. Re-run точек 10/11 с `BeforeCurrentSwap` даёт ещё `N` строк с
-`point=boot/BeforeCurrentSwap` и `expected=SafeMode(CrashLoop,2)`, поэтому в CSV `31 × N`
+`point=BeforeCurrentSwap` и `expected=SafeMode(CrashLoop,2)`, поэтому в CSV `31 × N`
 строк, различных ключей — ровно 30, а у `BeforeCurrentSwap` — `2N`. `outcome` совпадает с
 `expected` из таблицы §10.3 и несёт конкретную активацию, а не коарсное «Old»
 (N8/A-v2, H2/A-v3). `trial_attempt` читается из `boot.json` (evidence), а не копируется из
@@ -2545,8 +2545,9 @@ run = "cargo nextest run --locked -p fastform-store"
 [tasks.store-kill9]
 run = "cargo test --locked -p fastform-conformance --test kill9 --release -- --ignored --nocapture"
 # Матрица помечена #[ignore], чтобы L2/nextest не запускал тысячи процессов;
-# --ignored запускает её здесь. Task завершается ошибкой, если не выполнилось
-# ни одного теста (иначе потерянный --ignored прошёл бы как успех).
+# --ignored запускает её здесь. Task завершается ошибкой, если в выводе нет
+# строки `test kill9_every_point_recovers_to_old_new_or_safe ... ok`: двух
+# не-ignored тестов достаточно для `N passed`, но матрица при этом пропущена.
 # KILL9_ITERATIONS=100 по умолчанию; KILL9_POINTS=... — подмножество.
 
 [tasks.store-boot-verify]
