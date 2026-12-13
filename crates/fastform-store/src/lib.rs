@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bundle;
 #[allow(
     clippy::module_name_repetitions,
     reason = "the module owns the `Clock` trait; the name is the contract"
@@ -21,7 +22,9 @@ mod error;
 mod hash;
 mod id;
 mod limits;
+mod report;
 
+pub use bundle::{BundleEntry, BundleInventory};
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{SafeModeReason, SignatureFault, StoreError};
 pub use hash::{
@@ -35,6 +38,11 @@ pub use limits::{
     MAX_COMPRESSION_RATIO, MAX_CONFIG_TOML_BYTES, MAX_DETAIL_BYTES, MAX_GENERATION_TOML_BYTES,
     MAX_INTERFACES_PER_PLUGIN, MAX_LOCK_TOML_BYTES, MAX_PATH_BYTES, MAX_PATH_COMPONENT_BYTES,
     MAX_PLUGINS, MAX_STATE_FILE_BYTES, MAX_ZSTD_WINDOW_BYTES,
+};
+pub use report::{
+    ActionUnavailable, Activation, AvailableAction, DisabledPlugin, DisabledReason,
+    DowngradedPlugin, FailureRecord, QuarantineEntry, QuarantineReason, Recovery, RecoveryKind,
+    RetryToken, RollbackReport, SafeAction, SafeMode, SkipReason, SkippedPlugin, TrialToken,
 };
 
 /// Version of `generation.toml` written by this build.

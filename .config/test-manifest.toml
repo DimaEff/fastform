@@ -325,6 +325,15 @@ red_status = "not-applicable"
 reason = "greenfield: M2 render"
 
 [[test]]
+path = "crates/fastform-store/src/bundle.rs"
+sha256 = "e647bbb40267b6b55d0c104482c251bcb32b2f974c1d2f8713cd61331ad1af4b"
+kind = "unit"
+invariant = "bundle"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 bundle inventory"
+
+[[test]]
 path = "crates/fastform-store/src/clock.rs"
 sha256 = "20f93278210cdc950b8edf104d2205d68cb7dc5a99ea12da014323e6f3d354f2"
 kind = "unit"
@@ -335,12 +344,21 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/src/error.rs"
-sha256 = "3c4962a715d3bb64536bd6df3f4a981403090cf63aa2498f136cb9b70e31bb23"
+sha256 = "248c3446d3a68ea5b2cb07c4996608f85fce03e72e7012a6768be8abbab92538"
 kind = "unit"
 invariant = "error"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/src/report.rs"
+sha256 = "c24e4a788f257790ae59cb78965a0336edfbcfa182bbffcc040a1c2bb42c86f7"
+kind = "unit"
+invariant = "report"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 report vocabulary"
 
 [[test]]
 path = "crates/fastform-store/tests/error.rs"
@@ -377,6 +395,15 @@ invariant = "properties"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/support.rs"
+sha256 = "1e726af3a5c6613834f2c85a3c17532216d0a341618c6e966fe551b39aa30606"
+kind = "integration"
+invariant = "support"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 integration test helpers"
 
 [[test]]
 path = "plugins/brush-pencil/src/domain/mod.rs"

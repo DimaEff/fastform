@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use fastform_api::ErrorCode;
+use serde::{Deserialize, Serialize};
 
 use crate::id::GenerationId;
 use crate::limits::MAX_DETAIL_BYTES;
@@ -23,7 +24,8 @@ pub enum SignatureFault {
 }
 
 /// Why the store is in safe mode (`design/47 §5.4`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SafeModeReason {
     /// The host asked for safe mode explicitly.
     Explicit,

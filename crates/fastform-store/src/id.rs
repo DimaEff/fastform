@@ -3,6 +3,9 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use crate::StoreError;
 
 /// A generation number, in `1..=999_999`.
@@ -40,6 +43,29 @@ impl GenerationId {
 impl fmt::Display for GenerationId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{:06}", self.0)
+    }
+}
+
+impl Serialize for GenerationId {
+    /// Writes the integer form used by `generation.toml` and `boot.json`.
+    ///
+    /// Pointer files use the six-digit display form instead (`design/47 §1.5`).
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_u32(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for GenerationId {
+    /// Reads the integer form and validates the `1..=999_999` range.
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = u32::deserialize(deserializer)?;
+        Self::new(value).map_err(D::Error::custom)
     }
 }
 
