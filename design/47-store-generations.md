@@ -1596,9 +1596,13 @@ API (B-#12). Текст подтверждения расширен и обяз�
 ```
 
 `trial_cancelled: bool` и `current_after: Option<GenerationId>` — часть strict-схемы
-(`deny_unknown_fields`), а не свободные поля: `quarantine` во время Trial ставит
-`trial_cancelled=true` и `current_after=last_good`; `release`/`disable`/`rollback` —
-`false`/`null`, если действие не меняет указатель (C5/crosscheck).
+(`deny_unknown_fields`), а не свободные поля. Значения по действиям:
+`quarantine` во время Trial — `trial_cancelled=true`, `current_after` = безопасный
+`last_good` под `quarantine_after`, либо `null`, если `last_good` конфликтует (тогда
+`SafeMode(QuarantineConflict)`); `disable_third_party` — `trial_cancelled=true` (если trial
+есть), `current_after=null`; `release` — `false`/`null`; `rollback` использует собственные
+фазы и это поле не читает (U5/adversary). Recovery применяет ровно `current_after`, а не
+пересчитывает `last_good` заново.
 
 `kind`: `rollback`, `quarantine`, `release`, `disable_third_party`. `phase`:
 `prepared` → `config_restored` → `lock_restored` → `quarantine_restored` → `trial_written`
@@ -1612,18 +1616,25 @@ Payload для действий с карантином определён (N10/
 `decision_written` не знает, что писать:
 
 - `quarantine`: `plugin = {id, version}` и `quarantine_after` — полный целевой набор после
-  добавления записи; во время Trial журнал также фиксирует `trial_cancelled` и целевой
-  `current=last_good`;
+  добавления записи; во время Trial журнал фиксирует `trial_cancelled=true` и
+  `current_after` = безопасный `last_good` или `null` при конфликте;
 - `release`: `plugin = {id, version}`, `quarantine_after` — полный целевой набор
   `(id, version)` после снятия записи, `trial_cancelled = false`, `current_after = null`:
-  release не трогает trial/current (U1/adversary). Если `quarantine.json` был corrupt,
-  набор строится по fail-closed базе §9.8, а не из пустой карты;
+  release не трогает trial/current (U1/adversary). Если release снимает safe mode, но trial
+  существует, приоритет у trial: возвращается `activation: None`, trial продолжается;
+  `Normal{current}` возвращается только когда trial нет (U6/adversary). Если
+  `quarantine.json` был corrupt, набор строится по fail-closed базе §9.8, а не из пустой
+  карты;
 - `disable_third_party`: `plugin = null`, `quarantine_after` — **объединение** текущего
-  quarantine (включая ручные записи Builtin, если они есть) и всех `source != Builtin`;
-  существующие записи никогда не отбрасываются (R3/adversary);
+  quarantine (включая ручные записи Builtin, если они есть) и всех `source != Builtin`,
+  `trial_cancelled=true` при наличии trial, `current_after=null`; существующие записи
+  никогда не отбрасываются (R3/U5);
 - `rollback`: `plugin = null`, `quarantine_after` — текущий quarantine плюс явно
   разрешённые `release`-записи, если план их требовал (§9.8); recovery применяет этот набор
-  до `trial{to}`, поэтому откат не включает карантинный плагин.
+  до `trial{to}`, поэтому откат не включает карантинный плагин. `spec=None` допустим только
+  при битом config и читаемых поколениях: плагин, существующий только в живом spec, не
+  входит ни в одно историческое поколение, поэтому откат к поколению его не активирует;
+  после исправления config обычный boot создаст новое поколение с ним (U3/adversary).
 
 `quarantine_before` нужен для диагностики/отката действия; `quarantine_after` — истина для
 recovery. Списки ограничены 4096 записями, журнал — 1 MiB.
@@ -1675,11 +1686,12 @@ recovery. Списки ограничены 4096 записями, журнал 
   boot-путей без журнала (H1/A-v3).
 - `quarantine`/`release`/`disable_third_party` и `phase != done`: записать
   `quarantine_after` из журнала (не пересчитывать заново и не начинать с пустой карты),
-  затем применить `trial_cancelled` строго по журналу: `quarantine`/`disable` снимают
-  trial и, для `quarantine`, ставят `current=last_good`; `release` оставляет trial и
-  `current` как есть; снять safe mode, `phase=done`. Если `quarantine_after`
-  отсутствует/невалиден — `SafeMode(CorruptJournal)`, файл не трогать. Один и тот же
-  журнал даёт один и тот же исход при kill (U1/adversary).
+  затем применить `trial_cancelled` строго по журналу: если `true` — снять trial и
+  поставить `current = current_after` (может быть `null`); если `false` — trial и `current`
+  не трогать; снять safe mode, `phase=done`. `release` всегда `false`; `disable` —
+  `true` при наличии trial; `quarantine` — `true`, если trial был. Если
+  `quarantine_after` отсутствует/невалиден — `SafeMode(CorruptJournal)`, файл не трогать.
+  Один и тот же журнал даёт один и тот же исход при kill (U1/U5/adversary).
 - битый журнал: `SafeMode(CorruptJournal)`, файлы не трогать. Это лучше, чем угадать
   намерение и перезаписать конфиг.
 
@@ -2380,7 +2392,9 @@ fallback). Набор:
 `release_during_trial_preserves_trial_across_kill`,
 `rollback_plan_incomplete_inventory_refuses`, `disable_preserves_builtin_quarantine`,
 `auto_quarantine_unions_existing`, `required_dependent_of_quarantined_conflicts`,
-`quarantine_decision_write_recovers`, `commit_rechecks_required_dependents`.
+`quarantine_decision_write_recovers`, `commit_rechecks_required_dependents`,
+`disable_during_trial_kill_matches_completed`,
+`release_clears_safe_mode_with_trial_returns_none`.
 
 Property-тесты: `Hash`/`GenerationId` roundtrip; `tree_hash` не зависит от порядка обхода,
 mtime и uid/gid; изменение одного байта меняет хеш; `target_set_hash` инвариантен к порядку
