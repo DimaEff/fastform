@@ -88,6 +88,37 @@ fn enter_safe_mode(store: &mut Store) -> Result<SafeMode, StoreError> {
     })
 }
 
+/// Removes the durable safe-mode record for an explicit action
+/// (`quarantine`/`release`/`rollback`/`disable_third_party`).
+///
+/// `enter_safe_mode` deliberately does not use this: it writes or replaces the
+/// record. Tasks 9–10 call this from their journaled actions, so the decision
+/// and the trial cannot diverge across a kill (`design/47 §5.1`, §6.2).
+///
+/// Returns whether a record was removed; a missing or corrupt marker has no
+/// record to remove.
+#[allow(
+    dead_code,
+    reason = "Tasks 9–10 wire the journaled explicit actions to this helper"
+)]
+pub(crate) fn clear_latch(store: &mut Store) -> Result<bool, StoreError> {
+    let path = store.state_dir().join(BOOT_FILE);
+    let mut marker = match read_marker(&path)? {
+        MarkerRead::Present(marker) => marker,
+        MarkerRead::Missing | MarkerRead::Corrupt => return Ok(false),
+        MarkerRead::TooNew(_) => {
+            return Err(StoreError::Invariant {
+                check: "boot_marker",
+            });
+        }
+    };
+    if marker.safe_mode.take().is_none() {
+        return Ok(false);
+    }
+    write_marker(store, &marker)?;
+    Ok(true)
+}
+
 /// True for the safe-mode reasons that latch across boots (`design/47 §5.1`).
 ///
 /// A sticky latch is only released by an action or by a commit of a different
@@ -263,4 +294,46 @@ fn disabled_for(store: &Store, generation: Option<GenerationId>) -> Vec<Disabled
         return Vec::new();
     };
     quarantine::apply(&plugins, &entries).disabled
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::bundle::BundleInventory;
+    use crate::id::ProfileName;
+    use crate::store::OpenOptions;
+
+    use super::*;
+
+    fn open(root: &Path) -> Store {
+        Store::open(
+            root,
+            ProfileName::new("default").expect("valid profile"),
+            BundleInventory::empty(),
+            &OpenOptions::default(),
+        )
+        .expect("open store")
+    }
+
+    fn marker(store: &Store) -> BootMarker {
+        match read_marker(&store.state_dir().join(BOOT_FILE)).expect("read marker") {
+            MarkerRead::Present(marker) => marker,
+            _ => panic!("boot marker missing"),
+        }
+    }
+
+    #[test]
+    fn explicit_action_clear_latch_removes_the_record() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = open(dir.path());
+        store.enter_safe_mode().expect("enter safe mode");
+        assert!(marker(&store).safe_mode.is_some());
+
+        assert!(clear_latch(&mut store).expect("clear latch"));
+        assert!(marker(&store).safe_mode.is_none());
+
+        // A second clear is a no-op, not an error.
+        assert!(!clear_latch(&mut store).expect("clear again"));
+    }
 }

@@ -442,6 +442,15 @@ red_status = "not-applicable"
 reason = "greenfield: M3 report vocabulary"
 
 [[test]]
+path = "crates/fastform-store/src/safe_mode.rs"
+sha256 = "00ff0f6247e576abda44b9a0ef798110a9d7702aea2229a7d7222e7d7839453b"
+kind = "unit"
+invariant = "safe_mode"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 safe mode and report"
+
+[[test]]
 path = "crates/fastform-store/src/safepath.rs"
 sha256 = "70b31325fd895f53e41fe8127db93ce366df05abc5be6d1789e46969fa9fa1ea"
 kind = "unit"
@@ -479,7 +488,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/boot.rs"
-sha256 = "33a8c9b2bc98ddead3fd8442e2eaeb002eb5476feeddb9357e95d6248295616f"
+sha256 = "8581cd9c514adaf1e8eb8eca8eec83f75a414b1d4d1568b7979b6dc0d10b6714"
 kind = "integration"
 invariant = "boot"
 red_commit = ""

@@ -1148,8 +1148,18 @@ fn boot_state(
         && crate::safe_mode::is_sticky(record.reason)
     {
         let identity = identity_for_input(store, input, now)?;
-        let reconfigured =
-            spec_of(input).is_some() && identity.is_some() && identity != record.failed_identity;
+        // An explicit record with no identity (fresh root: nothing was
+        // activated yet) latches unconditionally until an explicit action.
+        // Other sticky reasons keep the N11 rule: an unresolvable recorded
+        // identity is treated as "reconfigured", so a fixed profile can boot.
+        let reconfigured = match record.reason {
+            SafeModeReason::Explicit => record.failed_identity.is_some_and(|failed| {
+                spec_of(input).is_some() && identity.is_some_and(|current| current != failed)
+            }),
+            _ => {
+                spec_of(input).is_some() && identity.is_some() && identity != record.failed_identity
+            }
+        };
         if !reconfigured {
             let last_good = marker.last_good;
             // The latch stores the failed identity, not the generation; the

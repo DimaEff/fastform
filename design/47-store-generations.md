@@ -875,13 +875,20 @@ boot(options, input):
        журнал битый -> SafeMode(CorruptJournal).
   4. options.explicit_safe_mode -> SafeMode(Explicit), trial не трогать.
   5. durable safe mode:
-       sticky-причины: CrashLoop, CorruptBootMarker, CorruptJournal, CorruptQuarantine.
+       sticky-причины (совпадает с §5.1): CrashLoop, CorruptBootMarker,
+       CorruptJournal, CorruptQuarantine, QuarantineConflict и durable-запись
+       Explicit от enter_safe_mode().
        Остальные автоматические причины (CorruptConfig, ConfigInvalid, LockMissing,
        ArtifactUnavailable, NoUsableGeneration, VersionTooNew) пересчитываются
        каждым boot: после переустановки артефакта или исправления конфига состояние
        может стать рабочим, и вечный latch здесь был бы ошибкой.
        если boot.json.safe_mode — sticky-причина:
-          если input = Resolved(spec) и identity(spec) != safe_mode.failed_identity
+          если reason = Explicit и failed_identity = None
+             (fresh root: активировать ещё нечего)
+             -> вернуть SafeMode(Explicit), ничего не писать: запись латчит
+                любой Resolved boot до явного действия;
+          иначе если input = Resolved(spec) и identity(spec) !=
+             safe_mode.failed_identity
              -> продолжить (RecoveryKind::SafeModeReconfigured), commit снимет запись;
           иначе -> вернуть SafeMode(stored.reason, attempts, failed_identity),
                     ничего не писать и trial не трогать.
@@ -1280,9 +1287,12 @@ effective-поколения>}` и снимает trial, поэтому след
 
 - успешный `commit` поколения с identity, отличной от `failed_identity`
   (`RecoveryKind::SafeModeReconfigured`); или
-- явное действие (`quarantine`, `release`, `rollback`, `disable_third_party`,
-  `enter_safe_mode`);
-- `enter_safe_mode` пишет `source=Explicit`, снимает trial и ждёт действия.
+- явное действие (`quarantine`, `release`, `rollback`, `disable_third_party`).
+
+`enter_safe_mode` запись **не снимает, а пишет/заменяет**: `source=Explicit`,
+`reason=Explicit`, `failed_identity` = identity текущего effective-поколения или `None`
+на fresh root; trial снимается. Запись с `failed_identity=None` латчит любой Resolved
+boot до явного действия. `--safe-mode` записи не создаёт и остаётся одномоментным.
 
 Обычный boot со sticky-причиной и той же identity возвращает `SafeMode(stored.reason)` и
 **не трогает trial, current и поколения**. Это устраняет повторный вход в crash loop после

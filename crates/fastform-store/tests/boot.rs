@@ -2128,6 +2128,39 @@ fn enter_safe_mode_writes_and_clears_trial() {
 }
 
 #[test]
+fn enter_safe_mode_on_fresh_root_latches_resolved_boot() {
+    let (_root, mut store) = fresh();
+    let entered = store.enter_safe_mode().expect("enter safe mode");
+    assert_eq!(entered.reason, SafeModeReason::Explicit);
+    let before = snapshot_state_files(&store);
+
+    // There is no current generation, so the durable record has no identity;
+    // the record must still latch: `identity(spec) != None` is not a
+    // reconfiguration when the record has nothing to compare against.
+    for attempt in 1..=2 {
+        let report = store
+            .boot(&boot_options(), BootInput::Resolved(&spec()))
+            .expect("resolved boot");
+        assert!(
+            matches!(
+                report.activation,
+                Activation::SafeMode(fastform_store::SafeMode {
+                    reason: SafeModeReason::Explicit,
+                    ..
+                })
+            ),
+            "fresh-root boot {attempt} must stay in explicit safe mode, got {:?}",
+            report.activation
+        );
+    }
+    assert_eq!(
+        snapshot_state_files(&store),
+        before,
+        "the unconditional latch must not write"
+    );
+}
+
+#[test]
 fn enter_safe_mode_latches_the_next_plain_boot() {
     let (_root, mut store) = store_with_current(gid(2));
     let entered = store.enter_safe_mode().expect("enter safe mode");
