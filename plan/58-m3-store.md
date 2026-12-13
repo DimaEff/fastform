@@ -19,7 +19,7 @@ provenance из источника, диагностика; crash-harness `kill 
 `design/47 §1–§11`; противоречия и решения — §12, карта must-fix — Приложения A–D.
 
 **Tech Stack:** Rust 1.100.0, edition 2024, resolver 3; `std`; `#![forbid(unsafe_code)]`;
-`blake3 1.8`, `cbor2 1.2`, `serde 1`, `serde_json 1`, `toml 0.8`, `tar 0.4`, `ruzstd 0.8`
+`blake3 1.8`, `cbor2 1.2`, `serde 1`, `serde_json 1`, `toml 0.8`, `tar 0.4`, `ruzstd 0.9.1`
 (декодер, без C), `minisign-verify 0.2`; dev `proptest 1`, `tempfile 3`. Feature
 `crash-harness` — не default. Все сборки `--locked`, `Cargo.lock` коммитится.
 
@@ -804,7 +804,7 @@ Expected: FAIL — `cannot find function 'extract_fixture'`.
 - [ ] **Step 3: Implement**
 
 `Cargo.toml`: `tar = { version = "0.4", default-features = false }`,
-`ruzstd = { version = "0.8", default-features = false }`,
+`ruzstd = { version = "0.9.1", default-features = false }`,
 dev `tempfile = { version = "3", default-features = false }`. `safepath.rs` — один парсер,
 он же используется для `entry.path`, `[signature].file`, assets, путей параметров и
 публичных аргументов; `tree.rs` — канон §3.2 дословно; `archive.rs` — raw header
@@ -3700,8 +3700,8 @@ Task 8 — `safe_mode_explicit_boot_does_not_write`, `enter_safe_mode_writes_and
 `gc_clock_back_no_early_delete`, `gc_never_touches_plugin_data`,
 `gc_while_open_does_not_self_block`; Task 12 — `diagnostics_redacts_sentinel_secret`,
 `diagnostics_allowlisted_fields_only`, `diagnostics_export_refuses_app_data_path`,
-`diagnostics_file_mode_0600`, `diagnostics_last_errors_source_defined`,
-`export_file_mode_0600`; Task 13 — `host_adapter_vectors` (compose/conformance),
+`diagnostics_file_mode_0600`, `diagnostics_last_errors_source_defined`;
+Task 13 — `host_adapter_vectors` (compose/conformance),
 `safe_rel_path_vectors` (compose), `capability_projection_vectors` (compose),
 `frozen_mismatch_fails_before_boot`, `boot_never_writes_lock`, `non_full_preset_rejected`;
 Task 14 — `every_failpoint_hit_once`, `kill9_csv_one_row_per_point_iteration`,

@@ -2467,7 +2467,7 @@ fallback). Набор:
 `partial_tree_with_valid_artifact_reextracts_and_activates`,
 `missing_store_reinstall_artifact_reactivates_same_generation`,
 `confirmation_required_blocks_rollback`, `rollback_restores_config_and_lock_byte_for_byte`,
-`export_file_mode_0600`, `safe_mode_explicit_boot_does_not_write`,
+`safe_mode_explicit_boot_does_not_write`,
 `enter_safe_mode_writes_and_clears_trial`,
 `enter_safe_mode_latches_the_next_plain_boot`,
 `enter_safe_mode_on_fresh_root_latches_resolved_boot`,
