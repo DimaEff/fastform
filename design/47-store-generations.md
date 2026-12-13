@@ -2144,8 +2144,9 @@ fastform-store-crash --root <tmp> --profile default --op <op> \
 `READY` не пришёл за 10 с, тест падает с именем точки, а не висит. Таймеров и гонок нет:
 точка достигнута до сигнала.
 
-`--op`: `install`, `boot`, `commit`, `abort`, `rollback`, `release`, `gc`. Каждая точка
-принадлежит ровно одной операции; `hit` вызывается один раз (`every_failpoint_hit_once`).
+`--op`: `install`, `boot`, `commit`, `abort`, `rollback`, `quarantine`, `release`,
+`disable`, `gc`. Каждая точка принадлежит ровно одной операции; `hit` вызывается один раз
+(`every_failpoint_hit_once`).
 Хостовые точки `BeforeHostLoad/AfterHostLoad/BeforeHealth/AfterHealth` удалены: хост
 симулируется в дочернем процессе, а `AfterBootReturn`/`AfterAbortCounterWrite` покрывают
 границу. Недостижимых точек нет (A-C5, C-MF-19).
