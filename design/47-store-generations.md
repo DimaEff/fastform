@@ -948,6 +948,10 @@ MF8/A).
 
 ```text
 commit(activation):
+  0. пересчитать effective set target под **текущий** `quarantine.json` (§9.8). Если набор
+     меняется (target-плагин теперь quarantined) -> durable SafeMode(QuarantineConflict),
+     `last_good` не писать, trial не коммитить; вернуть SafeMode. Это защищает commit от
+     карантина, записанного после активации (N-A/C-v3).
   1. допустить Activation::Trial{..} или Activation::Retry{..};
      Activation::Normal{g} — только если last_good == g и trial снят: Ok (no-op,
      идемпотентное повторение); иначе InvalidArgument. Обычный Normal-путь commit
@@ -1281,23 +1285,30 @@ trial и начинают счёт заново.
 
 ### 5.3 Действия safe mode и журнал
 
-Три действия I17 реализуются методами store и не требуют ни одного плагина:
+Действия I17 реализуются методами store и не требуют ни одного плагина:
 
 | Действие | Метод | Что пишет | Чего не делает |
 |---|---|---|---|
-| Отключить все сторонние | `disable_third_party()` | журнал → `quarantine.json` для всех `bundled=false`, снятие trial/safe_mode | не правит `config.toml` |
+| Отключить все сторонние | `disable_third_party()` | журнал → `quarantine.json` для всех `source != Builtin`, снятие trial/safe_mode | не правит `config.toml` |
+| Карантин одного плагина | `quarantine(id, version, reason)` | журнал → одна запись `quarantine.json`; во время Trial — снятие trial и repair `current=last_good` | не правит `config.toml`/`data/` |
 | Откатиться на last-good | `rollback_plan(LastGood)` + `rollback` | журнал → снимки config/lock, trial{Rollback}, указатель | не трогает `data/` |
 | Экспорт диагностики | `export_diagnostics(path)` | один JSON: версии, boot, поколения, quarantine, последний failure, инвентарь | не содержит секретов и приватных ключей |
 
 `disable_third_party` перечисляет id не из `config.toml` (он может быть битым), а из
-объединения всех читаемых `generation.toml` профиля (включая `enabled=false`) и, если доступен,
+**всех** каталогов поколений профиля (включая `enabled=false`) и, если доступен,
 `GenerationSpec`. Для каждого non-bundled `(id, version)` пишется quarantine-запись
-`UserSafeMode`. Журнал делает решение и снятие trial атомарными (§6.3). Если поколений нет и
-перечислить нечего, действие возвращает `available=false` с причиной `NoThirdParty`.
+`UserSafeMode`. Каждый каталог структурно валидируется: если `generation.toml` не читается,
+поколение durable помечается broken, а не пропускается молча — иначе более поздний откат
+на «починенное» поколение мог бы вернуть никогда не карантинный плагин (N-B/C-v3). Если
+поколений нет и перечислить нечего, действие возвращает `available=false` с причиной
+`NoThirdParty`.
 
-`release(id, version)` снимает ровно эту запись quarantine; следующая версия — новое решение
-(`design/41 §9.4`). `quarantine`/`release` используют журнал, чтобы решение и trial не
-разъехались при kill.
+`quarantine(id, version, reason)` — отдельное журналируемое действие (kind `quarantine`,
+§6.2), а не прямой write. Если оно вызывается во время Trial, trial снимается, `current`
+durable возвращается на `last_good`, и только затем пишется quarantine; активированное
+поколение с этим плагином больше не может быть закоммичено. `release(id, version)` снимает
+ровно эту запись; следующая версия — новое решение (`design/41 §9.4`). `quarantine`/`release`
+используют журнал, чтобы решение и trial не разъехались при kill (N-A/C-v3).
 
 ### 5.4 Модель отчёта: человеку всё выводимо из состояния
 
@@ -1499,7 +1510,7 @@ pub struct DowngradedPlugin {
 }
 ```
 
-`kind`: `rollback`, `release`, `disable_third_party`. `phase`:
+`kind`: `rollback`, `quarantine`, `release`, `disable_third_party`. `phase`:
 `prepared` → `config_restored` → `lock_restored` → `trial_written` → `done`.
 Для `release`/`disable_third_party` фазы: `prepared` → `decision_written` → `done`, где
 `decision_written` означает, что `quarantine.json` уже заменён.
@@ -1507,6 +1518,9 @@ pub struct DowngradedPlugin {
 Payload для действий с карантином определён (N10/C-v2), иначе kill между `prepared` и
 `decision_written` не знает, что писать:
 
+- `quarantine`: `plugin = {id, version}` и `quarantine_after` — полный целевой набор после
+  добавления записи; во время Trial журнал также фиксирует `trial_cancelled` и целевой
+  `current=last_good`;
 - `release`: `plugin = {id, version}` и `quarantine_after` — полный целевой набор
   `(id, version)` после снятия записи. Если `quarantine.json` был corrupt, набор строится
   по fail-closed базе §9.8, а не из пустой карты;
@@ -1549,10 +1563,11 @@ recovery. Списки ограничены 4096 записями, журнал 
   завершении записанного действия и только если rollback не требует ещё одного
   подтверждения; это исключение из инварианта §10.4.8 не ослабляет sticky-latch для
   boot-путей без журнала (H1/A-v3).
-- `release`/`disable_third_party` и `phase != done`: записать `quarantine_after` из журнала
-  (не пересчитывать заново и не начинать с пустой карты), снять trial, снять safe mode,
-  `phase=done`. Если `quarantine_after` отсутствует/невалиден — `SafeMode(CorruptJournal)`,
-  файл не трогать.
+- `quarantine`/`release`/`disable_third_party` и `phase != done`: записать
+  `quarantine_after` из журнала (не пересчитывать заново и не начинать с пустой карты),
+  применить `trial_cancelled`/`current=last_good` для `quarantine`, снять trial, снять safe
+  mode, `phase=done`. Если `quarantine_after` отсутствует/невалиден —
+  `SafeMode(CorruptJournal)`, файл не трогать.
 - `phase == done` или `last_good == to` и trial снят: удалить журнал, продолжить Normal.
 - битый журнал: `SafeMode(CorruptJournal)`, файлы не трогать. Это лучше, чем угадать
   намерение и перезаписать конфиг.
@@ -2204,7 +2219,10 @@ fallback). Набор:
 `enter_safe_mode_writes_and_clears_trial`,
 `parseable_broken_returns_safe_mode_variants`, `release_journal_payload_recovers`,
 `rollback_journal_payload_restores_quarantine_after`, `static_rust_non_bundled_rejected`,
-`manifest_schema_2_rejected_at_boot`.
+`manifest_schema_2_rejected_at_boot`, `quarantine_is_journaled`,
+`quarantine_during_trial_cancels_and_commit_refused`, `commit_rechecks_quarantine`,
+`disable_third_party_marks_unreadable_generation_broken`,
+`tree_symlink_rejected_after_install`, `state_dirs_mode_0700`.
 
 Property-тесты: `Hash`/`GenerationId` roundtrip; `tree_hash` не зависит от порядка обхода,
 mtime и uid/gid; изменение одного байта меняет хеш; `target_set_hash` инвариантен к порядку
@@ -2652,3 +2670,7 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | C-N11 | closed | §5.1: две семантики Explicit |
 | C-N12 | closed | §9.2: `public_key_bytes` определён |
 | C-N13 | closed | §1.2: `BundleInventory` пинит версии/хеши |
+| C-N-A | closed | §5.3 `quarantine()` — journaled kind `quarantine`; §4.3 шаг 0 перепроверяет quarantine перед commit; тесты `quarantine_is_journaled`, `commit_rechecks_quarantine` |
+| C-N-B | closed | §5.3: `disable_third_party` структурно валидирует каждый каталог, нечитаемые помечает broken; тест `disable_third_party_marks_unreadable_generation_broken` |
+| C-N-C | closed | §10.6: `24 × N` (проверено grep) |
+| C-N-D | closed | R1/B-R1: `InterfaceRef` — frozen api-тип с `u16` |
