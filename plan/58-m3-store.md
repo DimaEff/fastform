@@ -122,7 +122,8 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
    `AfterDisableDecisionWrite`, `AfterQuarantineDecisionWrite`) входят в те же 30, а не
    добавляются сверх CSV. Re-run точки 11 (`BeforeCurrentSwap`) на
    `trial(G, attempt=0), current=old` объявлен как `SafeMode(CrashLoop, 2)`; его строки
-   используют тот же ключ `point=boot/BeforeCurrentSwap`.
+   используют тот же ключ `point=boot/BeforeCurrentSwap`, поэтому строк `31 × N`, а
+   гейт требует `2N` для этого ключа.
 
 2. **§8.1a/§11 `host_adapter_vectors` в `crates/fastform-store/tests/` против §1.1 «store
    не парсит lock».** В store появляется `src/host_adapter.rs` — чистая грамматика
@@ -206,7 +207,8 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
   умолчанию, `KILL9_POINTS` — подмножество для отладки. Каждая точка принадлежит ровно
   одной операции, `failpoint::hit` вызывается один раз; операции — `install`, `boot`,
   `commit`, `abort`, `rollback`, `release`, `quarantine`, `gc`, `disable`.
-- **Числа только из CSV.** `reports/store/kill9_<target>.csv` (30 × N),
+- **Числа только из CSV.** `reports/store/kill9_<target>.csv` (30 × N обычных строк плюс
+  N строк повторного прогона точки `BeforeCurrentSwap`: `31 × N` строк, 30 ключей),
   `reports/store/boot_verify_<target>.csv`, `reports/store/tests_<target>.csv`. Любое число
   в `plan/milestones/M3.md` обязано разрешаться в существующую строку; гейт
   `plan_m3_numbers_cite_existing_csv`.
@@ -3183,9 +3185,12 @@ Expected: FAIL — `cannot find type FailPoint`.
 - [ ] **Step 3: Implement**
 
 Точки строго из таблицы §10.3; `hit` вызывается один раз в каждой. `seed` — bundle
-descriptor tree + три community-плагина из `tests/fixtures/plugin.tar.zst` (разные id/версии,
-чтобы release одного проверял, что остальные остаются quarantined) + baseline;
-архив/подпись закоммичены, приватного ключа нет. `--op` — 9 операций; `release` использует `AfterReleaseJournalWrite`/`AfterReleaseDecisionWrite`;
+descriptor + подписанный demo-плагин + три community-плагина `alpha`/`beta`/`gamma`,
+установленных из фабрикованных архивов через `Store::open_harness`/`AcceptAll` (разные
+id/версии, чтобы release одного проверял, что остальные остаются quarantined) + baseline,
+чей target set содержит все пять; приватного ключа нет, поэтому подпись этих трёх
+пропускается только в harness-сторе (обычные тесты проверяют подпись через `TrustStore`).
+`--op` — 9 операций; `release` использует `AfterReleaseJournalWrite`/`AfterReleaseDecisionWrite`;
 `rollback` — четыре точки (`AfterRollbackQuarantineWrite` добавлена F1); `quarantine` —
 `AfterQuarantineJournalWrite`/`AfterQuarantineDecisionWrite`, `disable` —
 `AfterDisableDecisionWrite`, `abort` — `AfterAutoQuarantineWrite`. Драйвер собирает бинарь один раз:
@@ -3197,7 +3202,8 @@ trial_attempt`); `next_boot` доказывает §10.4.7, `safe_mode_reason`/`
 согласованность evidence. Re-run точки 11 на `trial(G, attempt=0), current=old` объявляет
 `expected=SafeMode(CrashLoop, 2)`: первый recovery-boot убит после `attempt=1` до swap,
 второй видит `attempt=1` и возвращает safe mode; это отдельные строки с тем же ключом
-`point=boot/BeforeCurrentSwap` внутри тех же 30 точек, поэтому CSV — ровно 30 × N. Новые
+`point=boot/BeforeCurrentSwap` внутри тех же 30 точек, поэтому различных ключей — 30, а
+строк — `31 × N` (`2N` у `BeforeCurrentSwap`; гейт Task 15 это и требует). Новые
 точки 25–30 объявлены в таблице §10.3 и не увеличивают счётчик сверх 30. `pending-change.json` — единственное исключение из
 §10.4.8: durable журнал явного действия может снять safe mode, и это записано в CSV. `boot_verify` пишет `machine,os,toolchain,target,N,p50_us,
 p95_us,p99_us,tree_count,tree_bytes`; бюджет — старт ≤ 400 мс (`design/41 §5.3`); при
@@ -3299,7 +3305,10 @@ fn kill9_csv_one_row_per_point_iteration() {
     let csv = read_csv("reports/store/kill9_<target>.csv");
     assert_eq!(csv.distinct("point").len(), 30);
     for point in csv.distinct("point") {
-        assert_eq!(csv.rows_for_point(&point).len(), 100, "{point}");
+        // The declared re-run of BeforeCurrentSwap writes N more rows under the
+        // same key: 100 normal + 100 re-run.
+        let expected = if point == "boot/BeforeCurrentSwap" { 200 } else { 100 };
+        assert_eq!(csv.rows_for_point(&point).len(), expected, "{point}");
     }
 }
 ```

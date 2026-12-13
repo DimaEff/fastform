@@ -411,7 +411,7 @@ fn stderr_of(child: &mut Child) -> String {
 }
 
 fn open(root: &Path) -> Store {
-    Store::open(
+    Store::open_harness(
         root,
         ProfileName::new("default").expect("valid profile"),
         fixtures::bundle(),
@@ -531,6 +531,57 @@ fn generation_count(root: &Path) -> usize {
             })
             .count()
     })
+}
+
+/// The exact number of generation directories a point's recovery produces.
+fn expected_generations(point: &Point) -> usize {
+    match point.name {
+        "BeforeStagingExtract"
+        | "AfterStagingExtractFsync"
+        | "BeforeTreePublish"
+        | "AfterTreePublish"
+        | "AfterArtifactPublish"
+        | "BeforeGenerationTmpWrite"
+        | "AfterGenerationTmpFsync"
+        | "AfterAbortCounterWrite"
+        | "AfterAutoQuarantineWrite" => 1,
+        "BeforeGcTombstoneWrite"
+        | "AfterQuarantineJournalWrite"
+        | "AfterDisableDecisionWrite"
+        | "AfterQuarantineDecisionWrite" => 3,
+        _ => 2,
+    }
+}
+
+/// A recursive, sorted snapshot of a directory: relative path and bytes.
+fn snapshot_dir(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.is_dir() {
+                walk(root, &path, out);
+            } else if metadata.is_file() {
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .into_owned();
+                if let Ok(bytes) = std::fs::read(&path) {
+                    out.push((relative, bytes));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
 }
 
 fn live_bytes(root: &Path) -> (Vec<u8>, Vec<u8>) {
@@ -671,15 +722,31 @@ fn run_one(point: &'static Point, iteration: usize) -> Run {
     let root = TempDir::new().expect("temp root");
     kill_at(root.path(), point).unwrap_or_else(|error| panic!("{error} (#{iteration})"));
     let before = live_bytes(root.path());
+    let data_before = snapshot_dir(&root.path().join("data"));
     let rollback = point.op == "rollback";
     let mut store = open(root.path());
-    let generations_before = generation_count(root.path());
     let report = boot(&mut store);
     check_common_invariants(root.path(), &store, rollback, &before);
     assert_gc_invariants(point, root.path(), &store);
     let actual = classify(&report);
+    // §10.6/N5: the CSV trial column is evidence read back from `boot.json`,
+    // not a copy of the returned activation.
+    let trial_attempt = marker_trial(root.path()).map(|(_, attempt)| attempt);
+    assert_eq!(
+        generation_count(root.path()),
+        expected_generations(point),
+        "{}: exact generation set after recovery",
+        point.name
+    );
     let current = store.current().expect("current");
     let last_good = store.last_good().expect("last-good");
+    if point.name == "AfterAutoQuarantineWrite" {
+        assert_eq!(
+            marker_trial(root.path()),
+            Some((1, 2)),
+            "point 28 keeps the trial evidence with attempt 2"
+        );
+    }
 
     let mut commit_ok = None;
     let mut next_boot = None;
@@ -709,7 +776,11 @@ fn run_one(point: &'static Point, iteration: usize) -> Run {
             next_boot_new_generation =
                 Some(generation_count(root.path()) != after_commit_generations);
             next_boot = Some(second_kind);
-            let _ = attempt;
+            assert_eq!(
+                trial_attempt,
+                Some(attempt),
+                "activation attempt equals the durable trial"
+            );
         }
         Expect::Normal(generation) => {
             let committed = store.commit(&report.activation);
@@ -738,15 +809,18 @@ fn run_one(point: &'static Point, iteration: usize) -> Run {
         }
     }
 
-    assert!(
-        generation_count(root.path()) >= generations_before,
-        "a recovery boot never deletes generations"
+    assert_eq!(
+        snapshot_dir(&root.path().join("data")),
+        data_before,
+        "{}: data/ must stay byte-for-byte",
+        point.name
     );
     if point.name == "AfterGenerationRename" || point.name == "BeforeTrialWrite" {
         // The table's "orphan G is reused": a later boot with the new host
         // resolution must consume the orphan instead of creating another one.
         let before = generation_count(root.path());
-        let spec = fixtures::new_spec();
+        let base = fixtures::recovery_spec(&store).expect("host resolution");
+        let spec = fixtures::new_spec_like(&base);
         let orphan = store
             .boot(&BootOptions::default(), BootInput::Resolved(&spec))
             .expect("new-resolution boot");
@@ -759,10 +833,9 @@ fn run_one(point: &'static Point, iteration: usize) -> Run {
         assert_eq!(generation_count(root.path()), before, "no extra generation");
     }
     check_release_and_quarantine(point, root.path());
-    let (reason, attempt) = match actual {
-        Expect::Safe(reason, attempts) => (Some(reason.to_owned()), Some(attempts)),
-        Expect::Trial(_, attempt) => (None, Some(attempt)),
-        Expect::Normal(_) => (None, None),
+    let reason = match actual {
+        Expect::Safe(reason, _) => Some(reason.to_owned()),
+        Expect::Trial(..) | Expect::Normal(_) => None,
     };
 
     Run {
@@ -777,7 +850,7 @@ fn run_one(point: &'static Point, iteration: usize) -> Run {
         next_boot,
         next_boot_new_generation,
         safe_mode_reason: reason,
-        trial_attempt: attempt,
+        trial_attempt,
     }
 }
 
@@ -861,6 +934,45 @@ fn version_text(version: fastform_api::PrefixVersion) -> String {
 }
 
 #[test]
+fn kill9_seed_installs_the_bundle_and_three_community_plugins() {
+    let root = TempDir::new().expect("temp root");
+    fixtures::seed(root.path(), Scenario::Default).expect("seed");
+    let store = open(root.path());
+    let generation = fastform_store::GenerationId::new(1).expect("valid generation");
+    let manifest = store
+        .load_generation(generation)
+        .expect("baseline generation");
+    let ids: BTreeSet<&str> = manifest
+        .plugins
+        .iter()
+        .map(|plugin| plugin.id.as_str())
+        .collect();
+    assert_eq!(
+        manifest.plugins.len(),
+        5,
+        "descriptor + four community plugins"
+    );
+    assert!(ids.contains("com.fastform.descriptor"));
+    assert!(ids.contains("com.example.demo"));
+    for community in fixtures::community_refs() {
+        assert!(
+            ids.contains(community.id.as_str()),
+            "{} is installed and in the target set",
+            community.id.as_str()
+        );
+    }
+    for plugin in &manifest.plugins {
+        store
+            .verify_tree(plugin.tree_hash)
+            .unwrap_or_else(|error| panic!("{} tree: {error}", plugin.id.as_str()));
+    }
+    assert!(
+        quarantine_keys(root.path()).is_empty(),
+        "the default scenario needs no quarantine records"
+    );
+}
+
+#[test]
 fn kill9_matrix_covers_all_30_points() {
     assert_eq!(POINTS.len(), 30);
     let ops: BTreeSet<&str> = POINTS.iter().map(|point| point.op).collect();
@@ -913,10 +1025,8 @@ fn kill9_every_point_recovers_to_old_new_or_safe() {
                 store.current().expect("current"),
                 Some(fastform_store::GenerationId::new(1).expect("valid"))
             );
-            assert_eq!(
-                marker_trial(root.path()).map(|(_, attempt)| attempt),
-                Some(2)
-            );
+            assert_eq!(marker_trial(root.path()), Some((2, 2)));
+            assert_eq!(generation_count(root.path()), 2, "exact re-run state");
             rows.push(Run {
                 point: "BeforeCurrentSwap",
                 iteration,
@@ -935,7 +1045,7 @@ fn kill9_every_point_recovers_to_old_new_or_safe() {
                 next_boot: None,
                 next_boot_new_generation: None,
                 safe_mode_reason: Some(String::from("CrashLoop")),
-                trial_attempt: Some(2),
+                trial_attempt: marker_trial(root.path()).map(|(_, attempt)| attempt),
             });
         }
     }

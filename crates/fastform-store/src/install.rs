@@ -33,7 +33,7 @@ use crate::manifest::{
     ManifestEntry, PluginIdentity, PluginManifest, SourceClass, check_source_tier, parse_manifest,
 };
 use crate::safepath::SafeRelPath;
-use crate::signature::{SignaturePolicy, TrustStore};
+use crate::signature::TrustStore;
 use crate::store::Store;
 
 /// Largest `plugin.toml` accepted from a tree.
@@ -417,7 +417,7 @@ fn verify_signature(
     let trust = TrustStore::new(store.trust_keys_dir());
     trust
         .verify(
-            &SignaturePolicy::TrustStore,
+            &crate::signature::policy_for(store),
             manifest,
             plugin_toml,
             tree,

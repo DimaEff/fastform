@@ -31,11 +31,6 @@ use crate::{StoreError, error::SafeModeReason, pointer};
 
 /// Trust-store name of the fixture signing key.
 const DEV_KEY_ID: &str = "4d7c4eb09dc066f2747be1d3faaf1a8d";
-/// Canonical tree hash of the signed demo plugin.
-const PLUGIN_TREE_HASH: &str = "59455c2f689143545809d06b479a85eb30e4263c8d24625a072eab0b9fede2f8";
-/// Content address of the signed demo plugin.
-const PLUGIN_ARTIFACT_HASH: &str =
-    "804492da8e9af8624c59c9225664cba16f2b09e3a9044c2da93eccaca11d4277";
 /// Canonical tree hash of the bundled descriptor.
 const DESCRIPTOR_TREE_HASH: &str =
     "6de1899089b8023543b741092350c2ed0bd947e450a24e1ec753568e2d7d6220";
@@ -49,21 +44,6 @@ const NOW: u64 = 1_790_000_000;
 pub const OLD_CONFIG: &[u8] = b"[general]\n";
 /// Live lock bytes of the baseline profile.
 pub const OLD_LOCK: &[u8] = b"[lock]\n";
-/// The "new configuration" keeps the same durable snapshot bytes.
-///
-/// A recovery boot compares the live snapshots byte-for-byte with the trial's
-/// generation (`design/47 §4.2` step 6b). Keeping the bytes identical lets the
-/// harness model a semantic re-resolution (a lock-derived target change) and
-/// still exercise the trial path while the pre-change host input (`old_spec`)
-/// remains the on-disk resolution.
-pub(crate) const NEW_CONFIG: &[u8] = OLD_CONFIG;
-/// See [`NEW_CONFIG`].
-pub(crate) const NEW_LOCK: &[u8] = OLD_LOCK;
-/// Snapshot bytes of the third generation, used by GC.
-pub(crate) const THIRD_CONFIG: &[u8] = OLD_CONFIG;
-/// See [`THIRD_CONFIG`].
-pub(crate) const THIRD_LOCK: &[u8] = OLD_LOCK;
-
 /// The seeded state a crash operation starts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
@@ -150,23 +130,46 @@ pub fn descriptor_plugin() -> GenerationPlugin {
     }
 }
 
-/// The signed demo plugin as a generation member.
-///
-/// It is deliberately optional: the disable action quarantines every
-/// non-bundled plugin, and a required plugin would turn that legal action into
-/// a `QuarantineConflict` on the recovery boot.
-#[must_use]
-pub fn demo_plugin() -> GenerationPlugin {
+/// The three fabricated community plugins installed by the seed.
+const COMMUNITY: [(&str, (u16, u16, u16)); 3] = [
+    ("com.example.alpha", (1, 0, 0)),
+    ("com.example.beta", (1, 0, 0)),
+    ("com.example.gamma", (2, 1, 0)),
+];
+
+/// Fixture component payload shared by the fabricated archives.
+const CRASH_COMPONENT: &[u8] = b"fastform-crash-component-v1";
+/// A syntactically valid minisign public key; `AcceptAll` never decodes it.
+const FIXTURE_PUBLIC_KEY: &str = "RWQ13st7ZpTznYbwmdpIq/txh3ac71IfCpjBEWhAqsoYX4TfP6j3vCjA";
+
+/// The host resolutions and installed target set a seed established.
+#[derive(Clone, Debug)]
+pub struct Seed {
+    /// Baseline resolution (identical snapshot bytes, baseline semantics).
+    pub old: GenerationSpec,
+    /// Semantic re-resolution with the same snapshot bytes.
+    pub new: GenerationSpec,
+    /// Third resolution used by GC.
+    pub third: GenerationSpec,
+}
+
+fn generation_plugin(
+    artifact: &crate::Artifact,
+    source: SourceClass,
+    tier: &str,
+    required: bool,
+    settings: u8,
+) -> GenerationPlugin {
     GenerationPlugin {
-        id: demo_id(),
-        version: PrefixVersion::new(1, 0, 0),
-        source: SourceClass::File,
-        tier_label: String::from("local"),
-        required: false,
+        id: artifact.id.clone(),
+        version: artifact.version,
+        source,
+        tier_label: tier.to_owned(),
+        required,
         enabled: true,
         api_level: 1,
-        artifact_hash: fixture_hash(PLUGIN_ARTIFACT_HASH),
-        tree_hash: fixture_hash(PLUGIN_TREE_HASH),
+        artifact_hash: artifact.artifact_hash,
+        tree_hash: artifact.tree_hash,
         interfaces: Vec::new(),
         capabilities: vec![
             String::from("permissions.filesystem=none"),
@@ -174,26 +177,44 @@ pub fn demo_plugin() -> GenerationPlugin {
         ],
         dependencies: Vec::new(),
         optional_dependencies: Vec::new(),
-        settings_hash: hash(0x44),
+        settings_hash: hash(settings),
     }
 }
 
-fn plugins() -> Vec<GenerationPlugin> {
-    vec![descriptor_plugin(), demo_plugin()]
+fn target_plugins(installed: &[(crate::Artifact, bool)]) -> Vec<GenerationPlugin> {
+    installed
+        .iter()
+        .enumerate()
+        .map(|(index, (artifact, required))| {
+            let source = if matches!(artifact.source, SourceClass::Builtin) {
+                SourceClass::Builtin
+            } else {
+                SourceClass::File
+            };
+            let tier = if matches!(source, SourceClass::Builtin) {
+                "core"
+            } else {
+                "local"
+            };
+            let settings = u8::try_from(index).unwrap_or(0).saturating_add(0x40);
+            generation_plugin(artifact, source, tier, *required, settings)
+        })
+        .collect()
 }
 
-fn spec_with_hashes(
+fn spec_with(
     config: &[u8],
     lock: &[u8],
     config_hash: Hash,
     lock_hash: Hash,
+    plugins: &[GenerationPlugin],
 ) -> GenerationSpec {
     GenerationSpec {
         host_api: 1,
         config_hash,
         lock_hash,
         reason: Reason::Boot,
-        target: TargetSet::new(plugins()).expect("valid target set"),
+        target: TargetSet::new(plugins.to_vec()).expect("valid target set"),
         snapshot: LockSnapshot {
             config_toml: config.to_vec(),
             lock_toml: lock.to_vec(),
@@ -201,35 +222,29 @@ fn spec_with_hashes(
     }
 }
 
-/// Host resolution of the baseline `config.toml`.
-#[must_use]
-pub fn old_spec() -> GenerationSpec {
-    spec_with_hashes(
-        OLD_CONFIG,
-        OLD_LOCK,
-        bytes_hash(OLD_CONFIG),
-        bytes_hash(OLD_LOCK),
-    )
+fn with_semantics(spec: &GenerationSpec, config_hash: Hash, lock_hash: Hash) -> GenerationSpec {
+    GenerationSpec {
+        config_hash,
+        lock_hash,
+        ..spec.clone()
+    }
 }
 
-/// Host resolution after a semantic re-resolution with the same snapshot
-/// bytes.
+/// The semantic re-resolution applied on top of a baseline spec.
 #[must_use]
-pub fn new_spec() -> GenerationSpec {
-    spec_with_hashes(
-        NEW_CONFIG,
-        NEW_LOCK,
+pub fn new_spec_like(spec: &GenerationSpec) -> GenerationSpec {
+    with_semantics(
+        spec,
         bytes_hash(b"fastform-crash:new-config"),
         bytes_hash(b"fastform-crash:new-lock"),
     )
 }
 
-/// Host resolution of the third configuration, used by GC.
+/// The third semantic resolution applied on top of a baseline spec.
 #[must_use]
-pub fn third_spec() -> GenerationSpec {
-    spec_with_hashes(
-        THIRD_CONFIG,
-        THIRD_LOCK,
+pub fn third_spec_like(spec: &GenerationSpec) -> GenerationSpec {
+    with_semantics(
+        spec,
         bytes_hash(b"fastform-crash:third-config"),
         bytes_hash(b"fastform-crash:third-lock"),
     )
@@ -241,19 +256,28 @@ pub fn release_target() -> PluginRef {
     plugin_ref("com.example.alpha", 1, 0, 0)
 }
 
-/// The community plugin quarantined by the quarantine scenario.
+/// The community plugin added by the quarantine scenario.
 #[must_use]
 pub fn quarantine_target() -> PluginRef {
-    plugin_ref("com.example.delta", 1, 0, 0)
+    plugin_ref("com.example.beta", 1, 0, 0)
 }
 
-/// Two other quarantined plugins that a single release must leave in place.
+/// Two other community plugins a single release must leave in place.
 #[must_use]
 pub fn retained_quarantine() -> Vec<PluginRef> {
     vec![
         plugin_ref("com.example.beta", 1, 0, 0),
         plugin_ref("com.example.gamma", 2, 1, 0),
     ]
+}
+
+/// Every installed community plugin.
+#[must_use]
+pub fn community_refs() -> Vec<PluginRef> {
+    COMMUNITY
+        .iter()
+        .map(|(id, (major, minor, patch))| plugin_ref(id, *major, *minor, *patch))
+        .collect()
 }
 
 fn plugin_ref(id: &str, major: u16, minor: u16, patch: u16) -> PluginRef {
@@ -273,39 +297,47 @@ fn quarantine_entry(plugin: &PluginRef) -> QuarantineEntry {
     }
 }
 
-/// The baseline quarantine set: three community records, none in the target.
-#[must_use]
-pub fn base_quarantine() -> Vec<QuarantineEntry> {
-    let mut entries = vec![quarantine_entry(&release_target())];
-    entries.extend(retained_quarantine().iter().map(quarantine_entry));
-    entries
-}
-
 /// Re-resolves the host input for the durable `current` generation.
 ///
-/// The snapshot bytes of all three fixture profiles are identical, so the
-/// semantic `config_hash` recorded in the generation manifest is what tells a
-/// recovery host which resolution produced it.
+/// The resolution names the plugins and the semantic hashes the durable
+/// generation recorded, with its snapshot bytes; that is exactly what a host
+/// reading the profile would pass back to the store.
 ///
 /// # Errors
 ///
-/// [`StoreError::Io`] when the pointer or the generation cannot be read.
+/// [`StoreError::NoUsableGeneration`] when no pointer resolves, and the
+/// generation-loading errors of [`Store::load_generation`].
 pub fn recovery_spec(store: &Store) -> Result<GenerationSpec, StoreError> {
     let id = match store.current()? {
-        Some(id) => Some(id),
-        None => store.last_good()?,
+        Some(id) => id,
+        None => store.last_good()?.ok_or(StoreError::NoUsableGeneration)?,
     };
-    if let Some(id) = id
-        && let Ok(manifest) = store.load_generation(id)
-    {
-        if manifest.config_hash == new_spec().config_hash {
-            return Ok(new_spec());
-        }
-        if manifest.config_hash == third_spec().config_hash {
-            return Ok(third_spec());
-        }
-    }
-    Ok(old_spec())
+    let manifest = store.load_generation(id)?;
+    let dir = store.profile_dir().join("generations").join(id.to_string());
+    let config = fs::read(dir.join("config.toml")).map_err(|source| StoreError::Io {
+        path: dir.join("config.toml"),
+        source,
+    })?;
+    let lock = fs::read(dir.join("lock.toml")).map_err(|source| StoreError::Io {
+        path: dir.join("lock.toml"),
+        source,
+    })?;
+    let plugins: Vec<GenerationPlugin> = manifest
+        .plugins
+        .iter()
+        .map(GenerationPlugin::from)
+        .collect();
+    Ok(GenerationSpec {
+        host_api: manifest.host_api,
+        config_hash: manifest.config_hash,
+        lock_hash: manifest.lock_hash,
+        reason: Reason::Boot,
+        target: TargetSet::new(plugins)?,
+        snapshot: LockSnapshot {
+            config_toml: config,
+            lock_toml: lock,
+        },
+    })
 }
 
 /// Builds the whole deterministic world at `root`.
@@ -319,8 +351,8 @@ pub fn recovery_spec(store: &Store) -> Result<GenerationSpec, StoreError> {
     clippy::too_many_lines,
     reason = "the seed is one linear scenario table; `default` is a valid literal profile"
 )]
-pub fn seed(root: &Path, scenario: Scenario) -> Result<(), StoreError> {
-    let mut store = Store::open(
+pub fn seed(root: &Path, scenario: Scenario) -> Result<Seed, StoreError> {
+    let mut store = Store::open_harness(
         root,
         ProfileName::new("default").expect("valid profile"),
         bundle(),
@@ -329,41 +361,70 @@ pub fn seed(root: &Path, scenario: Scenario) -> Result<(), StoreError> {
         },
     )?;
     seed_trust(&store)?;
-    install(&mut store, "descriptor.tar.zst", SourceClass::Builtin)?;
-    install(&mut store, "plugin.tar.zst", SourceClass::File)?;
+    let descriptor = install(&mut store, "descriptor.tar.zst", SourceClass::Builtin)?;
+    let demo = install(&mut store, "plugin.tar.zst", SourceClass::File)?;
+    let mut installed = vec![(demo, false)];
+    for (id, version) in COMMUNITY {
+        let artifact = install_fabricated(&mut store, root, id, version)?;
+        installed.push((artifact, false));
+    }
+    let mut plugins = vec![generation_plugin(
+        &descriptor,
+        SourceClass::Builtin,
+        "core",
+        true,
+        0x45,
+    )];
+    plugins.extend(target_plugins(&installed));
+    if scenario == Scenario::Release {
+        // The generations record the post-release effective set: `alpha` is
+        // enabled, the retained `beta`/`gamma` are quarantined and therefore
+        // disabled, and the manifest carries the matching quarantine hash.
+        let retained = retained_quarantine();
+        for plugin in &mut plugins {
+            if retained
+                .iter()
+                .any(|key| key.id == plugin.id && key.version == plugin.version)
+            {
+                plugin.enabled = false;
+            }
+        }
+    }
 
-    let base = base_quarantine();
+    let old = spec_with(
+        OLD_CONFIG,
+        OLD_LOCK,
+        bytes_hash(OLD_CONFIG),
+        bytes_hash(OLD_LOCK),
+        &plugins,
+    );
+    let new = new_spec_like(&old);
+    let third = third_spec_like(&old);
+    let seed = Seed { old, new, third };
+
     // A generation records the quarantine identity it was built under. The
     // rollback scenario removes the demo plugin from quarantine, and the
     // release scenario removes `alpha`; record the *post-action* set so the
     // boot after `commit` is the same generation, not a fresh one
     // (`design/47 §10.4.7`).
-    let demo_entry = quarantine_entry(&demo_ref());
+    let empty = Vec::new();
     let (entries, manifest_quarantine) = match scenario {
         Scenario::Rollback => {
-            let mut actual = base.clone();
-            actual.push(demo_entry);
-            (actual, quarantine_hash(&base))
+            let actual = vec![quarantine_entry(&demo_ref())];
+            (actual, quarantine_hash(&empty))
         }
         Scenario::Release => {
+            let base: Vec<QuarantineEntry> =
+                community_refs().iter().map(quarantine_entry).collect();
             let released = release_target();
             let after = quarantine::without(base.clone(), &released.id, released.version);
             (base, quarantine_hash(&after))
         }
-        _ => {
-            let hash = quarantine_hash(&base);
-            (base, hash)
-        }
+        _ => (empty.clone(), quarantine_hash(&empty)),
     };
     quarantine::write(&store.state_dir(), &entries)?;
 
-    write_generation(
-        &store,
-        generation(1),
-        None,
-        &old_spec(),
-        manifest_quarantine,
-    )?;
+    write_generation(&store, generation(1), None, &seed.old, manifest_quarantine)?;
     match scenario {
         Scenario::Default => {}
         Scenario::TrialOne => {
@@ -371,10 +432,10 @@ pub fn seed(root: &Path, scenario: Scenario) -> Result<(), StoreError> {
                 &store,
                 generation(2),
                 Some(1),
-                &new_spec(),
+                &seed.new,
                 manifest_quarantine,
             )?;
-            write_live(&store, &new_spec())?;
+            write_live(&store, &seed.new)?;
             write_trial_marker(&store, 1, Some((2, 0)))?;
         }
         Scenario::Rollback => {
@@ -382,10 +443,10 @@ pub fn seed(root: &Path, scenario: Scenario) -> Result<(), StoreError> {
                 &store,
                 generation(2),
                 Some(1),
-                &new_spec(),
+                &seed.new,
                 manifest_quarantine,
             )?;
-            write_live(&store, &new_spec())?;
+            write_live(&store, &seed.new)?;
             write_marker(&store, &marker(1, None, None))?;
         }
         Scenario::Quarantine | Scenario::Disable => {
@@ -393,10 +454,10 @@ pub fn seed(root: &Path, scenario: Scenario) -> Result<(), StoreError> {
                 &store,
                 generation(2),
                 Some(1),
-                &new_spec(),
+                &seed.new,
                 manifest_quarantine,
             )?;
-            write_live(&store, &old_spec())?;
+            write_live(&store, &seed.old)?;
             write_trial_marker(&store, 1, Some((2, 0)))?;
         }
         Scenario::Release => {
@@ -404,10 +465,10 @@ pub fn seed(root: &Path, scenario: Scenario) -> Result<(), StoreError> {
                 &store,
                 generation(2),
                 Some(1),
-                &new_spec(),
+                &seed.new,
                 manifest_quarantine,
             )?;
-            write_live(&store, &new_spec())?;
+            write_live(&store, &seed.new)?;
             let latch = SafeModeRecord {
                 reason: SafeModeReason::CrashLoop,
                 since_unix: NOW,
@@ -422,23 +483,23 @@ pub fn seed(root: &Path, scenario: Scenario) -> Result<(), StoreError> {
                 &store,
                 generation(2),
                 Some(1),
-                &new_spec(),
+                &seed.new,
                 manifest_quarantine,
             )?;
             write_generation(
                 &store,
                 generation(3),
                 Some(2),
-                &third_spec(),
+                &seed.third,
                 manifest_quarantine,
             )?;
-            write_live(&store, &old_spec())?;
+            write_live(&store, &seed.old)?;
             write_marker(&store, &marker(1, None, None))?;
         }
     }
 
     if scenario == Scenario::Default {
-        write_live(&store, &old_spec())?;
+        write_live(&store, &seed.old)?;
         write_marker(&store, &marker(1, None, None))?;
     }
 
@@ -452,17 +513,123 @@ pub fn seed(root: &Path, scenario: Scenario) -> Result<(), StoreError> {
         },
     )?;
     pointer::write_pointer(&store.profile_dir().join(pointer::LAST_GOOD), generation(1))?;
-    Ok(())
+    Ok(seed)
 }
 
-fn install(store: &mut Store, name: &str, source: SourceClass) -> Result<(), StoreError> {
+fn install(
+    store: &mut Store,
+    name: &str,
+    source: SourceClass,
+) -> Result<crate::Artifact, StoreError> {
     let path = fixture(name);
+    store.install_artifact(crate::install::ArtifactInput {
+        path: &path,
+        source,
+    })
+}
+
+/// Installs a fabricated per-id community archive.
+///
+/// The archive carries a valid `plugin.toml`, component and signature file; the
+/// harness store's [`crate::SignaturePolicy::AcceptAll`] skips the signature
+/// math that a repository without a private key cannot produce.
+fn install_fabricated(
+    store: &mut Store,
+    root: &Path,
+    id: &str,
+    version: (u16, u16, u16),
+) -> Result<crate::Artifact, StoreError> {
+    let archive = community_archive(id, version)?;
+    let directory = root.join(".kill9");
+    fs::create_dir_all(&directory).map_err(|source| StoreError::Io {
+        path: directory.clone(),
+        source,
+    })?;
+    let path = directory.join(format!("{id}.tar.zst"));
+    fs::write(&path, &archive).map_err(|source| StoreError::Io {
+        path: path.clone(),
+        source,
+    })?;
     store
         .install_artifact(crate::install::ArtifactInput {
             path: &path,
-            source,
+            source: SourceClass::File,
         })
-        .map(|_artifact| ())
+        .inspect(|_artifact| {
+            let _ = fs::remove_file(&path);
+        })
+}
+
+/// Builds one deterministic fabricated community archive.
+fn community_archive(id: &str, version: (u16, u16, u16)) -> Result<Vec<u8>, StoreError> {
+    let component = bytes_hash(CRASH_COMPONENT);
+    let (major, minor, patch) = version;
+    let toml = format!(
+        "schema = 1\n\n[plugin]\nid = \"{id}\"\nversion = \"{major}.{minor}.{patch}\"\n\
+         api_level = 1\ntier = \"local\"\n\n[entry]\nkind = \"wasm-component\"\n\
+         path = \"plugin.wasm\"\ncomponent_hash = \"{component}\"\n\n[interfaces]\n\
+         provides = []\n\n[capabilities]\nstorage.own = true\n\n[permissions]\n\
+         filesystem = \"none\"\n\n[dependencies]\n\n[optional_dependencies]\n\n\
+         [signature]\nscheme = \"minisign\"\npublic_key = \"{FIXTURE_PUBLIC_KEY}\"\n\
+         file = \"plugin.minisig\"\n"
+    );
+    let signature = b"untrusted comment: crash harness fixture\n";
+    let mut builder = tar::Builder::new(Vec::new());
+    append_tar(&mut builder, "plugin.toml", toml.as_bytes())?;
+    append_tar(&mut builder, "plugin.wasm", CRASH_COMPONENT)?;
+    append_tar(&mut builder, "plugin.minisig", signature)?;
+    builder.finish().map_err(|_| StoreError::Invariant {
+        check: "fixture_archive",
+    })?;
+    let tar = builder.into_inner().map_err(|_| StoreError::Invariant {
+        check: "fixture_archive",
+    })?;
+    Ok(zstd_store(&tar))
+}
+
+fn append_tar(
+    builder: &mut tar::Builder<Vec<u8>>,
+    name: &str,
+    data: &[u8],
+) -> Result<(), StoreError> {
+    let mut header = tar::Header::new_gnu();
+    header.set_path(name).map_err(|_| StoreError::Invariant {
+        check: "fixture_archive",
+    })?;
+    header.set_size(u64::try_from(data.len()).unwrap_or(u64::MAX));
+    header.set_mode(0o644);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_mtime(0);
+    header.set_cksum();
+    builder
+        .append(&header, data)
+        .map_err(|_| StoreError::Invariant {
+            check: "fixture_archive",
+        })
+}
+
+/// Wraps `data` in a valid zstd frame with raw (uncompressed) blocks.
+///
+/// The store only decompresses; an uncompressed frame keeps the fixture free
+/// of a compression dependency and stays far below the ratio and window limits.
+fn zstd_store(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x28, 0xb5, 0x2f, 0xfd];
+    // Single segment, 4-byte frame content size.
+    out.push(0xa0);
+    out.extend_from_slice(&u32::try_from(data.len()).unwrap_or(u32::MAX).to_le_bytes());
+    let chunks: Vec<&[u8]> = data.chunks(128 * 1024).collect();
+    if chunks.is_empty() {
+        out.extend_from_slice(&[0x01, 0x00, 0x00]);
+        return out;
+    }
+    for (index, chunk) in chunks.iter().enumerate() {
+        let last = u32::from(index + 1 == chunks.len());
+        let header = (u32::try_from(chunk.len()).unwrap_or(0) << 3) | last;
+        out.extend_from_slice(&header.to_le_bytes()[..3]);
+        out.extend_from_slice(chunk);
+    }
+    out
 }
 
 /// Makes the committed public key trusted for the signed demo plugin.

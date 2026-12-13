@@ -33,9 +33,25 @@ const MAX_TRUST_KEY_BYTES: u64 = 16 * 1024;
 pub(crate) enum SignaturePolicy {
     /// Verify against a key already present in the trust store.
     TrustStore,
-    /// Skip the trust lookup but still verify the signature math.
+    /// Crash-harness policy: trust and signature math are skipped.
+    ///
+    /// The seed fabricates per-plugin archives with distinct ids/versions and
+    /// the repository holds no signing key, so these bytes cannot be re-signed.
+    /// Only a store opened with [`crate::Store::open_harness`] selects this
+    /// policy; ordinary builds and ordinary tests keep [`Self::TrustStore`],
+    /// which is where signature verification stays covered.
     #[cfg(feature = "crash-harness")]
     AcceptAll,
+}
+
+/// The signature policy of this store: harness stores accept fixtures.
+pub(crate) fn policy_for(store: &crate::store::Store) -> SignaturePolicy {
+    #[cfg(feature = "crash-harness")]
+    if store.accepts_all_signatures() {
+        return SignaturePolicy::AcceptAll;
+    }
+    let _ = store;
+    SignaturePolicy::TrustStore
 }
 
 /// The `state/trust/keys` directory (`design/47 §9.2`).
@@ -67,6 +83,10 @@ impl TrustStore {
         tree_hash: Hash,
         signature_bytes: &[u8],
     ) -> Result<(String, Hash), StoreError> {
+        #[cfg(feature = "crash-harness")]
+        if matches!(policy, SignaturePolicy::AcceptAll) {
+            return Ok((String::from("crash-harness"), bytes_hash(signature_bytes)));
+        }
         let declared =
             manifest
                 .signature_public_key

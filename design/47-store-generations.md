@@ -2093,8 +2093,12 @@ the source». Store следует этому:
   `~/.config/fastform/dev/minisign.key`, права 0600, создаёт человек (`minisign -G`).
   Публичный ключ и заранее сделанная подпись — фикстуры (`tests/fixtures/dev.pub`,
   `tests/fixtures/plugin.minisig`).
-- `SignaturePolicy::AcceptAll` существует только под feature `crash-harness`; в
-  production-сборке её нет. Публичного конструктора с произвольной политикой нет.
+- `SignaturePolicy::AcceptAll` существует только под feature `crash-harness` и выбирается
+  только store, открытым `Store::open_harness` (seed и crash-бинарь). Политика пропускает и
+  trust lookup, и проверку подписи: seed фабрикует архивы с разными id/версиями, а приватного
+  ключа для их подписи в репозитории нет. Обычные сборки и обычные тесты (`Store::open`)
+  всегда используют `TrustStore`; именно они покрывают проверку подписи. Публичного
+  конструктора с произвольной политикой нет.
 
 ### 9.3 Пути: один парсер на все границы
 
@@ -2275,18 +2279,22 @@ C-MF-13).
 `src/bin/fastform-store-crash.rs` (`required-features = ["crash-harness"]`). Feature включает:
 
 - `failpoint::hit(FailPoint)` в точках §10.3; без feature — no-op;
-- `FixedClock`, `BundleInventory` из фикстуры, `SignaturePolicy::AcceptAll` (только fixture);
-- `fixtures::seed(root)` — детерминированный мир: bundle-плагин, три community-плагина из
-  `tests/fixtures/plugin.tar.zst` (разные id/версии, чтобы release одного проверял, что
-  остальные остаются quarantined), baseline-поколение. Архив и подпись закоммичены;
-  приватного ключа в репозитории нет. Seed доступен и L2-тестам через
-  `cfg(any(test, feature = "crash-harness"))` (B-#13).
+- `Store::open_harness`, `FixedClock`, `BundleInventory` из фикстуры и
+  `SignaturePolicy::AcceptAll` (только fixture; см. §9.2);
+- `fixtures::seed(root)` — детерминированный мир: bundle-дескриптор, подписанный demo-плагин
+  и три community-плагина `alpha`/`beta`/`gamma` с разными id/версиями
+  (`SignaturePolicy::AcceptAll`), baseline-поколение, чей target set содержит все пять.
+  Архивы alpha/beta/gamma фабрикуются seed-ом (валидный tar + несжатый zstd-frame);
+  подпись они не проходят, потому что приватного ключа в репозитории нет. Quarantine-записи
+  создаются только теми сценариями, которым они нужны (release/rollback). Seed доступен и
+  L2-тестам через `cfg(any(test, feature = "crash-harness"))` (B-#13).
 
 Протокол:
 
 ```text
 fastform-store-crash --root <tmp> --profile default --op <op> \
-  --failpoint <point> --host-outcome success|fail|fail-twice
+  --failpoint <point> --host-outcome success|fail|fail-twice \
+  [--scenario default|trial-one|rollback|quarantine|release|disable|gc]
 ```
 
 Дочерний процесс сеет/открывает store, доходит до точки, пишет в stdout
@@ -2498,12 +2506,15 @@ point,iteration,outcome,expected,activation,current,last_good,config_unchanged,c
 
 `next_boot`/`next_boot_new_generation` доказывают инвариант §10.4.7 (второй boot —
 `Normal{G}` без нового поколения), `safe_mode_reason`/`trial_attempt` — совпадение
-`SafeMode.attempts` и trial evidence (N5/A-v2). Ровно `30 × N` строк, по `N` на точку;
-re-run точек 10/11 с `BeforeCurrentSwap` даёт отдельные строки с `point=boot/BeforeCurrentSwap`
-и тем же `expected=SafeMode(CrashLoop,2)`, поэтому счётчик — 30, а не 32. `outcome`
-совпадает с `expected` из таблицы §10.3 и несёт конкретную активацию, а не коарсное «Old»
-(N8/A-v2, H2/A-v3). Producer: `mise run store-kill9`. Gate:
-`kill9_csv_one_row_per_point_iteration`.
+`SafeMode.attempts` и trial evidence (N5/A-v2). Обычный прогон даёт `30 × N` строк, по `N`
+на точку. Re-run точек 10/11 с `BeforeCurrentSwap` даёт ещё `N` строк с
+`point=boot/BeforeCurrentSwap` и `expected=SafeMode(CrashLoop,2)`, поэтому в CSV `31 × N`
+строк, различных ключей — ровно 30, а у `BeforeCurrentSwap` — `2N`. `outcome` совпадает с
+`expected` из таблицы §10.3 и несёт конкретную активацию, а не коарсное «Old»
+(N8/A-v2, H2/A-v3). `trial_attempt` читается из `boot.json` (evidence), а не копируется из
+возвращённой активации. Producer: `mise run store-kill9`. Gate:
+`kill9_csv_one_row_per_point_iteration` — `N` строк для каждой точки и `2N` для
+`BeforeCurrentSwap`.
 
 `reports/store/boot_verify_aarch64-apple-darwin.csv`:
 
@@ -2532,7 +2543,10 @@ store `BootReport` с host `StartupReport` (`design/41 §5.4`).
 run = "cargo nextest run --locked -p fastform-store"
 
 [tasks.store-kill9]
-run = "cargo test --locked -p fastform-conformance --test kill9 --release -- --nocapture"
+run = "cargo test --locked -p fastform-conformance --test kill9 --release -- --ignored --nocapture"
+# Матрица помечена #[ignore], чтобы L2/nextest не запускал тысячи процессов;
+# --ignored запускает её здесь. Task завершается ошибкой, если не выполнилось
+# ни одного теста (иначе потерянный --ignored прошёл бы как успех).
 # KILL9_ITERATIONS=100 по умолчанию; KILL9_POINTS=... — подмножество.
 
 [tasks.store-boot-verify]

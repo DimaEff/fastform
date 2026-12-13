@@ -41,7 +41,7 @@ fn target_triple() -> &'static str {
 }
 
 fn open(root: &Path) -> Store {
-    Store::open(
+    Store::open_harness(
         root,
         ProfileName::new("default").expect("valid profile"),
         fixtures::bundle(),

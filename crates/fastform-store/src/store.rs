@@ -50,6 +50,10 @@ pub struct Store {
     /// The token of the activation the store returned last (`design/47 §4.4`).
     expected_activation: Option<ActivationToken>,
     warnings: Mutex<Vec<StoreWarning>>,
+    /// Harness-only: permit fabricated crash fixtures to skip signature math.
+    /// Only [`Store::open_harness`] sets it; ordinary opens keep verification.
+    #[cfg(feature = "crash-harness")]
+    harness_signatures: bool,
 }
 
 impl fmt::Debug for Store {
@@ -93,6 +97,56 @@ impl Store {
         options: &OpenOptions,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, StoreError> {
+        Self::open_inner(root, profile, bundle, options, clock, false)
+    }
+
+    /// Opens the store for the crash harness (`design/47 §10.2`).
+    ///
+    /// The only behavioural difference is that install and boot accept
+    /// fabricated fixture signatures via [`crate::SignaturePolicy::AcceptAll`].
+    /// The seed fabricates per-plugin archives with distinct ids and the
+    /// repository holds no private key, so re-signing is impossible. Ordinary
+    /// [`Store::open`] and all normal tests keep full verification.
+    ///
+    /// # Errors
+    ///
+    /// The same conditions as [`Self::open`].
+    #[cfg(any(test, feature = "crash-harness"))]
+    pub fn open_harness(
+        root: impl Into<PathBuf>,
+        profile: ProfileName,
+        bundle: BundleInventory,
+        options: &OpenOptions,
+    ) -> Result<Self, StoreError> {
+        #[cfg(feature = "crash-harness")]
+        {
+            Self::open_inner(root, profile, bundle, options, Arc::new(SystemClock), true)
+        }
+        #[cfg(not(feature = "crash-harness"))]
+        {
+            // A unit-test build has no `AcceptAll`; the fixtures are only used
+            // by the crash harness, so this branch exists to keep the module
+            // compiling under `cfg(test)`.
+            Self::open_inner(root, profile, bundle, options, Arc::new(SystemClock), false)
+        }
+    }
+
+    #[allow(
+        unused_variables,
+        reason = "`harness` only reaches the store in a crash-harness build"
+    )]
+    #[allow(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the private form mirrors the public `&OpenOptions` signature"
+    )]
+    fn open_inner(
+        root: impl Into<PathBuf>,
+        profile: ProfileName,
+        bundle: BundleInventory,
+        options: &OpenOptions,
+        clock: Arc<dyn Clock>,
+        harness: bool,
+    ) -> Result<Self, StoreError> {
         require_default_profile(&profile)?;
         let root = root.into();
         let profile_dir = root.join("profiles").join(profile.as_str());
@@ -108,6 +162,8 @@ impl Store {
             journal_corrupt: false,
             expected_activation: None,
             warnings: Mutex::new(Vec::new()),
+            #[cfg(feature = "crash-harness")]
+            harness_signatures: harness,
         };
         store.create_layout()?;
         let lock = store.acquire_lock()?;
@@ -147,6 +203,8 @@ impl Store {
             journal_corrupt: false,
             expected_activation: None,
             warnings: Mutex::new(Vec::new()),
+            #[cfg(feature = "crash-harness")]
+            harness_signatures: false,
         };
         store.journal_corrupt = store.read_journal_flag()?;
         Ok(store)
@@ -295,6 +353,12 @@ impl Store {
     /// Whether local-file artifact sources are allowed.
     pub(crate) fn allow_local_sources(&self) -> bool {
         self.options.allow_local_sources
+    }
+
+    /// Whether this store was opened in crash-harness signature mode.
+    #[cfg(feature = "crash-harness")]
+    pub(crate) fn accepts_all_signatures(&self) -> bool {
+        self.harness_signatures
     }
 
     /// The host-provided bundle inventory.

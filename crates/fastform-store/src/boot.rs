@@ -41,7 +41,7 @@ use crate::report::{
     GenerationIdentity, QuarantineEntry, QuarantineReason, Recovery, RecoveryKind, RetryToken,
     SafeMode, SafeModeRecord, SafeModeSource, SkipReason, SkippedPlugin, TrialToken,
 };
-use crate::signature::{SignaturePolicy, TrustStore};
+use crate::signature::TrustStore;
 use crate::store::Store;
 use crate::{MAX_ATTEMPTS, STORE_BOOT_VERSION};
 
@@ -2390,7 +2390,7 @@ fn check_plugin(store: &mut Store, plugin: &GenerationPlugin) -> Result<PluginCh
         };
         let trust = TrustStore::new(store.trust_keys_dir());
         match trust.verify(
-            &SignaturePolicy::TrustStore,
+            &crate::signature::policy_for(store),
             &manifest,
             &toml_bytes,
             plugin.tree_hash,

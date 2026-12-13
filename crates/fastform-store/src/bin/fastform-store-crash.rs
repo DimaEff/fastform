@@ -103,7 +103,7 @@ fn run() -> Result<(), Failure> {
         Some(name) => scenario_by_name(name)?,
         None => scenario_for(&args.op)?,
     };
-    fixtures::seed(&args.root, scenario)?;
+    let seed = fixtures::seed(&args.root, scenario)?;
     // Arm only after the seed: seeding installs the fixtures and must never
     // block on an install failpoint.
     if !arm_failpoint(&args.failpoint) {
@@ -112,7 +112,12 @@ fn run() -> Result<(), Failure> {
             args.failpoint
         )));
     }
-    drive(&args.root, &args.op, args.host_outcome == "fail-twice")?;
+    drive(
+        &args.root,
+        &seed,
+        &args.op,
+        args.host_outcome == "fail-twice",
+    )?;
     Err(Failure::Missed(args.failpoint))
 }
 
@@ -142,7 +147,7 @@ fn scenario_for(op: &str) -> Result<Scenario, Failure> {
 }
 
 fn open(root: &Path) -> Result<Store, StoreError> {
-    Store::open(
+    Store::open_harness(
         root,
         ProfileName::new("default").expect("valid profile"),
         fixtures::bundle(),
@@ -152,7 +157,7 @@ fn open(root: &Path) -> Result<Store, StoreError> {
     )
 }
 
-fn drive(root: &Path, op: &str, fail_twice: bool) -> Result<(), Failure> {
+fn drive(root: &Path, seed: &fixtures::Seed, op: &str, fail_twice: bool) -> Result<(), Failure> {
     let mut store = open(root)?;
     match op {
         "install" => {
@@ -163,19 +168,16 @@ fn drive(root: &Path, op: &str, fail_twice: bool) -> Result<(), Failure> {
             })?;
         }
         "boot" => {
-            write_live_new(&store)?;
-            let spec = fixtures::new_spec();
-            store.boot(&BootOptions::default(), BootInput::Resolved(&spec))?;
+            write_live_new(&store, seed)?;
+            store.boot(&BootOptions::default(), BootInput::Resolved(&seed.new))?;
         }
         "commit" => {
-            write_live_new(&store)?;
-            let spec = fixtures::new_spec();
-            let report = store.boot(&BootOptions::default(), BootInput::Resolved(&spec))?;
+            write_live_new(&store, seed)?;
+            let report = store.boot(&BootOptions::default(), BootInput::Resolved(&seed.new))?;
             store.commit(&report.activation)?;
         }
         "abort" => {
-            let spec = fixtures::old_spec();
-            let report = store.boot(&BootOptions::default(), BootInput::Resolved(&spec))?;
+            let report = store.boot(&BootOptions::default(), BootInput::Resolved(&seed.old))?;
             let retry = store.abort(&report.activation, fault())?;
             if fail_twice {
                 store.abort(&retry, fault())?;
@@ -183,25 +185,24 @@ fn drive(root: &Path, op: &str, fail_twice: bool) -> Result<(), Failure> {
         }
         "rollback" => {
             let target = GenerationId::new(1).expect("valid generation");
-            let spec = fixtures::old_spec();
-            let plan = store.rollback_plan(RollbackTarget::Generation(target), Some(&spec))?;
+            let plan = store.rollback_plan(RollbackTarget::Generation(target), Some(&seed.old))?;
             store.rollback(&plan, true)?;
         }
         "release" => {
             let target = fixtures::release_target();
-            store.release(Some(&fixtures::old_spec()), &target.id, target.version)?;
+            store.release(Some(&seed.old), &target.id, target.version)?;
         }
         "quarantine" => {
             let target = fixtures::quarantine_target();
             store.quarantine(
-                Some(&fixtures::old_spec()),
+                Some(&seed.old),
                 &target.id,
                 target.version,
                 QuarantineReason::Manual,
             )?;
         }
         "disable" => {
-            store.disable_third_party(Some(&fixtures::old_spec()))?;
+            store.disable_third_party(Some(&seed.old))?;
         }
         "gc" => {
             store.gc(&GcOptions {
@@ -216,8 +217,8 @@ fn drive(root: &Path, op: &str, fail_twice: bool) -> Result<(), Failure> {
 
 /// Stands in for the host that durably applies the new configuration before
 /// asking the store to activate it.
-fn write_live_new(store: &Store) -> Result<(), StoreError> {
-    let spec = fixtures::new_spec();
+fn write_live_new(store: &Store, seed: &fixtures::Seed) -> Result<(), StoreError> {
+    let spec = &seed.new;
     write_file(
         &store.profile_dir().join("config.toml"),
         &spec.snapshot.config_toml,

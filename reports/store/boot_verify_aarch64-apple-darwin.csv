@@ -1,2 +1,2 @@
 machine,os,toolchain,target,N,p50_us,p95_us,p99_us,tree_count,tree_bytes
-aarch64,macos,rustc 1.100.0 (0ef1bc386 2026-11-09),aarch64-apple-darwin,100,658,1063,1124,5,1186
+aarch64,macos,rustc 1.100.0 (0ef1bc386 2026-11-09),aarch64-apple-darwin,100,1079,1703,1920,14,2907
