@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 
 use fastform_math::{Mat2x3, Rect};
 
+use crate::Unknown;
 use crate::error::ErrorCode;
 use crate::geometry::{Sample, Sampling, StrokeStyle};
 use crate::order::OrderKey;
@@ -22,17 +23,50 @@ pub const MAX_OPAQUE_BYTES: usize = 4096;
 /// The maximum encoded size of one payload, including stroke samples.
 pub const MAX_PAYLOAD_BYTES: usize = 1_048_576;
 
-/// The conservative budget reserved for the fields that frame a stroke's
-/// sample block in the encoded payload: the `kind` tag, the `brush` reference,
-/// `seed`, the `style` map and the surrounding CBOR map/byte-string headers.
+/// The conservative budget reserved for the fields that frame a payload's
+/// declared bytes in the encoded map: the `kind` tag, type-specific fields
+/// and the surrounding CBOR map/byte-string headers.
 ///
-/// [`MAX_PAYLOAD_BYTES`] caps the whole encoded payload, not the samples
-/// alone. With an empty `style.extra` those fields take roughly 128 bytes, so
-/// reserving 1 KiB guarantees that the largest sample block accepted here —
-/// `(MAX_PAYLOAD_BYTES - MAX_PAYLOAD_OVERHEAD) / 32 = 32_736` samples — still
-/// encodes. Without the reserve the core would accept `32_768` samples, which
+/// [`MAX_PAYLOAD_BYTES`] caps the whole encoded payload, not just its declared
+/// bytes. For a stroke with an empty `style.extra` those fields take roughly
+/// 128 bytes, so reserving 1 KiB guarantees that the largest sample block
+/// accepted here — `(MAX_PAYLOAD_BYTES - MAX_PAYLOAD_OVERHEAD) / 32 = 32_736`
+/// samples — still encodes. The same reserve guards plugin `data`, embedded
+/// `settings` and unavailable `original_bytes`, and the unknown maps of every
+/// payload variant. Without it a validator would accept a payload that
 /// [`encode_document`](crate::encode_document) must reject.
 pub const MAX_PAYLOAD_OVERHEAD: usize = 1024;
+
+/// A conservative encoded cost of an [`Unknown`] map.
+///
+/// Every entry contributes its key, its value and 8 bytes of CBOR framing
+/// (key head, value head, and slack for the enclosing map). The sum
+/// saturates, so an absurd input can never wrap into an accepted size.
+#[must_use]
+pub fn unknown_encoded_cost(unknown: &Unknown) -> usize {
+    unknown.iter().fold(0_usize, |total, (key, value)| {
+        total
+            .saturating_add(key.len())
+            .saturating_add(value.len())
+            .saturating_add(8)
+    })
+}
+
+/// Rejects a payload whose declared bytes, framing reserve and unknown map
+/// exceed [`MAX_PAYLOAD_BYTES`].
+///
+/// # Errors
+///
+/// Returns [`ErrorCode::LimitExceeded`] when the sum does not fit.
+pub(crate) fn validate_payload_budget(bytes: usize, unknown: &Unknown) -> Result<(), ErrorCode> {
+    let total = bytes
+        .checked_add(MAX_PAYLOAD_OVERHEAD)
+        .and_then(|total| total.checked_add(unknown_encoded_cost(unknown)));
+    match total {
+        Some(total) if total <= MAX_PAYLOAD_BYTES => Ok(()),
+        _ => Err(ErrorCode::LimitExceeded),
+    }
+}
 
 /// A set of field changes applied together.
 #[derive(Clone, Debug, PartialEq)]

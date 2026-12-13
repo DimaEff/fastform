@@ -393,6 +393,19 @@ fn plugin_payload_data_budget_reserves_payload_framing() {
     let cs = change_set(Origin::User, vec![Op::Add { object }]);
     assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
 
+    // The unknown map is part of the same encoded payload, so even a small
+    // entry pushes data at the boundary over the cap.
+    let mut object = empty_object(oid(7, 9), ObjId::ROOT);
+    object.payload = Payload::Plugin(PluginPayload {
+        type_id: type_id.clone(),
+        schema: 1,
+        provider: None,
+        data: vec![0; max_data],
+        unknown: vec![(String::from("x"), vec![0; 32])],
+    });
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+
     let mut object = empty_object(oid(7, 7), ObjId::ROOT);
     object.payload = plugin(Vec::new(), 0);
     let cs = change_set(Origin::User, vec![Op::Add { object }]);

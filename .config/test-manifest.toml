@@ -65,7 +65,7 @@ reason = "greenfield: M1 cbor"
 
 [[test]]
 path = "crates/fastform-api/tests/change_set_contract.rs"
-sha256 = "bf0d202f27e462494feb851528c7f6258f78dfd16eca4adfd4f105deca614a0e"
+sha256 = "1842d31ae2c7a0834cffbbac6edee589710887f97810c8bdbe33cf128cf7d3df"
 kind = "integration"
 invariant = "change_set_contract"
 red_commit = ""

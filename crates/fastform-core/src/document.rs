@@ -13,6 +13,7 @@ use fastform_api::{
     MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
     Origin, Payload, PluginId, PluginRef, Precondition, ResourceBytes, ResourceError, ResourceId,
     ResourceMeta, ResourceView, Sample, StrokePayload, StrokeStyle, Tombstone, TxId, Unknown,
+    unknown_encoded_cost,
 };
 use fastform_math::{Rect, max, min};
 
@@ -723,7 +724,8 @@ pub(crate) fn validate_record(record: &ObjectRecord) -> Result<(), ApplyError> {
 }
 
 /// The conservative encoded size of one stroke payload: the sample block, the
-/// framing fields ([`MAX_PAYLOAD_OVERHEAD`]) and the style extras.
+/// framing fields ([`MAX_PAYLOAD_OVERHEAD`]), the style extras and the unknown
+/// map the encoder also writes.
 ///
 /// `None` when the arithmetic overflows. This is the only size `Add`,
 /// `Modify` and `debug_check` compare against [`MAX_PAYLOAD_BYTES`], so a
@@ -736,6 +738,16 @@ fn stroke_payload_bytes(stroke: &StrokePayload) -> Option<usize> {
         .checked_mul(core::mem::size_of::<Sample>())
         .and_then(|bytes| bytes.checked_add(MAX_PAYLOAD_OVERHEAD))
         .and_then(|bytes| bytes.checked_add(stroke.style.extra.len()))
+        .and_then(|bytes| bytes.checked_add(unknown_encoded_cost(&stroke.unknown)))
+}
+
+/// True when a payload's declared bytes, framing reserve and unknown map fit
+/// the 1 MiB cap the encoder enforces.
+fn payload_fits_budget(bytes: usize, unknown: &Unknown) -> bool {
+    bytes
+        .checked_add(MAX_PAYLOAD_OVERHEAD)
+        .and_then(|total| total.checked_add(unknown_encoded_cost(unknown)))
+        .is_some_and(|total| total <= MAX_PAYLOAD_BYTES)
 }
 
 /// Checks the payload limits and numeric invariants of one record.
@@ -756,7 +768,9 @@ fn validate_record_payload(payload: &Payload) -> Result<(), ApplyError> {
             }
         }
         Payload::Embedded(embedded) => {
-            if embedded.settings.len() > MAX_OPAQUE_BYTES {
+            if embedded.settings.len() > MAX_OPAQUE_BYTES
+                || !payload_fits_budget(embedded.settings.len(), &embedded.unknown)
+            {
                 return Err(ApplyError::LimitExceeded { limit: "payload" });
             }
         }
@@ -764,20 +778,28 @@ fn validate_record_payload(payload: &Payload) -> Result<(), ApplyError> {
             if plugin.schema == 0 || !plugin.type_id.is_valid() {
                 return Err(ApplyError::Malformed);
             }
-            // `data` shares the 1 MiB payload budget with its framing; keep
-            // the same reserve as the stroke path so `apply` never accepts a
-            // record the encoder cannot write (`I2`).
-            let framed = plugin.data.len().checked_add(MAX_PAYLOAD_OVERHEAD);
-            if framed.is_none_or(|bytes| bytes > MAX_PAYLOAD_BYTES) {
+            // `data` shares the 1 MiB payload budget with its framing and
+            // unknown map; keep the same reserve as the stroke path so
+            // `apply` never accepts a record the encoder cannot write (`I2`).
+            if !payload_fits_budget(plugin.data.len(), &plugin.unknown) {
                 return Err(ApplyError::LimitExceeded { limit: "payload" });
             }
         }
         Payload::Unavailable(unavailable) => {
-            if unavailable.original_bytes.len() > MAX_PAYLOAD_BYTES {
+            if !payload_fits_budget(unavailable.original_bytes.len(), &unavailable.unknown) {
                 return Err(ApplyError::LimitExceeded { limit: "payload" });
             }
         }
-        Payload::Image(_) | Payload::Group(_) => {}
+        Payload::Image(image) => {
+            if !payload_fits_budget(0, &image.unknown) {
+                return Err(ApplyError::LimitExceeded { limit: "payload" });
+            }
+        }
+        Payload::Group(group) => {
+            if !payload_fits_budget(0, &group.unknown) {
+                return Err(ApplyError::LimitExceeded { limit: "payload" });
+            }
+        }
     }
     Ok(())
 }

@@ -15,9 +15,7 @@ use crate::error::ErrorCode;
 use crate::geometry::Sample;
 use crate::id::{ActorId, DocumentId, ObjId, TxId};
 use crate::order::OrderKey;
-use crate::patch::{
-    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Patch, validate_opaque, validate_samples,
-};
+use crate::patch::{Patch, validate_opaque, validate_payload_budget, validate_samples};
 use crate::version::PluginId;
 
 /// The change set envelope version understood by this build.
@@ -343,40 +341,29 @@ fn validate_payload(payload: &Payload) -> Result<(), ErrorCode> {
         Payload::Stroke(stroke) => {
             validate_samples(&stroke.samples)?;
             validate_opaque(&stroke.style.extra)?;
-            // The encoder caps the whole payload, so the style extras share
-            // the sample budget rather than sitting outside it.
-            let encoded = stroke
+            // The declared bytes share the payload budget with the framing
+            // reserve and the unknown map the encoder also writes.
+            let bytes = stroke
                 .samples
                 .len()
                 .saturating_mul(core::mem::size_of::<Sample>())
-                .saturating_add(MAX_PAYLOAD_OVERHEAD)
                 .saturating_add(stroke.style.extra.len());
-            if encoded > MAX_PAYLOAD_BYTES {
-                return Err(ErrorCode::LimitExceeded);
-            }
-            Ok(())
+            validate_payload_budget(bytes, &stroke.unknown)
         }
-        Payload::Embedded(embedded) => validate_opaque(&embedded.settings),
+        Payload::Embedded(embedded) => {
+            validate_opaque(&embedded.settings)?;
+            validate_payload_budget(embedded.settings.len(), &embedded.unknown)
+        }
         Payload::Plugin(plugin) => {
             if plugin.schema == 0 || !plugin.type_id.is_valid() {
                 return Err(ErrorCode::Malformed);
             }
-            // `data` sits inside the 1 MiB payload map, so reserve the same
-            // framing budget the stroke path uses. Otherwise the validator
-            // would accept a record the encoder must reject (`I2`).
-            let framed = plugin.data.len().checked_add(MAX_PAYLOAD_OVERHEAD);
-            if framed.is_none_or(|bytes| bytes > MAX_PAYLOAD_BYTES) {
-                return Err(ErrorCode::LimitExceeded);
-            }
-            Ok(())
+            validate_payload_budget(plugin.data.len(), &plugin.unknown)
         }
         Payload::Unavailable(unavailable) => {
-            if unavailable.original_bytes.len() > MAX_PAYLOAD_BYTES {
-                Err(ErrorCode::LimitExceeded)
-            } else {
-                Ok(())
-            }
+            validate_payload_budget(unavailable.original_bytes.len(), &unavailable.unknown)
         }
-        Payload::Image(_) | Payload::Group(_) => Ok(()),
+        Payload::Image(image) => validate_payload_budget(0, &image.unknown),
+        Payload::Group(group) => validate_payload_budget(0, &group.unknown),
     }
 }
