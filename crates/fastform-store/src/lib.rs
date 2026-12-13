@@ -9,12 +9,19 @@
 #![forbid(unsafe_code)]
 
 mod archive;
+#[allow(
+    dead_code,
+    reason = "Task 5 publishes trees and artifacts through the atomic writer"
+)]
+mod atomic;
 mod bundle;
 #[allow(
     clippy::module_name_repetitions,
     reason = "the module owns the `Clock` trait; the name is the contract"
 )]
 mod clock;
+#[allow(dead_code, reason = "Task 6 rebuilds the identities cache during boot")]
+mod data;
 mod error;
 #[allow(
     clippy::module_name_repetitions,
@@ -25,13 +32,19 @@ mod host_adapter;
 mod id;
 mod limits;
 mod manifest;
+#[allow(
+    dead_code,
+    reason = "Task 6 reconciles pointers during boot; the readers are live now"
+)]
+mod pointer;
 mod report;
 mod safepath;
+mod store;
 mod tree;
 
 pub use bundle::{BundleEntry, BundleInventory};
 pub use clock::{Clock, FixedClock, SystemClock};
-pub use error::{SafeModeReason, SignatureFault, StoreError};
+pub use error::{SafeModeReason, SignatureFault, StoreError, StoreWarning};
 pub use hash::{
     Hash, HashParseError, QUARANTINE_DOMAIN, SIGNATURE_DOMAIN, TARGET_DOMAIN, TREE_DOMAIN,
     artifact_hash, bytes_hash, quarantine_hash, target_set_hash, tree_hash,
@@ -58,6 +71,7 @@ pub use report::{
     SkippedPlugin, TrialToken,
 };
 pub use safepath::SafeRelPath;
+pub use store::{OpenOptions, Store};
 
 /// Version of `generation.toml` written by this build.
 pub const STORE_GEN_VERSION: u32 = 1;

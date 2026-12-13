@@ -334,6 +334,15 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store tree and archive"
 
 [[test]]
+path = "crates/fastform-store/src/atomic.rs"
+sha256 = "8d2355de403a1840cc28b4fb3643a09a91c80a3f62ecc5da6635f347fe12fd79"
+kind = "unit"
+invariant = "atomic"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
 path = "crates/fastform-store/src/bundle.rs"
 sha256 = "e647bbb40267b6b55d0c104482c251bcb32b2f974c1d2f8713cd61331ad1af4b"
 kind = "unit"
@@ -352,8 +361,17 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
 
 [[test]]
+path = "crates/fastform-store/src/data.rs"
+sha256 = "8a96a9cee6a7d027f0df8238f58ce283101ab4fd5cf562986583bb22d9a17054"
+kind = "unit"
+invariant = "data"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
 path = "crates/fastform-store/src/error.rs"
-sha256 = "248c3446d3a68ea5b2cb07c4996608f85fce03e72e7012a6768be8abbab92538"
+sha256 = "4aa7306a2e693df1330bea5a406e6f59a216b2d72271283a61b278bf94e97e33"
 kind = "unit"
 invariant = "error"
 red_commit = ""
@@ -388,6 +406,15 @@ red_status = "not-applicable"
 reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
+path = "crates/fastform-store/src/pointer.rs"
+sha256 = "41fef0754109b217a70c3b046060f8e18f67ecd1017d7016ba141a6dc2d2922d"
+kind = "unit"
+invariant = "pointer"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
 path = "crates/fastform-store/src/report.rs"
 sha256 = "47d9b0cd310a6df85598e430fa99cb930239ca0ea4e22cd01b35da0ad691f679"
 kind = "unit"
@@ -406,6 +433,15 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store tree and archive"
 
 [[test]]
+path = "crates/fastform-store/src/store.rs"
+sha256 = "88a10caeda38ba8d4aef539476fb4fb5a00fe2c03c7ec084db0aa4b609f3cd71"
+kind = "unit"
+invariant = "store"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
 path = "crates/fastform-store/src/tree.rs"
 sha256 = "23addce4b25788efd5db00a2d8616babae0001681e3a53b3b3bad81eb5045a71"
 kind = "unit"
@@ -422,6 +458,15 @@ invariant = "error"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/fresh_root.rs"
+sha256 = "4151eaa52a9ce9f8125d3c645439fd995e968735efdabd5390f9eb1ce07e7841"
+kind = "integration"
+invariant = "fresh_root"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
 
 [[test]]
 path = "crates/fastform-store/tests/hash.rs"
@@ -458,6 +503,15 @@ invariant = "ids"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/locking.rs"
+sha256 = "b92c017e0839772e49f7c20d0d2454e0ae153e1bb0d33c96f6944f165fb8b31c"
+kind = "integration"
+invariant = "locking"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
 
 [[test]]
 path = "crates/fastform-store/tests/path.rs"

@@ -23,6 +23,37 @@ pub enum SignatureFault {
     MissingSignature,
 }
 
+/// A non-fatal condition the store surfaced during an operation
+/// (`design/47 §5.4`).
+///
+/// The code is a stable `store.*` identifier. `detail` is rendered for humans
+/// and capped at [`MAX_DETAIL_BYTES`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StoreWarning {
+    /// Stable code, for example `store.dir_fsync`.
+    pub code: &'static str,
+    /// Bounded human-readable detail.
+    pub detail: String,
+}
+
+impl StoreWarning {
+    /// Builds a warning, capping the detail at [`MAX_DETAIL_BYTES`].
+    #[must_use]
+    pub fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        Self {
+            code,
+            detail: truncate_utf8(&detail, MAX_DETAIL_BYTES).to_owned(),
+        }
+    }
+
+    /// The i18n key of this warning, always `warning.` plus [`Self::code`].
+    #[must_use]
+    pub fn i18n_key(&self) -> String {
+        format!("warning.{}", self.code)
+    }
+}
+
 /// Why the store is in safe mode (`design/47 §5.4`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -14,6 +14,7 @@ serde = { version = "1", default-features = false, features = [
   "derive",
   "std",
 ] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
 tar = { version = "0.4", default-features = false }
 toml = { version = "0.8", default-features = false, features = [
   "display",
@@ -28,7 +29,6 @@ unicode-normalization = { version = "0.1", default-features = false, features = 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = { version = "3", default-features = false }
-serde_json = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
