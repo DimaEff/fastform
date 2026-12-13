@@ -1623,12 +1623,14 @@ recovery. Списки ограничены 4096 записями, журнал 
 `boot` потребляет журнал на шаге 3, **до** safe-mode latch и trial:
 
 - **Сначала committed-shortcut, до любого replay:** `phase == done`; или
-  `last_good == to` **и** trial снят **и** живые `config.toml`/`lock.toml` байт-в-байт
-  равны снимкам `to` — тогда удалить журнал и продолжить Normal. Одного
-  `last_good == to` недостаточно — иначе журнал незакоммиченного отката может быть
-  удалён. Shortcut должен проверяться **первым**, иначе kill после commit-записи
-  `last_good`, но до удаления журнала, заново создаст trial из `phase=trial_written`
-  (F14/A-v4).
+  `last_good == to` **и** `current == to` **и** trial снят **и** живые
+  `config.toml`/`lock.toml` байт-в-байт равны снимкам `to`, **и** карантин уже
+  применён: `phase >= quarantine_restored` или живой `quarantine_hash` равен
+  `quarantine_after` из журнала — тогда удалить журнал и продолжить Normal. Одного
+  `last_good == to` недостаточно: no-op откат (current уже `to`, trial нет), убитый на
+  `lock_restored` с непустым `re_enabled`, иначе потерял бы подтверждённый release
+  (F14/A-v4). Shortcut проверяется **первым**, иначе kill после commit-записи
+  `last_good`, но до удаления журнала, заново создаст trial из `phase=trial_written`.
 - `rollback` и `phase != done` (после shortcut): заново применить оба снимка из
   `generations/<to>/` (идемпотентно), проверить byte-hash, **записать
   `quarantine_after` из журнала** (atomic, hash-check; фаза `quarantine_restored`), затем
@@ -2327,6 +2329,7 @@ fallback). Набор:
 `disable_third_party_marks_unreadable_generation_broken`,
 `tree_symlink_rejected_after_install`, `state_dirs_mode_0700`,
 `rollback_forward_writes_quarantine_after`, `rollback_plan_rejects_stale_quarantine_hash`,
+`rollback_kill_at_lock_restored_with_re_enabled_applies_quarantine`,
 `release_from_corrupt_refuses_on_partial_inventory`,
 `fallback_last_good_applies_current_quarantine`,
 `broken_trial_fallback_applies_current_quarantine`,
