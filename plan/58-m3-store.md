@@ -611,9 +611,9 @@ pub enum Activation { FirstRun, Normal { generation: GenerationId },
   Trial { generation: GenerationId, attempt: u8, max_attempts: u8, token: TrialToken },
   Retry { generation: GenerationId, attempt: u8, max_attempts: u8, token: RetryToken },
   SafeMode(SafeMode) }
-pub enum SafeModeReason { Explicit, CrashLoop, CorruptBootMarker, CorruptConfig,
-  ConfigInvalid, LockMissing, ArtifactUnavailable, NoUsableGeneration, CorruptJournal,
-  CorruptQuarantine, QuarantineConflict, VersionTooNew }
+// SafeModeReason живёт в `src/error.rs` (Task 1), потому что её использует StoreError;
+// Task 1b её re-export-ит и НЕ переопределяет.
+pub use crate::error::SafeModeReason;
 pub struct SafeMode { reason, failed_generation, last_good, disabled, attempts,
   available_actions }
 pub enum RecoveryKind { TrialRetried, TrialExpired, FellBackToLastGood, BrokenGeneration,
@@ -2957,6 +2957,7 @@ git commit -m "feat(m3): диагностика с allowlist и редакцие
 - Create: `crates/fastform-conformance/tests/locking.rs` (`locking_two_processes`)
 - Create: `crates/fastform-compose/tests/store_contract.rs`
 - Create: `crates/fastform-compose/tests/host_pipeline.rs`
+- Modify: `crates/fastform-conformance/Cargo.toml` (вернуть dev-deps `fastform-store`/`fastform-compose`, убранные в Task 1 fix)
 - Modify: `crates/fastform-compose/src/manifest.rs` (общая проекция, если её нет)
 
 **Interfaces:**
@@ -3068,6 +3069,7 @@ git commit -m "test(m3): host adapter, общие фикстуры и frozen/pre
 - Modify: `src/atomic.rs`, `src/install.rs`, `src/boot.rs`, `src/journal.rs`, `src/gc.rs`
   (вставка `failpoint::hit`)
 - Create: `crates/fastform-conformance/tests/kill9.rs`, `tests/boot_verify.rs`
+- Modify: `crates/fastform-conformance/Cargo.toml` (dev-deps `fastform-store`/`fastform-compose` уже возвращены в Task 13; здесь только target'ы)
 - Create: `reports/store/kill9_<target>.csv`, `boot_verify_<target>.csv`
 - Modify: `Cargo.toml` (`[[bin]] required-features`, feature `crash-harness`)
 - Modify: `mise.toml` (только если Task 0 оставил заглушку)
