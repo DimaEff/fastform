@@ -443,7 +443,7 @@ reason = "greenfield: M3 report vocabulary"
 
 [[test]]
 path = "crates/fastform-store/src/safe_mode.rs"
-sha256 = "00ff0f6247e576abda44b9a0ef798110a9d7702aea2229a7d7222e7d7839453b"
+sha256 = "50df1534d29a2a87897d59d1085c5edfa75d8fd96b896d1f66af07bd12bef86f"
 kind = "unit"
 invariant = "safe_mode"
 red_commit = ""
@@ -488,7 +488,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/boot.rs"
-sha256 = "8581cd9c514adaf1e8eb8eca8eec83f75a414b1d4d1568b7979b6dc0d10b6714"
+sha256 = "c30d8ad0eada1aa226503f86d6f07dc6f7405525b1fcd23e80e3d5b0b61bfced"
 kind = "integration"
 invariant = "boot"
 red_commit = ""

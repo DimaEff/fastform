@@ -8,12 +8,13 @@
 //! clears the trial.
 
 use crate::GenerationId;
+use crate::GenerationPlugin;
 use crate::boot::{
     BOOT_FILE, BootMarker, MarkerRead, read_marker, reconstruct_last_good, write_marker,
 };
 use crate::error::{SafeModeReason, StoreError};
 use crate::hash::{quarantine_hash, target_set_hash};
-use crate::manifest::GenerationSpec;
+use crate::manifest::{GenerationManifest, GenerationSpec};
 use crate::pointer;
 use crate::quarantine;
 use crate::report::{
@@ -116,6 +117,32 @@ pub(crate) fn clear_latch(store: &mut Store) -> Result<bool, StoreError> {
         return Ok(false);
     }
     write_marker(store, &marker)?;
+    Ok(true)
+}
+
+/// Clears the latch when `generation`'s effective identity differs from the
+/// identity the record names.
+///
+/// This is the `commit` half of `RecoveryKind::SafeModeReconfigured`: a boot
+/// that released a sticky record because the current activation changed must
+/// not leave the record behind. An `Explicit` record with no identity (fresh
+/// root) is never cleared here — only an explicit action removes it.
+pub(crate) fn clear_reconfigured_latch(
+    store: &Store,
+    marker: &mut BootMarker,
+    generation: GenerationId,
+) -> Result<bool, StoreError> {
+    let Some(record) = marker.safe_mode else {
+        return Ok(false);
+    };
+    let Some(failed) = record.failed_identity else {
+        return Ok(false);
+    };
+    if effective_identity(store, Some(generation)) == Some(failed) {
+        return Ok(false);
+    }
+    marker.safe_mode = None;
+    write_marker(store, marker)?;
     Ok(true)
 }
 
@@ -230,31 +257,48 @@ pub(crate) fn third_party_in(store: &Store, generation: GenerationId) -> bool {
     })
 }
 
-/// The identity of `generation` under the quarantine in force.
+/// The one identity formula for an effective activation (`design/47 §3.4`).
 ///
-/// This is the identity boot recomputes from the resolved spec when the live
-/// config still matches that generation: the same config and lock hashes, the
-/// same effective target set and the same quarantine hash. A durable safe-mode
-/// record keyed to it latches a plain boot with the same profile.
-fn effective_identity(
+/// The hashes come from the persisted generation manifest and the plugins the
+/// current quarantine actually leaves enabled. Every latch writer and reader
+/// (`enter_safe_mode`, boot step 5, `abort`, `commit`) calls this or
+/// [`effective_identity`], so an optional plugin that `prepare` disabled
+/// because its artifact was unavailable cannot make the two sides diverge:
+/// `enabled` is part of `target_set_hash`.
+pub(crate) fn activation_identity(
+    manifest: &GenerationManifest,
+    plugins: &[GenerationPlugin],
+    entries: &[QuarantineEntry],
+) -> GenerationIdentity {
+    GenerationIdentity {
+        config_hash: manifest.config_hash,
+        lock_hash: manifest.lock_hash,
+        target_set_hash: target_set_hash(plugins),
+        quarantine_hash: quarantine_hash(entries),
+    }
+}
+
+/// The identity of the current effective activation of `generation`.
+///
+/// Manifest-derived: the plugin set is the persisted one (including every
+/// `enabled=false` that `prepare` recorded), filtered by the quarantine in
+/// force. This is the set boot step 5, `abort` and `enter_safe_mode` compare;
+/// a spec-derived identity would include an optional plugin that prepare has
+/// already disabled and release the latch early.
+pub(crate) fn effective_identity(
     store: &Store,
     generation: Option<GenerationId>,
 ) -> Option<GenerationIdentity> {
     let id = generation?;
     let manifest = store.load_generation(id).ok()?;
-    let plugins: Vec<crate::GenerationPlugin> = manifest
+    let plugins: Vec<GenerationPlugin> = manifest
         .plugins
         .iter()
-        .map(crate::GenerationPlugin::from)
+        .map(GenerationPlugin::from)
         .collect();
     let entries = applied_quarantine(store, &plugins)?;
     let effective = quarantine::apply(&plugins, &entries);
-    Some(GenerationIdentity {
-        config_hash: manifest.config_hash,
-        lock_hash: manifest.lock_hash,
-        target_set_hash: target_set_hash(&effective.plugins),
-        quarantine_hash: quarantine_hash(&entries),
-    })
+    Some(activation_identity(&manifest, &effective.plugins, &entries))
 }
 
 /// The quarantine entries in force: the user's file or the fail-closed set.

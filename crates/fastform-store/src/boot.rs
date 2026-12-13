@@ -352,8 +352,11 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
             *generation
         }
         Activation::Normal { generation } => {
-            let marker = require_marker(store)?;
+            let mut marker = require_marker(store)?;
             if marker.last_good == Some(*generation) && marker.trial.is_none() {
+                // A released sticky latch (a different current activation)
+                // must not survive the commit that made the boot successful.
+                crate::safe_mode::clear_reconfigured_latch(store, &mut marker, *generation)?;
                 return Ok(Activation::Normal {
                     generation: *generation,
                 });
@@ -367,13 +370,14 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
 
     // Step 2: the durable trial must describe this target.
     let mut marker = require_marker(store)?;
+    // A consumed activation whose trial is already gone is idempotent when
+    // the target is the durable last-good.
+    if marker.trial.is_none() && marker.last_good == Some(target) {
+        crate::safe_mode::clear_reconfigured_latch(store, &mut marker, target)?;
+        store.clear_activation_expectation();
+        return Ok(Activation::Normal { generation: target });
+    }
     let Some(trial) = marker.trial.as_ref() else {
-        // A consumed activation whose trial is already gone is idempotent when
-        // the target is the durable last-good.
-        if marker.last_good == Some(target) {
-            store.clear_activation_expectation();
-            return Ok(Activation::Normal { generation: target });
-        }
         return Err(StoreError::Invariant {
             check: "commit_trial",
         });
@@ -457,7 +461,8 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
     // Step 5: a latch for the same identity means the profile still needs
     // safe mode; refuse before mutating the marker.
     if let Some(record) = marker.safe_mode
-        && record.failed_identity == Some(identity)
+        && (record.failed_identity == Some(identity)
+            || (record.reason == SafeModeReason::Explicit && record.failed_identity.is_none()))
     {
         return Err(StoreError::SafeModeRequired {
             reason: record.reason,
@@ -512,12 +517,21 @@ fn abort(
             // Mirror boot step 5: only a sticky latch keyed to the same
             // effective identity blocks a retry. A non-sticky record, or a
             // sticky one written for another identity, can coexist with a
-            // legitimate `Normal` boot and must not swallow the failure.
+            // legitimate `Normal` boot and must not swallow the failure. An
+            // `Explicit` record with no identity (fresh root) latches
+            // unconditionally until an explicit action.
             if let Some(record) = marker.safe_mode
                 && crate::safe_mode::is_sticky(record.reason)
             {
                 let effective = effective_for_abort(store, *generation);
-                if effective.identity.is_some() && effective.identity == record.failed_identity {
+                let blocks = if record.reason == SafeModeReason::Explicit
+                    && record.failed_identity.is_none()
+                {
+                    true
+                } else {
+                    effective.identity.is_some() && effective.identity == record.failed_identity
+                };
+                if blocks {
                     return saved_activation(store, &marker, *generation);
                 }
             }
@@ -1147,7 +1161,11 @@ fn boot_state(
     if let Some(record) = marker.safe_mode
         && crate::safe_mode::is_sticky(record.reason)
     {
-        let identity = identity_for_input(store, input, now)?;
+        // Compare the one manifest-derived identity of the current effective
+        // activation, not a spec-derived one: `prepare` may have disabled an
+        // optional unavailable plugin, and `enabled` is part of the target-set
+        // hash. A spec-derived identity would release the latch early.
+        let identity = crate::safe_mode::effective_identity(store, store.current()?);
         // An explicit record with no identity (fresh root: nothing was
         // activated yet) latches unconditionally until an explicit action.
         // Other sticky reasons keep the N11 rule: an unresolvable recorded
@@ -2651,12 +2669,7 @@ fn identity_of(
     plugins: &[GenerationPlugin],
     quarantine_entries: &[QuarantineEntry],
 ) -> GenerationIdentity {
-    GenerationIdentity {
-        config_hash: manifest.config_hash,
-        lock_hash: manifest.lock_hash,
-        target_set_hash: target_set_hash(plugins),
-        quarantine_hash: quarantine_hash(quarantine_entries),
-    }
+    crate::safe_mode::activation_identity(manifest, plugins, quarantine_entries)
 }
 
 /// Identity of a resolved input, or `None` for `Unresolved`.

@@ -887,11 +887,16 @@ boot(options, input):
              (fresh root: активировать ещё нечего)
              -> вернуть SafeMode(Explicit), ничего не писать: запись латчит
                 любой Resolved boot до явного действия;
-          иначе если input = Resolved(spec) и identity(spec) !=
-             safe_mode.failed_identity
+          иначе если input = Resolved(spec) и identity(current effective
+             активации) != safe_mode.failed_identity
              -> продолжить (RecoveryKind::SafeModeReconfigured), commit снимет запись;
           иначе -> вернуть SafeMode(stored.reason, attempts, failed_identity),
                     ничего не писать и trial не трогать.
+       identity везде (enter_safe_mode, boot step 5, abort, commit) — одна
+       manifest-derived формула: hashes поколения + effective target set под
+       текущим quarantine + quarantine hash. Spec-derived identity разошлась бы
+       с ней, если prepare выключил optional-плагин без артефакта: `enabled`
+       входит в target_set_hash, и latch снялся бы преждевременно.
   6. если trial есть:
        a. load_generation(target) структурно:
             битое -> пометить broken durable, снять trial durable,
@@ -1210,8 +1215,8 @@ stateDiagram-v2
     Journal --> SafeMode: journal corrupt
     Journal --> ReadMarker: journal completed
     ReadMarker --> SafeMode: --safe-mode
-    ReadMarker --> StickySafe: automatic safe_mode
-    StickySafe --> Resolve: identity(spec) differs
+    ReadMarker --> StickySafe: sticky safe_mode (incl. durable Explicit)
+    StickySafe --> Resolve: identity(current effective) differs
     StickySafe --> SafeMode: same identity
     ReadMarker --> TrialRecovery: trial есть
     TrialRecovery --> SafeMode: broken target / attempts >= 2
@@ -1295,7 +1300,11 @@ effective-поколения>}` и снимает trial, поэтому след
 boot до явного действия. `--safe-mode` записи не создаёт и остаётся одномоментным.
 
 Обычный boot со sticky-причиной и той же identity возвращает `SafeMode(stored.reason)` и
-**не трогает trial, current и поколения**. Это устраняет повторный вход в crash loop после
+**не трогает trial, current и поколения**. Identity здесь — одна manifest-derived identity
+текущей effective-активации под текущим quarantine (`enter_safe_mode`, `abort`, boot step 5
+и `commit` считают её одной и той же формулой); spec-derived identity разошлась бы, если
+`prepare` выключил optional-плагин без артефакта, потому что `enabled` входит в
+`target_set_hash`. Это устраняет повторный вход в crash loop после
 «отключить все сторонние» (A-C2, MF2). Boot с не-sticky причиной заново проверяет
 артефакты/конфиг и либо выходит в Normal/Trial, либо снова возвращает safe mode с той же
 причиной.

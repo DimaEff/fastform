@@ -2189,29 +2189,122 @@ fn enter_safe_mode_latches_the_next_plain_boot() {
         let record = marker.safe_mode.expect("durable record");
         assert_eq!(record.source, support::SafeModeSource::Explicit);
     }
+}
 
-    // A different effective identity is the boot-level release: boot reports
-    // `SafeModeReconfigured` and a commit of the new identity clears the
-    // record. The explicit release/rollback/disable actions clear the same
-    // record in Tasks 9–10.
-    let changed = store
-        .boot(&boot_options(), BootInput::Resolved(&spec_changed()))
+#[test]
+fn commit_of_another_identity_clears_the_sticky_latch() {
+    let (_root, mut store) = store_with_current(gid(2));
+    // The latch names an identity the current generation does not have, so
+    // boot releases it as `SafeModeReconfigured` and returns `Normal`.
+    let mut other = spec_identity();
+    other.config_hash = hash(0x55);
+    write_boot_marker_with_latch(&store, Some(gid(2)), None, Some(("crash_loop", other)));
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
         .expect("reconfigured boot");
-    assert!(
-        !matches!(changed.activation, Activation::SafeMode(_)),
-        "{:?}",
-        changed.activation
-    );
+    assert_eq!(report.activation, Activation::Normal { generation: gid(2) });
     assert!(recovered_contains(
-        &changed,
+        &report,
         RecoveryKind::SafeModeReconfigured
     ));
-    let activation = changed.activation.clone();
-    store.commit(&activation).expect("commit the new identity");
+
+    store
+        .commit(&report.activation)
+        .expect("commit the other identity");
+
     let marker = support::read_boot_marker_json(&store).expect("marker");
     assert!(
         marker.safe_mode.is_none(),
-        "a commit of a different identity must clear the explicit latch"
+        "a commit of a different identity must clear the sticky latch"
+    );
+}
+
+/// A spec whose optional plugin has no artifact and no tree, so `prepare`
+/// persists it with `enabled=false` in the generation manifest.
+fn spec_with_optional_unavailable() -> GenerationSpec {
+    spec_with(
+        vec![plugin(), plugin_named("com.example.optional", false, &[])],
+        hash(0x11),
+        b"[general]\n",
+    )
+}
+
+#[test]
+fn optional_unavailable_plugin_does_not_release_explicit_latch() {
+    let (_root, mut store) = installed();
+    let spec = spec_with_optional_unavailable();
+
+    // First boot prepares the generation: the optional plugin's artifact is
+    // absent, so the persisted manifest records `enabled=false`.
+    let trial = store
+        .boot(&boot_options(), BootInput::Resolved(&spec))
+        .expect("first boot")
+        .activation;
+    store.commit(&trial).expect("commit generation");
+
+    store.enter_safe_mode().expect("enter safe mode");
+
+    // The host still lists the optional plugin as enabled. A spec-derived
+    // identity would now differ from the manifest-derived one (enabled is part
+    // of target_set_hash) and release the latch early.
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec))
+        .expect("plain boot");
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::Explicit,
+                ..
+            })
+        ),
+        "the optional-unavailable generation must keep the explicit latch: {:?}",
+        report.activation
+    );
+}
+
+#[test]
+fn optional_unavailable_plugin_does_not_release_crash_loop_latch() {
+    let (_root, mut store) = installed();
+    let spec = spec_with_optional_unavailable();
+
+    let trial = store
+        .boot(&boot_options(), BootInput::Resolved(&spec))
+        .expect("first boot")
+        .activation;
+    let retry = store
+        .abort(&trial, fault_health_plugin("com.example.demo"))
+        .expect("first abort");
+    let safe = store
+        .abort(&retry, fault_health_plugin("com.example.demo"))
+        .expect("second abort");
+    assert!(
+        matches!(
+            safe,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                ..
+            })
+        ),
+        "{safe:?}"
+    );
+
+    // The crash-loop latch is keyed to the manifest identity (optional plugin
+    // disabled); the next boot with the same spec must not release it.
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec))
+        .expect("plain boot");
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                ..
+            })
+        ),
+        "the optional-unavailable generation must keep the crash-loop latch: {:?}",
+        report.activation
     );
 }
 
