@@ -505,6 +505,12 @@ fn abort(
                     check: "abort_current",
                 });
             }
+            if marker.safe_mode.is_some() {
+                // A durable latch means boot would not honor a retry of this
+                // generation; return the saved safe-mode activation instead of
+                // minting a Retry the next boot rejects (`design/47 §5.1`).
+                return saved_activation(store, &marker, *generation);
+            }
             if marker
                 .trial
                 .as_ref()
@@ -587,7 +593,7 @@ fn abort(
 
         // Step 5b–5c: the trial stays as evidence; the identity is computed
         // under the quarantine that now applies.
-        let (identity, disabled) = effective_for_abort(store, target);
+        let effective = effective_for_abort(store, target);
         let mut trial = marker.trial.clone().unwrap_or(Trial {
             target_gen: target,
             attempt: 0,
@@ -602,18 +608,17 @@ fn abort(
             reason: SafeModeReason::CrashLoop,
             since_unix: now,
             source: SafeModeSource::Automatic,
-            failed_identity: identity,
+            failed_identity: effective.identity,
             attempts: failed,
         });
         write_marker(store, &marker)?;
         store.clear_activation_expectation();
-        return Ok(Activation::SafeMode(safe_mode(
-            store,
-            None,
+        return Ok(Activation::SafeMode(safe_mode_with_third_party(
+            effective.third_party,
             SafeModeReason::CrashLoop,
             Some(target),
             marker.last_good,
-            disabled,
+            effective.disabled,
             failed,
         )));
     }
@@ -649,9 +654,8 @@ fn saved_activation(
 ) -> Result<Activation, StoreError> {
     if let Some(record) = marker.safe_mode {
         store.clear_activation_expectation();
-        return Ok(Activation::SafeMode(safe_mode(
-            store,
-            None,
+        return Ok(Activation::SafeMode(safe_mode_with_third_party(
+            third_party_in(store, generation),
             record.reason,
             Some(generation),
             marker.last_good,
@@ -769,27 +773,59 @@ fn auto_quarantine(
     Ok(())
 }
 
-/// The identity and disabled set of the target under the current quarantine.
-fn effective_for_abort(
-    store: &Store,
-    target: GenerationId,
-) -> (Option<GenerationIdentity>, Vec<DisabledPlugin>) {
+/// The effective target of an abort, used for the safe-mode view and latch.
+struct AbortEffective {
+    /// Identity under the applied quarantine; `None` only when the target
+    /// manifest itself cannot be loaded (nothing to derive it from).
+    identity: Option<GenerationIdentity>,
+    /// Plugins the quarantine disables.
+    disabled: Vec<DisabledPlugin>,
+    /// Whether the target contains a non-builtin plugin.
+    third_party: bool,
+}
+
+/// The identity, disabled set and third-party flag of the target under the
+/// current quarantine.
+///
+/// A corrupt or unreadable `quarantine.json` falls back to the same synthetic
+/// fail-closed set boot uses, so the latch identity is still derivable and the
+/// next boot with the same state stays in safe mode (`design/47 §9.8`).
+fn effective_for_abort(store: &Store, target: GenerationId) -> AbortEffective {
     let Ok(manifest) = store.load_generation(target) else {
-        return (None, Vec::new());
+        return AbortEffective {
+            identity: None,
+            disabled: Vec::new(),
+            third_party: false,
+        };
     };
     let plugins: Vec<GenerationPlugin> = manifest
         .plugins
         .iter()
         .map(GenerationPlugin::from)
         .collect();
-    let Ok(entries) = quarantine::read(&store.state_dir()) else {
-        return (None, Vec::new());
+    let third_party = plugins.iter().any(|plugin| !plugin.bundled());
+    let entries = match quarantine::read(&store.state_dir()) {
+        Ok(entries) => entries,
+        Err(StoreError::CorruptState { .. }) => {
+            store.record_warnings(vec![StoreWarning::new(
+                "store.quarantine_corrupt",
+                "quarantine.json is corrupt; the latch uses the fail-closed set",
+            )]);
+            quarantine::fail_closed(&plugins, store.now_unix())
+        }
+        Err(_) => {
+            // An I/O failure is not a user decision we may rewrite, but the
+            // identity of the applied state is still derivable from the
+            // synthetic set; keying the latch to it is safer than `None`.
+            quarantine::fail_closed(&plugins, store.now_unix())
+        }
     };
     let effective = quarantine::apply(&plugins, &entries);
-    (
-        Some(identity_of(&manifest, &effective.plugins, &entries)),
-        effective.disabled,
-    )
+    AbortEffective {
+        identity: Some(identity_of(&manifest, &effective.plugins, &entries)),
+        disabled: effective.disabled,
+        third_party,
+    }
 }
 
 /// A trial's `max_attempts` clamped to the documented range.
@@ -2744,13 +2780,39 @@ fn safe_mode(
     }
 }
 
+/// Builds a safe-mode view from an explicit third-party flag.
+///
+/// `abort` already holds the target manifest, so it can name the
+/// `DisableThirdParty` action even when no `last_good` exists.
+fn safe_mode_with_third_party(
+    third_party: bool,
+    reason: SafeModeReason,
+    failed_generation: Option<GenerationId>,
+    last_good: Option<GenerationId>,
+    disabled: Vec<DisabledPlugin>,
+    attempts: u8,
+) -> SafeMode {
+    SafeMode {
+        reason,
+        failed_generation,
+        last_good,
+        disabled,
+        attempts,
+        available_actions: actions_for(third_party, last_good),
+    }
+}
+
 /// Computes the safe-mode actions from the state boot can see.
 fn actions(
     store: &Store,
     spec: Option<&GenerationSpec>,
     last_good: Option<GenerationId>,
 ) -> Vec<AvailableAction> {
-    let third_party = has_third_party(store, spec, last_good);
+    actions_for(has_third_party(store, spec, last_good), last_good)
+}
+
+/// Builds the action list from an already-decided third-party flag.
+fn actions_for(third_party: bool, last_good: Option<GenerationId>) -> Vec<AvailableAction> {
     vec![
         AvailableAction {
             action: SafeAction::DisableThirdParty,
@@ -2779,14 +2841,17 @@ fn has_third_party(
     if spec.is_some_and(|spec| spec.target.plugins().iter().any(|plugin| !plugin.bundled())) {
         return true;
     }
-    last_good
-        .and_then(|id| store.load_generation(id).ok())
-        .is_some_and(|manifest| {
-            manifest
-                .plugins
-                .iter()
-                .any(|plugin| !matches!(plugin.source, SourceClass::Builtin))
-        })
+    last_good.is_some_and(|id| third_party_in(store, id))
+}
+
+/// Whether the persisted generation contains a non-builtin plugin.
+fn third_party_in(store: &Store, generation: GenerationId) -> bool {
+    store.load_generation(generation).is_ok_and(|manifest| {
+        manifest
+            .plugins
+            .iter()
+            .any(|plugin| !matches!(plugin.source, SourceClass::Builtin))
+    })
 }
 
 /// Maps an unresolved input onto the safe-mode vocabulary.

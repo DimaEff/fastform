@@ -479,7 +479,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/boot.rs"
-sha256 = "eb1c7fd650250403d6315e807c060e710704df54d836dc08dff5d79a21107108"
+sha256 = "61691a51920228737f6cd514fff67649a3b64eabb7cbde2c16847cb9ce5268ee"
 kind = "integration"
 invariant = "boot"
 red_commit = ""

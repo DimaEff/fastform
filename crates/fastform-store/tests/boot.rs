@@ -11,8 +11,8 @@ use fastform_store::{
     Activation, ActivationFault, BootInput, BootOptions, BundleEntry, BundleInventory,
     GenerationId, GenerationIdentity, GenerationManifest, GenerationPlugin, GenerationSpec, Hash,
     LockSnapshot, ManifestPlugin, OpenOptions, ProfileName, QuarantineEntry, QuarantineReason,
-    Reason, RecoveryKind, SafeModeReason, SourceClass, Store, StoreError, TargetSet, Unresolved,
-    bytes_hash, quarantine_hash, target_set_hash, tree_hash,
+    Reason, RecoveryKind, SafeAction, SafeModeReason, SourceClass, Store, StoreError, TargetSet,
+    Unresolved, bytes_hash, quarantine_hash, target_set_hash, tree_hash,
 };
 use tempfile::TempDir;
 
@@ -1366,23 +1366,36 @@ fn store_with_required_dependent(generation: GenerationId) -> (TempDir, Store) {
     (root, store)
 }
 
-fn write_boot_marker_with_safe_mode(
+fn write_boot_marker_with_latch(
     store: &Store,
     last_good: Option<GenerationId>,
-    identity: GenerationIdentity,
-    reason: &str,
+    trial: Option<(GenerationId, u8)>,
+    safe_mode: Option<(&str, GenerationIdentity)>,
 ) {
-    let marker = serde_json::json!({
-        "boot_version": 1,
-        "trial": null,
-        "last_good": last_good.map(GenerationId::get),
-        "safe_mode": {
+    let trial = trial.map(|(target, attempt)| {
+        serde_json::json!({
+            "target_gen": target.get(),
+            "attempt": attempt,
+            "max_attempts": 2,
+            "started_at_unix": 1_790_000_000u64,
+            "cause": "boot",
+            "boot_nonce": 1
+        })
+    });
+    let safe_mode = safe_mode.map(|(reason, identity)| {
+        serde_json::json!({
             "reason": reason,
             "since_unix": 1_790_000_000u64,
             "source": "automatic",
             "failed_identity": serde_json::to_value(identity).expect("identity json"),
             "attempts": 0
-        },
+        })
+    });
+    let marker = serde_json::json!({
+        "boot_version": 1,
+        "trial": trial,
+        "last_good": last_good.map(GenerationId::get),
+        "safe_mode": safe_mode,
         "last_failure": null
     });
     std::fs::write(
@@ -1390,6 +1403,17 @@ fn write_boot_marker_with_safe_mode(
         serde_json::to_vec(&marker).expect("marker json"),
     )
     .expect("boot marker");
+}
+
+/// The identity of `spec()` under an empty quarantine.
+fn spec_identity() -> GenerationIdentity {
+    let spec = spec();
+    GenerationIdentity {
+        config_hash: spec.config_hash,
+        lock_hash: spec.lock_hash,
+        target_set_hash: target_set_hash(spec.target.plugins()),
+        quarantine_hash: quarantine_hash(&[]),
+    }
 }
 
 #[test]
@@ -1546,7 +1570,7 @@ fn abort_auto_quarantine_keeps_trial_evidence() {
 }
 
 #[test]
-fn abort_auto_quarantine_unions_user_entries() {
+fn auto_quarantine_unions_existing() {
     let (_root, mut store) = store_with_current(gid(2));
     write_quarantine_raw(&store, &[entry("com.example.other", "1.0.0")]);
     let normal = Activation::Normal { generation: gid(2) };
@@ -1782,17 +1806,18 @@ fn commit_normal_is_noop_only_with_matching_last_good() {
 #[test]
 fn commit_same_identity_latch_returns_safe_mode_required_and_writes_nothing() {
     let (_root, mut store) = store_with_current(gid(2));
-    let spec = spec();
-    let identity = GenerationIdentity {
-        config_hash: spec.config_hash,
-        lock_hash: spec.lock_hash,
-        target_set_hash: target_set_hash(spec.target.plugins()),
-        quarantine_hash: quarantine_hash(&[]),
-    };
-    write_boot_marker_with_safe_mode(&store, Some(gid(2)), identity, "crash_loop");
-
-    let normal = Activation::Normal { generation: gid(2) };
-    let retry = store.abort(&normal, fault_health()).expect("abort");
+    // Obtain a genuine retry token before the latch exists; `abort(Normal)`
+    // under a latch is a no-op (tested below).
+    let retry = store
+        .abort(&Activation::Normal { generation: gid(2) }, fault_health())
+        .expect("abort");
+    assert_eq!(activation_attempt(&retry), 1);
+    write_boot_marker_with_latch(
+        &store,
+        Some(gid(2)),
+        Some((gid(2), 1)),
+        Some(("crash_loop", spec_identity())),
+    );
     let marker = store.profile_dir().join("state/boot.json");
     let before = std::fs::read(&marker).expect("marker before");
 
@@ -1810,4 +1835,162 @@ fn commit_same_identity_latch_returns_safe_mode_required_and_writes_nothing() {
     let after = std::fs::read(&marker).expect("marker after");
     assert_eq!(before, after, "a refused commit must not mutate boot.json");
     assert_eq!(store.last_good().expect("last good"), Some(gid(2)));
+}
+
+#[test]
+fn abort_normal_under_sticky_latch_returns_safe_mode_without_writes() {
+    let (_root, mut store) = store_with_current(gid(2));
+    write_boot_marker_with_latch(
+        &store,
+        Some(gid(2)),
+        None,
+        Some(("crash_loop", spec_identity())),
+    );
+    let marker = store.profile_dir().join("state/boot.json");
+    let before = std::fs::read(&marker).expect("marker before");
+
+    let got = store
+        .abort(&Activation::Normal { generation: gid(2) }, fault_health())
+        .expect("abort");
+
+    assert!(
+        matches!(
+            got,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                attempts: 0,
+                ..
+            })
+        ),
+        "{got:?}"
+    );
+    let after = std::fs::read(&marker).expect("marker after");
+    assert_eq!(before, after, "abort under a latch must not write");
+    assert!(support::trial_evidence_json(&store).is_none());
+}
+
+#[test]
+fn first_generation_abort_loop_offers_disable_third_party() {
+    // No last_good exists, so the action must be derived from the target
+    // manifest `abort` loads, not from `has_third_party(spec, last_good)`.
+    let (_root, mut store) = installed();
+    let trial = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+    assert!(
+        matches!(trial, Activation::Trial { generation, attempt: 0, .. } if generation == gid(1)),
+        "{trial:?}"
+    );
+
+    let retry = store
+        .abort(&trial, fault_health_plugin("com.example.demo"))
+        .expect("first abort");
+    let safe = store
+        .abort(&retry, fault_health_plugin("com.example.demo"))
+        .expect("second abort");
+
+    let Activation::SafeMode(safe) = safe else {
+        panic!("expected safe mode: {safe:?}");
+    };
+    assert_eq!(safe.reason, SafeModeReason::CrashLoop);
+    assert_eq!(safe.last_good, None);
+    assert!(
+        safe.disabled
+            .iter()
+            .any(|plugin| plugin.id.as_str() == "com.example.demo"),
+        "the auto-quarantined plugin must be listed: {safe:?}"
+    );
+    let action = safe
+        .available_actions
+        .iter()
+        .find(|action| action.action == SafeAction::DisableThirdParty)
+        .expect("DisableThirdParty is present");
+    assert!(
+        action.available,
+        "DisableThirdParty must be available: {action:?}"
+    );
+    assert_eq!(action.unavailable_reason, None);
+}
+
+#[test]
+fn abort_records_last_failure() {
+    let (_root, mut store) = store_with_current(gid(2));
+    let retry = store
+        .abort(
+            &Activation::Normal { generation: gid(2) },
+            fault_health_plugin("com.example.demo"),
+        )
+        .expect("abort");
+    assert_eq!(activation_attempt(&retry), 1);
+
+    let marker = support::read_boot_marker_json(&store).expect("marker");
+    let failure = marker.last_failure.expect("last failure");
+    assert_eq!(failure["code"], "store.activation.health");
+    assert_eq!(failure["attempts"], serde_json::json!(1));
+    assert_eq!(failure["generation"], serde_json::json!(2));
+    assert_eq!(failure["plugin"]["id"], "com.example.demo");
+    assert_eq!(failure["plugin"]["version"], "1.0.0");
+    assert_eq!(failure["detail"], "health check failed");
+}
+
+#[test]
+fn committed_trial_next_boot_is_normal_without_new_generation() {
+    let (_root, mut store) = store_with_trial(gid(2), 0, gid(2));
+    let activation = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+    store.commit(&activation).expect("commit");
+    let generations = count_generations(&store);
+    let marker = store.profile_dir().join("state/boot.json");
+    let before = std::fs::read(&marker).expect("marker before");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("second boot");
+
+    assert_eq!(report.activation, Activation::Normal { generation: gid(2) });
+    assert_eq!(count_generations(&store), generations);
+    assert!(support::trial_evidence_json(&store).is_none());
+    assert_eq!(store.last_good().expect("last good"), Some(gid(2)));
+    let after = std::fs::read(&marker).expect("marker after");
+    assert_eq!(before, after, "an unchanged normal boot must not write");
+}
+
+#[test]
+fn abort_crash_loop_with_corrupt_quarantine_keeps_a_derivable_identity() {
+    let (_root, mut store) = store_with_current(gid(2));
+    std::fs::write(
+        store.profile_dir().join("state/quarantine.json"),
+        b"not json",
+    )
+    .expect("corrupt quarantine");
+
+    let retry = store
+        .abort(
+            &Activation::Normal { generation: gid(2) },
+            fault_health_plugin("com.example.demo"),
+        )
+        .expect("first abort");
+    let safe = store
+        .abort(&retry, fault_health_plugin("com.example.demo"))
+        .expect("second abort");
+    assert!(
+        matches!(
+            safe,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                ..
+            })
+        ),
+        "{safe:?}"
+    );
+
+    let bytes = std::fs::read(store.profile_dir().join("state/boot.json")).expect("marker");
+    let marker: serde_json::Value = serde_json::from_slice(&bytes).expect("marker json");
+    assert!(
+        marker["safe_mode"]["failed_identity"].is_object(),
+        "a derivable target identity must key the latch: {marker}"
+    );
 }
