@@ -145,6 +145,15 @@ red_status = "not-applicable"
 reason = "greenfield: M3 shared capability and path fixtures"
 
 [[test]]
+path = "crates/fastform-conformance/tests/boot_verify.rs"
+sha256 = "70491d12061ecca525bafe52164da81d6beb22245744f24481841cdaa66fcdd3"
+kind = "integration"
+invariant = "boot_verify"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: crash harness driver / boot verify (L3, ignored)"
+
+[[test]]
 path = "crates/fastform-conformance/tests/golden_geometry.rs"
 sha256 = "50b0e4ca58ec028103a53bc91bcdbdc4ecf275b1e2daf0fec277cdcbf8fa77e2"
 kind = "integration"
@@ -161,6 +170,15 @@ invariant = "host_adapter"
 red_commit = ""
 red_status = "not-applicable"
 reason = "tooling: M3 host adapter grammar and lock-to-target e2e"
+
+[[test]]
+path = "crates/fastform-conformance/tests/kill9.rs"
+sha256 = "10869f3b4aade38632417f3ff4fb2baef72e31d7fbaf68833a09c6d5dab18d0c"
+kind = "integration"
+invariant = "kill9"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: crash harness driver / boot verify (L3, ignored)"
 
 [[test]]
 path = "crates/fastform-conformance/tests/locking.rs"
