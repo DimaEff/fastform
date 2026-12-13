@@ -46,50 +46,80 @@ impl From<StoreError> for Failure {
 }
 
 struct Args {
-    root: PathBuf,
-    op: String,
-    failpoint: String,
+    root: Option<PathBuf>,
+    profile: String,
+    op: Option<String>,
+    failpoint: Option<String>,
     host_outcome: String,
     scenario: Option<String>,
+    report: bool,
+    help: bool,
 }
 
 fn parse_args() -> Result<Args, Failure> {
     let mut root = None;
+    let mut profile = String::from("default");
     let mut op = None;
     let mut failpoint = None;
     let mut host_outcome = String::from("success");
     let mut scenario = None;
+    let mut report = false;
+    let mut help = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
-        let value = args
-            .next()
-            .ok_or_else(|| Failure::Usage(format!("{flag} needs a value")))?;
         match flag.as_str() {
-            "--root" => root = Some(PathBuf::from(value)),
-            "--profile" => {
-                if value != "default" {
-                    return Err(Failure::Usage(format!("unsupported profile {value}")));
+            "--help" | "-h" => help = true,
+            "--report" => report = true,
+            "--root" | "--profile" | "--op" | "--failpoint" | "--host-outcome" | "--scenario" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| Failure::Usage(format!("{flag} needs a value")))?;
+                match flag.as_str() {
+                    "--root" => root = Some(PathBuf::from(value)),
+                    "--profile" => profile = value,
+                    "--op" => op = Some(value),
+                    "--failpoint" => failpoint = Some(value),
+                    "--host-outcome" => host_outcome = value,
+                    "--scenario" => scenario = Some(value),
+                    _ => unreachable!("the outer match lists the value flags"),
                 }
             }
-            "--op" => op = Some(value),
-            "--failpoint" => failpoint = Some(value),
-            "--host-outcome" => host_outcome = value,
-            "--scenario" => scenario = Some(value),
             other => return Err(Failure::Usage(format!("unknown argument {other}"))),
         }
     }
+    if profile != "default" {
+        return Err(Failure::Usage(format!("unsupported profile {profile}")));
+    }
     Ok(Args {
-        root: root.ok_or_else(|| Failure::Usage(String::from("--root is required")))?,
-        op: op.ok_or_else(|| Failure::Usage(String::from("--op is required")))?,
-        failpoint: failpoint
-            .ok_or_else(|| Failure::Usage(String::from("--failpoint is required")))?,
+        root,
+        profile,
+        op,
+        failpoint,
         host_outcome,
         scenario,
+        report,
+        help,
     })
 }
 
 fn run() -> Result<(), Failure> {
     let args = parse_args()?;
+    if args.help {
+        write_usage();
+        return Ok(());
+    }
+    let root = args
+        .root
+        .ok_or_else(|| Failure::Usage(String::from("--root is required")))?;
+    if args.report {
+        return write_report(&root, &args.profile);
+    }
+    let op = args
+        .op
+        .ok_or_else(|| Failure::Usage(String::from("--op is required")))?;
+    let failpoint = args
+        .failpoint
+        .ok_or_else(|| Failure::Usage(String::from("--failpoint is required")))?;
     if !matches!(
         args.host_outcome.as_str(),
         "success" | "fail" | "fail-twice"
@@ -101,24 +131,39 @@ fn run() -> Result<(), Failure> {
     }
     let scenario = match args.scenario.as_deref() {
         Some(name) => scenario_by_name(name)?,
-        None => scenario_for(&args.op)?,
+        None => scenario_for(&op)?,
     };
-    let seed = fixtures::seed(&args.root, scenario)?;
+    let seed = fixtures::seed(&root, scenario)?;
     // Arm only after the seed: seeding installs the fixtures and must never
     // block on an install failpoint.
-    if !arm_failpoint(&args.failpoint) {
-        return Err(Failure::Usage(format!(
-            "unknown failpoint {}",
-            args.failpoint
-        )));
+    if !arm_failpoint(&failpoint) {
+        return Err(Failure::Usage(format!("unknown failpoint {failpoint}")));
     }
-    drive(
-        &args.root,
-        &seed,
-        &args.op,
-        args.host_outcome == "fail-twice",
-    )?;
-    Err(Failure::Missed(args.failpoint))
+    drive(&root, &seed, &op, args.host_outcome == "fail-twice")?;
+    Err(Failure::Missed(failpoint))
+}
+
+/// `--report`: renders the durable state without booting or writing.
+fn write_report(root: &Path, profile: &str) -> Result<(), Failure> {
+    let profile = ProfileName::new(profile)?;
+    let store = Store::open_for_report(root, profile)?;
+    let report = store.read_report()?;
+    let text = fastform_store::render_report(&report);
+    let mut stdout = std::io::stdout();
+    let _ = writeln!(stdout, "{text}");
+    let _ = stdout.flush();
+    Ok(())
+}
+
+fn write_usage() {
+    let mut stdout = std::io::stdout();
+    let _ = writeln!(
+        stdout,
+        "usage:\n  fastform-store-crash --root <tmp> --profile default --op <op> \\\n    \
+         --failpoint <point> --host-outcome success|fail|fail-twice [--scenario <name>]\n  \
+         fastform-store-crash --report --root <tmp> [--profile default]"
+    );
+    let _ = stdout.flush();
 }
 
 fn scenario_by_name(name: &str) -> Result<Scenario, Failure> {

@@ -173,7 +173,7 @@ reason = "tooling: M3 host adapter grammar and lock-to-target e2e"
 
 [[test]]
 path = "crates/fastform-conformance/tests/kill9.rs"
-sha256 = "10869f3b4aade38632417f3ff4fb2baef72e31d7fbaf68833a09c6d5dab18d0c"
+sha256 = "ca385ee5f2d41c22ade820e542b36547b74bdedc043f76fdcff81732e295d580"
 kind = "integration"
 invariant = "kill9"
 red_commit = ""
@@ -551,7 +551,7 @@ reason = "greenfield: M3 install and signature"
 
 [[test]]
 path = "crates/fastform-store/src/store.rs"
-sha256 = "23e25b68ab89ea90ad3a6960e2b0e28810e73aa71376e0527e5f4a1451f8571c"
+sha256 = "8317aa90235307dd98f0ee8355fa9ebcff4a4ba03120763ef34f9d1a2747baed"
 kind = "unit"
 invariant = "store"
 red_commit = ""

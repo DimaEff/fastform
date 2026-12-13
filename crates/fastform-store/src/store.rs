@@ -668,7 +668,7 @@ fn io_error(path: &Path, source: io::Error) -> StoreError {
 #[cfg(test)]
 mod tests {
     use super::{BundleInventory, OpenOptions, Store};
-    use crate::{ProfileName, StoreError};
+    use crate::{Activation, ProfileName, SafeMode, SafeModeReason, StoreError, render_report};
 
     fn profile(name: &str) -> ProfileName {
         ProfileName::new(name).expect("valid profile")
@@ -697,6 +697,38 @@ mod tests {
         .expect("write mode");
 
         assert_eq!(store.require_writable(), Ok(()));
+    }
+
+    #[test]
+    fn report_reads_durable_safe_mode_without_booting() {
+        let root = tempfile::tempdir().expect("tempdir");
+        {
+            let mut store = Store::open(
+                root.path(),
+                profile("default"),
+                BundleInventory::empty(),
+                &OpenOptions::default(),
+            )
+            .expect("write mode");
+            store.enter_safe_mode().expect("enter safe mode");
+        }
+        let marker_path = root.path().join("profiles/default/state/boot.json");
+        let before = std::fs::read(&marker_path).expect("marker before report");
+
+        let store = Store::open_for_report(root.path(), profile("default")).expect("report mode");
+        let report = store.read_report().expect("report");
+        assert!(matches!(
+            report.activation,
+            Activation::SafeMode(SafeMode {
+                reason: SafeModeReason::Explicit,
+                ..
+            })
+        ));
+        let text = render_report(&report);
+        assert!(text.contains("Безопасный режим"), "{text}");
+
+        let after = std::fs::read(&marker_path).expect("marker after report");
+        assert_eq!(before, after, "reading a report must not touch state");
     }
 
     #[test]

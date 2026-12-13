@@ -24,7 +24,7 @@ RFC 3339 — только для отображения; все решения �
 
 Входит (2 недели): крейт `fastform-store`; поколения и указатели; durable safe mode и его три
 действия; trial с Retry-token; crash-счётчик; журнал отката; GC с tombstone и fail-closed;
-dev-подпись minisign; provenance из источника; машина failpoint и `kill -9` 30 × 100.
+dev-подпись minisign; provenance из источника; машина failpoint и `kill -9` 30 точек (31N CSV-строк).
 
 Не входит: WASM-рантайм и загрузка плагинов (M6); реальный health check (его выполняет хост,
 store только фиксирует результат); сеть, канал, индекс и его подпись (M6); **любая работа
@@ -2295,7 +2295,16 @@ C-MF-13).
 fastform-store-crash --root <tmp> --profile default --op <op> \
   --failpoint <point> --host-outcome success|fail|fail-twice \
   [--scenario default|trial-one|rollback|quarantine|release|disable|gc]
+
+fastform-store-crash --report --root <tmp> [--profile default]
 ```
+
+`--report` открывает профиль через `Store::open_for_report` (read-only, без
+эксклюзивной блокировки и без boot-мутаций), строит `BootReport` из durable state
+(`Store::read_report`: `boot.json`, указатели, `quarantine.json`, инвентарь) и печатает
+`render_report` через `std::io::Write`. Нечитаемое состояние — ненулевой exit; отсутствие
+маркера при наличии истории рендерится как `SafeMode(CorruptBootMarker)`, пустой профиль —
+`FirstRun`.
 
 Дочерний процесс сеет/открывает store, доходит до точки, пишет в stdout
 `READY <point>\n` через `std::io::Write` (не `println!`, запрещённый `forbidden_api`), и
@@ -2361,9 +2370,16 @@ current=old`, инкрементирует до 2 и возвращает **`Saf
 остаётся evidence, `current` не меняется. Это ожидание объявлено в CSV; «Trial/current
 repaired» здесь неверно (H3/A-v3).
 
-30 точек × 100 итераций. «Old» в `expected` раскрывается в конкретную активацию
-(`Normal{old}` или `Trial{old}`) по seed, но **без нового поколения** при неизменной
-identity; «New» — `Normal{G}`; «Safe(reason)» — законный `Ok(BootReport)`, а не ошибка.
+30 точек; `N` итераций на точку, CSV — `31N` строк (`BeforeCurrentSwap` — `2N`).
+«Old» в `expected` раскрывается в конкретную активацию (`Normal{old}` или `Trial{old}`) по
+seed, но **без нового поколения** при неизменной identity; «New» — `Normal{G}`;
+«Safe(reason)» — законный `Ok(BootReport)`, а не ошибка.
+
+Точки 25/27/29/30 объявляют конкретный финальный recovery-boot: действие меняет
+quarantine/identity, поэтому boot создаёт новое поколение под новым набором
+(`27/29/30` → `Trial(new;0)`, в фикстуре поколение 3) либо восстанавливает записанный
+`trial(to)` после replay журнала (`25` → `Trial(to;1)`). Это ожидаемый исход, а не ошибка:
+таблица фиксирует durable-запись действия, а CSV `expected` несёт конкретную активацию.
 
 ### 10.4 Инварианты после каждого kill
 
@@ -2511,8 +2527,9 @@ point,iteration,outcome,expected,activation,current,last_good,config_unchanged,c
 `point=BeforeCurrentSwap` и `expected=SafeMode(CrashLoop,2)`, поэтому в CSV `31 × N`
 строк, различных ключей — ровно 30, а у `BeforeCurrentSwap` — `2N`. `outcome` совпадает с
 `expected` из таблицы §10.3 и несёт конкретную активацию, а не коарсное «Old»
-(N8/A-v2, H2/A-v3). `trial_attempt` читается из `boot.json` (evidence), а не копируется из
-возвращённой активации. Producer: `mise run store-kill9`. Gate:
+(N8/A-v2, H2/A-v3); для точек 25/27/29/30 это `Trial(to;1)`/`Trial(new;0)` по правилу
+§10.3 (действие изменило quarantine/identity). `trial_attempt` читается из `boot.json`
+(evidence), а не копируется из возвращённой активации. Producer: `mise run store-kill9`. Gate:
 `kill9_csv_one_row_per_point_iteration` — `N` строк для каждой точки и `2N` для
 `BeforeCurrentSwap`.
 
@@ -2730,7 +2747,7 @@ lock, собранный старым писателем, не покроет в
 
 | Пункт `design/43` | Проверка | Критерий |
 |---|---|---|
-| `kill -9` в каждой стадии активации | `mise run store-kill9` | 30 точек × 100 итераций, 100/100 каждая; CSV §10.6; declared outcomes |
+| `kill -9` в каждой стадии активации | `mise run store-kill9` | 30 точек; 100/100 каждая; CSV §10.6 — 31N строк (BeforeCurrentSwap 2N); declared outcomes |
 | Испорченный манифест не активируется | `cargo nextest run -p fastform-store --test corrupt` | испорченное поколение не активируется; активируется last_good; отчёт называет файл и поколение |
 | GC не трогает last-good | `cargo nextest run -p fastform-store --test gc` | артефакт и дерево last-good на месте; promoted generation переживает stale tombstone |
 | Отчёт по сбоям | golden `BootReport` + `fastform-store-crash --report` | есть «что сломалось», «что восстановилось», «что увидел пользователь», «доступные действия»; все поля выводимы из состояния |
@@ -2902,7 +2919,7 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | A-N10 | closed | §4.3 шаг 1: `commit(Normal)` контракт |
 | A-N11 | closed | §4.2 шаг 1: corrupt `boot.json` пишет `failed_identity` |
 | A-H1 | closed | §10.4.8: sticky-latch исключает только durable `pending-change.json`; §6.3: recovery снимает record |
-| A-H2 | closed | §10.6: `30 × N`, re-run 10/11 считается отдельными строками |
+| A-H2 | closed | §10.6: `31N` (30×N обычных + N re-run) |
 | A-H3 | closed | §10.3: re-run объявляет `SafeMode(CrashLoop,2)` и механику двух дочерних процессов |
 | A-H4 | closed | §4.3: `clear_latch` вычисляется до любой записи |
 | A-H5 | closed | §10.3 точка 24 + seed с тремя non-bundled плагинами |
@@ -2942,7 +2959,7 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | C-N13 | closed | §1.2: `BundleInventory` пинит версии/хеши |
 | C-N-A | closed | §5.3 `quarantine()` — journaled kind `quarantine`; §4.3 шаг 0 перепроверяет quarantine перед commit; тесты `quarantine_is_journaled`, `commit_rechecks_quarantine` |
 | C-N-B | closed | §5.3: `disable_third_party` структурно валидирует каждый каталог, нечитаемые помечает broken; тест `disable_third_party_marks_unreadable_generation_broken` |
-| C-N-C | closed | §10.6: `30 × N` (проверено grep) |
+| C-N-C | closed | §10.6: `31N` (проверено grep) |
 | C-N-D | closed | R1/B-R1: `InterfaceRef` — frozen api-тип с `u16` |
 
 ## Приложение E. Adversarial-карта v2.1 → v2.2
@@ -2962,7 +2979,7 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | F8 хост резолвит до journal replay | closed | §6.3/§8.1: `open` потребляет журнал до возврата |
 | F9 failed_identity до auto-quarantine | closed | §4.4 5b: identity после применения карантина |
 | F10 optional vs required | closed | §4.2 6a2: конфликт только required; optional -> skipped |
-| F11/R-счётчики 22 vs 24 | closed | §10.6 `30 × N` |
+| F11/R-счётчики 22 vs 24 | closed | §10.6 `31N` |
 | F13 duplicate quarantine/хеш corrupt | closed | §9.8: дубликат = corrupt; hash синтетического набора |
 | F14 done при `last_good == to` | closed | §6.3: нужны байт-равные снимки |
 | N1 abort auto-quarantine снимал trial | closed | §4.4 5a: внутренний путь без снятия trial; point 28 |
@@ -2979,6 +2996,6 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | R3 disable теряет Builtin-карантин | closed | §5.3/§6.2: `quarantine_after` — union с текущим; `disable_preserves_builtin_quarantine` |
 | R4 auto-quarantine не union | closed | §4.4 5a: union; `auto_quarantine_unions_existing` |
 | R5 required dependent quarantined | closed | §4.2 6a2: required-зависимый -> QuarantineConflict; `required_dependent_of_quarantined_conflicts` |
-| R6 «24, а не 26» | closed | §10.6: 30 × N |
+| R6 «24, а не 26» | closed | §10.6: 31N |
 | R7 нет point decision-write | closed | point 30 `AfterQuarantineDecisionWrite`; `quarantine_decision_write_recovers` |
 | R8 нет теста action-return | closed | §10.5: `action_return_is_quarantine_checked` |

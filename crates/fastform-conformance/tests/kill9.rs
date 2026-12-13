@@ -973,6 +973,52 @@ fn kill9_seed_installs_the_bundle_and_three_community_plugins() {
 }
 
 #[test]
+fn crash_binary_report_renders_durable_safe_mode() {
+    let root = TempDir::new().expect("temp root");
+    fixtures::seed(root.path(), Scenario::Default).expect("seed");
+    {
+        let mut store = open(root.path());
+        store.enter_safe_mode().expect("enter safe mode");
+    }
+    let output = Command::new(crash_binary())
+        .args([
+            "--report",
+            "--root",
+            root.path().to_str().expect("UTF-8 root"),
+        ])
+        .output()
+        .expect("run --report");
+    assert!(
+        output.status.success(),
+        "--report failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Безопасный режим"), "{text}");
+
+    // Unreadable state must exit non-zero, not print a fabricated report.
+    let broken = TempDir::new().expect("temp root");
+    std::fs::create_dir_all(broken.path().join("profiles/default")).expect("profile dir");
+    std::fs::write(
+        broken.path().join("profiles/default/state"),
+        b"not a directory",
+    )
+    .expect("broken state");
+    let output = Command::new(crash_binary())
+        .args([
+            "--report",
+            "--root",
+            broken.path().to_str().expect("UTF-8 root"),
+        ])
+        .output()
+        .expect("run --report on broken root");
+    assert!(
+        !output.status.success(),
+        "--report must fail on unreadable state"
+    );
+}
+
+#[test]
 fn kill9_matrix_covers_all_30_points() {
     assert_eq!(POINTS.len(), 30);
     let ops: BTreeSet<&str> = POINTS.iter().map(|point| point.op).collect();

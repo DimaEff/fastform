@@ -69,7 +69,7 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
   fallback `last_good` применяет текущий quarantine (`QuarantineConflict`, не Normal);
   `open` replay-ит durable journal до возврата (corrupt оставляет `boot`); trial-конфликт
   только по required-плагинам и required-зависимым (optional → skipped); дубликат записей
-  `quarantine.json` = corrupt. Crash-матрица — **30 точек × 100** (точка 30 —
+  `quarantine.json` = corrupt. Crash-матрица — **30 точек; 31N CSV-строк** (BeforeCurrentSwap — 2N; точка 30 —
   `AfterQuarantineDecisionWrite`).
 - `commit` перепроверяет effective required set (прямой карантин и required-зависимые) до
   любой записи; `quarantine` во время Trial снимает trial и ставит
@@ -117,7 +117,7 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
 одновременно. Каждое решение закреплено тестом и записью в отчёте задачи.
 
 1. **Счётчик точек.** Историческое «22» из ранней прозы отменено; зафиксированная спека
-   уже содержит **30 × N**. Точки 25–30 (`AfterRollbackQuarantineWrite`,
+   уже содержит **30 точек; 31N CSV-строк**. Точки 25–30 (`AfterRollbackQuarantineWrite`,
    `AfterReleaseDecisionWrite`, `AfterQuarantineJournalWrite`, `AfterAutoQuarantineWrite`,
    `AfterDisableDecisionWrite`, `AfterQuarantineDecisionWrite`) входят в те же 30, а не
    добавляются сверх CSV. Re-run точки 11 (`BeforeCurrentSwap`) на
@@ -246,7 +246,7 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
 | Работа | Кто |
 |---|---|
 | Код, фикстуры, локальные тесты, `mise run store-*`, отчёты, test-manifest | агент |
-| `kill -9` 30 × 100 на локальном macOS | агент |
+| `kill -9` 30 точек (31N строк) на локальном macOS | агент |
 | Ключ `minisign -G` в `~/.config/fastform/dev/`, установка публичного ключа в trust store | человек |
 | Подтверждение §12.3 (8 пунктов) и подпись M3 | человек |
 | Ревью insta-snapshot `golden_boot_report_safe_mode` | человек в PR |
@@ -287,7 +287,7 @@ crates/fastform-store/
   tests/fixtures/{dev.pub,plugin.minisig,plugin.tar.zst,...}
 
 crates/fastform-conformance/tests/
-  kill9.rs                       # драйвер 30 точек × 100
+  kill9.rs                       # драйвер 30 точек, 31N строк
   boot_verify.rs                 # p50/p95/p99, #[ignore]
   host_adapter.rs                # lock-fixture → TargetSet e2e
 
@@ -3120,6 +3120,10 @@ pub fn seed(root: &Path) -> Result<Seed, StoreError>; // cfg(test/crash-harness)
 `READY <point>\n` через `std::io::Write` и блокируется на stdin. Родитель читает строку,
 `Child::kill()` (SIGKILL), `wait()`, открывает store в том же root и проверяет инварианты
 §10.4. Watchdog 10 с; `kill -9` в любой точке — смерть между durable-записями.
+Режим отчёта: `fastform-store-crash --report --root <tmp> [--profile default]` открывает
+профиль через `Store::open_for_report`, строит `BootReport` из durable state
+(`Store::read_report`, без boot-мутаций) и печатает `render_report` через
+`std::io::Write`; нечитаемое состояние — ненулевой exit. `--help` печатает обе формы.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3213,7 +3217,7 @@ p95_us,p99_us,tree_count,tree_bytes`; бюджет — старт ≤ 400 мс (
 
 Run: `KILL9_POINTS=BeforeTrialWrite,AfterTrialWrite,BeforeCurrentSwap KILL9_ITERATIONS=1 mise run store-kill9` → PASS (smoke).
 Run: `KILL9_ITERATIONS=1 mise run store-kill9` → PASS (30 точек).
-Run: `mise run store-kill9` → PASS (30 × 100).
+Run: `mise run store-kill9` → PASS (30 точек, 31N строк).
 Run: `mise run store-boot-verify` → PASS, CSV записан.
 Run: `cargo run -q -p xtask -- verify --only features` → ok (crash-harness не default).
 Run: `cargo run -q -p xtask -- verify --only forbidden_api` → ok (`READY` через `Write`).
@@ -3222,7 +3226,7 @@ Run: `cargo run -q -p xtask -- verify --only forbidden_api` → ok (`READY` че
 
 ```bash
 git add crates/fastform-store crates/fastform-conformance reports/store mise.toml .config/test-manifest.toml
-git commit -m "test(m3): crash-harness 30 точек × 100 и boot verify" \
+git commit -m "test(m3): crash-harness 30 точек и 31N строк CSV" \
   -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
 ```
 
@@ -3405,7 +3409,7 @@ Run: `mise run verify` → exit 0.
 Run: `mise run verify-l2` → exit 0.
 Run: `mise run test` → PASS.
 Run: `mise run store-tests` → PASS, `reports/store/tests_*.csv`.
-Run: `mise run store-kill9` → 30 × 100, `reports/store/kill9_*.csv`.
+Run: `mise run store-kill9` → 30 точек, 31N строк, `reports/store/kill9_*.csv`.
 Run: `mise run store-boot-verify` → p50/p95/p99, `reports/store/boot_verify_*.csv`.
 Run: `cargo run -q -p xtask -- codegen --check` → ok.
 Run: `cargo run -q -p xtask -- tasks check` → ok.

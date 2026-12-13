@@ -328,6 +328,143 @@ impl Store {
         self.require_writable()?;
         abort(self, activation, fault)
     }
+
+    /// Builds the durable [`BootReport`] without running a boot (`--report`).
+    ///
+    /// Reads `boot.json`, the pointers, `quarantine.json` and the inventory; it
+    /// never writes, so it works on a store opened with
+    /// [`Store::open_for_report`] (`design/47 §5.4`, §13).
+    ///
+    /// A missing or corrupt marker on a profile with history is a durable
+    /// `SafeMode(CorruptBootMarker)` state, not an error. `Err` is reserved for
+    /// unreadable state, which the caller must treat as a failed report.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`] when durable state cannot be read, and the pointer
+    /// errors of [`Self::current`]/[`Self::last_good`].
+    pub fn read_report(&self) -> Result<BootReport, StoreError> {
+        let last_good_pointer = self.last_good()?;
+        let marker = match read_marker(&self.state_dir().join(BOOT_FILE))? {
+            MarkerRead::Present(marker) => marker,
+            MarkerRead::TooNew(_version) => {
+                return self.safe_mode_report(
+                    SafeModeReason::VersionTooNew,
+                    None,
+                    last_good_pointer,
+                    0,
+                );
+            }
+            MarkerRead::Missing | MarkerRead::Corrupt => {
+                if !has_history(self)? {
+                    return Ok(report(
+                        self,
+                        BootInput::Unresolved(Unresolved::NoProfile),
+                        Activation::FirstRun,
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        None,
+                    ));
+                }
+                return self.safe_mode_report(
+                    SafeModeReason::CorruptBootMarker,
+                    None,
+                    last_good_pointer,
+                    0,
+                );
+            }
+        };
+        let last_good = marker.last_good.or(last_good_pointer);
+        let quarantined = self.report_quarantine()?;
+        if let Some(record) = marker.safe_mode {
+            let current = self.current()?;
+            let trial_target = marker.trial.as_ref().map(|trial| trial.target_gen);
+            let failed = crate::safe_mode::failed_generation(
+                record.reason,
+                trial_target,
+                current,
+                last_good,
+            );
+            let disabled = crate::safe_mode::effective_activation(self, current).disabled;
+            let activation = Activation::SafeMode(safe_mode(
+                self,
+                None,
+                record.reason,
+                failed,
+                last_good,
+                disabled,
+                record.attempts,
+            ));
+            return Ok(report(
+                self,
+                BootInput::Unresolved(Unresolved::NoProfile),
+                activation,
+                last_good,
+                Vec::new(),
+                quarantined,
+                Vec::new(),
+                marker.last_failure,
+            ));
+        }
+        let activation = if let Some(trial) = marker.trial {
+            Activation::Trial {
+                generation: trial.target_gen,
+                attempt: trial.attempt,
+                max_attempts: trial.max_attempts,
+                token: TrialToken::mint(),
+            }
+        } else if let Some(generation) = self.current()? {
+            Activation::Normal { generation }
+        } else {
+            Activation::FirstRun
+        };
+        Ok(report(
+            self,
+            BootInput::Unresolved(Unresolved::NoProfile),
+            activation,
+            last_good,
+            Vec::new(),
+            quarantined,
+            Vec::new(),
+            marker.last_failure,
+        ))
+    }
+
+    /// Renders the durable safe-mode state for `read_report`.
+    fn safe_mode_report(
+        &self,
+        reason: SafeModeReason,
+        failed: Option<GenerationId>,
+        last_good: Option<GenerationId>,
+        attempts: u8,
+    ) -> Result<BootReport, StoreError> {
+        let current = self.current()?;
+        let disabled = crate::safe_mode::effective_activation(self, failed.or(current)).disabled;
+        let activation = Activation::SafeMode(safe_mode(
+            self, None, reason, failed, last_good, disabled, attempts,
+        ));
+        Ok(report(
+            self,
+            BootInput::Unresolved(Unresolved::NoProfile),
+            activation,
+            last_good,
+            Vec::new(),
+            self.report_quarantine()?,
+            Vec::new(),
+            None,
+        ))
+    }
+
+    /// The quarantine view for `read_report`; a corrupt file degrades to empty.
+    fn report_quarantine(&self) -> Result<Vec<QuarantineEntry>, StoreError> {
+        match quarantine::read(&self.state_dir()) {
+            Ok(entries) => Ok(entries),
+            Err(StoreError::CorruptState { .. }) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// Validates and performs a commit (`design/47 §4.3`).
