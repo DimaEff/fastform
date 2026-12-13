@@ -47,7 +47,7 @@
   iOS-оболочка (`765aced`), пакет приёмки (`e741bcf`).
 - Числа: bench `push` p99 **34 625 ns** @480 Hz при пороге 800 000 ns
   (N = 10 000, proxy); golden: 7/7 временных дайджестов совпали на
-  aarch64/x86_64/wasm32; **645 тестов** (4 skipped), L1 15/15, L2 27/27.
+  aarch64/x86_64/wasm32; **653 теста** (4 skipped), L1 15/15, L2 27/27.
 - Финальный review M2: 3 Important закрыты `9e140bc` (world-transform
   запекается в вершины; `design/46 §5.2` = фактический `.ffgeom`;
   `MAX_CHANGESET_BYTES`/`counter` проверяются в apply). Scoped re-review:
