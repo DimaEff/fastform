@@ -2146,9 +2146,9 @@ identity; «New» — `Normal{G}`; «Safe(reason)» — законный `Ok(Boo
    `Normal{G}`, без записи нового поколения и без нового trial;
 8. если до kill был **sticky automatic** safe mode и нет durable `pending-change.json`,
    следующий boot обязан остаться `SafeMode` с той же причиной. Исключение — явное
-   действие, начатое до kill: durable журнал rollback/release/disable (§6.3) может снять
-   safe mode; запись об этом обязана быть в журнале, иначе инвариант не ослабляется
-   (H1/A-v3);
+   действие, начатое до kill: **любой** durable `pending-change.json` — `rollback`,
+   `quarantine`, `release`, `disable_third_party` (§6.2/§6.3) — может снять safe mode;
+   запись об этом обязана быть в журнале, иначе инвариант не ослабляется (H1/A-v3);
 9. не оставить `.tmp-*`, staging или trash после `open` (проверяется по каталогам);
 10. для GC: `last_good` и его деревья/артефакты на месте, pins intact, ни один keeper не
     удалён устаревшим tombstone, нет частичного дерева по content address;
