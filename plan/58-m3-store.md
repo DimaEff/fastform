@@ -594,8 +594,9 @@ git commit -m "feat(m3): скелет fastform-store, коды ошибок, id 
   `DisabledPlugin`, `QuarantineEntry`, `QuarantineReason`, `RollbackReport`)
 - Create: `src/bundle.rs` (`BundleEntry`, `BundleInventory` с `new/empty/get`)
 - Create: `tests/support.rs` — локальные serde-структуры и хелперы для integration-тестов:
-  `read_boot_marker_json`/`read_quarantine_json`/`write_partial_journal`/`trial_attempt`,
-  локальные `ChangePhase`/`SafeModeSource`. Они **не** используют `pub(crate)` и не
+  `read_boot_marker_json`/`read_quarantine_json`/`read_journal_json`/
+  `write_partial_journal`/`write_partial_journal_with_current`/`trial_attempt_json`/
+  `trial_evidence_json`, локальные `ChangePhase`/`SafeModeSource`. Они **не** используют `pub(crate)` и не
   расширяют публичный API; имена `read_boot_marker`/`read_quarantine` в тестах — это
   эти локальные функции.
 - Modify: `src/lib.rs` (re-exports)
@@ -1765,7 +1766,7 @@ impl Store {
 **Counter fixtures (C3 — обязательная арифметика).** `MAX_ATTEMPTS = 2`; `boot`, нашедший
 trial, поднимает `attempt` на 1 *до* возврата `Trial`. Поэтому:
 
-- Retry-тесты (`abort_twice_same_attempt_is_noop`, `abort_counter_advances_exactly_once`)
+- Retry-тесты (`abort_twice_same_attempt_is_noop`, `kill_at_abort_counter_advances_exactly_once`)
   стартуют с `Activation::Normal{current}` и вызывают `abort` **без** предварительного
   recovery-boot: первый abort создаёт trial attempt=0 и возвращает `Retry{attempt=1}`;
 - commit-тесты (`commit_after_trial_is_idempotent_and_sets_last_good`,
@@ -1827,20 +1828,20 @@ fn commit_after_trial_is_idempotent_and_sets_last_good() {
 
 #[test]
 fn abort_builtin_failure_not_auto_quarantined() {
-    let mut store = store_with_trial(bundle_generation(), attempt: 0, current: bundle_generation());
-    let trial = store.boot(&boot_options(), BootInput::Resolved(&bundle_spec())).unwrap().activation;
-    let _ = store.abort(&trial, fault_health_plugin("com.android.builtin")).unwrap();
-    let _ = store.abort(&trial, fault_health_plugin("com.android.builtin")).unwrap();
-    assert!(read_quarantine(&store).is_empty());
+    let mut store = store_with_current(bundle_generation());
+    let normal = Activation::Normal { generation: bundle_generation() };
+    let retry = store.abort(&normal, fault_health_plugin("com.android.builtin")).unwrap();
+    let _ = store.abort(&retry, fault_health_plugin("com.android.builtin")).unwrap();
+    assert!(read_quarantine_json(&store).is_empty());
     assert!(matches!(store.boot(&boot_options(), BootInput::Resolved(&bundle_spec())).unwrap().activation,
                      Activation::SafeMode(SafeMode { reason: SafeModeReason::CrashLoop, .. })));
 }
 
 #[test]
 fn abort_auto_quarantine_keeps_trial_evidence() {
-    let mut store = store_with_trial(gen(2), attempt: 0, current: gen(2));
-    let trial = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap().activation;
-    let retry = store.abort(&trial, fault_health_plugin("com.example.thirdparty")).unwrap();
+    let mut store = store_with_current(gen(2));
+    let normal = Activation::Normal { generation: gen(2) };
+    let retry = store.abort(&normal, fault_health_plugin("com.example.thirdparty")).unwrap();
     let safe = store.abort(&retry, fault_health_plugin("com.example.thirdparty")).unwrap();
     assert!(matches!(safe, Activation::SafeMode(SafeMode { reason: SafeModeReason::CrashLoop, attempts: 2, .. })));
     assert_eq!(trial_attempt_json(&store).unwrap(), 2); // trial остаётся evidence
@@ -1915,7 +1916,7 @@ fn two_in_process_failures_reach_safe_mode() {
 }
 
 #[test]
-fn abort_counter_advances_exactly_once() {
+fn kill_at_abort_counter_advances_exactly_once() {
     // Kill-версия — точка 14 crash-harness; здесь проверяется ровно +1 на abort.
     let mut store = store_with_current(gen(2));
     let normal = Activation::Normal { generation: gen(2) };
@@ -3272,6 +3273,7 @@ fn purge_is_unsupported() {
     // операции в публичной поверхности; acceptance-строка помечается deviation.
     let api = cargo_public_api("fastform-store");
     assert!(!api.contains("purge"));
+    assert!(!api.contains("restore_data")); // §6.1/B-#12: операции нет в M3
 }
 
 #[test]
@@ -3324,7 +3326,7 @@ git commit -m "chore(m3): test-manifest, red-check и CSV отчётов store" 
 ### Task 16: пакет M3 — `plan/milestones/M3.md`, задачи, отчёт, подпись
 
 **Files:**
-- Create: `plan/milestones/M3.md` (`status: review`, 17 задач, поля подписи)
+- Create: `plan/milestones/M3.md` (`status: review`, 18 задач, поля подписи)
 - Create: `tasks/T-0020.md` … `tasks/T-0036.md` — по одной на Task 0–16
 - Create: `xtask/tests/milestone_m3.rs`
 - Create: `.superpowers/sdd/58-m3-store/report.md`
@@ -3343,7 +3345,7 @@ git commit -m "chore(m3): test-manifest, red-check и CSV отчётов store" 
 #[test]
 fn m3_milestone_lists_every_task_and_every_link_resolves() {
     let m = read_milestone("plan/milestones/M3.md");
-    assert_eq!(m.task_rows().len(), 17);
+    assert_eq!(m.task_rows().len(), 18);
     for row in m.task_rows() {
         assert!(Path::new(&format!("tasks/{}.md", row.id)).exists(), "{}", row.id);
     }
@@ -3392,11 +3394,13 @@ Run: `cargo run -q -p xtask -- agents check` → ok.
 
 - [ ] **Step 5: Tasks, report, review**
 
-Создать `T-0020…T-0036` (`milestone: M3`; задачи 0–15 — `done` с отчётами, T-0036 —
+Создать `T-0020…T-0037` (`milestone: M3`; задачи 0–16 — `done` с отчётами, T-0037 —
 `review` до подписи; `depends_on`, `touches`, `acceptance`), пересобрать `tasks/index.md`,
 написать `report.md`: обещано/сделано, числа из CSV, контракты и решения, риски, следующий
-шаг. Числа — только «порог / факт / вердикт» со ссылкой на CSV и N. Свежий ревьюер + V2;
-дефекты — один фикс-раунд, scoped re-review.
+шаг. `report.md` фиксирует отклонения `purge_is_unsupported` и отсутствие `restore_data`
+(нет CLI/операции в M3) с полем `approved_by` человека. Числа — только «порог / факт /
+вердикт» со ссылкой на CSV и N. Свежий ревьюер + V2; дефекты — один фикс-раунд, scoped
+re-review.
 
 - [ ] **Step 6: Verify the package gates**
 
@@ -3471,7 +3475,7 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
     assert!(!recovered_contains(&again, RecoveryKind::LastGoodDemoted));
 }
 #[test] fn open_for_report_refuses_mutators() {
-    let store = Store::open_for_report(root_path(), profile("default")).unwrap();
+    let mut store = Store::open_for_report(root_path(), profile("default")).unwrap();
     assert!(matches!(store.enter_safe_mode(), Err(StoreError::Unsupported { .. } | StoreError::Invariant { .. })));
 }
 #[test] fn missing_dir_fsync_is_a_warning() {
@@ -3491,10 +3495,8 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
         assert_no_tree_or_artifact_removed(&store);
     }
 }
-#[test] fn restore_data_is_unsupported() {
-    // Публичного restore_data нет (§6.1/B-#12); проверяем отсутствие в public-api.
-    assert!(!cargo_public_api("fastform-store").contains("restore_data"));
-}
+// restore_data проверяется в Task 15 (`purge_is_unsupported`): в M3 нет
+// публичной операции restore_data (§6.1/B-#12), это фиксируется в public-api snapshot.
 #[test] fn lock_only_change_creates_reason_lock() {
     let mut store = store_with_current(gen(1));
     let spec = same_target_new_lock_hash();
@@ -3510,7 +3512,7 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
     assert_eq!(action.unavailable_reason, Some(ActionUnavailable::NoThirdParty));
 }
 #[test] fn state_file_limits() {
-    for bad in [store_with_oversized_config(), store_with_oversized_lock(),
+    for mut bad in [store_with_oversized_config(), store_with_oversized_lock(),
                 store_with_oversized_generation_toml(), store_with_oversized_state()] {
         assert!(matches!(bad.boot(&boot_options(), BootInput::Resolved(&spec())),
                          Ok(r) if matches!(r.activation, Activation::SafeMode(_))));
@@ -3533,11 +3535,8 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
     assert!(matches!(extract_fixture("fifo.tar.zst"),
                      Err(StoreError::InvalidArchive { .. })));
 }
-#[test] fn boot_json_roundtrip() {
-    let marker = boot_marker_fixture();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&serde_json::to_string(&marker).unwrap()).unwrap(),
-               serde_json::to_value(&marker).unwrap());
-}
+// boot_json_roundtrip — inline-тест в src/boot.rs (BootMarker pub(crate), §1.5):
+// serde_json::to_string/from_str сохраняют все поля маркера.
 #[test] fn gc_keep_never_below_last_good() {
     let mut store = store_with_gc_pressure();
     let report = store.gc(&gc_options()).unwrap();
@@ -3545,11 +3544,15 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
 }
 #[test] fn quarantine_current_after_exact() {
     let mut store = store_with_trial_and_conflicting_last_good(gen(2));
-    let out = store.quarantine(Some(&spec()), &plugin_id("com.example.thirdparty"),
-                               version("1.0.0"), QuarantineReason::Manual).unwrap();
-    let journal = read_journal_json(&store);
-    assert_eq!(journal.current_after, None); // конфликтный last_good не записан
-    assert!(matches!(out.activation, Some(Activation::SafeMode(_))));
+    // Журнал после завершённого действия удалён, поэтому проверяем recovery
+    // незавершённого decision_written с current_after:null (точки 27/30).
+    write_partial_journal_with_current(&store, ChangeKind::Quarantine,
+        ChangePhase::DecisionWritten, Some(plugin_ref("com.example.thirdparty", "1.0.0")),
+        None);
+    let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
+    assert!(matches!(report.activation,
+        Activation::SafeMode(SafeMode { reason: SafeModeReason::QuarantineConflict, .. })));
+    assert_eq!(store.current().unwrap(), None); // current_after:null применён
 }
 #[test] fn rollback_plan_touches_no_data() {
     let plan = store_with_generations(2).rollback_plan(RollbackTarget::LastGood, None).unwrap();
@@ -3633,7 +3636,7 @@ Task 6 — `fallback_last_good_applies_current_quarantine`,
 `broken_trial_fallback_applies_current_quarantine`, `trial_conflict_only_required_plugins`,
 `commit_rechecks_quarantine`, `trial_recovery_applies_current_quarantine`
 (Critical C-N1), `attempt_255_enters_safe_mode`, `abort_twice_same_attempt_is_noop`,
-`two_in_process_failures_reach_safe_mode`, `abort_counter_advances_exactly_once`,
+`two_in_process_failures_reach_safe_mode`, `kill_at_abort_counter_advances_exactly_once`,
 `abort_normal_twice_does_not_reset_counter`, `abort_normal_with_existing_trial_is_noop`;
 Task 8 — `safe_mode_explicit_boot_does_not_write`, `enter_safe_mode_writes_and_clears_trial`,
 `golden_boot_report_safe_mode`; Task 9 — `rollback_plan_rejects_stale_quarantine_hash`,
