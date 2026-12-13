@@ -2497,7 +2497,7 @@ fn release_during_trial_preserves_trial_across_kill() {
     write_partial_journal(&store, ChangeKind::Release, ChangePhase::DecisionWritten,
                           None, None, Some(plugin_ref("com.example.a", "1.0.0")));
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
-    assert!(read_boot_marker_json(&store).trial.is_some()); // trial сохранён
+    assert!(read_boot_marker_json(&store).unwrap().trial.is_some()); // trial сохранён
     assert!(matches!(report.activation, Activation::Trial { attempt: 1, .. }));
     assert_journal_absent(&store);
 }
