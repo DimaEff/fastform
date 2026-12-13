@@ -1290,7 +1290,9 @@ effective-поколения>}` и снимает trial, поэтому след
 `enter_safe_mode_latches_the_next_plain_boot`,
 `enter_safe_mode_on_fresh_root_latches_resolved_boot`,
 `enter_safe_mode_replaces_an_existing_record`,
-`explicit_action_clear_latch_removes_the_record`.
+`explicit_action_clear_latch_removes_the_record`,
+`optional_unavailable_plugin_does_not_release_explicit_latch`,
+`commit_of_another_identity_clears_the_sticky_latch`.
 `SafeModeRecord` остаётся на диске, пока его не снимет:
 
 - успешный `commit` поколения с identity, отличной от `failed_identity`
@@ -2429,6 +2431,8 @@ fallback). Набор:
 `enter_safe_mode_on_fresh_root_latches_resolved_boot`,
 `enter_safe_mode_replaces_an_existing_record`,
 `explicit_action_clear_latch_removes_the_record`,
+`optional_unavailable_plugin_does_not_release_explicit_latch`,
+`commit_of_another_identity_clears_the_sticky_latch`,
 `parseable_broken_returns_safe_mode_variants`, `release_journal_payload_recovers`,
 `rollback_journal_payload_restores_quarantine_after`,
 `quarantine_is_journaled`,
