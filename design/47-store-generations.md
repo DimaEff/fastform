@@ -957,13 +957,14 @@ commit(activation):
      иначе Conflict/Invariant.
   2. прочитать durable boot.json; require trial.target == target.
   3. require current == target (assertion; swap уже сделан boot/abort-путём).
-  4. durable boot.json: trial=None, last_good=target,
-     safe_mode=None только если identity(target) != safe_mode.failed_identity;
-     если совпала — SafeModeRequired (sticky-latch не снимается тем же identity),
+  4. сначала вычислить clear_latch = (identity(target) != safe_mode.failed_identity).
+     Если safe_mode есть и !clear_latch -> вернуть SafeModeRequired, **ничего не записывать**
+     (иначе отклонённый commit уже мутирует marker; H4/A-v3).
+  5. durable boot.json: trial=None, last_good=target, safe_mode=None (latch снят по п.4),
      last_failure=None, boot_nonce=новый.
-  5. durable last-good pointer = target (temp + fsync + rename + fsync профиля).
-  6. если pending-change.json указывает на target — удалить журнал durable.
-  7. вернуть Ok.
+  6. durable last-good pointer = target (temp + fsync + rename + fsync профиля).
+  7. если pending-change.json указывает на target — удалить журнал durable.
+  8. вернуть Ok.
 ```
 
 `commit` не пишет `config.toml`/`lock.toml`, не пересчитывает target и не создаёт поколение.
@@ -1544,6 +1545,10 @@ recovery. Списки ограничены 4096 записями, журнал 
   (идемпотентно), проверить byte-hash, durable swap `current=to`, durable
   `trial{Rollback{to}}` (если ещё нет), затем продолжить обычный trial recovery. Никогда не
   возникает «новый config + старый lock»/`LockStale`: оба снимка из одного поколения.
+  Journal recovery — явное действие, поэтому снимает safe-mode record, но только по
+  завершении записанного действия и только если rollback не требует ещё одного
+  подтверждения; это исключение из инварианта §10.4.8 не ослабляет sticky-latch для
+  boot-путей без журнала (H1/A-v3).
 - `release`/`disable_third_party` и `phase != done`: записать `quarantine_after` из журнала
   (не пересчитывать заново и не начинать с пустой карты), снять trial, снять safe mode,
   `phase=done`. Если `quarantine_after` отсутствует/невалиден — `SafeMode(CorruptJournal)`,
@@ -2035,8 +2040,9 @@ C-MF-13).
 
 - `failpoint::hit(FailPoint)` в точках §10.3; без feature — no-op;
 - `FixedClock`, `BundleInventory` из фикстуры, `SignaturePolicy::AcceptAll` (только fixture);
-- `fixtures::seed(root)` — детерминированный мир: bundle-плагин, один community-плагин из
-  `tests/fixtures/plugin.tar.zst`, baseline-поколение. Архив и подпись закоммичены;
+- `fixtures::seed(root)` — детерминированный мир: bundle-плагин, три community-плагина из
+  `tests/fixtures/plugin.tar.zst` (разные id/версии, чтобы release одного проверял, что
+  остальные остаются quarantined), baseline-поколение. Архив и подпись закоммичены;
   приватного ключа в репозитории нет. Seed доступен и L2-тестам через
   `cfg(any(test, feature = "crash-harness"))` (B-#13).
 
@@ -2093,13 +2099,16 @@ root заново.
 | 21 | rollback | `AfterRollbackConfigRestore` | журнал завершает restore, Trial(to), commit Ok |
 | 22 | rollback | `AfterRollbackLockRestore` | журнал завершает trial/swap, Trial(to), commit Ok |
 | 23 | rollback | `AfterRollbackTrialWrite` | Trial(to), current repaired, commit Ok |
-| 24 | release | `AfterReleaseJournalWrite` | журнал пишет `quarantine_after`; снят ровно запрошенный, остальные quarantined; safe mode снят |
+| 24 | release | `AfterReleaseJournalWrite` | журнал пишет `quarantine_after`; recovery возвращает `Trial`/`Normal` по seed, `commit` — `Ok`; снят ровно запрошенный `(id, version)`, минимум двое других остаются quarantined (seed с тремя non-bundled); safe mode снят только явным действием |
 
 22–24 добавлены по N6/N10 (A/C-v2): журнал отката идемпотентен, но kill между фазами должен
 иметь точку, а release без payload не восстановим. Точки 10/11 дополнительно прогоняются
-с `--op boot --failpoint BeforeCurrentSwap` на состоянии `trial(G), current=old` — это
-проверяет recovery-boot, который сам убит между записью attempt и swap (N7/A-v2), без
-отдельной строки в матрице.
+с `--op boot --failpoint BeforeCurrentSwap` на состоянии `trial(G, attempt=0), current=old`:
+первый дочерний процесс доходит до точки, родитель его убивает; recovery-boot пишет
+`attempt=1` и сам убивается до swap. Второй recovery-boot видит `trial(G, attempt=1),
+current=old`, инкрементирует до 2 и возвращает **`SafeMode(CrashLoop, attempts=2)`**, trial
+остаётся evidence, `current` не меняется. Это ожидание объявлено в CSV; «Trial/current
+repaired» здесь неверно (H3/A-v3).
 
 24 точки × 100 итераций. «Old» в `expected` раскрывается в конкретную активацию
 (`Normal{old}` или `Trial{old}`) по seed, но **без нового поколения** при неизменной
@@ -2118,8 +2127,11 @@ identity; «New» — `Normal{G}`; «Safe(reason)» — законный `Ok(Boo
 6. пройти §3.5 для `last_good` и всех `enabled` плагинов;
 7. если recovery вернул `Trial` — `commit` обязан быть `Ok`, а следующий boot —
    `Normal{G}`, без записи нового поколения и без нового trial;
-8. если до kill был safe mode — следующий boot обязан остаться `SafeMode` с той же
-   причиной;
+8. если до kill был **sticky automatic** safe mode и нет durable `pending-change.json`,
+   следующий boot обязан остаться `SafeMode` с той же причиной. Исключение — явное
+   действие, начатое до kill: durable журнал rollback/release/disable (§6.3) может снять
+   safe mode; запись об этом обязана быть в журнале, иначе инвариант не ослабляется
+   (H1/A-v3);
 9. не оставить `.tmp-*`, staging или trash после `open` (проверяется по каталогам);
 10. для GC: `last_good` и его деревья/артефакты на месте, pins intact, ни один keeper не
     удалён устаревшим tombstone, нет частичного дерева по content address;
@@ -2213,9 +2225,11 @@ point,iteration,outcome,expected,activation,current,last_good,config_unchanged,c
 
 `next_boot`/`next_boot_new_generation` доказывают инвариант §10.4.7 (второй boot —
 `Normal{G}` без нового поколения), `safe_mode_reason`/`trial_attempt` — совпадение
-`SafeMode.attempts` и trial evidence (N5/A-v2). Ровно `22 × N` строк, по `N` на точку;
-`outcome` совпадает с `expected` из таблицы §10.3 и несёт конкретную активацию, а не
-коарсное «Old» (N8/A-v2). Producer: `mise run store-kill9`. Gate:
+`SafeMode.attempts` и trial evidence (N5/A-v2). Ровно `24 × N` строк, по `N` на точку;
+re-run точек 10/11 с `BeforeCurrentSwap` даёт отдельные строки с `point=boot/BeforeCurrentSwap`
+и тем же `expected=SafeMode(CrashLoop,2)`, поэтому счётчик — 24, а не 26. `outcome`
+совпадает с `expected` из таблицы §10.3 и несёт конкретную активацию, а не коарсное «Old»
+(N8/A-v2, H2/A-v3). Producer: `mise run store-kill9`. Gate:
 `kill9_csv_one_row_per_point_iteration`.
 
 `reports/store/boot_verify_aarch64-apple-darwin.csv`:
@@ -2599,6 +2613,11 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | A-N9 | closed | §4.4: повторный `abort(Normal)` — no-op |
 | A-N10 | closed | §4.3 шаг 1: `commit(Normal)` контракт |
 | A-N11 | closed | §4.2 шаг 1: corrupt `boot.json` пишет `failed_identity` |
+| A-H1 | closed | §10.4.8: sticky-latch исключает только durable `pending-change.json`; §6.3: recovery снимает record |
+| A-H2 | closed | §10.6: `24 × N`, re-run 10/11 считается отдельными строками |
+| A-H3 | closed | §10.3: re-run объявляет `SafeMode(CrashLoop,2)` и механику двух дочерних процессов |
+| A-H4 | closed | §4.3: `clear_latch` вычисляется до любой записи |
+| A-H5 | closed | §10.3 точка 24 + seed с тремя non-bundled плагинами |
 
 ### D.2 Суд B (API), v2
 
