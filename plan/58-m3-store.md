@@ -23,12 +23,12 @@ provenance из источника, диагностика; crash-harness `kill 
 (декодер, без C), `minisign-verify 0.2`; dev `proptest 1`, `tempfile 3`. Feature
 `crash-harness` — не default. Все сборки `--locked`, `Cargo.lock` коммитится.
 
-**Spec:** `design/47-store-generations.md` — **v2.1 + Appendix E**, коммит `8473406`,
-SHA-256 `4b54eee970fd2d2bb5aeaa6bc8c0e484e1bd0f0db57d1e44c719447f31d95a2b`
-(2886 строк). Спека — авторитет; при расхождении плана и спеки побеждает спека, кроме
+**Spec:** `design/47-store-generations.md` — **v2.1 + Appendix E**, коммит `b39b5b9`,
+SHA-256 `b1c999bbdf9174e715a2d8c6f1bcdd6dc41a1c83bbc04cd39c773db0925dec03`
+(2888 строк). Спека — авторитет; при расхождении плана и спеки побеждает спека, кроме
 явных решений в разделе «Решённые противоречия»: они фиксируют трактовку.
 
-**Base:** `8473406` (`docs(m3): disable снимает trial детерминированно`). Предшественник M2 подписан:
+**Base:** `b39b5b9` (`docs(m3): приоритет trial в release`). Предшественник M2 подписан:
 `plan/milestones/M2.md` — `status: signed`, iPad-демо проверено, `.ffgeom` не подписаны и
 M3 не блокируют. M3 не начинает `design/46`-код и не меняет M2 golden.
 
