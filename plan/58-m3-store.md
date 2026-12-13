@@ -596,7 +596,10 @@ git commit -m "feat(m3): скелет fastform-store, коды ошибок, id 
 - Create: `tests/support.rs` — локальные serde-структуры и хелперы для integration-тестов:
   `read_boot_marker_json`/`read_quarantine_json`/`read_journal_json`/
   `write_partial_journal`/`write_partial_journal_with_current`/`trial_attempt_json`/
-  `trial_evidence_json`, локальные `ChangePhase`/`SafeModeSource`. Они **не** используют `pub(crate)` и не
+  `trial_evidence_json`, локальные `ChangePhase`/`SafeModeSource`.
+  `write_partial_journal_with_current` пишет `trial_cancelled=true`, `current_after` из
+  аргумента и полный `quarantine_after` (для kind `quarantine` — текущий набор плюс
+  запись). Они **не** используют `pub(crate)` и не
   расширяют публичный API; имена `read_boot_marker`/`read_quarantine` в тестах — это
   эти локальные функции.
 - Modify: `src/lib.rs` (re-exports)
@@ -3394,7 +3397,7 @@ Run: `cargo run -q -p xtask -- agents check` → ok.
 
 - [ ] **Step 5: Tasks, report, review**
 
-Создать `T-0020…T-0037` (`milestone: M3`; задачи 0–16 — `done` с отчётами, T-0037 —
+Создать `T-0020…T-0037` (`milestone: M3`; задачи 0, 1, 1b, 2–16 — `done` с отчётами, T-0037 —
 `review` до подписи; `depends_on`, `touches`, `acceptance`), пересобрать `tasks/index.md`,
 написать `report.md`: обещано/сделано, числа из CSV, контракты и решения, риски, следующий
 шаг. `report.md` фиксирует отклонения `purge_is_unsupported` и отсутствие `restore_data`
@@ -3437,7 +3440,7 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
 | corrupt `pending-change.json` | 7 | `corrupt_journal_enters_safe_mode` |
 | `FormatTooNew` на boot | 7 | `manifest_schema_2_rejected_at_boot` → broken + `SafeMode(NoUsableGeneration)`; `VersionTooNew` остаётся только для boot_version |
 | GC fail-closed `gc/identities/meta/quarantine` | 11 | `gc_corrupt_truth_files_fail_closed` |
-| `--restore-data` | 11 | `restore_data_is_unsupported` |
+| `--restore-data` | 15 | public-api: нет `restore_data` (Task 15, `purge_is_unsupported`) |
 | `reason=lock` | 6 | `lock_only_change_creates_reason_lock` |
 | `NoThirdParty`/`available=false` | 10 | `disable_without_third_party_is_unavailable` |
 | лимиты §2.3 вне архива | 3/6 | `state_file_limits`, `plugin_count_limit`, `interface_capability_limits` |
@@ -3445,11 +3448,12 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
 | setuid/FIFO/socket | 2 | `special_file_modes_rejected` |
 | report CSV gate body | 15 | `kill9_csv_one_row_per_point_iteration` |
 | `TargetSet` API | 3 | тесты используют `Vec<GenerationPlugin>` + публичные функции, не поля |
-| property: `boot.json` roundtrip | 7 | `boot_json_roundtrip` |
+| property: `boot.json` roundtrip | 6 (inline `src/boot.rs`) | `boot_json_roundtrip` |
 | property: GC keep ≥ last_good | 11 | `gc_keep_never_below_last_good` |
 | property: rollback не трогает `data/` | 9 | `rollback_plan_touches_no_data` |
 
-Тела этих тестов (в Step 1 соответствующей задачи; helper'ы — из `tests/support.rs`):
+Тела этих тестов принадлежат **Step 1 указанной в таблице задачи** (здесь сведены для
+ревью; при реализации вставляются в её набор тестов). Helper'ы — из `tests/support.rs`:
 
 ```rust
 #[test] fn boot_version_too_new_enters_safe_mode() {
