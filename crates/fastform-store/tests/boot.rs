@@ -172,10 +172,7 @@ fn seed_generation(
     plugins: &[GenerationPlugin],
     quarantine: &[QuarantineEntry],
 ) {
-    let dir = store
-        .root()
-        .join("profiles/default/generations")
-        .join(id.to_string());
+    let dir = store.profile_dir().join("generations").join(id.to_string());
     std::fs::create_dir_all(&dir).expect("generation dir");
     let manifest = GenerationManifest {
         gen_version: 1,
@@ -202,19 +199,13 @@ fn seed_generation(
 }
 
 fn write_current(store: &Store, id: GenerationId) {
-    std::fs::write(
-        store.root().join("profiles/default/current"),
-        format!("{id}\n"),
-    )
-    .expect("current pointer");
+    std::fs::write(store.profile_dir().join("current"), format!("{id}\n"))
+        .expect("current pointer");
 }
 
 fn write_last_good(store: &Store, id: GenerationId) {
-    std::fs::write(
-        store.root().join("profiles/default/last-good"),
-        format!("{id}\n"),
-    )
-    .expect("last-good pointer");
+    std::fs::write(store.profile_dir().join("last-good"), format!("{id}\n"))
+        .expect("last-good pointer");
 }
 
 fn write_boot_marker(store: &Store, last_good: Option<GenerationId>) {
@@ -226,7 +217,7 @@ fn write_boot_marker(store: &Store, last_good: Option<GenerationId>) {
         "last_failure": null
     });
     std::fs::write(
-        store.root().join("profiles/default/state/boot.json"),
+        store.profile_dir().join("state/boot.json"),
         serde_json::to_vec(&marker).expect("marker json"),
     )
     .expect("boot marker");
@@ -253,7 +244,7 @@ fn write_boot_marker_with_trial(
         "last_failure": null
     });
     std::fs::write(
-        store.root().join("profiles/default/state/boot.json"),
+        store.profile_dir().join("state/boot.json"),
         serde_json::to_vec(&marker).expect("marker json"),
     )
     .expect("boot marker");
@@ -261,12 +252,12 @@ fn write_boot_marker_with_trial(
 
 fn write_live_snapshot(store: &Store, spec: &GenerationSpec) {
     std::fs::write(
-        store.root().join("profiles/default/config.toml"),
+        store.profile_dir().join("config.toml"),
         &spec.snapshot.config_toml,
     )
     .expect("live config");
     std::fs::write(
-        store.root().join("profiles/default/lock.toml"),
+        store.profile_dir().join("lock.toml"),
         &spec.snapshot.lock_toml,
     )
     .expect("live lock");
@@ -286,28 +277,37 @@ fn write_quarantine(store: &Store, entries: &[(&str, &str)]) {
         })
         .collect();
     std::fs::write(
-        store.root().join("profiles/default/state/quarantine.json"),
+        store.profile_dir().join("state/quarantine.json"),
         serde_json::to_vec(&records).expect("quarantine json"),
     )
     .expect("quarantine");
 }
 
 fn mark_broken(store: &Store, id: GenerationId) {
-    let broken = store.root().join("profiles/default/state/broken");
+    let broken = store.profile_dir().join("state/broken");
     std::fs::create_dir_all(&broken).expect("broken dir");
     std::fs::write(broken.join(format!("{id}.json")), b"{}").expect("broken marker");
 }
 
 fn is_broken(store: &Store, id: GenerationId) -> bool {
     store
-        .root()
-        .join("profiles/default/state/broken")
+        .profile_dir()
+        .join("state/broken")
         .join(format!("{id}.json"))
         .exists()
 }
 
+fn cache_dir(store: &Store) -> std::path::PathBuf {
+    store
+        .profile_dir()
+        .parent()
+        .and_then(Path::parent)
+        .expect("store root above profiles")
+        .join("store")
+}
+
 fn count_generations(store: &Store) -> usize {
-    std::fs::read_dir(store.root().join("profiles/default/generations"))
+    std::fs::read_dir(store.profile_dir().join("generations"))
         .expect("generations")
         .count()
 }
@@ -390,8 +390,8 @@ fn corrupt_generation_toml_falls_back_to_last_good() {
     write_boot_marker(&store, Some(gid(1)));
     std::fs::write(
         store
-            .root()
-            .join("profiles/default/generations/000002/generation.toml"),
+            .profile_dir()
+            .join("generations/000002/generation.toml"),
         b"not toml",
     )
     .expect("corrupt generation");
@@ -419,8 +419,8 @@ fn corrupt_current_with_new_spec_creates_new_generation() {
     write_boot_marker(&store, Some(gid(1)));
     std::fs::write(
         store
-            .root()
-            .join("profiles/default/generations/000002/generation.toml"),
+            .profile_dir()
+            .join("generations/000002/generation.toml"),
         b"not toml",
     )
     .expect("corrupt generation");
@@ -605,7 +605,7 @@ fn partial_tree_with_valid_artifact_reextracts_and_activates() {
 #[test]
 fn missing_store_reinstall_artifact_reactivates_same_generation() {
     let (_root, mut store) = installed();
-    std::fs::remove_dir_all(store.root().join("store")).expect("remove store");
+    std::fs::remove_dir_all(cache_dir(&store)).expect("remove store");
 
     let report = store
         .boot(&boot_options(), BootInput::Resolved(&spec()))
@@ -678,8 +678,8 @@ fn fallback_last_good_applies_current_quarantine() {
     write_boot_marker(&store, Some(gid(1)));
     std::fs::write(
         store
-            .root()
-            .join("profiles/default/generations/000002/generation.toml"),
+            .profile_dir()
+            .join("generations/000002/generation.toml"),
         b"not toml",
     )
     .expect("corrupt generation");
@@ -731,7 +731,7 @@ fn quarantine_corrupt_fails_closed() {
     write_last_good(&store, gid(1));
     write_boot_marker(&store, Some(gid(1)));
     std::fs::write(
-        store.root().join("profiles/default/state/quarantine.json"),
+        store.profile_dir().join("state/quarantine.json"),
         b"not json",
     )
     .expect("corrupt quarantine");
@@ -856,8 +856,8 @@ fn broken_last_good_is_demoted_before_fallback() {
     write_boot_marker(&store, Some(gid(1)));
     std::fs::write(
         store
-            .root()
-            .join("profiles/default/generations/000002/generation.toml"),
+            .profile_dir()
+            .join("generations/000002/generation.toml"),
         b"not toml",
     )
     .expect("corrupt current");
@@ -870,6 +870,24 @@ fn broken_last_good_is_demoted_before_fallback() {
     assert!(recovered_contains(&report, RecoveryKind::LastGoodDemoted));
     assert_eq!(store.last_good().expect("last good"), Some(gid(3)));
     assert!(is_broken(&store, gid(1)));
+    assert_eq!(
+        support::read_boot_marker_json(&store)
+            .expect("marker")
+            .last_good,
+        Some(3),
+        "the demotion must be durable in boot.json, not only in the pointer"
+    );
+
+    // A second boot must not reconcile the pointer back to the tombstone and
+    // must not demote again.
+    let second = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("second boot");
+    assert_eq!(second.activation, Activation::Normal { generation: gid(3) });
+    assert!(!recovered_contains(&second, RecoveryKind::LastGoodDemoted));
+    let last_good = store.last_good().expect("last good").expect("some");
+    assert_eq!(last_good, gid(3));
+    assert!(!is_broken(&store, last_good));
 }
 
 #[test]
@@ -898,7 +916,7 @@ fn boot_version_too_new_is_not_moved_or_rewritten() {
         "boot_version": 2,
         "future_field": {"unknown": true}
     });
-    let path = store.root().join("profiles/default/state/boot.json");
+    let path = store.profile_dir().join("state/boot.json");
     let bytes = serde_json::to_vec(&marker).expect("marker json");
     std::fs::write(&path, &bytes).expect("future marker");
 
@@ -918,7 +936,7 @@ fn boot_version_too_new_is_not_moved_or_rewritten() {
         report.activation
     );
     assert_eq!(std::fs::read(&path).expect("marker survives"), bytes);
-    let moved = std::fs::read_dir(store.root().join("profiles/default/state"))
+    let moved = std::fs::read_dir(store.profile_dir().join("state"))
         .expect("state")
         .filter_map(Result::ok)
         .any(|entry| {
@@ -961,7 +979,7 @@ fn corrupt_quarantine_during_trial_enters_safe_mode() {
     write_current(&store, gid(1));
     write_boot_marker_with_trial(&store, None, gid(1), 0);
     std::fs::write(
-        store.root().join("profiles/default/state/quarantine.json"),
+        store.profile_dir().join("state/quarantine.json"),
         b"not json",
     )
     .expect("corrupt quarantine");
@@ -1012,7 +1030,7 @@ fn corrupt_quarantine_during_trial_builtin_only_fails_closed() {
     write_current(&store, gid(1));
     write_boot_marker_with_trial(&store, None, gid(1), 0);
     std::fs::write(
-        store.root().join("profiles/default/state/quarantine.json"),
+        store.profile_dir().join("state/quarantine.json"),
         b"not json",
     )
     .expect("corrupt quarantine");
@@ -1119,7 +1137,7 @@ fn builtin_pin_artifact_hash_mismatch_rejected() {
 )]
 fn seed_quarantine_entry(store: &Store, entries: &[QuarantineEntry]) {
     std::fs::write(
-        store.root().join("profiles/default/state/quarantine.json"),
+        store.profile_dir().join("state/quarantine.json"),
         serde_json::to_vec(entries).expect("quarantine json"),
     )
     .expect("quarantine");

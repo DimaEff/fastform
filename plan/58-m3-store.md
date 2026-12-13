@@ -1467,10 +1467,11 @@ pub struct BootOptions { pub explicit_safe_mode: bool }
 impl Store {
     pub fn boot(&mut self, options: &BootOptions, input: BootInput<'_>)
         -> Result<BootReport, StoreError>;
-    /// Read-only accessor for diagnostics and integration tests; it grants no
-    /// bypass of the store's guards. Added to `design/47 §1.3` and flagged for
-    /// review B (public API surface).
-    pub fn root(&self) -> &Path;
+    /// Read-only accessor for the resolved `profiles/<name>` directory used by
+    /// diagnostics and integration tests. The caller can already write this
+    /// path directly, so it gains no new capability. Added to `design/47 §1.3`
+    /// per review B.
+    pub fn profile_dir(&self) -> &Path;
     pub fn current(&self) -> Result<Option<GenerationId>, StoreError>;
     pub fn last_good(&self) -> Result<Option<GenerationId>, StoreError>;
     pub fn load_generation(&self, id: GenerationId) -> Result<GenerationManifest, StoreError>;

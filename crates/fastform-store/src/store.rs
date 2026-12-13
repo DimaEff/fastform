@@ -38,6 +38,7 @@ pub struct OpenOptions {
 pub struct Store {
     root: PathBuf,
     profile: ProfileName,
+    profile_dir: PathBuf,
     #[allow(dead_code, reason = "Task 6 uses the store clock")]
     clock: Arc<dyn Clock>,
     bundle: BundleInventory,
@@ -91,9 +92,12 @@ impl Store {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, StoreError> {
         require_default_profile(&profile)?;
+        let root = root.into();
+        let profile_dir = root.join("profiles").join(profile.as_str());
         let mut store = Self {
-            root: root.into(),
+            root,
             profile,
+            profile_dir,
             clock,
             bundle,
             options: *options,
@@ -121,9 +125,12 @@ impl Store {
         profile: ProfileName,
     ) -> Result<Self, StoreError> {
         require_default_profile(&profile)?;
+        let root = root.into();
+        let profile_dir = root.join("profiles").join(profile.as_str());
         let mut store = Self {
-            root: root.into(),
+            root,
             profile,
+            profile_dir,
             clock: Arc::new(SystemClock),
             bundle: BundleInventory::empty(),
             options: OpenOptions::default(),
@@ -136,13 +143,14 @@ impl Store {
         Ok(store)
     }
 
-    /// Returns the store root passed to [`Self::open`].
+    /// Returns the resolved `profiles/<name>` directory.
     ///
-    /// This is a read-only accessor for diagnostics and integration tests; it
-    /// grants no bypass of the store's guards (`design/47 §1.3`).
+    /// This is a read-only accessor for diagnostics and integration tests. The
+    /// caller can already write this path directly, so it gains no new
+    /// capability (`design/47 §1.3`).
     #[must_use]
-    pub fn root(&self) -> &Path {
-        &self.root
+    pub fn profile_dir(&self) -> &Path {
+        &self.profile_dir
     }
 
     /// Returns the active generation pointer.
@@ -265,14 +273,9 @@ impl Store {
         &self.bundle
     }
 
-    /// `profiles/<profile>` — the truth of one profile.
-    pub(crate) fn profile_dir(&self) -> PathBuf {
-        self.root.join("profiles").join(self.profile.as_str())
-    }
-
     /// `profiles/<profile>/state` — durable boot, quarantine and journal files.
     pub(crate) fn state_dir(&self) -> PathBuf {
-        self.profile_dir().join("state")
+        self.profile_dir.join("state")
     }
 
     /// Current time from the store clock, in Unix seconds.
@@ -308,7 +311,7 @@ impl Store {
         let profiles = self.root.join("profiles");
         fs::create_dir_all(&profiles).map_err(|source| io_error(&profiles, source))?;
         let profile = self.profile_dir();
-        fs::create_dir_all(&profile).map_err(|source| io_error(&profile, source))?;
+        fs::create_dir_all(profile).map_err(|source| io_error(profile, source))?;
         let generations = profile.join("generations");
         fs::create_dir_all(&generations).map_err(|source| io_error(&generations, source))?;
         let state = profile.join("state");
@@ -322,9 +325,10 @@ impl Store {
         let data = self.root.join("data");
         create_dir_mode(&data, 0o700)?;
 
-        for dir in [&profiles, &profile, &generations] {
+        for dir in [&profiles, &generations] {
             ensure_layout_dir(dir)?;
         }
+        ensure_layout_dir(profile)?;
         for dir in [&state, &trust, &keys, &broken, &data] {
             ensure_private_dir(dir)?;
         }
@@ -380,7 +384,7 @@ impl Store {
         remove_matching(&state.join("trust"), is_temp_name)?;
         remove_matching(&state.join("trust").join("keys"), is_temp_name)?;
         remove_matching(&state.join("broken"), is_temp_name)?;
-        remove_matching(&self.profile_dir(), is_temp_name)?;
+        remove_matching(self.profile_dir(), is_temp_name)?;
         let store = self.store_dir();
         remove_matching(&store, is_temp_name)?;
         remove_children(&store.join("staging"))?;

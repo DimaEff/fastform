@@ -416,7 +416,7 @@ fn boot_state(
 
     // Step 2: reconcile the pointers with the durable marker.
     let (pointer_recoveries, pointer_warnings) =
-        pointer::reconcile_pointers(&store.profile_dir(), marker.last_good)?;
+        pointer::reconcile_pointers(store.profile_dir(), marker.last_good)?;
     recovered.extend(pointer_recoveries);
     store.record_warnings(pointer_warnings);
     marker.last_good = store.last_good()?;
@@ -1201,6 +1201,8 @@ fn fallback(
         last_good = newest_usable(store, Some(good))?;
         marker.last_good = last_good;
         write_last_good(store, last_good)?;
+        // Persist the authoritative marker together with the pointer.
+        write_marker(store, marker)?;
         recovered.push(recovery(
             RecoveryKind::LastGoodDemoted,
             Some(good),
@@ -1645,7 +1647,7 @@ fn sync_identity(store: &Store, plugin: &GenerationPlugin) -> Result<(), StoreEr
     match data::check_identity(&cache, &plugin.id, plugin.version, plugin.tree_hash) {
         Ok(()) => {}
         Err(StoreError::CorruptState { .. }) => {
-            let warnings = data::rebuild_identities(&store.profile_dir(), &cache)?;
+            let warnings = data::rebuild_identities(store.profile_dir(), &cache)?;
             store.record_warnings(warnings);
             data::check_identity(&cache, &plugin.id, plugin.version, plugin.tree_hash)?;
         }
@@ -2035,6 +2037,10 @@ fn demote_broken_last_good(
     let replacement = newest_usable(store, Some(good))?;
     marker.last_good = replacement;
     write_last_good(store, replacement)?;
+    // `boot.json` is authoritative in step 2: persist the demotion before
+    // continuing, or the next boot reconciles the pointer back to the
+    // tombstoned generation.
+    write_marker(store, marker)?;
     recovered.push(recovery(
         RecoveryKind::LastGoodDemoted,
         Some(good),

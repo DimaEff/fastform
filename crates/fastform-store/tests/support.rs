@@ -119,18 +119,18 @@ pub(crate) fn install_file(
 /// The `impl` for `Store` belongs in this file: Task 6 adds it once the store
 /// type exists, so every integration test sees the same blanket access.
 pub(crate) trait StoreRoot {
-    /// The root path passed to `Store::open`.
-    fn store_root(&self) -> &Path;
+    /// The resolved `profiles/<name>` directory of the open store.
+    fn profile_dir(&self) -> &Path;
 }
 
 impl StoreRoot for Store {
-    fn store_root(&self) -> &Path {
-        self.root()
+    fn profile_dir(&self) -> &Path {
+        Store::profile_dir(self)
     }
 }
 
 fn profile_dir(store: &impl StoreRoot) -> PathBuf {
-    store.store_root().join("profiles").join("default")
+    store.profile_dir().to_path_buf()
 }
 
 fn state_path(store: &impl StoreRoot, file: &str) -> PathBuf {

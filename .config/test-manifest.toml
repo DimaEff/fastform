@@ -461,7 +461,7 @@ reason = "greenfield: M3 install and signature"
 
 [[test]]
 path = "crates/fastform-store/src/store.rs"
-sha256 = "a74c3e1b1afb39c5a0a8e285539dad065b79e30a4e05de361d8c1b1653668862"
+sha256 = "ebcd7bf8264ce90012f6a8295ee01c27c98047900b74aaa2d369638456344850"
 kind = "unit"
 invariant = "store"
 red_commit = ""
@@ -479,7 +479,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/boot.rs"
-sha256 = "51c8cedd06565d20d8dfbc766003bf9b1c76175b8f2c2571a0d93136a76468cd"
+sha256 = "377b68c3bc5517ce33b76aa4cb6cf08e2030176a44d27f116db804d9edf44a66"
 kind = "integration"
 invariant = "boot"
 red_commit = ""
@@ -587,7 +587,7 @@ reason = "greenfield: M3 install, signature and bundle pins"
 
 [[test]]
 path = "crates/fastform-store/tests/support.rs"
-sha256 = "7595a7c0292ab6ad9aea4e9a84e9be790652bcea11c10c0f94b297e06ca9dcea"
+sha256 = "a7a0f698c2cd3ec62e2f5bb0fd69a54bb6e044ecc2505744915fde6721794864"
 kind = "integration"
 invariant = "support"
 red_commit = ""
