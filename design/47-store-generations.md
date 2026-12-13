@@ -984,11 +984,14 @@ commit(activation):
      иначе Conflict/Invariant. Только после этого шага `target` определён.
   2. прочитать durable boot.json; require trial.target_gen == target.
   3. require current == target (assertion; swap уже сделан boot/abort-путём).
-  4. пересчитать effective set target под **текущий** `quarantine.json` (§9.8). Если
-     required target-плагин теперь quarantined -> durable SafeMode(QuarantineConflict),
-     `last_good` не писать, trial не коммитить; вернуть `Ok(Activation::SafeMode(..))`.
-     Это защищает commit от карантина, записанного после активации (N-A/C-v3);
-     проверка идёт после валидации активации, чтобы не писать при чужом токене.
+  4. пересчитать effective required set target под **текущий** `quarantine.json` (§9.8).
+     Конфликт — если required target-плагин теперь quarantined **или** required-зависимый
+     от quarantined-плагина выключается (тот же effective-набор, что 6a2/R1):
+     durable SafeMode(QuarantineConflict), `last_good` не писать, trial не коммитить;
+     вернуть `Ok(Activation::SafeMode(..))`. Иначе можно закоммитить поколение, которое
+     следующий boot отвергнет (R5/A-v5). Это защищает commit от карантина, записанного
+     после активации (N-A/C-v3); проверка идёт после валидации активации, чтобы не писать
+     при чужом токене.
   5. вычислить clear_latch = (identity(target) != safe_mode.failed_identity).
      Если safe_mode есть и !clear_latch -> вернуть SafeModeRequired, **ничего не записывать**
      (иначе отклонённый commit уже мутирует marker; H4/A-v3).
@@ -2377,7 +2380,7 @@ fallback). Набор:
 `release_during_trial_preserves_trial_across_kill`,
 `rollback_plan_incomplete_inventory_refuses`, `disable_preserves_builtin_quarantine`,
 `auto_quarantine_unions_existing`, `required_dependent_of_quarantined_conflicts`,
-`quarantine_decision_write_recovers`.
+`quarantine_decision_write_recovers`, `commit_rechecks_required_dependents`.
 
 Property-тесты: `Hash`/`GenerationId` roundtrip; `tree_hash` не зависит от порядка обхода,
 mtime и uid/gid; изменение одного байта меняет хеш; `target_set_hash` инвариантен к порядку
@@ -2400,7 +2403,7 @@ point,iteration,outcome,expected,activation,current,last_good,config_unchanged,c
 `Normal{G}` без нового поколения), `safe_mode_reason`/`trial_attempt` — совпадение
 `SafeMode.attempts` и trial evidence (N5/A-v2). Ровно `30 × N` строк, по `N` на точку;
 re-run точек 10/11 с `BeforeCurrentSwap` даёт отдельные строки с `point=boot/BeforeCurrentSwap`
-и тем же `expected=SafeMode(CrashLoop,2)`, поэтому счётчик — 29, а не 31. `outcome`
+и тем же `expected=SafeMode(CrashLoop,2)`, поэтому счётчик — 30, а не 32. `outcome`
 совпадает с `expected` из таблицы §10.3 и несёт конкретную активацию, а не коарсное «Old»
 (N8/A-v2, H2/A-v3). Producer: `mise run store-kill9`. Gate:
 `kill9_csv_one_row_per_point_iteration`.
