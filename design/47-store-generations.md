@@ -267,12 +267,12 @@ impl Store {
         -> Result<BootReport, StoreError>;
 
     pub fn enter_safe_mode(&mut self) -> Result<SafeMode, StoreError>;
-    pub fn disable_third_party(&mut self, spec: &GenerationSpec)
+    pub fn disable_third_party(&mut self, spec: Option<&GenerationSpec>)
         -> Result<SafeMode, StoreError>;
-    pub fn quarantine(&mut self, spec: &GenerationSpec, id: &PluginId,
+    pub fn quarantine(&mut self, spec: Option<&GenerationSpec>, id: &PluginId,
                       version: PrefixVersion, reason: QuarantineReason)
         -> Result<ActionOutcome, StoreError>;
-    pub fn release(&mut self, spec: &GenerationSpec, id: &PluginId,
+    pub fn release(&mut self, spec: Option<&GenerationSpec>, id: &PluginId,
                    version: PrefixVersion) -> Result<ActionOutcome, StoreError>;
 
     pub fn gc(&mut self, options: &GcOptions) -> Result<GcReport, StoreError>;
@@ -970,28 +970,28 @@ MF8/A).
 
 ```text
 commit(activation):
-  0. пересчитать effective set target под **текущий** `quarantine.json` (§9.8). Если набор
-     меняется (target-плагин теперь quarantined) -> durable SafeMode(QuarantineConflict),
-     `last_good` не писать, trial не коммитить; вернуть
-     `Ok(Activation::SafeMode(..))`. Это защищает commit от карантина, записанного после
-     активации (N-A/C-v3).
   1. допустить Activation::Trial{..} или Activation::Retry{..};
      Activation::Normal{g} — только если last_good == g и trial снят: Ok (no-op,
      идемпотентное повторение); иначе InvalidArgument. Обычный Normal-путь commit
      не требует.
      target = generation; токен обязан совпадать с текущим ожиданием store.
      Устаревший токен: если last_good == target и trial снят -> Ok (идемпотентно);
-     иначе Conflict/Invariant.
+     иначе Conflict/Invariant. Только после этого шага `target` определён.
   2. прочитать durable boot.json; require trial.target_gen == target.
   3. require current == target (assertion; swap уже сделан boot/abort-путём).
-  4. сначала вычислить clear_latch = (identity(target) != safe_mode.failed_identity).
+  4. пересчитать effective set target под **текущий** `quarantine.json` (§9.8). Если
+     required target-плагин теперь quarantined -> durable SafeMode(QuarantineConflict),
+     `last_good` не писать, trial не коммитить; вернуть `Ok(Activation::SafeMode(..))`.
+     Это защищает commit от карантина, записанного после активации (N-A/C-v3);
+     проверка идёт после валидации активации, чтобы не писать при чужом токене.
+  5. вычислить clear_latch = (identity(target) != safe_mode.failed_identity).
      Если safe_mode есть и !clear_latch -> вернуть SafeModeRequired, **ничего не записывать**
      (иначе отклонённый commit уже мутирует marker; H4/A-v3).
-  5. durable boot.json: trial=None, last_good=target, safe_mode=None (latch снят по п.4),
+  6. durable boot.json: trial=None, last_good=target, safe_mode=None (latch снят по п.5),
      last_failure=None, boot_nonce=новый.
-  6. durable last-good pointer = target (temp + fsync + rename + fsync профиля).
-  7. если pending-change.json указывает на target — удалить журнал durable.
-  8. вернуть `Ok(Activation::Normal{target})`.
+  7. durable last-good pointer = target (temp + fsync + rename + fsync профиля).
+  8. если pending-change.json указывает на target — удалить журнал durable.
+  9. вернуть `Ok(Activation::Normal{target})`.
 ```
 
 `commit` не пишет `config.toml`/`lock.toml`, не пересчитывает target и не создаёт поколение.
@@ -1258,7 +1258,8 @@ reason: Explicit}` и снимает trial. Один enum-вариант, две
 
 - успешный `commit` поколения с identity, отличной от `failed_identity`
   (`RecoveryKind::SafeModeReconfigured`); или
-- явное действие (`release`, `rollback`, `disable_third_party`, `enter_safe_mode`);
+- явное действие (`quarantine`, `release`, `rollback`, `disable_third_party`,
+  `enter_safe_mode`);
 - `enter_safe_mode` пишет `source=Explicit`, снимает trial и ждёт действия.
 
 Обычный boot со sticky-причиной и той же identity возвращает `SafeMode(stored.reason)` и
@@ -1339,14 +1340,19 @@ trial и начинают счёт заново.
 попасть в fail-closed набор, после чего следующий boot включил бы его (F2b/adversary).
 `identities.json`/`artifacts/*/meta.json` используются только для диагностики и для
 tombstone broken, но не как достаточная база решения. Полный инвентарь = все поколения
-читаемы + `spec` передан вызывающим; неполный инвентарь — отказ, а не частичный набор.
+читаемы + `spec`, если он доступен; `None` допустим, когда `config.toml` битый, но
+все поколения читаемы (иначе `disable_third_party` нарушил бы I17). Нечитаемое
+поколение — отказ, а не частичный набор.
 Если поколений нет и перечислить нечего, действие возвращает `available=false` с причиной
 `NoThirdParty`.
 
 `quarantine(id, version, reason)` — отдельное журналируемое действие (kind `quarantine`,
 §6.2), а не прямой write. Если оно вызывается во время Trial, trial снимается, `current`
 durable возвращается на `last_good`, и только затем пишется quarantine; активированное
-поколение с этим плагином больше не может быть закоммичено. `release(id, version)` снимает
+поколение с этим плагином больше не может быть закоммичено. Если `last_good` отсутствует
+(fresh root), trial снимается, `current` удаляется, и store durable входит в
+`SafeMode(QuarantineConflict)` с `failed_generation` = снятый target — активировать
+нечего, но решение пользователя сохранено (C7/crosscheck). `release(id, version)` снимает
 ровно эту запись; следующая версия — новое решение (`design/41 §9.4`). `quarantine`/`release`
 используют журнал, чтобы решение и trial не разъехались при kill (N-A/C-v3).
 
@@ -1550,17 +1556,25 @@ API (B-#12). Текст подтверждения расширен и обяз�
   "plugin": null,
   "quarantine_before": null,
   "quarantine_after": null,
+  "trial_cancelled": false,
+  "current_after": null,
   "phase": "prepared",
   "created_at_unix": 1790000000
 }
 ```
 
+`trial_cancelled: bool` и `current_after: Option<GenerationId>` — часть strict-схемы
+(`deny_unknown_fields`), а не свободные поля: `quarantine` во время Trial ставит
+`trial_cancelled=true` и `current_after=last_good`; `release`/`disable`/`rollback` —
+`false`/`null`, если действие не меняет указатель (C5/crosscheck).
+
 `kind`: `rollback`, `quarantine`, `release`, `disable_third_party`. `phase`:
 `prepared` → `config_restored` → `lock_restored` → `quarantine_restored` → `trial_written`
 → `done`. `quarantine_restored` обязателен только если `quarantine_after` отличается от
 текущего набора; иначе фаза фиксируется no-op переходом (F1/adversary).
-Для `release`/`disable_third_party` фазы: `prepared` → `decision_written` → `done`, где
-`decision_written` означает, что `quarantine.json` уже заменён.
+Для `quarantine`/`release`/`disable_third_party` фазы: `prepared` → `decision_written`
+→ `done`, где `decision_written` означает, что `quarantine.json` уже заменён (для
+`quarantine` — до снятия trial/смены `current`, если они меняются).
 
 Payload для действий с карантином определён (N10/C-v2), иначе kill между `prepared` и
 `decision_written` не знает, что писать:
@@ -2074,10 +2088,12 @@ store парсит `plugin.toml` из дерева и требует:
 - **база для release из corrupt-файла** (N2/C-v2, F2b/adversary): `release` не начинает
   с пустой карты. Сначала материализуется fail-closed набор — все `(id, version)` с
   `source != Builtin` из **полного** инвентаря: все поколения читаемы и передан `spec`.
-  Если хотя бы одно поколение нечитаемо или `spec` отсутствует, `release`/`disable`/
-  `quarantine` возвращают `SafeMode(CorruptQuarantine)` и **ничего не пишет**; частичный
-  набор и пустая карта никогда не публикуются. `disable_third_party` по полному инвентарю
-  пишет полный набор;
+  Если хотя бы одно поколение нечитаемо (даже при `spec=None`), `release`/`disable`/
+  `quarantine` возвращают `ActionOutcome { activation: Some(Activation::SafeMode(..)) }`
+  (для `disable` — `SafeMode`) и **ничего не пишут**; частичный набор и пустая карта
+  никогда не публикуются. `spec=None` разрешён только при всех читаемых поколениях —
+  иначе `disable_third_party` был бы недоступен при битом `config.toml` (I17).
+  `disable_third_party` по полному инвентарю пишет полный набор;
 - при корректном файле quarantined `(id, version)` принудительно получает `enabled=false`
   **до** вычисления `target_set_hash`; dependents выключаются с `DependencyDisabled`;
 - правило действует на **любой** путь активации, включая trial recovery и rollback (N1/C-v2):
@@ -2309,7 +2325,7 @@ fallback). Набор:
 `open_replays_journal_before_host_resolution`,
 `release_exact_version_only_keeps_other_version`,
 `quarantine_json_duplicate_records_rejected`,
-`rollback_journal_done_requires_snapshots`.
+`rollback_journal_done_requires_snapshots`, `manifest_schema_2_rejected_at_boot`.
 
 Property-тесты: `Hash`/`GenerationId` roundtrip; `tree_hash` не зависит от порядка обхода,
 mtime и uid/gid; изменение одного байта меняет хеш; `target_set_hash` инвариантен к порядку
