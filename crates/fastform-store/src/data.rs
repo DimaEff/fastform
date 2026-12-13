@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::atomic::write_atomic_collecting;
 use crate::error::StoreWarning;
 use crate::id::GenerationId;
-use crate::limits::MAX_GENERATION_TOML_BYTES;
+use crate::limits::{MAX_GENERATION_TOML_BYTES, MAX_STATE_FILE_BYTES};
 use crate::manifest::{GenerationManifest, parse_generation_toml};
 use crate::pointer::scan_generation_ids;
 use crate::{Hash, StoreError};
@@ -103,6 +103,78 @@ pub(crate) fn rebuild_identities(
         &bytes,
     )?);
     Ok(warnings)
+}
+
+/// Records `(id, version) -> tree_hash` in the identities cache.
+///
+/// The pair maps to exactly one tree: recording a second, different tree for
+/// it is [`StoreError::DuplicateTreeIdentity`] (`design/47 §9.6`). A missing
+/// cache is an empty one; a corrupt one is rejected rather than silently
+/// rebuilt, because a rebuild could drop the uniqueness evidence.
+pub(crate) fn register_identity(
+    store: &Path,
+    id: &PluginId,
+    version: PrefixVersion,
+    tree_hash: Hash,
+) -> Result<Vec<StoreWarning>, StoreError> {
+    let path = store.join(IDENTITIES_FILE);
+    let mut cache = read_identities_cache(&path)?;
+    let version = version_text(version);
+
+    if let Some(existing) = cache
+        .entries
+        .iter()
+        .find(|entry| entry.id == id.as_str() && entry.version == version)
+    {
+        if existing.tree_hash != tree_hash {
+            return Err(StoreError::DuplicateTreeIdentity {
+                id: id.as_str().to_owned(),
+                version,
+            });
+        }
+        return Ok(Vec::new());
+    }
+
+    cache.entries.push(IdentityEntry {
+        id: id.as_str().to_owned(),
+        version,
+        tree_hash,
+    });
+    cache
+        .entries
+        .sort_by(|left, right| (&left.id, &left.version).cmp(&(&right.id, &right.version)));
+    let bytes = serde_json::to_vec(&cache).map_err(|_| StoreError::Invariant {
+        check: "identities_serialize",
+    })?;
+    write_atomic_collecting(&path, &bytes)
+}
+
+/// Reads the identities cache, treating a missing file as empty.
+fn read_identities_cache(path: &Path) -> Result<IdentitiesCache, StoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            let bytes = read_bounded(path, MAX_STATE_FILE_BYTES, "identities.json")?;
+            let cache: IdentitiesCache =
+                serde_json::from_slice(&bytes).map_err(|_| StoreError::CorruptState {
+                    file: "identities.json",
+                })?;
+            if cache.identities_version > IDENTITIES_VERSION {
+                return Err(StoreError::FormatTooNew {
+                    file: "identities.json",
+                    version: cache.identities_version,
+                });
+            }
+            Ok(cache)
+        }
+        Ok(_) => Err(StoreError::CorruptState {
+            file: "identities.json",
+        }),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(IdentitiesCache {
+            identities_version: IDENTITIES_VERSION,
+            entries: Vec::new(),
+        }),
+        Err(source) => Err(io_error(path, source)),
+    }
 }
 
 /// Creates a directory and its missing parents with `mode` on Unix.

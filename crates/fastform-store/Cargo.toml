@@ -10,6 +10,7 @@ publish = false
 fastform-api = { version = "0.1.0", path = "../fastform-api" }
 blake3 = { version = "1.8", default-features = false }
 cbor2 = { version = "1.2", default-features = false, features = ["std"] }
+minisign-verify = { version = "0.2", default-features = false }
 serde = { version = "1", default-features = false, features = [
   "derive",
   "std",
@@ -25,6 +26,11 @@ unicode-casefold = { version = "0.2", default-features = false }
 unicode-normalization = { version = "0.1", default-features = false, features = [
   "std",
 ] }
+
+[features]
+# Exists only for the crash harness: `SignaturePolicy::AcceptAll` has no
+# public constructor, so a production build cannot select it (`design/47 §9.2`).
+crash-harness = []
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

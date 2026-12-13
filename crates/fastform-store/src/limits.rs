@@ -44,10 +44,6 @@ pub const MAX_DETAIL_BYTES: usize = 512;
 /// raise a cap above the contract constants. Test-only builders clamp their
 /// argument to the constant, so a test can lower a bound but never raise it.
 #[allow(
-    dead_code,
-    reason = "install_artifact (Task 5) is the first production caller"
-)]
-#[allow(
     clippy::struct_field_names,
     reason = "field names mirror the contract limit names in design/47 §2.3"
 )]
@@ -61,10 +57,6 @@ pub(crate) struct Limits {
     max_zstd_window_bytes: u64,
 }
 
-#[allow(
-    dead_code,
-    reason = "install_artifact (Task 5) is the first production caller"
-)]
 impl Limits {
     /// The contract values from `design/47 §2.3`.
     pub(crate) const fn contract() -> Self {
@@ -109,12 +101,20 @@ impl Limits {
     }
 
     /// Lowers the entry cap; never raises it.
+    #[allow(
+        dead_code,
+        reason = "test-only builder; production uses `Limits::default()`"
+    )]
     pub(crate) fn with_max_entries(mut self, value: usize) -> Self {
         self.max_archive_entries = value.min(MAX_ARCHIVE_ENTRIES);
         self
     }
 
     /// Lowers the compressed-artifact cap; never raises it.
+    #[allow(
+        dead_code,
+        reason = "test-only builder; production uses `Limits::default()`"
+    )]
     pub(crate) fn with_max_compressed_bytes(mut self, value: u64) -> Self {
         self.max_artifact_compressed_bytes = value.min(MAX_ARTIFACT_COMPRESSED_BYTES);
         self

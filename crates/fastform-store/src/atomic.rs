@@ -75,6 +75,10 @@ impl AtomicDisk for SystemDisk {
 /// A missing directory-fsync is reported by [`write_atomic_collecting`]; this
 /// convenience form discards it, so production callers that must surface the
 /// warning use the collecting form.
+#[allow(
+    dead_code,
+    reason = "convenience form; production paths use `write_atomic_collecting`"
+)]
 pub(crate) fn write_atomic(dest: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     write_atomic_collecting(dest, bytes).map(|_warnings| ())
 }
@@ -110,6 +114,10 @@ pub(crate) fn write_atomic_on(
 /// The probe writer models the temp-file write. A short write fails before any
 /// temp file is created, so the destination keeps its old bytes and no litter
 /// is left behind (`design/47 §4.5`).
+#[allow(
+    dead_code,
+    reason = "fault-injection seam exercised by the inline atomic tests"
+)]
 pub(crate) fn write_atomic_with(
     writer: &mut impl Write,
     dest: &Path,
@@ -119,6 +127,47 @@ pub(crate) fn write_atomic_with(
         .write_all(bytes)
         .map_err(|source| io_error(dest, source))?;
     write_atomic_on(&SystemDisk, dest, bytes).map(|_warnings| ())
+}
+
+/// Copies `source` to `dest` atomically, streaming the bytes.
+///
+/// Installation publishes a bounded compressed artifact without ever holding
+/// it in memory (`design/47 §2.3`). The order is the same as
+/// [`write_atomic_collecting`]: temp file, file sync, rename, parent sync.
+pub(crate) fn copy_file_atomic_collecting(
+    source: &Path,
+    dest: &Path,
+) -> Result<Vec<StoreWarning>, StoreError> {
+    let parent = destination_dir(dest)?;
+    let temp = temp_path(dest)?;
+    let result = perform_copy(source, &temp, dest, parent);
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+fn perform_copy(
+    source: &Path,
+    temp: &Path,
+    dest: &Path,
+    parent: &Path,
+) -> Result<Vec<StoreWarning>, StoreError> {
+    let mut input = fs::File::open(source).map_err(|error| io_error(source, error))?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = options.open(temp).map_err(|error| io_error(temp, error))?;
+    io::copy(&mut input, &mut output).map_err(|error| io_error(temp, error))?;
+    output.flush().map_err(|error| io_error(temp, error))?;
+    output.sync_all().map_err(|error| io_error(temp, error))?;
+    drop(output);
+    fs::rename(temp, dest).map_err(|error| io_error(dest, error))?;
+    sync_parent(&SystemDisk, parent)
 }
 
 /// Flushes a directory.
@@ -142,6 +191,12 @@ fn perform_atomic(
         .map_err(|source| io_error(temp, source))?;
     disk.rename(temp, dest)
         .map_err(|source| io_error(dest, source))?;
+    sync_parent(disk, parent)
+}
+
+/// Syncs the destination directory, turning an unsupported directory fsync
+/// into the `store.dir_fsync` warning.
+fn sync_parent(disk: &impl AtomicDisk, parent: &Path) -> Result<Vec<StoreWarning>, StoreError> {
     match disk.sync_dir(parent) {
         Ok(()) => Ok(Vec::new()),
         Err(source) if is_dir_fsync_unsupported(&source) => Ok(vec![StoreWarning::new(
@@ -156,7 +211,7 @@ fn perform_atomic(
 }
 
 /// True for the error kinds that mean "this platform cannot fsync a directory".
-fn is_dir_fsync_unsupported(error: &io::Error) -> bool {
+pub(crate) fn is_dir_fsync_unsupported(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput

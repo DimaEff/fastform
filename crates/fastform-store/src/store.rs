@@ -40,9 +40,7 @@ pub struct Store {
     profile: ProfileName,
     #[allow(dead_code, reason = "Task 6 uses the store clock")]
     clock: Arc<dyn Clock>,
-    #[allow(dead_code, reason = "Task 5 consumes the bundle inventory")]
     bundle: BundleInventory,
-    #[allow(dead_code, reason = "Task 5 reads the source policy")]
     options: OpenOptions,
     #[allow(dead_code, reason = "the lock guard lives until Drop")]
     lock: Option<File>,
@@ -236,6 +234,26 @@ impl Store {
                 .get_mut()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
+    }
+
+    /// The `store/` cache root.
+    pub(crate) fn store_cache_dir(&self) -> PathBuf {
+        self.store_dir()
+    }
+
+    /// `state/trust/keys`, the TOFU trust store (`design/47 §9.2`).
+    pub(crate) fn trust_keys_dir(&self) -> PathBuf {
+        self.state_dir().join("trust").join("keys")
+    }
+
+    /// Whether local-file artifact sources are allowed.
+    pub(crate) fn allow_local_sources(&self) -> bool {
+        self.options.allow_local_sources
+    }
+
+    /// The host-provided bundle inventory.
+    pub(crate) fn bundle_inventory(&self) -> &BundleInventory {
+        &self.bundle
     }
 
     fn profile_dir(&self) -> PathBuf {

@@ -335,7 +335,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/src/atomic.rs"
-sha256 = "fa9635c251158e688898a456f695bac8993340455d8533ea595afaebc15d177c"
+sha256 = "916a4980483b613d08de0e53ae37ab245f81a82fe73b7bef5597d62691bfdedb"
 kind = "unit"
 invariant = "atomic"
 red_commit = ""
@@ -362,7 +362,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/src/data.rs"
-sha256 = "8a96a9cee6a7d027f0df8238f58ce283101ab4fd5cf562986583bb22d9a17054"
+sha256 = "08cc80300f1cb44aa980c43d4170c866ca523d182e3515f9377fe93f631929f6"
 kind = "unit"
 invariant = "data"
 red_commit = ""
@@ -398,7 +398,7 @@ reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/src/manifest.rs"
-sha256 = "d0a73f440859c4412c799e1e01c57e98e6f18ad8c262ebfe2fdebf79feaef0db"
+sha256 = "1c64cda5231e78a09b1da8683a18f880ac6838a13d6dc262f7da786b6be5337a"
 kind = "unit"
 invariant = "manifest"
 red_commit = ""
@@ -433,8 +433,17 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store tree and archive"
 
 [[test]]
+path = "crates/fastform-store/src/signature.rs"
+sha256 = "003fee4b717e4b531636b93bea6390aaad25f3e5e4453cdc6f6735661517efbc"
+kind = "unit"
+invariant = "signature"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 install and signature"
+
+[[test]]
 path = "crates/fastform-store/src/store.rs"
-sha256 = "6ef8226fed2a855653d4aac41ed5617ed45b62b25e9ba48decf26e3991405aae"
+sha256 = "2c656eb81354395c14868703571b2629e0219e5d7a16db0a20966779e71aa582"
 kind = "unit"
 invariant = "store"
 red_commit = ""
@@ -449,6 +458,15 @@ invariant = "tree"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store tree and archive"
+
+[[test]]
+path = "crates/fastform-store/tests/corrupt.rs"
+sha256 = "90f283947c9918c4926789912d8f7aaa720f0f8911fbc9eca9ea91c0fb271383"
+kind = "integration"
+invariant = "corrupt"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 install, signature and bundle pins"
 
 [[test]]
 path = "crates/fastform-store/tests/error.rs"
@@ -488,7 +506,7 @@ reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/tests/identity.rs"
-sha256 = "dcd70dffbc6593323126823efd5808844070bdefc79dd2a9bc319898af6003bb"
+sha256 = "cc607fbca7631f7e7b062f8b3d18c55ece1ba64bda1e36aa94f3ed5d8c2cb73e"
 kind = "integration"
 invariant = "identity"
 red_commit = ""
@@ -532,8 +550,17 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store skeleton"
 
 [[test]]
+path = "crates/fastform-store/tests/signature.rs"
+sha256 = "8f110cbe52d1a7476190f241f0a93f273010e94819f712c62b1fd7771839fd15"
+kind = "integration"
+invariant = "signature"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 install, signature and bundle pins"
+
+[[test]]
 path = "crates/fastform-store/tests/support.rs"
-sha256 = "b5b98eca2ca965c86f924269e704d22a33fadbf1524c4ba2ad14e2850931897e"
+sha256 = "0d5d1de65d4faa022c194ad3da808de8dd418e3701d89ad03c5611ef90adf4cd"
 kind = "integration"
 invariant = "support"
 red_commit = ""

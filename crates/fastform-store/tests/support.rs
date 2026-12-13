@@ -14,14 +14,105 @@
 use std::path::{Path, PathBuf};
 
 use fastform_api::{PluginRef, PrefixVersion};
-use fastform_store::{GenerationId, StoreError};
+use fastform_store::{
+    Artifact, ArtifactInput, BundleInventory, GenerationId, Hash, OpenOptions, ProfileName,
+    SourceClass, Store, StoreError,
+};
 use serde::{Deserialize, Serialize};
+
+/// Trust-store name of the fixture signing key: `BLAKE3` of the decoded
+/// public-key material, first 16 bytes in lowercase hex (`design/47 §9.2`).
+pub(crate) const DEV_KEY_ID: &str = "4d7c4eb09dc066f2747be1d3faaf1a8d";
+/// Canonical tree hash of `plugin.tar.zst` without its signature file.
+pub(crate) const PLUGIN_TREE_HASH: &str =
+    "59455c2f689143545809d06b479a85eb30e4263c8d24625a072eab0b9fede2f8";
+/// Content address of `plugin.tar.zst`.
+pub(crate) const PLUGIN_ARTIFACT_HASH: &str =
+    "804492da8e9af8624c59c9225664cba16f2b09e3a9044c2da93eccaca11d4277";
+/// Canonical tree hash of the unsigned `descriptor.tar.zst`.
+pub(crate) const DESCRIPTOR_TREE_HASH: &str =
+    "6de1899089b8023543b741092350c2ed0bd947e450a24e1ec753568e2d7d6220";
+/// Content address of `descriptor.tar.zst`.
+pub(crate) const DESCRIPTOR_ARTIFACT_HASH: &str =
+    "77f9ff5db5f61da46ea26ec47ff8c5c2f005801c884b800e1ed1efedbf030da5";
+
+/// Absolute path of a fixture in this crate.
+#[must_use]
+pub(crate) fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+/// Parses the fixture hashes above into [`Hash`] values.
+#[must_use]
+pub(crate) fn fixture_hash(text: &str) -> Hash {
+    format!("blake3:{text}")
+        .parse()
+        .expect("valid fixture hash")
+}
+
+/// Opens a writable store at `root`.
+#[must_use]
+pub(crate) fn open_store(root: &Path, bundle: BundleInventory, allow_local_sources: bool) -> Store {
+    Store::open(
+        root,
+        ProfileName::new("default").expect("valid profile"),
+        bundle,
+        &OpenOptions {
+            allow_local_sources,
+        },
+    )
+    .expect("open store")
+}
+
+/// Installs `dev.pub` into the store trust store under its computed key id.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Io`] when the fixture or the key directory cannot be
+/// written.
+pub(crate) fn seed_dev_key(root: &Path) -> Result<(), StoreError> {
+    let keys = root
+        .join("profiles")
+        .join("default")
+        .join("state")
+        .join("trust")
+        .join("keys");
+    std::fs::create_dir_all(&keys).map_err(|source| StoreError::Io {
+        path: keys.clone(),
+        source,
+    })?;
+    let target = keys.join(format!("{DEV_KEY_ID}.pub"));
+    std::fs::copy(fixture("dev.pub"), &target).map_err(|source| StoreError::Io {
+        path: target,
+        source,
+    })?;
+    Ok(())
+}
+
+/// Installs a fixture file with the given provenance.
+///
+/// # Errors
+///
+/// Propagates [`StoreError`] from [`Store::install_artifact`].
+pub(crate) fn install_file(
+    store: &mut Store,
+    name: &str,
+    source: SourceClass,
+) -> Result<Artifact, StoreError> {
+    let path = fixture(name);
+    store.install_artifact(ArtifactInput {
+        path: &path,
+        source,
+    })
+}
 
 /// Access to the on-disk root a test opened with `Store::open`.
 ///
 /// The `impl` for `Store` belongs in this file: Task 6 adds it once the store
 /// type exists, so every integration test sees the same blanket access.
-pub trait StoreRoot {
+pub(crate) trait StoreRoot {
     /// The root path passed to `Store::open`.
     fn store_root(&self) -> &Path;
 }
@@ -47,41 +138,41 @@ where
 
 /// Local form of `boot.json`.
 #[derive(Debug, Deserialize)]
-pub struct BootMarkerJson {
+pub(crate) struct BootMarkerJson {
     /// Marker format version.
-    pub boot_version: u32,
+    pub(crate) boot_version: u32,
     /// The active trial, if any.
     #[serde(default)]
-    pub trial: Option<TrialJson>,
+    pub(crate) trial: Option<TrialJson>,
     /// The last good generation, as the integer `boot.json` form.
     #[serde(default)]
-    pub last_good: Option<u32>,
+    pub(crate) last_good: Option<u32>,
     /// The durable safe-mode latch, if any.
     #[serde(default)]
-    pub safe_mode: Option<SafeModeRecordJson>,
+    pub(crate) safe_mode: Option<SafeModeRecordJson>,
     /// The last failure, left opaque.
     #[serde(default)]
-    pub last_failure: Option<serde_json::Value>,
+    pub(crate) last_failure: Option<serde_json::Value>,
 }
 
 /// Local form of the `trial` object in `boot.json`.
 #[derive(Debug, Deserialize)]
-pub struct TrialJson {
+pub(crate) struct TrialJson {
     /// Failed activations so far.
-    pub attempt: u8,
+    pub(crate) attempt: u8,
 }
 
 /// Local form of the `safe_mode` object in `boot.json`.
 #[derive(Debug, Deserialize)]
-pub struct SafeModeRecordJson {
+pub(crate) struct SafeModeRecordJson {
     /// Who wrote the latch.
-    pub source: SafeModeSource,
+    pub(crate) source: SafeModeSource,
 }
 
 /// Local mirror of the durable safe-mode source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SafeModeSource {
+pub(crate) enum SafeModeSource {
     /// Automatic detection during boot.
     Automatic,
     /// An explicit user action.
@@ -92,23 +183,23 @@ pub enum SafeModeSource {
 
 /// Local form of one `quarantine.json` entry.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct QuarantineEntryJson {
+pub(crate) struct QuarantineEntryJson {
     /// Plugin id.
-    pub id: String,
+    pub(crate) id: String,
     /// Exact version as `major.minor.patch`.
-    pub version: String,
+    pub(crate) version: String,
     /// Reason string.
-    pub reason: String,
+    pub(crate) reason: String,
     /// Unix seconds when the entry was first seen.
-    pub first_seen_at_unix: u64,
+    pub(crate) first_seen_at_unix: u64,
     /// Failed activations.
-    pub failures: u32,
+    pub(crate) failures: u32,
 }
 
 /// Local mirror of the journal change kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ChangeKind {
+pub(crate) enum ChangeKind {
     /// Generation rollback.
     Rollback,
     /// Quarantine one plugin.
@@ -122,7 +213,7 @@ pub enum ChangeKind {
 /// Local mirror of the journal phase, ordered as the recovery expects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ChangePhase {
+pub(crate) enum ChangePhase {
     /// Journal written, nothing restored yet.
     Prepared,
     /// Config snapshot restored.
@@ -141,20 +232,20 @@ pub enum ChangePhase {
 
 /// Local form of a quarantine key in the journal payload.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QuarantineKeyJson {
+pub(crate) struct QuarantineKeyJson {
     /// Plugin id.
-    pub id: String,
+    pub(crate) id: String,
     /// Exact version as `major.minor.patch`.
-    pub version: String,
+    pub(crate) version: String,
 }
 
 /// Local form of a plugin reference in the journal payload.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginRefJson {
+pub(crate) struct PluginRefJson {
     /// Plugin id.
-    pub id: String,
+    pub(crate) id: String,
     /// Exact version as `major.minor.patch`.
-    pub version: String,
+    pub(crate) version: String,
 }
 
 impl From<&PluginRef> for PluginRefJson {
@@ -172,29 +263,29 @@ fn version_text(version: PrefixVersion) -> String {
 
 /// Local form of `pending-change.json` (`design/47 §6.2`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JournalJson {
+pub(crate) struct JournalJson {
     /// Journal format version.
-    pub change_version: u32,
+    pub(crate) change_version: u32,
     /// The action.
-    pub kind: ChangeKind,
+    pub(crate) kind: ChangeKind,
     /// Source generation.
-    pub from: Option<u32>,
+    pub(crate) from: Option<u32>,
     /// Target generation.
-    pub to: Option<u32>,
+    pub(crate) to: Option<u32>,
     /// The plugin acted on.
-    pub plugin: Option<PluginRefJson>,
+    pub(crate) plugin: Option<PluginRefJson>,
     /// Quarantine before the action.
-    pub quarantine_before: Option<Vec<QuarantineKeyJson>>,
+    pub(crate) quarantine_before: Option<Vec<QuarantineKeyJson>>,
     /// Complete quarantine after the action.
-    pub quarantine_after: Option<Vec<QuarantineKeyJson>>,
+    pub(crate) quarantine_after: Option<Vec<QuarantineKeyJson>>,
     /// Whether the trial is cancelled.
-    pub trial_cancelled: bool,
+    pub(crate) trial_cancelled: bool,
     /// The exact `current` pointer to apply.
-    pub current_after: Option<u32>,
+    pub(crate) current_after: Option<u32>,
     /// Recovery phase.
-    pub phase: ChangePhase,
+    pub(crate) phase: ChangePhase,
     /// Unix seconds when the journal was written.
-    pub created_at_unix: u64,
+    pub(crate) created_at_unix: u64,
 }
 
 /// Reads `boot.json` through the local form.
@@ -203,7 +294,7 @@ pub struct JournalJson {
 ///
 /// Returns [`StoreError::Io`] when the file cannot be read and
 /// [`StoreError::CorruptState`] when it does not parse.
-pub fn read_boot_marker_json(store: &impl StoreRoot) -> Result<BootMarkerJson, StoreError> {
+pub(crate) fn read_boot_marker_json(store: &impl StoreRoot) -> Result<BootMarkerJson, StoreError> {
     read_json(&state_path(store, "boot.json"), "boot.json")
 }
 
@@ -216,7 +307,7 @@ pub fn read_boot_marker_json(store: &impl StoreRoot) -> Result<BootMarkerJson, S
 ///
 /// Returns [`StoreError::Io`] for an unreadable file and
 /// [`StoreError::CorruptState`] for malformed or duplicate records.
-pub fn read_quarantine_json(
+pub(crate) fn read_quarantine_json(
     store: &impl StoreRoot,
 ) -> Result<Vec<QuarantineEntryJson>, StoreError> {
     let path = state_path(store, "quarantine.json");
@@ -246,7 +337,7 @@ pub fn read_quarantine_json(
 ///
 /// Returns [`StoreError::Io`] when the file cannot be read and
 /// [`StoreError::CorruptState`] when it does not parse.
-pub fn read_journal_json(store: &impl StoreRoot) -> Result<JournalJson, StoreError> {
+pub(crate) fn read_journal_json(store: &impl StoreRoot) -> Result<JournalJson, StoreError> {
     read_json(
         &state_path(store, "pending-change.json"),
         "pending-change.json",
@@ -258,7 +349,7 @@ pub fn read_journal_json(store: &impl StoreRoot) -> Result<JournalJson, StoreErr
 /// # Errors
 ///
 /// Returns [`StoreError::CorruptState`] when there is no trial.
-pub fn trial_attempt_json(store: &impl StoreRoot) -> Result<u8, StoreError> {
+pub(crate) fn trial_attempt_json(store: &impl StoreRoot) -> Result<u8, StoreError> {
     read_boot_marker_json(store)?
         .trial
         .map(|trial| trial.attempt)
@@ -270,7 +361,7 @@ pub fn trial_attempt_json(store: &impl StoreRoot) -> Result<u8, StoreError> {
 /// Read errors are treated as "no evidence"; callers use this to assert whether
 /// a trial survived an action.
 #[must_use]
-pub fn trial_evidence_json(store: &impl StoreRoot) -> Option<TrialJson> {
+pub(crate) fn trial_evidence_json(store: &impl StoreRoot) -> Option<TrialJson> {
     read_boot_marker_json(store)
         .ok()
         .and_then(|marker| marker.trial)
@@ -284,7 +375,7 @@ pub fn trial_evidence_json(store: &impl StoreRoot) -> Option<TrialJson> {
 /// # Errors
 ///
 /// Returns [`StoreError::Io`] when the file cannot be written.
-pub fn write_partial_journal(
+pub(crate) fn write_partial_journal(
     store: &impl StoreRoot,
     kind: ChangeKind,
     phase: ChangePhase,
@@ -303,7 +394,7 @@ pub fn write_partial_journal(
 /// # Errors
 ///
 /// Returns [`StoreError::Io`] when the file cannot be written.
-pub fn write_partial_journal_with_plugin(
+pub(crate) fn write_partial_journal_with_plugin(
     store: &impl StoreRoot,
     kind: ChangeKind,
     phase: ChangePhase,
@@ -339,7 +430,7 @@ pub fn write_partial_journal_with_plugin(
 /// # Errors
 ///
 /// Returns [`StoreError::Io`] when the file cannot be written.
-pub fn write_partial_journal_with_current(
+pub(crate) fn write_partial_journal_with_current(
     store: &impl StoreRoot,
     kind: ChangeKind,
     phase: ChangePhase,

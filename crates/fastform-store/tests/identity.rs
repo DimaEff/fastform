@@ -1,6 +1,8 @@
 //! Generation identity, canonical target set hashing, capability projection
 //! and `generation.toml` structure (`design/47 §1.2`, `§3.4`, `§9.6`).
 
+mod support;
+
 use std::path::Path;
 
 use fastform_api::{InterfaceName, InterfaceRef, PluginId, PluginRef, PrefixVersion};
@@ -702,8 +704,16 @@ fn signature_file_must_be_a_safe_relative_path() {
 fn signature_file_cannot_exclude_signed_content() {
     for (extra, file) in [
         ("", "plugin.toml"),
-        ("[entry]\npath = \"bin/plugin.wasm\"\n", "bin/plugin.wasm"),
-        ("[entry]\npath = \"./bin/plugin.wasm\"\n", "bin/plugin.wasm"),
+        (
+            "[entry]\nkind = \"wasm-component\"\npath = \"bin/plugin.wasm\"\n\
+             component_hash = \"blake3:0000000000000000000000000000000000000000000000000000000000000000\"\n",
+            "bin/plugin.wasm",
+        ),
+        (
+            "[entry]\nkind = \"wasm-component\"\npath = \"./bin/plugin.wasm\"\n\
+             component_hash = \"blake3:0000000000000000000000000000000000000000000000000000000000000000\"\n",
+            "bin/plugin.wasm",
+        ),
         (
             "[assets]\nicons = \"icons/icon.png\"\nparams = \"params.json\"\n",
             "params.json",
@@ -757,6 +767,27 @@ fn plugin_with_sets() -> GenerationPlugin {
         plugin_ref("com.example.e", version(4, 0, 0)),
     ];
     plugin
+}
+
+#[test]
+fn install_registers_tree_identity_in_the_cache() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let mut store =
+        support::open_store(root.path(), fastform_store::BundleInventory::empty(), true);
+    support::seed_dev_key(root.path()).expect("seed dev key");
+
+    let artifact = support::install_file(&mut store, "plugin.tar.zst", SourceClass::File)
+        .expect("install signed fixture");
+
+    let cache = std::fs::read_to_string(root.path().join("store/identities.json"))
+        .expect("identities cache");
+    assert!(cache.contains("com.example.demo"), "{cache}");
+    assert!(cache.contains("1.0.0"), "{cache}");
+    assert!(cache.contains(&artifact.tree_hash.to_string()), "{cache}");
+    assert_eq!(
+        artifact.tree_hash,
+        support::fixture_hash(support::PLUGIN_TREE_HASH)
+    );
 }
 
 proptest! {

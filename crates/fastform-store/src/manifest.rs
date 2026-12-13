@@ -674,6 +674,19 @@ pub fn parse_generation_toml(
     Ok(manifest)
 }
 
+/// The `[entry]` table of `plugin.toml` (`design/41 §2`, `design/47 §3.2`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestEntry {
+    /// `wasm-component`, `static-rust`, `core` or `declarative`; the install
+    /// policy decides which combinations are allowed.
+    pub kind: String,
+    /// Relative path of the component; absent or empty for kinds whose code
+    /// is linked into the host.
+    pub path: Option<SafeRelPath>,
+    /// `BLAKE3` of the component file; required by `design/41 §4.2`.
+    pub component_hash: Hash,
+}
+
 /// The fields of `plugin.toml` that `design/47 §9.6` compares.
 ///
 /// Unknown fields inside schema 1 are deliberately not rejected: the signature
@@ -685,6 +698,8 @@ pub struct PluginManifest {
     pub schema: u32,
     /// Plugin identity, when the `[plugin]` table is present.
     pub plugin: Option<PluginIdentity>,
+    /// `[entry]`, when the table is present.
+    pub entry: Option<ManifestEntry>,
     /// `interfaces.provides`, parsed with the `§8.1a` grammar.
     pub provides: Vec<InterfaceRef>,
     /// `dependencies` as exact references.
@@ -695,6 +710,10 @@ pub struct PluginManifest {
     pub capabilities: Vec<String>,
     /// `[signature].file`, the path excluded from `tree_hash`.
     pub signature_file: Option<SafeRelPath>,
+    /// `[signature].scheme`; only `minisign` is supported in M3.
+    pub signature_scheme: Option<String>,
+    /// `[signature].public_key`, the base64 minisign public key.
+    pub signature_public_key: Option<String>,
 }
 
 /// The `[plugin]` identity of `plugin.toml`.
@@ -739,6 +758,7 @@ pub fn parse_manifest(text: &str) -> Result<PluginManifest, StoreError> {
     }
 
     let plugin = table.get("plugin").map(parse_identity).transpose()?;
+    let entry = table.get("entry").map(parse_entry).transpose()?;
     let provides = table
         .get("interfaces")
         .map(parse_provides)
@@ -755,11 +775,15 @@ pub fn parse_manifest(text: &str) -> Result<PluginManifest, StoreError> {
         .transpose()?
         .unwrap_or_default();
     let capabilities = project_value(table)?;
-    let signature_file = table
+    validate_asset_paths(table)?;
+    let signature = table
         .get("signature")
-        .map(parse_signature_file)
+        .map(parse_signature)
         .transpose()?
-        .flatten();
+        .unwrap_or_default();
+    let signature_file = signature.file;
+    let signature_scheme = signature.scheme;
+    let signature_public_key = signature.public_key;
     if let Some(signature) = &signature_file
         && signature_conflicts(table, signature)
     {
@@ -771,11 +795,14 @@ pub fn parse_manifest(text: &str) -> Result<PluginManifest, StoreError> {
     Ok(PluginManifest {
         schema,
         plugin,
+        entry,
         provides,
         dependencies,
         optional_dependencies,
         capabilities,
         signature_file,
+        signature_scheme,
+        signature_public_key,
     })
 }
 
@@ -914,12 +941,23 @@ fn tier_rank(tier: &str) -> Option<u8> {
 
 /// Rejects a claimed tier above what the source class can grant.
 fn check_tier_ceiling(plugin: &GenerationPlugin, claimed: &str) -> Result<(), StoreError> {
+    check_source_tier(plugin.source, &plugin.id, claimed)
+}
+
+/// Rejects a claimed tier above what the source class can grant.
+///
+/// Shared with `install_artifact`, which has no `GenerationPlugin` yet.
+pub(crate) fn check_source_tier(
+    source: SourceClass,
+    id: &PluginId,
+    claimed: &str,
+) -> Result<(), StoreError> {
     let rank = tier_rank(claimed).ok_or(StoreError::ManifestMismatch { field: "tier" })?;
-    if rank > tier_ceiling(plugin.source) {
+    if rank > tier_ceiling(source) {
         return Err(StoreError::TierMismatch {
-            id: plugin.id.as_str().to_owned(),
+            id: id.as_str().to_owned(),
             claimed: claimed.to_owned(),
-            source: plugin.source.as_str(),
+            source: source.as_str(),
         });
     }
     Ok(())
@@ -993,16 +1031,87 @@ fn parse_dependency_table(value: &toml::Value) -> Result<Vec<PluginRef>, StoreEr
         .collect()
 }
 
-fn parse_signature_file(value: &toml::Value) -> Result<Option<SafeRelPath>, StoreError> {
+/// Parses `[entry]`, including the `SafeRelPath` of the component.
+fn parse_entry(value: &toml::Value) -> Result<ManifestEntry, StoreError> {
     let table = value.as_table().ok_or_else(parse_error)?;
-    table
+    let kind = table
+        .get("kind")
+        .and_then(toml::Value::as_str)
+        .ok_or_else(parse_error)?
+        .to_owned();
+    let path = match table.get("path") {
+        Some(value) => {
+            let text = value.as_str().ok_or_else(parse_error)?;
+            if text.is_empty() {
+                None
+            } else {
+                Some(SafeRelPath::parse(text)?)
+            }
+        }
+        None => None,
+    };
+    let component_hash = table
+        .get("component_hash")
+        .and_then(toml::Value::as_str)
+        .ok_or_else(parse_error)?
+        .parse()
+        .map_err(|_| parse_error())?;
+    Ok(ManifestEntry {
+        kind,
+        path,
+        component_hash,
+    })
+}
+
+/// The `[signature]` fields the store reads.
+#[derive(Default)]
+struct SignatureParts {
+    file: Option<SafeRelPath>,
+    scheme: Option<String>,
+    public_key: Option<String>,
+}
+
+/// Parses `[signature]`: the excluded file and the minisign metadata.
+fn parse_signature(value: &toml::Value) -> Result<SignatureParts, StoreError> {
+    let table = value.as_table().ok_or_else(parse_error)?;
+    let file = table
         .get("file")
         .map(|file| {
             file.as_str()
                 .ok_or_else(parse_error)
                 .and_then(SafeRelPath::parse)
         })
-        .transpose()
+        .transpose()?;
+    let scheme = table
+        .get("scheme")
+        .map(|scheme| scheme.as_str().map(str::to_owned).ok_or_else(parse_error))
+        .transpose()?;
+    let public_key = table
+        .get("public_key")
+        .map(|key| key.as_str().map(str::to_owned).ok_or_else(parse_error))
+        .transpose()?;
+    Ok(SignatureParts {
+        file,
+        scheme,
+        public_key,
+    })
+}
+
+/// Rejects asset paths that would escape the tree root.
+fn validate_asset_paths(table: &toml::Table) -> Result<(), StoreError> {
+    let Some(assets) = table.get("assets") else {
+        return Ok(());
+    };
+    let assets = assets.as_table().ok_or_else(parse_error)?;
+    for key in ["icons", "params"] {
+        if let Some(value) = assets.get(key) {
+            let text = value.as_str().ok_or_else(parse_error)?;
+            if !text.is_empty() {
+                SafeRelPath::parse(text)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// True when excluding `signature` from `tree_hash` would hide signed

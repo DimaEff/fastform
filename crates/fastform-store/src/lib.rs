@@ -9,10 +9,6 @@
 #![forbid(unsafe_code)]
 
 mod archive;
-#[allow(
-    dead_code,
-    reason = "Task 5 publishes trees and artifacts through the atomic writer"
-)]
 mod atomic;
 mod bundle;
 #[allow(
@@ -30,6 +26,7 @@ mod error;
 mod hash;
 mod host_adapter;
 mod id;
+mod install;
 mod limits;
 mod manifest;
 #[allow(
@@ -39,6 +36,7 @@ mod manifest;
 mod pointer;
 mod report;
 mod safepath;
+mod signature;
 mod store;
 mod tree;
 
@@ -51,6 +49,7 @@ pub use hash::{
 };
 pub use host_adapter::{parse_interface_ref, parse_plugin_ref};
 pub use id::{GenerationId, ProfileName};
+pub use install::{Artifact, ArtifactInput};
 pub use limits::{
     MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_UNPACKED_BYTES,
     MAX_ARTIFACT_COMPRESSED_BYTES, MAX_BOOT_JSON_BYTES, MAX_CAPABILITIES_PER_PLUGIN,
@@ -59,10 +58,10 @@ pub use limits::{
     MAX_PLUGINS, MAX_STATE_FILE_BYTES, MAX_ZSTD_WINDOW_BYTES,
 };
 pub use manifest::{
-    GenerationManifest, GenerationPlugin, GenerationSpec, LockSnapshot, ManifestPlugin,
-    PluginIdentity, PluginManifest, Reason, SourceClass, TargetSet, TrialCause, UserVerb,
-    parse_generation_toml, parse_manifest, project_capabilities, validate_lock_against_manifest,
-    validate_snapshot,
+    GenerationManifest, GenerationPlugin, GenerationSpec, LockSnapshot, ManifestEntry,
+    ManifestPlugin, PluginIdentity, PluginManifest, Reason, SourceClass, TargetSet, TrialCause,
+    UserVerb, parse_generation_toml, parse_manifest, project_capabilities,
+    validate_lock_against_manifest, validate_snapshot,
 };
 pub use report::{
     ActionUnavailable, Activation, AvailableAction, DisabledPlugin, DisabledReason,
