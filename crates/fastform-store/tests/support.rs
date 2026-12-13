@@ -123,6 +123,12 @@ pub(crate) trait StoreRoot {
     fn store_root(&self) -> &Path;
 }
 
+impl StoreRoot for Store {
+    fn store_root(&self) -> &Path {
+        self.root()
+    }
+}
+
 fn profile_dir(store: &impl StoreRoot) -> PathBuf {
     store.store_root().join("profiles").join("default")
 }

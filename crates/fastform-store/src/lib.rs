@@ -10,6 +10,7 @@
 
 mod archive;
 mod atomic;
+mod boot;
 mod bundle;
 #[allow(
     clippy::module_name_repetitions,
@@ -34,12 +35,14 @@ mod manifest;
     reason = "Task 6 reconciles pointers during boot; the readers are live now"
 )]
 mod pointer;
+mod quarantine;
 mod report;
 mod safepath;
 mod signature;
 mod store;
 mod tree;
 
+pub use boot::{BootInput, BootOptions, BootReport, Unresolved};
 pub use bundle::{BundleEntry, BundleInventory};
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{SafeModeReason, SignatureFault, StoreError, StoreWarning};

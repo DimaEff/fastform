@@ -398,7 +398,7 @@ reason = "greenfield: M3 generation identity and host adapter"
 
 [[test]]
 path = "crates/fastform-store/src/install.rs"
-sha256 = "ff343f0fb357c4b9107d675aaaec15fe113452cd9b440e45ae9223a0e36cc06a"
+sha256 = "0e28fea3739cdecff9d814cb7c28cbbdcefd4c8312b0f8947373f50a9d782902"
 kind = "unit"
 invariant = "install"
 red_commit = ""
@@ -422,6 +422,15 @@ invariant = "pointer"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
+path = "crates/fastform-store/src/quarantine.rs"
+sha256 = "2063e00c539adf89c504d1b89e0d4457bcb82867d22cf4d1189d216e9c6238ec"
+kind = "unit"
+invariant = "quarantine"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 quarantine"
 
 [[test]]
 path = "crates/fastform-store/src/report.rs"
@@ -452,7 +461,7 @@ reason = "greenfield: M3 install and signature"
 
 [[test]]
 path = "crates/fastform-store/src/store.rs"
-sha256 = "2c656eb81354395c14868703571b2629e0219e5d7a16db0a20966779e71aa582"
+sha256 = "a4410d787c81a836c004f74f0f37fe73831b251cbb3ecfdb929fb8734960d821"
 kind = "unit"
 invariant = "store"
 red_commit = ""
@@ -469,8 +478,17 @@ red_status = "not-applicable"
 reason = "greenfield: M3 store tree and archive"
 
 [[test]]
+path = "crates/fastform-store/tests/boot.rs"
+sha256 = "02901583d383f94a6c83ecffd0b30f9961d5aa82836936c3a707ab6f005b3815"
+kind = "integration"
+invariant = "boot"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 boot, cache miss and quarantine"
+
+[[test]]
 path = "crates/fastform-store/tests/corrupt.rs"
-sha256 = "90f283947c9918c4926789912d8f7aaa720f0f8911fbc9eca9ea91c0fb271383"
+sha256 = "a978b80d6f7990bac99e159528404d50fb6f85003535d10f5ae509f63e65d7e1"
 kind = "integration"
 invariant = "corrupt"
 red_commit = ""
@@ -569,7 +587,7 @@ reason = "greenfield: M3 install, signature and bundle pins"
 
 [[test]]
 path = "crates/fastform-store/tests/support.rs"
-sha256 = "42df7659630b2f2228dbc8b36ed8c2e285b4e44064b8bcda6e55cb60b64ce41f"
+sha256 = "7595a7c0292ab6ad9aea4e9a84e9be790652bcea11c10c0f94b297e06ca9dcea"
 kind = "integration"
 invariant = "support"
 red_commit = ""

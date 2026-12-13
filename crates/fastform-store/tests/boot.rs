@@ -1,0 +1,817 @@
+//! Boot: first run, identity reuse, new generations, cache miss, quarantine,
+//! safe-mode reasons and broken-generation handling (`design/47 §4.1–4.9`,
+//! §5.1–5.4, §9.6–9.8).
+
+mod support;
+
+use std::path::Path;
+
+use fastform_api::{InterfaceName, InterfaceRef, PluginId, PrefixVersion};
+use fastform_store::{
+    Activation, BootInput, BootOptions, BundleEntry, BundleInventory, GenerationId,
+    GenerationManifest, GenerationPlugin, GenerationSpec, Hash, LockSnapshot, ManifestPlugin,
+    OpenOptions, ProfileName, QuarantineEntry, QuarantineReason, Reason, RecoveryKind,
+    SafeModeReason, SourceClass, Store, StoreError, TargetSet, Unresolved, bytes_hash,
+    quarantine_hash, target_set_hash, tree_hash,
+};
+use tempfile::TempDir;
+
+use support::{
+    DESCRIPTOR_ARTIFACT_HASH, DESCRIPTOR_TREE_HASH, PLUGIN_ARTIFACT_HASH, PLUGIN_TREE_HASH,
+    fixture_hash, install_file, open_store, seed_dev_key,
+};
+
+fn hash(byte: u8) -> Hash {
+    Hash::from_bytes([byte; 32])
+}
+
+fn gid(value: u32) -> GenerationId {
+    GenerationId::new(value).expect("valid generation")
+}
+
+fn version(major: u16, minor: u16, patch: u16) -> PrefixVersion {
+    PrefixVersion::new(major, minor, patch)
+}
+
+fn plugin_id(text: &str) -> PluginId {
+    PluginId::new(text).expect("valid plugin id")
+}
+
+fn boot_options() -> BootOptions {
+    BootOptions {
+        explicit_safe_mode: false,
+    }
+}
+
+fn plugin() -> GenerationPlugin {
+    GenerationPlugin {
+        id: plugin_id("com.example.demo"),
+        version: version(1, 0, 0),
+        source: SourceClass::File,
+        tier_label: String::from("local"),
+        required: true,
+        enabled: true,
+        api_level: 1,
+        artifact_hash: fixture_hash(PLUGIN_ARTIFACT_HASH),
+        tree_hash: fixture_hash(PLUGIN_TREE_HASH),
+        interfaces: Vec::new(),
+        capabilities: vec![
+            String::from("permissions.filesystem=none"),
+            String::from("storage.own"),
+        ],
+        dependencies: Vec::new(),
+        optional_dependencies: Vec::new(),
+        settings_hash: hash(0x44),
+    }
+}
+
+fn descriptor_plugin(tree: Hash) -> GenerationPlugin {
+    GenerationPlugin {
+        id: plugin_id("com.fastform.descriptor"),
+        version: version(0, 1, 0),
+        source: SourceClass::Builtin,
+        tier_label: String::from("core"),
+        required: true,
+        enabled: true,
+        api_level: 1,
+        artifact_hash: fixture_hash(DESCRIPTOR_ARTIFACT_HASH),
+        tree_hash: tree,
+        interfaces: Vec::new(),
+        capabilities: vec![
+            String::from("permissions.filesystem=none"),
+            String::from("storage.own"),
+        ],
+        dependencies: Vec::new(),
+        optional_dependencies: Vec::new(),
+        settings_hash: hash(0x45),
+    }
+}
+
+fn spec_with(
+    plugins: Vec<GenerationPlugin>,
+    config_hash: Hash,
+    config_toml: &[u8],
+) -> GenerationSpec {
+    GenerationSpec {
+        host_api: 1,
+        config_hash,
+        lock_hash: hash(0x12),
+        reason: Reason::Boot,
+        target: TargetSet::new(plugins).expect("valid target set"),
+        snapshot: LockSnapshot {
+            config_toml: config_toml.to_vec(),
+            lock_toml: b"[lock]\n".to_vec(),
+        },
+    }
+}
+
+fn spec() -> GenerationSpec {
+    spec_with(vec![plugin()], hash(0x11), b"[general]\n")
+}
+
+fn spec_changed() -> GenerationSpec {
+    spec_with(vec![plugin()], hash(0x21), b"[general]\n")
+}
+
+fn spec_same_semantics() -> GenerationSpec {
+    spec_with(vec![plugin()], hash(0x11), b"[general]\n# reformatted\n")
+}
+
+fn mismatch_spec() -> GenerationSpec {
+    let mut plugin = plugin();
+    plugin.interfaces = vec![InterfaceRef {
+        name: InterfaceName::new("fastform:brush").expect("interface name"),
+        version: 1,
+    }];
+    spec_with(vec![plugin], hash(0x11), b"[general]\n")
+}
+
+fn open(root: &Path, bundle: BundleInventory) -> Store {
+    Store::open(
+        root,
+        ProfileName::new("default").expect("valid profile"),
+        bundle,
+        &OpenOptions {
+            allow_local_sources: true,
+        },
+    )
+    .expect("open store")
+}
+
+fn fresh() -> (TempDir, Store) {
+    let root = tempfile::tempdir().expect("tempdir");
+    let store = open_store(root.path(), BundleInventory::empty(), true);
+    seed_dev_key(root.path()).expect("seed dev key");
+    (root, store)
+}
+
+fn installed() -> (TempDir, Store) {
+    let (root, mut store) = fresh();
+    install_file(&mut store, "plugin.tar.zst", SourceClass::File).expect("install plugin");
+    (root, store)
+}
+
+fn manifest_plugins(plugins: &[GenerationPlugin]) -> Vec<ManifestPlugin> {
+    plugins
+        .iter()
+        .map(|plugin| {
+            let mut persisted = ManifestPlugin::from(plugin);
+            if !matches!(plugin.source, SourceClass::Builtin) {
+                persisted.signature_key_id = Some(String::from(support::DEV_KEY_ID));
+                persisted.signature_hash = Some(hash(0x99));
+            }
+            persisted
+        })
+        .collect()
+}
+
+fn seed_generation(
+    store: &Store,
+    id: GenerationId,
+    spec: &GenerationSpec,
+    plugins: &[GenerationPlugin],
+    quarantine: &[QuarantineEntry],
+) {
+    let dir = store
+        .root()
+        .join("profiles/default/generations")
+        .join(id.to_string());
+    std::fs::create_dir_all(&dir).expect("generation dir");
+    let manifest = GenerationManifest {
+        gen_version: 1,
+        r#gen: id,
+        parent_gen: None,
+        created_at: String::from("2026-12-13T00:00:00Z"),
+        host_api: spec.host_api,
+        config_hash: spec.config_hash,
+        lock_hash: spec.lock_hash,
+        config_bytes_hash: bytes_hash(&spec.snapshot.config_toml),
+        lock_bytes_hash: bytes_hash(&spec.snapshot.lock_toml),
+        quarantine_hash: quarantine_hash(quarantine),
+        target_set_hash: target_set_hash(plugins),
+        reason: Reason::Boot,
+        plugins: manifest_plugins(plugins),
+    };
+    std::fs::write(
+        dir.join("generation.toml"),
+        manifest.to_toml().expect("generation toml"),
+    )
+    .expect("write generation.toml");
+    std::fs::write(dir.join("config.toml"), &spec.snapshot.config_toml).expect("config");
+    std::fs::write(dir.join("lock.toml"), &spec.snapshot.lock_toml).expect("lock");
+}
+
+fn write_current(store: &Store, id: GenerationId) {
+    std::fs::write(
+        store.root().join("profiles/default/current"),
+        format!("{id}\n"),
+    )
+    .expect("current pointer");
+}
+
+fn write_last_good(store: &Store, id: GenerationId) {
+    std::fs::write(
+        store.root().join("profiles/default/last-good"),
+        format!("{id}\n"),
+    )
+    .expect("last-good pointer");
+}
+
+fn write_boot_marker(store: &Store, last_good: Option<GenerationId>) {
+    let marker = serde_json::json!({
+        "boot_version": 1,
+        "trial": null,
+        "last_good": last_good.map(GenerationId::get),
+        "safe_mode": null,
+        "last_failure": null
+    });
+    std::fs::write(
+        store.root().join("profiles/default/state/boot.json"),
+        serde_json::to_vec(&marker).expect("marker json"),
+    )
+    .expect("boot marker");
+}
+
+fn write_quarantine(store: &Store, entries: &[(&str, &str)]) {
+    let records: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|(id, version)| {
+            serde_json::json!({
+                "id": id,
+                "version": version,
+                "reason": "manual",
+                "first_seen_at_unix": 0,
+                "failures": 0
+            })
+        })
+        .collect();
+    std::fs::write(
+        store.root().join("profiles/default/state/quarantine.json"),
+        serde_json::to_vec(&records).expect("quarantine json"),
+    )
+    .expect("quarantine");
+}
+
+fn mark_broken(store: &Store, id: GenerationId) {
+    let broken = store.root().join("profiles/default/state/broken");
+    std::fs::create_dir_all(&broken).expect("broken dir");
+    std::fs::write(broken.join(format!("{id}.json")), b"{}").expect("broken marker");
+}
+
+fn is_broken(store: &Store, id: GenerationId) -> bool {
+    store
+        .root()
+        .join("profiles/default/state/broken")
+        .join(format!("{id}.json"))
+        .exists()
+}
+
+fn count_generations(store: &Store) -> usize {
+    std::fs::read_dir(store.root().join("profiles/default/generations"))
+        .expect("generations")
+        .count()
+}
+
+fn recovered_contains(report: &fastform_store::BootReport, kind: RecoveryKind) -> bool {
+    report
+        .recovered
+        .iter()
+        .any(|recovery| recovery.kind == kind)
+}
+
+fn quarantine_entry(id: &str, version: &str) -> QuarantineEntry {
+    QuarantineEntry {
+        id: plugin_id(id),
+        version: parse_version(version),
+        reason: QuarantineReason::Manual,
+        first_seen_at_unix: 0,
+        failures: 0,
+    }
+}
+
+fn parse_version(text: &str) -> PrefixVersion {
+    let mut parts = text
+        .split('.')
+        .map(|part| part.parse::<u16>().expect("version part"));
+    version(
+        parts.next().expect("major"),
+        parts.next().expect("minor"),
+        parts.next().expect("patch"),
+    )
+}
+
+#[test]
+fn first_boot_with_resolved_spec_writes_generation_trial_and_current() {
+    let (_root, mut store) = installed();
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(report.activation, Activation::Trial { generation, attempt: 0, .. } if generation.get() == 1),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(store.current().expect("current"), Some(gid(1)));
+    assert!(store.load_generation(gid(1)).is_ok());
+}
+
+#[test]
+fn identity_comment_only_edit_reuses_current() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(1));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+    let before = count_generations(&store);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec_same_semantics()))
+        .expect("boot");
+
+    assert!(
+        matches!(report.activation, Activation::Normal { generation } if generation == gid(1)),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(count_generations(&store), before);
+}
+
+#[test]
+fn corrupt_generation_toml_falls_back_to_last_good() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    seed_generation(&store, gid(2), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(2));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+    std::fs::write(
+        store
+            .root()
+            .join("profiles/default/generations/000002/generation.toml"),
+        b"not toml",
+    )
+    .expect("corrupt generation");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(report.activation, Activation::Normal { generation } if generation == gid(1)),
+        "{:?}",
+        report.activation
+    );
+    assert!(recovered_contains(&report, RecoveryKind::BrokenGeneration));
+}
+
+#[test]
+fn corrupt_current_with_new_spec_creates_new_generation() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    seed_generation(&store, gid(2), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(2));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+    std::fs::write(
+        store
+            .root()
+            .join("profiles/default/generations/000002/generation.toml"),
+        b"not toml",
+    )
+    .expect("corrupt generation");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec_changed()))
+        .expect("boot");
+
+    assert!(
+        matches!(report.activation, Activation::Trial { generation, .. } if generation != gid(2)),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(store.last_good().expect("last good"), Some(gid(1)));
+}
+
+#[test]
+fn broken_generation_is_not_reused() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(2), &original, original.target.plugins(), &[]);
+    mark_broken(&store, gid(2));
+    write_current(&store, gid(2));
+    write_boot_marker(&store, None);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&original))
+        .expect("boot");
+
+    assert_ne!(report.generation, Some(gid(2)));
+}
+
+#[test]
+fn generation_exhausted() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(
+        &store,
+        gid(999_999),
+        &original,
+        original.target.plugins(),
+        &[],
+    );
+    write_current(&store, gid(999_999));
+    write_boot_marker(&store, None);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec_changed()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::NoUsableGeneration,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "store.generation_exhausted")
+    );
+}
+
+#[test]
+fn lock_manifest_mismatch_rejected() {
+    let (_root, mut store) = installed();
+    let mismatch = mismatch_spec();
+    seed_generation(&store, gid(2), &mismatch, mismatch.target.plugins(), &[]);
+    write_current(&store, gid(2));
+    write_boot_marker(&store, None);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&mismatch))
+        .expect("boot");
+
+    assert!(
+        matches!(report.activation, Activation::SafeMode(_)),
+        "{:?}",
+        report.activation
+    );
+    assert!(is_broken(&store, gid(2)));
+}
+
+#[test]
+fn missing_tree_reextracts_from_artifact() {
+    let (_root, mut store) = installed();
+    let tree = store
+        .tree_path(fixture_hash(PLUGIN_TREE_HASH))
+        .expect("tree path");
+    std::fs::remove_dir_all(&tree).expect("remove tree");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::Trial { .. } | Activation::Normal { .. }
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(tree.exists());
+}
+
+#[test]
+fn partial_tree_with_valid_artifact_reextracts() {
+    let (_root, mut store) = installed();
+    let tree = store
+        .tree_path(fixture_hash(PLUGIN_TREE_HASH))
+        .expect("tree path");
+    std::fs::write(tree.join("plugin.wasm"), b"truncated").expect("truncate");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(tree.exists());
+    assert!(!recovered_contains(&report, RecoveryKind::BrokenGeneration));
+}
+
+#[test]
+fn partial_tree_without_artifact_is_artifact_unavailable() {
+    let (_root, mut store) = fresh();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(1));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::ArtifactUnavailable,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(!is_broken(&store, gid(1)));
+}
+
+#[test]
+fn partial_tree_with_valid_artifact_reextracts_and_activates() {
+    let (_root, mut store) = installed();
+    let tree = store
+        .tree_path(fixture_hash(PLUGIN_TREE_HASH))
+        .expect("tree path");
+    std::fs::write(tree.join("plugin.wasm"), b"truncated").expect("truncate");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(report.activation, Activation::Trial { .. }),
+        "{:?}",
+        report.activation
+    );
+}
+
+#[test]
+fn missing_store_reinstall_artifact_reactivates_same_generation() {
+    let (_root, mut store) = installed();
+    std::fs::remove_dir_all(store.root().join("store")).expect("remove store");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::ArtifactUnavailable,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(!is_broken(&store, gid(1)));
+
+    install_file(&mut store, "plugin.tar.zst", SourceClass::File).expect("reinstall");
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+    assert_eq!(report.generation, Some(gid(1)));
+}
+
+#[test]
+fn bundle_descriptor_tree_installs_and_activates() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let bundle = BundleInventory::new([(
+        plugin_id("com.fastform.descriptor"),
+        BundleEntry {
+            version: version(0, 1, 0),
+            api_level: 1,
+            tree_hash: fixture_hash(DESCRIPTOR_TREE_HASH),
+            artifact_hash: fixture_hash(DESCRIPTOR_ARTIFACT_HASH),
+        },
+    )]);
+    let mut store = open(root.path(), bundle);
+    install_file(&mut store, "descriptor.tar.zst", SourceClass::Builtin).expect("descriptor");
+
+    let bundle_spec = spec_with(
+        vec![descriptor_plugin(fixture_hash(DESCRIPTOR_TREE_HASH))],
+        hash(0x31),
+        b"[general]\n",
+    );
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&bundle_spec))
+        .expect("boot");
+
+    assert!(
+        matches!(report.activation, Activation::Trial { .. }),
+        "{:?}",
+        report.activation
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .all(|warning| warning.code != "store.not_in_bundle")
+    );
+}
+
+#[test]
+fn fallback_last_good_applies_current_quarantine() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    seed_generation(&store, gid(2), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(2));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+    std::fs::write(
+        store
+            .root()
+            .join("profiles/default/generations/000002/generation.toml"),
+        b"not toml",
+    )
+    .expect("corrupt generation");
+    write_quarantine(&store, &[("com.example.demo", "1.0.0")]);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::QuarantineConflict,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert_ne!(
+        store.current().expect("current"),
+        store.last_good().expect("last good")
+    );
+}
+
+#[test]
+fn quarantine_json_duplicate_records_rejected() {
+    let (_root, store) = fresh();
+    write_quarantine(
+        &store,
+        &[("com.example.demo", "1.0.0"), ("com.example.demo", "1.0.0")],
+    );
+
+    assert!(matches!(
+        support::read_quarantine_json(&store),
+        Err(StoreError::CorruptState {
+            file: "quarantine.json"
+        })
+    ));
+}
+
+#[test]
+fn quarantine_corrupt_fails_closed() {
+    let (_root, mut store) = installed();
+    let original = spec();
+    seed_generation(&store, gid(1), &original, original.target.plugins(), &[]);
+    write_current(&store, gid(1));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+    std::fs::write(
+        store.root().join("profiles/default/state/quarantine.json"),
+        b"not json",
+    )
+    .expect("corrupt quarantine");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CorruptQuarantine,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(
+        report
+            .quarantined
+            .iter()
+            .any(|entry| entry.id.as_str() == "com.example.demo")
+    );
+}
+
+#[test]
+fn parseable_broken_returns_safe_mode_variants() {
+    for (unresolved, reason) in [
+        (
+            Unresolved::ConfigInvalid {
+                code: "config.invalid",
+            },
+            SafeModeReason::ConfigInvalid,
+        ),
+        (Unresolved::LockMissing, SafeModeReason::LockMissing),
+        (Unresolved::ConfigUnreadable, SafeModeReason::CorruptConfig),
+    ] {
+        let (_root, mut store) = installed();
+        let report = store
+            .boot(&boot_options(), BootInput::Unresolved(unresolved))
+            .expect("boot");
+
+        assert!(
+            matches!(report.activation, Activation::SafeMode(fastform_store::SafeMode { reason: got, .. }) if got == reason),
+            "{:?}",
+            report.activation
+        );
+    }
+}
+
+#[test]
+fn manifest_schema_2_rejected_at_boot() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let tree_source = root.path().join("schema-2-tree");
+    std::fs::create_dir_all(&tree_source).expect("tree dir");
+    let plugin_toml = concat!(
+        "schema = 2\n\n",
+        "[plugin]\n",
+        "id = \"com.fastform.descriptor\"\n",
+        "version = \"0.1.0\"\n",
+        "api_level = 1\n",
+        "tier = \"core\"\n\n",
+        "[entry]\n",
+        "kind = \"static-rust\"\n",
+        "component_hash = \"blake3:",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "\"\n"
+    );
+    std::fs::write(tree_source.join("plugin.toml"), plugin_toml).expect("manifest");
+    let tree = tree_hash(&tree_source, None).expect("tree hash");
+
+    let mut store = open(root.path(), BundleInventory::empty());
+    let destination = store.tree_path(tree).expect("tree path");
+    std::fs::create_dir_all(&destination).expect("tree dir");
+    std::fs::copy(
+        tree_source.join("plugin.toml"),
+        destination.join("plugin.toml"),
+    )
+    .expect("copy manifest");
+
+    let schema_spec = spec_with(vec![descriptor_plugin(tree)], hash(0x51), b"[general]\n");
+    seed_generation(
+        &store,
+        gid(2),
+        &schema_spec,
+        schema_spec.target.plugins(),
+        &[],
+    );
+    write_current(&store, gid(2));
+    write_boot_marker(&store, None);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&schema_spec))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::NoUsableGeneration,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(is_broken(&store, gid(2)));
+}
+
+#[allow(
+    dead_code,
+    reason = "kept with the other fixture helpers for later boot cases"
+)]
+fn seed_quarantine_entry(store: &Store, entries: &[QuarantineEntry]) {
+    std::fs::write(
+        store.root().join("profiles/default/state/quarantine.json"),
+        serde_json::to_vec(entries).expect("quarantine json"),
+    )
+    .expect("quarantine");
+}
+
+#[allow(
+    dead_code,
+    reason = "kept with the other fixture helpers for later boot cases"
+)]
+fn demo_quarantine() -> QuarantineEntry {
+    quarantine_entry("com.example.demo", "1.0.0")
+}

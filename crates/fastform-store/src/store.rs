@@ -136,6 +136,12 @@ impl Store {
         Ok(store)
     }
 
+    /// Returns the store root passed to [`Self::open`].
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Returns the active generation pointer.
     ///
     /// # Errors
@@ -256,12 +262,24 @@ impl Store {
         &self.bundle
     }
 
-    fn profile_dir(&self) -> PathBuf {
+    /// `profiles/<profile>` — the truth of one profile.
+    pub(crate) fn profile_dir(&self) -> PathBuf {
         self.root.join("profiles").join(self.profile.as_str())
     }
 
-    fn state_dir(&self) -> PathBuf {
+    /// `profiles/<profile>/state` — durable boot, quarantine and journal files.
+    pub(crate) fn state_dir(&self) -> PathBuf {
         self.profile_dir().join("state")
+    }
+
+    /// Current time from the store clock, in Unix seconds.
+    pub(crate) fn now_unix(&self) -> u64 {
+        self.clock.now_unix()
+    }
+
+    /// Current time from the store clock, as RFC 3339.
+    pub(crate) fn now_rfc3339(&self) -> String {
+        self.clock.now_rfc3339()
     }
 
     fn store_dir(&self) -> PathBuf {

@@ -8,11 +8,66 @@ mod support;
 
 use std::path::Path;
 
-use fastform_store::{BundleEntry, BundleInventory, Hash, SourceClass, StoreError};
+use fastform_store::{
+    BootInput, BootOptions, BundleEntry, BundleInventory, GenerationId, GenerationManifest,
+    GenerationSpec, Hash, LockSnapshot, Reason, SafeModeReason, SourceClass, StoreError, TargetSet,
+    bytes_hash, target_set_hash,
+};
 use support::{
     DESCRIPTOR_ARTIFACT_HASH, PLUGIN_TREE_HASH, fixture_hash, install_file, open_store,
-    seed_dev_key,
+    read_boot_marker_json, seed_dev_key,
 };
+
+fn empty_spec() -> GenerationSpec {
+    GenerationSpec {
+        host_api: 1,
+        config_hash: Hash::from_bytes([1; 32]),
+        lock_hash: Hash::from_bytes([2; 32]),
+        reason: Reason::Boot,
+        target: TargetSet::new(Vec::new()).expect("empty target set"),
+        snapshot: LockSnapshot {
+            config_toml: b"".to_vec(),
+            lock_toml: b"".to_vec(),
+        },
+    }
+}
+
+fn boot_options() -> BootOptions {
+    BootOptions {
+        explicit_safe_mode: false,
+    }
+}
+
+fn seed_empty_generation(root: &Path, value: u32) -> GenerationId {
+    let generation = GenerationId::new(value).expect("generation");
+    let dir = root
+        .join("profiles/default/generations")
+        .join(generation.to_string());
+    std::fs::create_dir_all(&dir).expect("generation dir");
+    let manifest = GenerationManifest {
+        gen_version: 1,
+        r#gen: generation,
+        parent_gen: None,
+        created_at: String::from("2026-12-13T00:00:00Z"),
+        host_api: 1,
+        config_hash: Hash::from_bytes([1; 32]),
+        lock_hash: Hash::from_bytes([2; 32]),
+        config_bytes_hash: bytes_hash(b""),
+        lock_bytes_hash: bytes_hash(b""),
+        quarantine_hash: Hash::from_bytes([3; 32]),
+        target_set_hash: target_set_hash(&[]),
+        reason: Reason::Boot,
+        plugins: Vec::new(),
+    };
+    std::fs::write(
+        dir.join("generation.toml"),
+        manifest.to_toml().expect("generation toml"),
+    )
+    .expect("generation.toml");
+    std::fs::write(dir.join("config.toml"), b"").expect("config");
+    std::fs::write(dir.join("lock.toml"), b"").expect("lock");
+    generation
+}
 
 fn other_hash() -> Hash {
     fixture_hash(&"22".repeat(32))
@@ -170,4 +225,105 @@ fn verify_tree_rejects_a_missing_tree() {
         .expect_err("missing tree");
 
     assert!(matches!(error, StoreError::Io { .. }), "{error:?}");
+}
+
+#[test]
+fn corrupt_boot_json_enters_safe_mode_and_writes_marker() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let mut store = open_store(root.path(), BundleInventory::empty(), true);
+    seed_empty_generation(root.path(), 1);
+    let state = root.path().join("profiles/default/state");
+    std::fs::write(state.join("boot.json"), b"not json").expect("corrupt marker");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&empty_spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            fastform_store::Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CorruptBootMarker,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .safe_mode
+            .is_some()
+    );
+    let moved: Vec<_> = std::fs::read_dir(&state)
+        .expect("state")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("boot.json.corrupt-")
+        })
+        .collect();
+    assert_eq!(moved.len(), 1);
+}
+
+#[test]
+fn missing_boot_json_with_state_enters_safe_mode() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let mut store = open_store(root.path(), BundleInventory::empty(), true);
+    let generation = seed_empty_generation(root.path(), 1);
+    std::fs::write(
+        root.path().join("profiles/default/last-good"),
+        format!("{generation}\n"),
+    )
+    .expect("last-good pointer");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&empty_spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            fastform_store::Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CorruptBootMarker,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .last_good
+            .is_some()
+    );
+}
+
+#[test]
+fn oversized_boot_json_rejected() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let mut store = open_store(root.path(), BundleInventory::empty(), true);
+    seed_empty_generation(root.path(), 1);
+    let state = root.path().join("profiles/default/state");
+    std::fs::write(state.join("boot.json"), vec![b'{'; 64 * 1024 + 1]).expect("oversized marker");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&empty_spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            fastform_store::Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CorruptBootMarker,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
 }

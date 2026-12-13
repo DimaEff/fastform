@@ -421,7 +421,7 @@ fn verify_signature(
 }
 
 /// Checks `entry.component_hash` against the extracted file.
-fn check_component(staging: &Path, entry: &ManifestEntry) -> Result<(), StoreError> {
+pub(crate) fn check_component(staging: &Path, entry: &ManifestEntry) -> Result<(), StoreError> {
     let Some(path) = &entry.path else {
         return Ok(());
     };

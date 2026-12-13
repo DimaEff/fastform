@@ -1,0 +1,2146 @@
+//! The boot state machine: marker, pointers, trial recovery, the normal
+//! activation path and cache-miss recovery (`design/47 §4.1–4.2`, §4.6–4.9,
+//! §5.1–5.2, §9.6–9.8).
+//!
+//! `boot` returns `Ok(BootReport)` for every environmental state. `Err` is
+//! reserved for a caller-contract violation (`GenerationSpec::validate`) and
+//! for input/output failures that make it impossible to read or write state.
+//!
+//! Normal boot without changes writes nothing (`design/47 §4.5`). Cache
+//! misses are not structural failures: a missing or mismatched tree is
+//! re-extracted from its compressed artifact and only an absent artifact
+//! yields `ArtifactUnavailable` (`design/47 §4.6`).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use fastform_api::PluginId;
+use serde::{Deserialize, Serialize};
+
+use crate::StoreError;
+use crate::atomic::{self, write_atomic_collecting};
+use crate::data::{self, create_dir_mode, read_bounded, register_identity};
+use crate::error::{SafeModeReason, StoreWarning};
+use crate::hash::{bytes_hash, quarantine_hash, target_set_hash};
+use crate::id::GenerationId;
+use crate::install::{ArtifactInput, check_component};
+use crate::limits::{MAX_BOOT_JSON_BYTES, MAX_CONFIG_TOML_BYTES, MAX_LOCK_TOML_BYTES};
+use crate::manifest::{
+    GenerationManifest, GenerationPlugin, GenerationSpec, ManifestPlugin, SourceClass, TrialCause,
+    parse_manifest, validate_lock_against_manifest,
+};
+use crate::pointer;
+use crate::quarantine;
+use crate::report::{
+    ActionUnavailable, Activation, AvailableAction, DisabledPlugin, FailureRecord,
+    GenerationIdentity, QuarantineEntry, Recovery, RecoveryKind, SafeAction, SafeMode,
+    SafeModeRecord, SafeModeSource, SkipReason, SkippedPlugin, TrialToken,
+};
+use crate::signature::{SignaturePolicy, TrustStore};
+use crate::store::Store;
+use crate::{MAX_ATTEMPTS, STORE_BOOT_VERSION};
+
+/// File name of the durable boot marker.
+const BOOT_FILE: &str = "boot.json";
+/// Largest `plugin.toml` read from a tree during boot.
+const MAX_TREE_MANIFEST_BYTES: u64 = 1024 * 1024;
+/// Largest signature file read from a tree during boot.
+const MAX_SIGNATURE_BYTES: u64 = 16 * 1024;
+
+/// One source of uniqueness within a process.
+static NEXT_NONCE: AtomicU64 = AtomicU64::new(0);
+
+/// The host's answer passed to [`Store::boot`] (`design/47 §4.1`).
+#[derive(Clone, Copy, Debug)]
+pub enum BootInput<'a> {
+    /// The host resolved `config.toml`/`lock.toml` into a generation.
+    Resolved(&'a GenerationSpec),
+    /// The host could not resolve the profile.
+    Unresolved(Unresolved),
+}
+
+/// Why the host could not resolve a profile (`design/47 §4.1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unresolved {
+    /// No profile state exists; the store decides between first run and safe mode.
+    NoProfile,
+    /// `config.toml` could not be read.
+    ConfigUnreadable,
+    /// `config.toml` parsed but violates the contract.
+    ConfigInvalid {
+        /// Stable `store.*` detail code.
+        code: &'static str,
+    },
+    /// `lock.toml` is missing.
+    LockMissing,
+    /// Dependency resolution failed.
+    ResolveFailed {
+        /// Stable `store.*` detail code.
+        code: &'static str,
+    },
+}
+
+/// Options accepted by [`Store::boot`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BootOptions {
+    /// Activate safe mode for this boot only (`--safe-mode`).
+    pub explicit_safe_mode: bool,
+}
+
+/// The human-readable result of one boot (`design/47 §5.4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BootReport {
+    /// `boot.json` format version.
+    pub boot_version: u32,
+    /// What the state machine decided.
+    pub activation: Activation,
+    /// The activated generation, when the activation names one.
+    pub generation: Option<GenerationId>,
+    /// The durable last-good generation after reconciliation.
+    pub last_good: Option<GenerationId>,
+    /// Recoveries performed during this boot.
+    pub recovered: Vec<Recovery>,
+    /// The quarantine records that were in force.
+    pub quarantined: Vec<QuarantineEntry>,
+    /// Plugins excluded from this activation.
+    pub skipped: Vec<SkippedPlugin>,
+    /// Non-fatal conditions, including directory-fsync gaps.
+    pub warnings: Vec<StoreWarning>,
+    /// The last recorded activation failure.
+    pub last_failure: Option<FailureRecord>,
+    /// Recovery actions and their availability.
+    pub available_actions: Vec<AvailableAction>,
+    /// A rollback report, when boot completed one.
+    pub rollback: Option<crate::RollbackReport>,
+}
+
+/// The persisted crash counter and current trial (`design/47 §5.2`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Trial {
+    /// The generation under trial.
+    pub(crate) target_gen: GenerationId,
+    /// Failed activations so far.
+    pub(crate) attempt: u8,
+    /// The threshold recorded with the trial.
+    pub(crate) max_attempts: u8,
+    /// Unix seconds when the trial started.
+    pub(crate) started_at_unix: u64,
+    /// Why the trial exists.
+    pub(crate) cause: TrialCause,
+    /// Distinguishes boots of the same trial.
+    pub(crate) boot_nonce: u64,
+}
+
+/// The durable boot marker (`design/47 §5.2`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BootMarker {
+    /// Marker format version.
+    pub(crate) boot_version: u32,
+    /// The active trial.
+    pub(crate) trial: Option<Trial>,
+    /// The authoritative last-good generation.
+    pub(crate) last_good: Option<GenerationId>,
+    /// The durable safe-mode latch.
+    pub(crate) safe_mode: Option<SafeModeRecord>,
+    /// The last activation failure.
+    pub(crate) last_failure: Option<FailureRecord>,
+}
+
+impl BootMarker {
+    /// The marker of a profile with no history.
+    fn empty() -> Self {
+        Self {
+            boot_version: STORE_BOOT_VERSION,
+            trial: None,
+            last_good: None,
+            safe_mode: None,
+            last_failure: None,
+        }
+    }
+}
+
+/// The persisted diagnostic of a structurally broken generation.
+#[derive(Debug, Serialize)]
+struct BrokenRecord {
+    generation: u32,
+    code: String,
+    detail: String,
+}
+
+/// How `state/boot.json` was read.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "the marker is moved out immediately; boxing would only add an allocation"
+)]
+enum MarkerRead {
+    Missing,
+    Present(BootMarker),
+    Corrupt,
+    TooNew(u32),
+}
+
+/// Why preparation of an effective target failed.
+enum PrepareFailure {
+    /// A manifest, signature, component or identity check failed.
+    Structural(StoreError),
+    /// A required tree is absent and its artifact did not restore it.
+    ArtifactUnavailable,
+    /// The quarantine disables a required plugin.
+    QuarantineConflict,
+}
+
+/// One plugin's verification outcome.
+enum PluginCheck {
+    /// The tree and manifest verified; the signature metadata is filled for
+    /// non-bundled plugins.
+    Ok {
+        key_id: Option<String>,
+        signature: Option<crate::Hash>,
+    },
+    /// The tree is a cache miss and no valid artifact restored it.
+    Unavailable(String),
+    /// The persisted manifest, signature component or identity is invalid.
+    Structural(StoreError),
+}
+
+/// A target set prepared for activation.
+struct Prepared {
+    plugins: Vec<GenerationPlugin>,
+    skipped: Vec<SkippedPlugin>,
+    disabled: Vec<DisabledPlugin>,
+    signatures: BTreeMap<PluginId, (Option<String>, Option<crate::Hash>)>,
+}
+
+impl Store {
+    /// Runs the boot state machine.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Unsupported`] or [`StoreError::InvalidArgument`] for a
+    /// `GenerationSpec` that violates the caller contract, and
+    /// [`StoreError::Io`] when the store state cannot be read or written.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the boot state machine is one ordered checklist from design/47 §4.2"
+    )]
+    #[allow(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "design/47 §1.3 fixes the signature as `&BootOptions`"
+    )]
+    pub fn boot(
+        &mut self,
+        options: &BootOptions,
+        input: BootInput<'_>,
+    ) -> Result<BootReport, StoreError> {
+        self.require_writable()?;
+        let mut report = boot_state(self, *options, input)?;
+        report.warnings.extend(self.take_warnings());
+        Ok(report)
+    }
+}
+
+/// Runs the ordered boot steps, returning a report whose warnings are filled
+/// by [`Store::boot`].
+#[allow(
+    clippy::too_many_lines,
+    reason = "the boot state machine is one ordered checklist from design/47 §4.2"
+)]
+fn boot_state(
+    store: &mut Store,
+    options: BootOptions,
+    input: BootInput<'_>,
+) -> Result<BootReport, StoreError> {
+    if let BootInput::Resolved(spec) = input {
+        spec.validate()?;
+    }
+    let now = store.now_unix();
+    let marker_path = store.state_dir().join(BOOT_FILE);
+    let history = has_history(store)?;
+
+    let mut recovered: Vec<Recovery> = Vec::new();
+    let marker_read = read_marker(&marker_path)?;
+    let mut marker = match marker_read {
+        MarkerRead::TooNew(_version) => {
+            let last_good = store.last_good().unwrap_or(None);
+            return Ok(report(
+                store,
+                input,
+                Activation::SafeMode(safe_mode(
+                    store,
+                    spec_of(input),
+                    SafeModeReason::VersionTooNew,
+                    None,
+                    last_good,
+                    Vec::new(),
+                    0,
+                )),
+                last_good,
+                recovered,
+                Vec::new(),
+                Vec::new(),
+                None,
+            ));
+        }
+        MarkerRead::Corrupt => {
+            let last_good = reconstruct_last_good(store)?;
+            move_corrupt_marker(&marker_path, now)?;
+            let failed_identity = identity_for_input(store, input, now)?;
+            let fresh = BootMarker {
+                boot_version: STORE_BOOT_VERSION,
+                trial: None,
+                last_good,
+                safe_mode: Some(SafeModeRecord {
+                    reason: SafeModeReason::CorruptBootMarker,
+                    since_unix: now,
+                    source: SafeModeSource::Automatic,
+                    failed_identity,
+                    attempts: 0,
+                }),
+                last_failure: None,
+            };
+            write_marker(store, &fresh)?;
+            recovered.push(recovery(
+                RecoveryKind::CorruptBootMarker,
+                last_good,
+                "boot marker was corrupt; a fresh marker was written",
+            ));
+            return Ok(report(
+                store,
+                input,
+                Activation::SafeMode(safe_mode(
+                    store,
+                    spec_of(input),
+                    SafeModeReason::CorruptBootMarker,
+                    None,
+                    last_good,
+                    Vec::new(),
+                    0,
+                )),
+                last_good,
+                recovered,
+                Vec::new(),
+                Vec::new(),
+                None,
+            ));
+        }
+        MarkerRead::Missing if !history => match input {
+            BootInput::Unresolved(Unresolved::NoProfile) => {
+                return Ok(report(
+                    store,
+                    input,
+                    Activation::FirstRun,
+                    None,
+                    recovered,
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                ));
+            }
+            BootInput::Unresolved(reason) => {
+                let reason = unresolved_reason(reason);
+                let fresh = BootMarker {
+                    boot_version: STORE_BOOT_VERSION,
+                    trial: None,
+                    last_good: None,
+                    safe_mode: Some(SafeModeRecord {
+                        reason,
+                        since_unix: now,
+                        source: SafeModeSource::Automatic,
+                        failed_identity: None,
+                        attempts: 0,
+                    }),
+                    last_failure: None,
+                };
+                write_marker(store, &fresh)?;
+                return Ok(report(
+                    store,
+                    input,
+                    Activation::SafeMode(safe_mode(store, None, reason, None, None, Vec::new(), 0)),
+                    None,
+                    recovered,
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                ));
+            }
+            BootInput::Resolved(_) => BootMarker::empty(),
+        },
+        MarkerRead::Missing => {
+            let last_good = reconstruct_last_good(store)?;
+            let failed_identity = identity_for_input(store, input, now)?;
+            let fresh = BootMarker {
+                boot_version: STORE_BOOT_VERSION,
+                trial: None,
+                last_good,
+                safe_mode: Some(SafeModeRecord {
+                    reason: SafeModeReason::CorruptBootMarker,
+                    since_unix: now,
+                    source: SafeModeSource::Automatic,
+                    failed_identity,
+                    attempts: 0,
+                }),
+                last_failure: None,
+            };
+            write_marker(store, &fresh)?;
+            recovered.push(recovery(
+                RecoveryKind::CorruptBootMarker,
+                last_good,
+                "boot marker was lost while profile state exists",
+            ));
+            return Ok(report(
+                store,
+                input,
+                Activation::SafeMode(safe_mode(
+                    store,
+                    spec_of(input),
+                    SafeModeReason::CorruptBootMarker,
+                    None,
+                    last_good,
+                    Vec::new(),
+                    0,
+                )),
+                last_good,
+                recovered,
+                Vec::new(),
+                Vec::new(),
+                None,
+            ));
+        }
+        MarkerRead::Present(marker) => marker,
+    };
+
+    // Step 2: reconcile the pointers with the durable marker.
+    let (pointer_recoveries, pointer_warnings) =
+        pointer::reconcile_pointers(&store.profile_dir(), marker.last_good)?;
+    recovered.extend(pointer_recoveries);
+    store.record_warnings(pointer_warnings);
+    marker.last_good = store.last_good()?;
+
+    // Step 3: a corrupt journal is unknown intent; fail closed.
+    if store.journal_corrupt() {
+        let last_good = marker.last_good;
+        let failed_identity = identity_for_input(store, input, now)?;
+        marker.trial = None;
+        marker.safe_mode = Some(SafeModeRecord {
+            reason: SafeModeReason::CorruptJournal,
+            since_unix: now,
+            source: SafeModeSource::Automatic,
+            failed_identity,
+            attempts: 0,
+        });
+        write_marker(store, &marker)?;
+        return Ok(report(
+            store,
+            input,
+            Activation::SafeMode(safe_mode(
+                store,
+                spec_of(input),
+                SafeModeReason::CorruptJournal,
+                None,
+                last_good,
+                Vec::new(),
+                0,
+            )),
+            last_good,
+            recovered,
+            Vec::new(),
+            Vec::new(),
+            marker.last_failure,
+        ));
+    }
+
+    // Step 4: `--safe-mode` applies to this boot only and writes nothing.
+    if options.explicit_safe_mode {
+        let last_good = marker.last_good;
+        return Ok(report(
+            store,
+            input,
+            Activation::SafeMode(safe_mode(
+                store,
+                spec_of(input),
+                SafeModeReason::Explicit,
+                None,
+                last_good,
+                Vec::new(),
+                0,
+            )),
+            last_good,
+            recovered,
+            Vec::new(),
+            Vec::new(),
+            marker.last_failure,
+        ));
+    }
+
+    // Step 5: a sticky automatic latch survives a boot with the same identity.
+    if let Some(record) = marker.safe_mode
+        && is_sticky(record.reason)
+    {
+        let identity = identity_for_input(store, input, now)?;
+        let reconfigured =
+            spec_of(input).is_some() && identity.is_some() && identity != record.failed_identity;
+        if !reconfigured {
+            let last_good = marker.last_good;
+            return Ok(report(
+                store,
+                input,
+                Activation::SafeMode(safe_mode(
+                    store,
+                    spec_of(input),
+                    record.reason,
+                    None,
+                    last_good,
+                    Vec::new(),
+                    record.attempts,
+                )),
+                last_good,
+                recovered,
+                Vec::new(),
+                Vec::new(),
+                marker.last_failure,
+            ));
+        }
+        recovered.push(recovery(
+            RecoveryKind::SafeModeReconfigured,
+            marker.last_good,
+            "safe-mode identity changed; resolving the new profile",
+        ));
+    }
+
+    // Step 6: a trial must be recovered before the normal path.
+    if let Some(trial) = marker.trial.clone()
+        && let Some(report) = recover_trial(store, input, &mut marker, &trial, &mut recovered, now)?
+    {
+        return Ok(fill_warnings(store, report));
+    }
+
+    // Step 7: the normal path.
+    normal_path(store, input, &mut marker, &mut recovered, now)
+}
+
+/// Recovers a trial (`design/47 §4.2` step 6).
+///
+/// Returns `Some(report)` when the boot ends here; `None` means the trial was
+/// cleared (`TrialExpired`) and the normal path must continue.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered trial-recovery checklist from design/47 §4.2 step 6"
+)]
+fn recover_trial(
+    store: &mut Store,
+    input: BootInput<'_>,
+    marker: &mut BootMarker,
+    trial: &Trial,
+    recovered: &mut Vec<Recovery>,
+    now: u64,
+) -> Result<Option<BootReport>, StoreError> {
+    let target = trial.target_gen;
+    let Ok(manifest) = store.load_generation(target) else {
+        mark_broken(
+            store,
+            target,
+            "store.broken_generation",
+            "trial target is missing or structurally broken",
+        )?;
+        recovered.push(recovery(
+            RecoveryKind::BrokenGeneration,
+            Some(target),
+            "trial target is broken; the trial was removed",
+        ));
+        marker.trial = None;
+        write_marker(store, marker)?;
+        let activation = fallback(store, marker, FallbackCause::Structural, recovered, now)?;
+        return Ok(Some(report(
+            store,
+            input,
+            activation,
+            marker.last_good,
+            recovered.clone(),
+            Vec::new(),
+            Vec::new(),
+            marker.last_failure.clone(),
+        )));
+    };
+
+    let plugins: Vec<GenerationPlugin> = manifest
+        .plugins
+        .iter()
+        .map(GenerationPlugin::from)
+        .collect();
+    let quarantine_entries = read_quarantine(store, &plugins, now)?;
+    let effective = quarantine::apply(&plugins, &quarantine_entries);
+    if effective.conflict {
+        marker.trial = None;
+        marker.safe_mode = Some(SafeModeRecord {
+            reason: SafeModeReason::QuarantineConflict,
+            since_unix: now,
+            source: SafeModeSource::Automatic,
+            failed_identity: Some(identity_of(
+                &manifest,
+                &effective.plugins,
+                &quarantine_entries,
+            )),
+            attempts: 0,
+        });
+        write_marker(store, marker)?;
+        let last_good = marker.last_good;
+        return Ok(Some(report(
+            store,
+            input,
+            Activation::SafeMode(safe_mode(
+                store,
+                spec_of(input),
+                SafeModeReason::QuarantineConflict,
+                None,
+                last_good,
+                effective.disabled,
+                0,
+            )),
+            last_good,
+            recovered.clone(),
+            quarantine_entries,
+            effective.skipped,
+            marker.last_failure.clone(),
+        )));
+    }
+
+    let prepared = match prepare(store, &plugins, &quarantine_entries) {
+        Ok(prepared) => prepared,
+        Err(PrepareFailure::ArtifactUnavailable) => {
+            marker.trial = None;
+            write_marker(store, marker)?;
+            let activation = fallback(store, marker, FallbackCause::Artifact, recovered, now)?;
+            return Ok(Some(report(
+                store,
+                input,
+                activation,
+                marker.last_good,
+                recovered.clone(),
+                quarantine_entries,
+                Vec::new(),
+                marker.last_failure.clone(),
+            )));
+        }
+        Err(PrepareFailure::Structural(error)) => {
+            mark_broken(
+                store,
+                target,
+                error.store_code(),
+                "trial target failed §3.5 verification",
+            )?;
+            recovered.push(recovery(
+                RecoveryKind::BrokenGeneration,
+                Some(target),
+                "trial target failed §3.5 verification",
+            ));
+            marker.trial = None;
+            write_marker(store, marker)?;
+            let activation = fallback(store, marker, FallbackCause::Structural, recovered, now)?;
+            return Ok(Some(report(
+                store,
+                input,
+                activation,
+                marker.last_good,
+                recovered.clone(),
+                quarantine_entries,
+                Vec::new(),
+                marker.last_failure.clone(),
+            )));
+        }
+        Err(PrepareFailure::QuarantineConflict) => {
+            marker.trial = None;
+            marker.safe_mode = Some(SafeModeRecord {
+                reason: SafeModeReason::QuarantineConflict,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity: Some(identity_of(
+                    &manifest,
+                    &effective.plugins,
+                    &quarantine_entries,
+                )),
+                attempts: 0,
+            });
+            write_marker(store, marker)?;
+            let last_good = marker.last_good;
+            return Ok(Some(report(
+                store,
+                input,
+                Activation::SafeMode(safe_mode(
+                    store,
+                    spec_of(input),
+                    SafeModeReason::QuarantineConflict,
+                    None,
+                    last_good,
+                    effective.disabled,
+                    0,
+                )),
+                last_good,
+                recovered.clone(),
+                quarantine_entries,
+                effective.skipped,
+                marker.last_failure.clone(),
+            )));
+        }
+    };
+
+    // Step 6b: a human edit to the live config beats the trial.
+    if !snapshot_matches_live(store, target)? {
+        marker.trial = None;
+        write_marker(store, marker)?;
+        recovered.push(recovery(
+            RecoveryKind::TrialExpired,
+            Some(target),
+            "live config.toml/lock.toml differs from the trial snapshot",
+        ));
+        return Ok(None);
+    }
+
+    // Step 6c–6d: the crash counter.
+    let attempts = trial.attempt;
+    if attempts >= MAX_ATTEMPTS || attempts == u8::MAX {
+        marker.safe_mode = Some(SafeModeRecord {
+            reason: SafeModeReason::CrashLoop,
+            since_unix: now,
+            source: SafeModeSource::Automatic,
+            failed_identity: None,
+            attempts,
+        });
+        write_marker(store, marker)?;
+        return Ok(Some(report(
+            store,
+            input,
+            Activation::SafeMode(safe_mode(
+                store,
+                spec_of(input),
+                SafeModeReason::CrashLoop,
+                Some(target),
+                marker.last_good,
+                prepared.disabled,
+                attempts,
+            )),
+            marker.last_good,
+            recovered.clone(),
+            quarantine_entries,
+            prepared.skipped,
+            marker.last_failure.clone(),
+        )));
+    }
+    let failed = attempts.saturating_add(1);
+    if failed >= MAX_ATTEMPTS {
+        marker.trial = Some(Trial {
+            attempt: failed,
+            ..trial.clone()
+        });
+        marker.safe_mode = Some(SafeModeRecord {
+            reason: SafeModeReason::CrashLoop,
+            since_unix: now,
+            source: SafeModeSource::Automatic,
+            failed_identity: None,
+            attempts: failed,
+        });
+        write_marker(store, marker)?;
+        return Ok(Some(report(
+            store,
+            input,
+            Activation::SafeMode(safe_mode(
+                store,
+                spec_of(input),
+                SafeModeReason::CrashLoop,
+                Some(target),
+                marker.last_good,
+                prepared.disabled,
+                failed,
+            )),
+            marker.last_good,
+            recovered.clone(),
+            quarantine_entries,
+            prepared.skipped,
+            marker.last_failure.clone(),
+        )));
+    }
+
+    // Step 6e–6g: advance the counter, repair `current`, retry.
+    marker.trial = Some(Trial {
+        attempt: failed,
+        boot_nonce: next_nonce(store),
+        ..trial.clone()
+    });
+    write_marker(store, marker)?;
+    if store.current()? != Some(target) {
+        write_current(store, target)?;
+    }
+    recovered.push(recovery(
+        RecoveryKind::TrialRetried,
+        Some(target),
+        "trial recovered; the attempt counter advanced",
+    ));
+    Ok(Some(report(
+        store,
+        input,
+        Activation::Trial {
+            generation: target,
+            attempt: failed,
+            max_attempts: MAX_ATTEMPTS,
+            token: TrialToken::mint(),
+        },
+        marker.last_good,
+        recovered.clone(),
+        quarantine_entries,
+        prepared.skipped,
+        marker.last_failure.clone(),
+    )))
+}
+
+/// Runs the normal path (`design/47 §4.2` step 7).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered normal-boot checklist from design/47 §4.2 step 7"
+)]
+fn normal_path(
+    store: &mut Store,
+    input: BootInput<'_>,
+    marker: &mut BootMarker,
+    recovered: &mut Vec<Recovery>,
+    now: u64,
+) -> Result<BootReport, StoreError> {
+    let spec = match input {
+        BootInput::Unresolved(reason) => {
+            let reason = unresolved_reason(reason);
+            marker.trial = None;
+            marker.safe_mode = Some(SafeModeRecord {
+                reason,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity: None,
+                attempts: 0,
+            });
+            write_marker(store, marker)?;
+            let last_good = marker.last_good;
+            return Ok(report(
+                store,
+                input,
+                Activation::SafeMode(safe_mode(
+                    store,
+                    None,
+                    reason,
+                    None,
+                    last_good,
+                    Vec::new(),
+                    0,
+                )),
+                last_good,
+                recovered.clone(),
+                Vec::new(),
+                Vec::new(),
+                marker.last_failure.clone(),
+            ));
+        }
+        BootInput::Resolved(spec) => spec,
+    };
+
+    // 7.1: apply the current quarantine before `target_set_hash`.
+    let (quarantine_entries, corrupt) = match quarantine::read(&store.state_dir()) {
+        Ok(entries) => (entries, false),
+        Err(StoreError::CorruptState { .. }) => {
+            (quarantine::fail_closed(spec.target.plugins(), now), true)
+        }
+        Err(error) => return Err(error),
+    };
+    if corrupt {
+        let effective = quarantine::apply(spec.target.plugins(), &quarantine_entries);
+        marker.trial = None;
+        marker.safe_mode = Some(SafeModeRecord {
+            reason: SafeModeReason::CorruptQuarantine,
+            since_unix: now,
+            source: SafeModeSource::Automatic,
+            failed_identity: Some(identity_of_spec(
+                spec,
+                &effective.plugins,
+                &quarantine_entries,
+            )),
+            attempts: 0,
+        });
+        write_marker(store, marker)?;
+        return Ok(report(
+            store,
+            input,
+            Activation::SafeMode(safe_mode(
+                store,
+                Some(spec),
+                SafeModeReason::CorruptQuarantine,
+                marker.last_good,
+                marker.last_good,
+                effective.disabled,
+                0,
+            )),
+            marker.last_good,
+            recovered.clone(),
+            quarantine_entries,
+            effective.skipped,
+            marker.last_failure.clone(),
+        ));
+    }
+
+    // 7.2: verify trees, manifests, signatures and components.
+    let prepared = match prepare(store, spec.target.plugins(), &quarantine_entries) {
+        Ok(prepared) => prepared,
+        Err(PrepareFailure::QuarantineConflict) => {
+            let effective = quarantine::apply(spec.target.plugins(), &quarantine_entries);
+            marker.trial = None;
+            marker.safe_mode = Some(SafeModeRecord {
+                reason: SafeModeReason::QuarantineConflict,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity: Some(identity_of_spec(
+                    spec,
+                    &effective.plugins,
+                    &quarantine_entries,
+                )),
+                attempts: 0,
+            });
+            write_marker(store, marker)?;
+            return Ok(report(
+                store,
+                input,
+                Activation::SafeMode(safe_mode(
+                    store,
+                    Some(spec),
+                    SafeModeReason::QuarantineConflict,
+                    marker.last_good,
+                    marker.last_good,
+                    effective.disabled,
+                    0,
+                )),
+                marker.last_good,
+                recovered.clone(),
+                quarantine_entries,
+                effective.skipped,
+                marker.last_failure.clone(),
+            ));
+        }
+        Err(PrepareFailure::ArtifactUnavailable) => {
+            let activation = fallback(store, marker, FallbackCause::Artifact, recovered, now)?;
+            return Ok(report(
+                store,
+                input,
+                activation,
+                marker.last_good,
+                recovered.clone(),
+                quarantine_entries,
+                Vec::new(),
+                marker.last_failure.clone(),
+            ));
+        }
+        Err(PrepareFailure::Structural(error)) => {
+            if let Some(victim) = current_or_identity_match(store, spec, &quarantine_entries)?
+                && mark_broken(
+                    store,
+                    victim,
+                    error.store_code(),
+                    "§3.5 verification failed",
+                )?
+            {
+                recovered.push(recovery(
+                    RecoveryKind::BrokenGeneration,
+                    Some(victim),
+                    "§3.5 verification failed",
+                ));
+            }
+            let activation = fallback(store, marker, FallbackCause::Structural, recovered, now)?;
+            return Ok(report(
+                store,
+                input,
+                activation,
+                marker.last_good,
+                recovered.clone(),
+                quarantine_entries,
+                Vec::new(),
+                marker.last_failure.clone(),
+            ));
+        }
+    };
+
+    // 7.3: identity of the effective target.
+    let identity = identity_of_spec(spec, &prepared.plugins, &quarantine_entries);
+
+    // 7.4: an unchanged current generation is reused without writing.
+    let current = store.current()?;
+    if let Some(id) = current
+        && !is_broken(store, id)?
+    {
+        match store.load_generation(id) {
+            Ok(manifest) if manifest.identity() == identity => {
+                return Ok(report(
+                    store,
+                    input,
+                    Activation::Normal { generation: id },
+                    marker.last_good,
+                    recovered.clone(),
+                    quarantine_entries,
+                    prepared.skipped,
+                    marker.last_failure.clone(),
+                ));
+            }
+            Ok(_) => {}
+            Err(_) => {
+                if mark_broken(
+                    store,
+                    id,
+                    "store.broken_generation",
+                    "current generation failed structural validation",
+                )? {
+                    recovered.push(recovery(
+                        RecoveryKind::BrokenGeneration,
+                        Some(id),
+                        "current generation failed structural validation",
+                    ));
+                }
+                // A broken current whose target is the last-good generation
+                // falls back to it instead of starting an identical trial
+                // (design/47 §4.7 "generation.toml битый").
+                if let Some(good) = marker.last_good
+                    && store
+                        .load_generation(good)
+                        .is_ok_and(|manifest| manifest.identity() == identity)
+                {
+                    if store.current()? != Some(good) {
+                        write_current(store, good)?;
+                    }
+                    recovered.push(recovery(
+                        RecoveryKind::FellBackToLastGood,
+                        Some(good),
+                        "broken current restored from last-good",
+                    ));
+                    return Ok(report(
+                        store,
+                        input,
+                        Activation::Normal { generation: good },
+                        marker.last_good,
+                        recovered.clone(),
+                        quarantine_entries,
+                        prepared.skipped,
+                        marker.last_failure.clone(),
+                    ));
+                }
+            }
+        }
+    }
+
+    // 7.5: reuse an existing generation with the same identity, else create one.
+    let generations = store.profile_dir().join("generations");
+    let ids = pointer::scan_generation_ids(&generations)?;
+    let mut reusable = None;
+    for id in &ids {
+        if Some(*id) == current || is_broken(store, *id)? {
+            continue;
+        }
+        if let Ok(manifest) = store.load_generation(*id)
+            && manifest.identity() == identity
+        {
+            reusable = Some(*id);
+            break;
+        }
+    }
+
+    let generation = if let Some(id) = reusable {
+        id
+    } else {
+        {
+            let max = ids.last().map_or(0, |id| id.get());
+            let next = max.saturating_add(1);
+            if next > 999_999 {
+                store.record_warnings(vec![StoreWarning::new(
+                    "store.generation_exhausted",
+                    "generation id space is exhausted; no new generation can be created",
+                )]);
+                marker.trial = None;
+                marker.safe_mode = Some(SafeModeRecord {
+                    reason: SafeModeReason::NoUsableGeneration,
+                    since_unix: now,
+                    source: SafeModeSource::Automatic,
+                    failed_identity: Some(identity),
+                    attempts: 0,
+                });
+                write_marker(store, marker)?;
+                return Ok(report(
+                    store,
+                    input,
+                    Activation::SafeMode(safe_mode(
+                        store,
+                        Some(spec),
+                        SafeModeReason::NoUsableGeneration,
+                        marker.last_good,
+                        marker.last_good,
+                        prepared.disabled,
+                        0,
+                    )),
+                    marker.last_good,
+                    recovered.clone(),
+                    quarantine_entries,
+                    prepared.skipped,
+                    marker.last_failure.clone(),
+                ));
+            }
+            let next = GenerationId::new(next)?;
+            let parent = current.filter(|id| store.load_generation(*id).is_ok());
+            let manifest =
+                build_manifest(store, next, parent, spec, &prepared, &quarantine_entries);
+            create_generation(store, &manifest, spec)?;
+            next
+        }
+    };
+
+    // 7.6: durable trial.
+    marker.trial = Some(Trial {
+        target_gen: generation,
+        attempt: 0,
+        max_attempts: MAX_ATTEMPTS,
+        started_at_unix: now,
+        cause: TrialCause::Boot,
+        boot_nonce: next_nonce(store),
+    });
+    write_marker(store, marker)?;
+
+    // 7.7: durable `current` swap.
+    write_current(store, generation)?;
+
+    // 7.8: trial token is in memory only.
+    Ok(report(
+        store,
+        input,
+        Activation::Trial {
+            generation,
+            attempt: 0,
+            max_attempts: MAX_ATTEMPTS,
+            token: TrialToken::mint(),
+        },
+        marker.last_good,
+        recovered.clone(),
+        quarantine_entries,
+        prepared.skipped,
+        marker.last_failure.clone(),
+    ))
+}
+
+/// Why the store falls back to `last_good`.
+#[derive(Clone, Copy)]
+enum FallbackCause {
+    /// A manifest, signature, component or identity failure.
+    Structural,
+    /// A required tree is missing and its artifact did not restore it.
+    Artifact,
+}
+
+/// Repairs `current` to `last_good` or enters safe mode (`design/47 §4.2`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered fallback checklist from design/47 §4.2 and §4.6"
+)]
+fn fallback(
+    store: &mut Store,
+    marker: &mut BootMarker,
+    cause: FallbackCause,
+    recovered: &mut Vec<Recovery>,
+    now: u64,
+) -> Result<Activation, StoreError> {
+    marker.trial = None;
+
+    let mut last_good = marker.last_good;
+    if let Some(good) = last_good
+        && is_broken(store, good)?
+    {
+        last_good = newest_usable(store, Some(good))?;
+        marker.last_good = last_good;
+        write_last_good(store, last_good)?;
+        recovered.push(recovery(
+            RecoveryKind::LastGoodDemoted,
+            Some(good),
+            "last-good generation is broken; demoted once",
+        ));
+    }
+
+    let Some(candidate) = last_good else {
+        let reason = match cause {
+            FallbackCause::Structural => SafeModeReason::NoUsableGeneration,
+            FallbackCause::Artifact => SafeModeReason::ArtifactUnavailable,
+        };
+        marker.safe_mode = Some(SafeModeRecord {
+            reason,
+            since_unix: now,
+            source: SafeModeSource::Automatic,
+            failed_identity: None,
+            attempts: 0,
+        });
+        write_marker(store, marker)?;
+        return Ok(Activation::SafeMode(safe_mode(
+            store,
+            None,
+            reason,
+            None,
+            None,
+            Vec::new(),
+            0,
+        )));
+    };
+
+    if store.load_generation(candidate).is_err() {
+        mark_broken(
+            store,
+            candidate,
+            "store.broken_generation",
+            "last-good generation failed structural validation",
+        )?;
+        recovered.push(recovery(
+            RecoveryKind::BrokenGeneration,
+            Some(candidate),
+            "last-good generation failed structural validation",
+        ));
+        let replacement = newest_usable(store, Some(candidate))?;
+        marker.last_good = replacement;
+        write_last_good(store, replacement)?;
+        let Some(replacement) = replacement else {
+            marker.safe_mode = Some(SafeModeRecord {
+                reason: SafeModeReason::NoUsableGeneration,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity: None,
+                attempts: 0,
+            });
+            write_marker(store, marker)?;
+            return Ok(Activation::SafeMode(safe_mode(
+                store,
+                None,
+                SafeModeReason::NoUsableGeneration,
+                None,
+                None,
+                Vec::new(),
+                0,
+            )));
+        };
+        return fallback_from_manifest(store, marker, replacement, recovered, now);
+    }
+
+    fallback_from_manifest(store, marker, candidate, recovered, now)
+}
+
+/// The second half of [`fallback`] once a structurally valid candidate exists.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered fallback checklist from design/47 §4.2 and §4.6"
+)]
+fn fallback_from_manifest(
+    store: &mut Store,
+    marker: &mut BootMarker,
+    candidate: GenerationId,
+    recovered: &mut Vec<Recovery>,
+    now: u64,
+) -> Result<Activation, StoreError> {
+    let manifest = store.load_generation(candidate)?;
+    let plugins: Vec<GenerationPlugin> = manifest
+        .plugins
+        .iter()
+        .map(GenerationPlugin::from)
+        .collect();
+    let quarantine_entries = read_quarantine(store, &plugins, now)?;
+    let effective = quarantine::apply(&plugins, &quarantine_entries);
+    if effective.conflict {
+        marker.safe_mode = Some(SafeModeRecord {
+            reason: SafeModeReason::QuarantineConflict,
+            since_unix: now,
+            source: SafeModeSource::Automatic,
+            failed_identity: Some(identity_of(
+                &manifest,
+                &effective.plugins,
+                &quarantine_entries,
+            )),
+            attempts: 0,
+        });
+        write_marker(store, marker)?;
+        return Ok(Activation::SafeMode(safe_mode(
+            store,
+            None,
+            SafeModeReason::QuarantineConflict,
+            Some(candidate),
+            Some(candidate),
+            effective.disabled,
+            0,
+        )));
+    }
+
+    match prepare(store, &plugins, &quarantine_entries) {
+        Ok(_) => {}
+        Err(PrepareFailure::QuarantineConflict) => {
+            marker.safe_mode = Some(SafeModeRecord {
+                reason: SafeModeReason::QuarantineConflict,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity: Some(identity_of(
+                    &manifest,
+                    &effective.plugins,
+                    &quarantine_entries,
+                )),
+                attempts: 0,
+            });
+            write_marker(store, marker)?;
+            return Ok(Activation::SafeMode(safe_mode(
+                store,
+                None,
+                SafeModeReason::QuarantineConflict,
+                Some(candidate),
+                Some(candidate),
+                effective.disabled,
+                0,
+            )));
+        }
+        Err(PrepareFailure::Structural(_)) => {
+            mark_broken(
+                store,
+                candidate,
+                "store.broken_generation",
+                "last-good target failed §3.5 verification",
+            )?;
+            recovered.push(recovery(
+                RecoveryKind::BrokenGeneration,
+                Some(candidate),
+                "last-good target failed §3.5 verification",
+            ));
+            let replacement = newest_usable(store, Some(candidate))?;
+            marker.last_good = replacement;
+            write_last_good(store, replacement)?;
+            let Some(replacement) = replacement else {
+                marker.safe_mode = Some(SafeModeRecord {
+                    reason: SafeModeReason::NoUsableGeneration,
+                    since_unix: now,
+                    source: SafeModeSource::Automatic,
+                    failed_identity: None,
+                    attempts: 0,
+                });
+                write_marker(store, marker)?;
+                return Ok(Activation::SafeMode(safe_mode(
+                    store,
+                    None,
+                    SafeModeReason::NoUsableGeneration,
+                    None,
+                    None,
+                    Vec::new(),
+                    0,
+                )));
+            };
+            return fallback_from_manifest(store, marker, replacement, recovered, now);
+        }
+        Err(PrepareFailure::ArtifactUnavailable) => {
+            marker.safe_mode = Some(SafeModeRecord {
+                reason: SafeModeReason::ArtifactUnavailable,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity: None,
+                attempts: 0,
+            });
+            write_marker(store, marker)?;
+            return Ok(Activation::SafeMode(safe_mode(
+                store,
+                None,
+                SafeModeReason::ArtifactUnavailable,
+                Some(candidate),
+                Some(candidate),
+                Vec::new(),
+                0,
+            )));
+        }
+    }
+
+    if store.current()? != Some(candidate) {
+        write_current(store, candidate)?;
+    }
+    marker.last_good = Some(candidate);
+    marker.trial = None;
+    write_marker(store, marker)?;
+    recovered.push(recovery(
+        RecoveryKind::FellBackToLastGood,
+        Some(candidate),
+        "fallback to last-good; current repaired",
+    ));
+    Ok(Activation::Normal {
+        generation: candidate,
+    })
+}
+
+/// Verifies every enabled plugin of a target and fills signature metadata.
+fn prepare(
+    store: &mut Store,
+    plugins: &[GenerationPlugin],
+    quarantine_entries: &[QuarantineEntry],
+) -> Result<Prepared, PrepareFailure> {
+    let effective = quarantine::apply(plugins, quarantine_entries);
+    if effective.conflict {
+        return Err(PrepareFailure::QuarantineConflict);
+    }
+
+    let mut prepared = Prepared {
+        plugins: effective.plugins,
+        skipped: effective.skipped,
+        disabled: effective.disabled,
+        signatures: BTreeMap::new(),
+    };
+    for plugin in &mut prepared.plugins {
+        if !plugin.enabled {
+            continue;
+        }
+        match check_plugin(store, plugin) {
+            Ok(PluginCheck::Ok { key_id, signature }) => {
+                prepared
+                    .signatures
+                    .insert(plugin.id.clone(), (key_id, signature));
+            }
+            Ok(PluginCheck::Unavailable(detail)) => {
+                if plugin.required {
+                    store.record_warnings(vec![StoreWarning::new(
+                        "store.artifact_unavailable",
+                        format!("{}: {detail}", plugin.id.as_str()),
+                    )]);
+                    return Err(PrepareFailure::ArtifactUnavailable);
+                }
+                plugin.enabled = false;
+                prepared.skipped.push(SkippedPlugin {
+                    plugin: fastform_api::PluginRef {
+                        id: plugin.id.clone(),
+                        version: plugin.version,
+                    },
+                    reason: SkipReason::Unavailable,
+                });
+                prepared.disabled.push(DisabledPlugin {
+                    id: plugin.id.clone(),
+                    version: plugin.version,
+                    reason: crate::report::DisabledReason::NoArtifact,
+                });
+                store.record_warnings(vec![StoreWarning::new(
+                    "store.artifact_unavailable",
+                    format!("{}: {detail}", plugin.id.as_str()),
+                )]);
+            }
+            Ok(PluginCheck::Structural(error)) | Err(error) => {
+                return Err(PrepareFailure::Structural(error));
+            }
+        }
+    }
+    Ok(prepared)
+}
+
+/// Runs the boot half of `design/47 §3.5` for one plugin.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered §3.5 verification checklist"
+)]
+fn check_plugin(store: &mut Store, plugin: &GenerationPlugin) -> Result<PluginCheck, StoreError> {
+    if !tree_valid(store, plugin)? {
+        match restore_tree(store, plugin) {
+            Ok(true) => {}
+            Ok(false) => return Ok(PluginCheck::Unavailable("artifact is unavailable".into())),
+            Err(error) => return Err(error),
+        }
+    }
+
+    let tree = store.tree_path(plugin.tree_hash)?;
+    let toml_bytes = match read_bounded(
+        &tree.join("plugin.toml"),
+        MAX_TREE_MANIFEST_BYTES,
+        "plugin.toml",
+    ) {
+        Ok(bytes) => bytes,
+        Err(error) => return Ok(PluginCheck::Structural(error)),
+    };
+    let Ok(text) = std::str::from_utf8(&toml_bytes) else {
+        return Ok(PluginCheck::Structural(StoreError::Parse {
+            file: "plugin.toml",
+        }));
+    };
+    let manifest = match parse_manifest(text) {
+        Ok(manifest) => manifest,
+        Err(error) => return Ok(PluginCheck::Structural(error)),
+    };
+    if let Err(error) = validate_lock_against_manifest(plugin, &manifest) {
+        return Ok(PluginCheck::Structural(error));
+    }
+
+    let (key_id, signature) = if plugin.bundled() {
+        let Some(pin) = store.bundle_inventory().get(&plugin.id) else {
+            return Ok(PluginCheck::Structural(StoreError::TierMismatch {
+                id: plugin.id.as_str().to_owned(),
+                claimed: plugin.tier_label.clone(),
+                source: SourceClass::Builtin.as_str(),
+            }));
+        };
+        if pin.version != plugin.version
+            || pin.api_level != plugin.api_level
+            || pin.tree_hash != plugin.tree_hash
+        {
+            return Ok(PluginCheck::Structural(StoreError::TierMismatch {
+                id: plugin.id.as_str().to_owned(),
+                claimed: plugin.tier_label.clone(),
+                source: SourceClass::Builtin.as_str(),
+            }));
+        }
+        (None, None)
+    } else {
+        let Some(signature_file) = manifest.signature_file.as_ref() else {
+            return Ok(PluginCheck::Structural(StoreError::SignatureInvalid {
+                fault: crate::SignatureFault::MissingSignature,
+            }));
+        };
+        let signature_bytes = match read_bounded(
+            &tree.join(signature_file.as_str()),
+            MAX_SIGNATURE_BYTES,
+            "plugin.minisig",
+        ) {
+            Ok(bytes) => bytes,
+            Err(StoreError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                return Ok(PluginCheck::Structural(StoreError::SignatureInvalid {
+                    fault: crate::SignatureFault::MissingSignature,
+                }));
+            }
+            Err(error) => return Ok(PluginCheck::Structural(error)),
+        };
+        let trust = TrustStore::new(store.trust_keys_dir());
+        match trust.verify(
+            &SignaturePolicy::TrustStore,
+            &manifest,
+            &toml_bytes,
+            plugin.tree_hash,
+            &signature_bytes,
+        ) {
+            Ok((key_id, signature)) => (Some(key_id), Some(signature)),
+            Err(error) => return Ok(PluginCheck::Structural(error)),
+        }
+    };
+
+    let Some(entry) = manifest.entry.as_ref() else {
+        return Ok(PluginCheck::Structural(StoreError::ManifestMismatch {
+            field: "entry",
+        }));
+    };
+    if let Err(error) = check_component(&tree, entry) {
+        return Ok(PluginCheck::Structural(error));
+    }
+
+    sync_identity(store, plugin)?;
+    Ok(PluginCheck::Ok { key_id, signature })
+}
+
+/// Checks that the content-addressed tree exists and hashes to its name.
+fn tree_valid(store: &Store, plugin: &GenerationPlugin) -> Result<bool, StoreError> {
+    match store.verify_tree(plugin.tree_hash) {
+        Ok(()) => Ok(true),
+        Err(StoreError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(StoreError::TreeHashMismatch { .. } | StoreError::PathEscape { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Re-extracts a missing or mismatched tree from its cached artifact.
+///
+/// Returns `Ok(false)` when the artifact is absent or does not restore the
+/// expected tree; this is a cache miss, never `BrokenGeneration`.
+fn restore_tree(store: &mut Store, plugin: &GenerationPlugin) -> Result<bool, StoreError> {
+    let artifact = store
+        .store_cache_dir()
+        .join("artifacts")
+        .join("blake3")
+        .join(hex(plugin.artifact_hash))
+        .join("plugin.tar.zst");
+    match fs::symlink_metadata(&artifact) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
+        Ok(_) => return Ok(false),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => {
+            return Err(StoreError::Io {
+                path: artifact,
+                source,
+            });
+        }
+    }
+    match store.install_artifact(ArtifactInput {
+        path: &artifact,
+        source: plugin.source,
+    }) {
+        Ok(installed) => Ok(installed.tree_hash == plugin.tree_hash),
+        Err(_) => Ok(false),
+    }
+}
+
+/// Keeps `identities.json` consistent with the verified generation.
+fn sync_identity(store: &Store, plugin: &GenerationPlugin) -> Result<(), StoreError> {
+    let cache = store.store_cache_dir();
+    match data::check_identity(&cache, &plugin.id, plugin.version, plugin.tree_hash) {
+        Ok(()) => {}
+        Err(StoreError::CorruptState { .. }) => {
+            let warnings = data::rebuild_identities(&store.profile_dir(), &cache)?;
+            store.record_warnings(warnings);
+            data::check_identity(&cache, &plugin.id, plugin.version, plugin.tree_hash)?;
+        }
+        Err(error) => return Err(error),
+    }
+    let warnings = register_identity(&cache, &plugin.id, plugin.version, plugin.tree_hash)?;
+    store.record_warnings(warnings);
+    Ok(())
+}
+
+/// Builds the persisted generation for a validated effective target.
+fn build_manifest(
+    store: &Store,
+    generation: GenerationId,
+    parent: Option<GenerationId>,
+    spec: &GenerationSpec,
+    prepared: &Prepared,
+    quarantine_entries: &[QuarantineEntry],
+) -> GenerationManifest {
+    let plugins = prepared
+        .plugins
+        .iter()
+        .map(|plugin| {
+            let mut persisted = ManifestPlugin::from(plugin);
+            if let Some((key_id, signature)) = prepared.signatures.get(&plugin.id) {
+                persisted.signature_key_id.clone_from(key_id);
+                persisted.signature_hash = *signature;
+            }
+            persisted
+        })
+        .collect();
+    GenerationManifest {
+        gen_version: crate::STORE_GEN_VERSION,
+        r#gen: generation,
+        parent_gen: parent,
+        created_at: store.now_rfc3339(),
+        host_api: spec.host_api,
+        config_hash: spec.config_hash,
+        lock_hash: spec.lock_hash,
+        config_bytes_hash: bytes_hash(&spec.snapshot.config_toml),
+        lock_bytes_hash: bytes_hash(&spec.snapshot.lock_toml),
+        quarantine_hash: quarantine_hash(quarantine_entries),
+        target_set_hash: target_set_hash(&prepared.plugins),
+        reason: spec.reason.clone(),
+        plugins,
+    }
+}
+
+/// Publishes a generation directory atomically (`design/47 §4.2` step 7.5).
+fn create_generation(
+    store: &Store,
+    manifest: &GenerationManifest,
+    spec: &GenerationSpec,
+) -> Result<(), StoreError> {
+    let generations = store.profile_dir().join("generations");
+    let destination = generations.join(manifest.r#gen.to_string());
+    let nonce = next_nonce(store);
+    let staging = generations.join(format!(".tmp-{nonce}"));
+    create_dir_mode(&staging, 0o755)?;
+
+    let result = (|| -> Result<(), StoreError> {
+        let generation_toml = manifest.to_toml()?;
+        let warnings =
+            write_atomic_collecting(&staging.join("generation.toml"), generation_toml.as_bytes())?;
+        store.record_warnings(warnings);
+        let warnings =
+            write_atomic_collecting(&staging.join("config.toml"), &spec.snapshot.config_toml)?;
+        store.record_warnings(warnings);
+        let warnings =
+            write_atomic_collecting(&staging.join("lock.toml"), &spec.snapshot.lock_toml)?;
+        store.record_warnings(warnings);
+        fsync_dir(store, &staging)?;
+        fs::rename(&staging, &destination).map_err(|source| StoreError::Io {
+            path: destination.clone(),
+            source,
+        })?;
+        fsync_dir(store, &generations)
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    result
+}
+
+/// Writes `current` and surfaces directory-fsync gaps.
+fn write_current(store: &Store, generation: GenerationId) -> Result<(), StoreError> {
+    let warnings = pointer::write_pointer(&store.profile_dir().join(pointer::CURRENT), generation)?;
+    store.record_warnings(warnings);
+    Ok(())
+}
+
+/// Writes or removes the `last-good` pointer.
+fn write_last_good(store: &Store, generation: Option<GenerationId>) -> Result<(), StoreError> {
+    let path = store.profile_dir().join(pointer::LAST_GOOD);
+    match generation {
+        Some(id) => {
+            let warnings = pointer::write_pointer(&path, id)?;
+            store.record_warnings(warnings);
+        }
+        None => remove_file(&path)?,
+    }
+    Ok(())
+}
+
+/// Writes the durable boot marker.
+fn write_marker(store: &Store, marker: &BootMarker) -> Result<(), StoreError> {
+    let bytes = serde_json::to_vec(marker).map_err(|_| StoreError::Invariant {
+        check: "boot_marker_serialize",
+    })?;
+    if bytes.len() as u64 > MAX_BOOT_JSON_BYTES {
+        return Err(StoreError::Invariant {
+            check: "boot_marker_size",
+        });
+    }
+    let warnings = write_atomic_collecting(&store.state_dir().join(BOOT_FILE), &bytes)?;
+    store.record_warnings(warnings);
+    Ok(())
+}
+
+/// Reads `state/boot.json` without writing anything.
+fn read_marker(path: &Path) -> Result<MarkerRead, StoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            if metadata.len() > MAX_BOOT_JSON_BYTES {
+                return Ok(MarkerRead::Corrupt);
+            }
+            let bytes = fs::read(path).map_err(|source| StoreError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+            match serde_json::from_slice::<BootMarker>(&bytes) {
+                Ok(marker) if marker.boot_version > STORE_BOOT_VERSION => {
+                    Ok(MarkerRead::TooNew(marker.boot_version))
+                }
+                Ok(marker) => Ok(MarkerRead::Present(marker)),
+                Err(_) => Ok(MarkerRead::Corrupt),
+            }
+        }
+        Ok(_) => Ok(MarkerRead::Corrupt),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(MarkerRead::Missing),
+        Err(source) => Err(StoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Moves a corrupt marker aside so the fresh one can be written.
+fn move_corrupt_marker(path: &Path, now: u64) -> Result<(), StoreError> {
+    if !path_exists(path)? {
+        return Ok(());
+    }
+    let nonce = NEXT_NONCE.fetch_add(1, Ordering::Relaxed);
+    let aside = path.with_file_name(format!("{BOOT_FILE}.corrupt-{now}-{nonce}"));
+    match fs::rename(path, &aside) {
+        Ok(()) => Ok(()),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(StoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Writes the diagnostic of a structurally broken generation once.
+fn mark_broken(
+    store: &Store,
+    generation: GenerationId,
+    code: &'static str,
+    detail: &str,
+) -> Result<bool, StoreError> {
+    let path = store
+        .state_dir()
+        .join("broken")
+        .join(format!("{generation}.json"));
+    if path_exists(&path)? {
+        return Ok(false);
+    }
+    let record = BrokenRecord {
+        generation: generation.get(),
+        code: code.to_owned(),
+        detail: detail.chars().take(crate::MAX_DETAIL_BYTES).collect(),
+    };
+    let bytes = serde_json::to_vec(&record).map_err(|_| StoreError::Invariant {
+        check: "broken_record_serialize",
+    })?;
+    let warnings = write_atomic_collecting(&path, &bytes)?;
+    store.record_warnings(warnings);
+    Ok(true)
+}
+
+/// True when `state/broken/<id>.json` exists, whatever its contents.
+///
+/// A corrupt tombstone is still a tombstone: reuse stays forbidden
+/// (`design/47 §4.6`, fail-closed).
+fn is_broken(store: &Store, generation: GenerationId) -> Result<bool, StoreError> {
+    path_exists(
+        &store
+            .state_dir()
+            .join("broken")
+            .join(format!("{generation}.json")),
+    )
+}
+
+/// Finds the newest structurally valid generation that is not broken.
+fn newest_usable(
+    store: &Store,
+    exclude: Option<GenerationId>,
+) -> Result<Option<GenerationId>, StoreError> {
+    let ids = pointer::scan_generation_ids(&store.profile_dir().join("generations"))?;
+    for id in ids.into_iter().rev() {
+        if Some(id) == exclude || is_broken(store, id)? {
+            continue;
+        }
+        if store.load_generation(id).is_ok() {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// Reconstructs `last_good` when the marker is lost (`design/47 §5.1`).
+fn reconstruct_last_good(store: &Store) -> Result<Option<GenerationId>, StoreError> {
+    let pointer = pointer::read_pointer(&store.profile_dir().join(pointer::LAST_GOOD))?;
+    if let Some(id) = pointer
+        && !is_broken(store, id)?
+        && store.load_generation(id).is_ok()
+    {
+        return Ok(Some(id));
+    }
+    newest_usable(store, None)
+}
+
+/// Whether the profile has any durable history at all (`design/47 §4.2`).
+fn has_history(store: &Store) -> Result<bool, StoreError> {
+    let profile = store.profile_dir();
+    for name in [pointer::CURRENT, pointer::LAST_GOOD] {
+        if path_exists(&profile.join(name))? {
+            return Ok(true);
+        }
+    }
+    if !pointer::scan_generation_ids(&profile.join("generations"))?.is_empty() {
+        return Ok(true);
+    }
+    for name in ["quarantine.json", "pins.json", "pending-change.json"] {
+        if path_exists(&store.state_dir().join(name))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Reads quarantine, substituting the fail-closed set when it is corrupt.
+fn read_quarantine(
+    store: &Store,
+    plugins: &[GenerationPlugin],
+    now: u64,
+) -> Result<Vec<QuarantineEntry>, StoreError> {
+    match quarantine::read(&store.state_dir()) {
+        Ok(entries) => Ok(entries),
+        Err(StoreError::CorruptState { .. }) => Ok(quarantine::fail_closed(plugins, now)),
+        Err(error) => Err(error),
+    }
+}
+
+/// The `GenerationIdentity` of a `GenerationSpec` under an effective target.
+fn identity_of_spec(
+    spec: &GenerationSpec,
+    plugins: &[GenerationPlugin],
+    quarantine_entries: &[QuarantineEntry],
+) -> GenerationIdentity {
+    GenerationIdentity {
+        config_hash: spec.config_hash,
+        lock_hash: spec.lock_hash,
+        target_set_hash: target_set_hash(plugins),
+        quarantine_hash: quarantine_hash(quarantine_entries),
+    }
+}
+
+/// The `GenerationIdentity` of a manifest under an effective target.
+fn identity_of(
+    manifest: &GenerationManifest,
+    plugins: &[GenerationPlugin],
+    quarantine_entries: &[QuarantineEntry],
+) -> GenerationIdentity {
+    GenerationIdentity {
+        config_hash: manifest.config_hash,
+        lock_hash: manifest.lock_hash,
+        target_set_hash: target_set_hash(plugins),
+        quarantine_hash: quarantine_hash(quarantine_entries),
+    }
+}
+
+/// Identity of a resolved input, or `None` for `Unresolved`.
+fn identity_for_input(
+    store: &Store,
+    input: BootInput<'_>,
+    now: u64,
+) -> Result<Option<GenerationIdentity>, StoreError> {
+    let Some(spec) = spec_of(input) else {
+        return Ok(None);
+    };
+    let (entries, _) = match quarantine::read(&store.state_dir()) {
+        Ok(entries) => (entries, false),
+        Err(StoreError::CorruptState { .. }) => {
+            (quarantine::fail_closed(spec.target.plugins(), now), true)
+        }
+        Err(error) => return Err(error),
+    };
+    let effective = quarantine::apply(spec.target.plugins(), &entries);
+    Ok(Some(identity_of_spec(spec, &effective.plugins, &entries)))
+}
+
+/// Selects the generation that a structural failure makes broken.
+fn current_or_identity_match(
+    store: &Store,
+    spec: &GenerationSpec,
+    quarantine_entries: &[QuarantineEntry],
+) -> Result<Option<GenerationId>, StoreError> {
+    if let Some(current) = store.current()? {
+        return Ok(Some(current));
+    }
+    let identity = identity_of_spec(spec, spec.target.plugins(), quarantine_entries);
+    for id in pointer::scan_generation_ids(&store.profile_dir().join("generations"))? {
+        if let Ok(manifest) = store.load_generation(id)
+            && manifest.identity() == identity
+        {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// Compares the live profile snapshots with the trial generation byte-for-byte.
+fn snapshot_matches_live(store: &Store, generation: GenerationId) -> Result<bool, StoreError> {
+    let dir = store
+        .profile_dir()
+        .join("generations")
+        .join(generation.to_string());
+    let live_config = read_live(
+        &store.profile_dir().join("config.toml"),
+        MAX_CONFIG_TOML_BYTES,
+    )?;
+    let live_lock = read_live(&store.profile_dir().join("lock.toml"), MAX_LOCK_TOML_BYTES)?;
+    let snapshot_config = read_live(&dir.join("config.toml"), MAX_CONFIG_TOML_BYTES)?;
+    let snapshot_lock = read_live(&dir.join("lock.toml"), MAX_LOCK_TOML_BYTES)?;
+    Ok(live_config == snapshot_config && live_lock == snapshot_lock)
+}
+
+/// Reads a bounded file, mapping absence to `None` (which never equals a snapshot).
+fn read_live(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, StoreError> {
+    match read_bounded(path, limit, "snapshot") {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(StoreError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Builds a report, filling the derived fields from the activation.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the report needs the activation plus everything boot collected for it"
+)]
+fn report(
+    store: &Store,
+    input: BootInput<'_>,
+    activation: Activation,
+    last_good: Option<GenerationId>,
+    recovered: Vec<Recovery>,
+    quarantined: Vec<QuarantineEntry>,
+    skipped: Vec<SkippedPlugin>,
+    last_failure: Option<FailureRecord>,
+) -> BootReport {
+    BootReport {
+        boot_version: STORE_BOOT_VERSION,
+        generation: activation_generation(&activation),
+        activation,
+        last_good,
+        recovered,
+        quarantined,
+        skipped,
+        warnings: Vec::new(),
+        last_failure,
+        available_actions: actions(store, spec_of(input), last_good),
+        rollback: None,
+    }
+}
+
+/// Fills the warnings drained from the store into a report.
+fn fill_warnings(store: &mut Store, mut report: BootReport) -> BootReport {
+    report.warnings.extend(store.take_warnings());
+    report
+}
+
+/// The generation named by an activation, if any.
+fn activation_generation(activation: &Activation) -> Option<GenerationId> {
+    match activation {
+        Activation::Normal { generation }
+        | Activation::Trial { generation, .. }
+        | Activation::Retry { generation, .. } => Some(*generation),
+        Activation::FirstRun | Activation::SafeMode(_) => None,
+    }
+}
+
+/// Builds a safe-mode view with the available actions.
+fn safe_mode(
+    store: &Store,
+    spec: Option<&GenerationSpec>,
+    reason: SafeModeReason,
+    failed_generation: Option<GenerationId>,
+    last_good: Option<GenerationId>,
+    disabled: Vec<DisabledPlugin>,
+    attempts: u8,
+) -> SafeMode {
+    SafeMode {
+        reason,
+        failed_generation,
+        last_good,
+        disabled,
+        attempts,
+        available_actions: actions(store, spec, last_good),
+    }
+}
+
+/// Computes the safe-mode actions from the state boot can see.
+fn actions(
+    store: &Store,
+    spec: Option<&GenerationSpec>,
+    last_good: Option<GenerationId>,
+) -> Vec<AvailableAction> {
+    let third_party = has_third_party(store, spec, last_good);
+    vec![
+        AvailableAction {
+            action: SafeAction::DisableThirdParty,
+            available: third_party,
+            unavailable_reason: (!third_party).then_some(ActionUnavailable::NoThirdParty),
+        },
+        AvailableAction {
+            action: SafeAction::RollbackLastGood,
+            available: last_good.is_some(),
+            unavailable_reason: last_good.is_none().then_some(ActionUnavailable::NoLastGood),
+        },
+        AvailableAction {
+            action: SafeAction::ExportDiagnostics,
+            available: true,
+            unavailable_reason: None,
+        },
+    ]
+}
+
+/// Whether any known plugin is third-party.
+fn has_third_party(
+    store: &Store,
+    spec: Option<&GenerationSpec>,
+    last_good: Option<GenerationId>,
+) -> bool {
+    if spec.is_some_and(|spec| spec.target.plugins().iter().any(|plugin| !plugin.bundled())) {
+        return true;
+    }
+    last_good
+        .and_then(|id| store.load_generation(id).ok())
+        .is_some_and(|manifest| {
+            manifest
+                .plugins
+                .iter()
+                .any(|plugin| !matches!(plugin.source, SourceClass::Builtin))
+        })
+}
+
+/// Maps an unresolved input onto the safe-mode vocabulary.
+fn unresolved_reason(reason: Unresolved) -> SafeModeReason {
+    match reason {
+        Unresolved::NoProfile | Unresolved::ConfigUnreadable => SafeModeReason::CorruptConfig,
+        Unresolved::ConfigInvalid { .. } | Unresolved::ResolveFailed { .. } => {
+            SafeModeReason::ConfigInvalid
+        }
+        Unresolved::LockMissing => SafeModeReason::LockMissing,
+    }
+}
+
+/// True for the safe-mode reasons that latch across boots (`design/47 §5.1`).
+fn is_sticky(reason: SafeModeReason) -> bool {
+    matches!(
+        reason,
+        SafeModeReason::CrashLoop
+            | SafeModeReason::CorruptBootMarker
+            | SafeModeReason::CorruptJournal
+            | SafeModeReason::CorruptQuarantine
+            | SafeModeReason::QuarantineConflict
+    )
+}
+
+/// `Some(spec)` for a resolved input.
+fn spec_of(input: BootInput<'_>) -> Option<&GenerationSpec> {
+    match input {
+        BootInput::Resolved(spec) => Some(spec),
+        BootInput::Unresolved(_) => None,
+    }
+}
+
+/// The next process-local nonce.
+fn next_nonce(store: &Store) -> u64 {
+    store
+        .now_unix()
+        .wrapping_mul(1_000_000)
+        .wrapping_add(NEXT_NONCE.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Flushes a directory, recording the platform gap as a warning.
+fn fsync_dir(store: &Store, path: &Path) -> Result<(), StoreError> {
+    match atomic::fsync_dir(path) {
+        Ok(()) => Ok(()),
+        Err(StoreError::Io { path, source }) if atomic::is_dir_fsync_unsupported(&source) => {
+            store.record_warnings(vec![StoreWarning::new(
+                "store.dir_fsync",
+                format!(
+                    "directory fsync is unsupported for {}: {source}",
+                    path.display()
+                ),
+            )]);
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether any directory entry exists at `path`.
+fn path_exists(path: &Path) -> Result<bool, StoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(StoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Removes a file, ignoring absence.
+fn remove_file(path: &Path) -> Result<(), StoreError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(StoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// The 64 lowercase hex digits of a hash.
+fn hex(hash: crate::Hash) -> String {
+    hash.to_string()["blake3:".len()..].to_owned()
+}
+
+/// A recovery record with a bounded detail.
+fn recovery(kind: RecoveryKind, generation: Option<GenerationId>, detail: &str) -> Recovery {
+    Recovery {
+        kind,
+        generation,
+        plugin: None,
+        detail: detail.chars().take(crate::MAX_DETAIL_BYTES).collect(),
+    }
+}
