@@ -460,19 +460,19 @@ pub struct GenerationIdentity {
 }
 
 /// Serde for [`PluginId`] as its string form.
-mod plugin_id_serde {
+pub(crate) mod plugin_id_serde {
     use fastform_api::PluginId;
     use serde::de::Error as _;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub(super) fn serialize<S>(value: &PluginId, serializer: S) -> Result<S::Ok, S::Error>
+    pub(crate) fn serialize<S>(value: &PluginId, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
         serializer.serialize_str(value.as_str())
     }
 
-    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<PluginId, D::Error>
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<PluginId, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -482,7 +482,7 @@ mod plugin_id_serde {
 }
 
 /// Serde for [`PrefixVersion`] as `major.minor.patch`.
-mod prefix_version_serde {
+pub(crate) mod prefix_version_serde {
     use fastform_api::PrefixVersion;
     use serde::de::Error as _;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -491,14 +491,14 @@ mod prefix_version_serde {
         clippy::trivially_copy_pass_by_ref,
         reason = "serde's `with` contract passes the field by reference"
     )]
-    pub(super) fn serialize<S>(value: &PrefixVersion, serializer: S) -> Result<S::Ok, S::Error>
+    pub(crate) fn serialize<S>(value: &PrefixVersion, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
         serializer.serialize_str(&format!("{}.{}.{}", value.major, value.minor, value.patch))
     }
 
-    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<PrefixVersion, D::Error>
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<PrefixVersion, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -529,7 +529,7 @@ mod prefix_version_serde {
 }
 
 /// Serde for [`PluginRef`] as `{ id, version }`.
-mod plugin_ref_serde {
+pub(crate) mod plugin_ref_serde {
     use fastform_api::{PluginId, PluginRef, PrefixVersion};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -552,7 +552,7 @@ mod plugin_ref_serde {
         }
     }
 
-    pub(super) fn serialize<S>(value: &PluginRef, serializer: S) -> Result<S::Ok, S::Error>
+    pub(crate) fn serialize<S>(value: &PluginRef, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -563,7 +563,7 @@ mod plugin_ref_serde {
         .serialize(serializer)
     }
 
-    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<PluginRef, D::Error>
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<PluginRef, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -572,7 +572,7 @@ mod plugin_ref_serde {
 }
 
 /// Serde for an optional [`PluginRef`].
-mod optional_plugin_ref_serde {
+pub(crate) mod optional_plugin_ref_serde {
     use fastform_api::PluginRef;
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -582,7 +582,7 @@ mod optional_plugin_ref_serde {
         clippy::ref_option,
         reason = "serde's `with` contract passes the field by reference"
     )]
-    pub(super) fn serialize<S>(value: &Option<PluginRef>, serializer: S) -> Result<S::Ok, S::Error>
+    pub(crate) fn serialize<S>(value: &Option<PluginRef>, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -592,7 +592,7 @@ mod optional_plugin_ref_serde {
         }
     }
 
-    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<Option<PluginRef>, D::Error>
+    pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Option<PluginRef>, D::Error>
     where
         D: Deserializer<'de>,
     {

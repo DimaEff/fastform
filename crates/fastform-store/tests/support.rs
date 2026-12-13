@@ -469,6 +469,69 @@ pub(crate) fn write_partial_journal_with_current(
     write_journal(store, &journal)
 }
 
+/// Writes a journal with an explicit, complete `quarantine_after` payload.
+///
+/// Recovery applies this set verbatim; a journal without a payload is written
+/// by [`write_journal_without_payload`] and must be rejected (`design/47 §6.3`).
+///
+/// # Errors
+///
+/// Returns [`StoreError::Io`] when the file cannot be written.
+pub(crate) fn write_partial_journal_with_quarantine(
+    store: &impl StoreRoot,
+    kind: ChangeKind,
+    phase: ChangePhase,
+    from: impl Into<Option<GenerationId>>,
+    to: impl Into<Option<GenerationId>>,
+    quarantine_after: Vec<QuarantineKeyJson>,
+) -> Result<(), StoreError> {
+    let journal = JournalJson {
+        change_version: 1,
+        kind,
+        from: from.into().map(GenerationId::get),
+        to: to.into().map(GenerationId::get),
+        plugin: None,
+        quarantine_before: None,
+        quarantine_after: Some(quarantine_after),
+        trial_cancelled: false,
+        current_after: None,
+        phase,
+        created_at_unix: 1_790_000_000,
+    };
+    write_journal(store, &journal)
+}
+
+/// Writes a journal without the mandatory `quarantine_after` payload.
+///
+/// Strict recovery must fail closed on it (`SafeMode(CorruptJournal)`) rather
+/// than guess the intended decision (`design/47 §6.3`).
+///
+/// # Errors
+///
+/// Returns [`StoreError::Io`] when the file cannot be written.
+pub(crate) fn write_journal_without_payload(
+    store: &impl StoreRoot,
+    kind: ChangeKind,
+    phase: ChangePhase,
+    from: impl Into<Option<GenerationId>>,
+    to: impl Into<Option<GenerationId>>,
+) -> Result<(), StoreError> {
+    let journal = JournalJson {
+        change_version: 1,
+        kind,
+        from: from.into().map(GenerationId::get),
+        to: to.into().map(GenerationId::get),
+        plugin: None,
+        quarantine_before: None,
+        quarantine_after: None,
+        trial_cancelled: false,
+        current_after: None,
+        phase,
+        created_at_unix: 1_790_000_000,
+    };
+    write_journal(store, &journal)
+}
+
 /// Applies the plugin to the quarantine set according to the journal kind.
 fn apply_plugin(
     quarantine_after: &mut Vec<QuarantineKeyJson>,

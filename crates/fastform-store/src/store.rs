@@ -18,9 +18,8 @@ use crate::clock::{Clock, SystemClock};
 use crate::data::{self, create_dir_mode, read_bounded};
 use crate::error::{StoreError, StoreWarning};
 use crate::id::{GenerationId, ProfileName};
-use crate::limits::{
-    MAX_CONFIG_TOML_BYTES, MAX_GENERATION_TOML_BYTES, MAX_LOCK_TOML_BYTES, MAX_STATE_FILE_BYTES,
-};
+use crate::journal;
+use crate::limits::{MAX_CONFIG_TOML_BYTES, MAX_GENERATION_TOML_BYTES, MAX_LOCK_TOML_BYTES};
 use crate::manifest::{GenerationManifest, parse_generation_toml, validate_snapshot};
 use crate::pointer;
 use crate::report::ActivationToken;
@@ -115,6 +114,11 @@ impl Store {
         store.journal_corrupt = store.read_journal_flag()?;
         store.lock = Some(lock);
         store.clean_litter()?;
+        // F8: replay a durable rollback journal before the host resolves the
+        // profile, so it never reads a mixed config/lock pair.
+        if journal::replay_on_open(&mut store)? {
+            store.journal_corrupt = true;
+        }
         Ok(store)
     }
 
@@ -413,6 +417,10 @@ impl Store {
     }
 
     /// Detects a corrupt `pending-change.json` without touching it.
+    ///
+    /// The check is the strict journal schema, not merely valid JSON: a file
+    /// with an unknown field, a future `change_version` or an oversized payload
+    /// is unknown intent and fails closed (`design/47 §6.2`).
     fn read_journal_flag(&self) -> Result<bool, StoreError> {
         let state = self.state_dir();
         match fs::symlink_metadata(&state) {
@@ -423,17 +431,10 @@ impl Store {
             Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(source) => return Err(io_error(&state, source)),
         }
-        let path = state.join("pending-change.json");
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Ok(true),
-            Ok(metadata) if metadata.len() > MAX_STATE_FILE_BYTES => Ok(true),
-            Ok(_) => {
-                let bytes = fs::read(&path).map_err(|source| io_error(&path, source))?;
-                Ok(serde_json::from_slice::<serde_json::Value>(&bytes).is_err())
-            }
-            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(source) => Err(io_error(&path, source)),
-        }
+        Ok(matches!(
+            journal::read(&state)?,
+            journal::JournalRead::Corrupt
+        ))
     }
 }
 

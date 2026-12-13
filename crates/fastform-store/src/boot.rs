@@ -27,6 +27,7 @@ use crate::error::{SafeModeReason, StoreWarning};
 use crate::hash::{bytes_hash, quarantine_hash, target_set_hash};
 use crate::id::GenerationId;
 use crate::install::{ArtifactInput, check_component};
+use crate::journal::{self, ChangeKind, JournalRead, Replay};
 use crate::limits::{MAX_BOOT_JSON_BYTES, MAX_CONFIG_TOML_BYTES, MAX_LOCK_TOML_BYTES};
 use crate::manifest::{
     GenerationManifest, GenerationPlugin, GenerationSpec, ManifestPlugin, SourceClass, TrialCause,
@@ -824,31 +825,10 @@ fn bounded(detail: &str) -> String {
 /// A malformed or unreadable journal is left for boot to fail closed on; only a
 /// journal that unambiguously names `target` is deleted.
 fn remove_committed_journal(store: &Store, target: GenerationId) -> Result<(), StoreError> {
-    #[derive(Deserialize)]
-    struct PendingChange {
-        #[serde(default)]
-        to: Option<GenerationId>,
-    }
-
-    let path = store.state_dir().join("pending-change.json");
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => return Ok(()),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => {
-            return Err(StoreError::Io { path, source });
-        }
-    }
-    let bytes = fs::read(&path).map_err(|source| StoreError::Io {
-        path: path.clone(),
-        source,
-    })?;
-    let Ok(journal) = serde_json::from_slice::<PendingChange>(&bytes) else {
-        return Ok(());
-    };
-    if journal.to == Some(target) {
-        remove_file(&path)?;
-        fsync_dir(store, &store.state_dir())?;
+    if let JournalRead::Present(journal) = journal::read(&store.state_dir())?
+        && journal.to == Some(target)
+    {
+        journal::remove(store)?;
     }
     Ok(())
 }
@@ -1043,8 +1023,10 @@ fn boot_state(
     store.record_warnings(pointer_warnings);
     marker.last_good = store.last_good()?;
 
-    // Step 3: a corrupt journal is unknown intent; fail closed.
-    if store.journal_corrupt() {
+    // Step 3: consume the change journal before the latch and the trial. A
+    // corrupt journal is unknown intent; fail closed without touching files.
+    let journal_read = journal::read(&store.state_dir())?;
+    if store.journal_corrupt() || matches!(journal_read, JournalRead::Corrupt) {
         let last_good = marker.last_good;
         let failed_identity = crate::safe_mode::effective_identity(store, store.current()?);
         marker.trial = None;
@@ -1074,6 +1056,52 @@ fn boot_state(
             Vec::new(),
             marker.last_failure,
         ));
+    }
+    if let JournalRead::Present(journal) = journal_read
+        && journal.kind == ChangeKind::Rollback
+    {
+        // The committed shortcut runs first: a journal at `done` whose durable
+        // postconditions already hold is removed, not replayed.
+        if journal::committed(store, &journal, &marker)? {
+            journal::remove(store)?;
+            recovered.push(recovery(
+                RecoveryKind::JournalCompleted,
+                journal.to,
+                "committed rollback journal removed",
+            ));
+        } else if journal::apply(store, &journal, &mut marker, &mut recovered, now)?
+            == Replay::Corrupt
+        {
+            let last_good = marker.last_good;
+            let failed_identity = crate::safe_mode::effective_identity(store, store.current()?);
+            marker.trial = None;
+            marker.safe_mode = Some(SafeModeRecord {
+                reason: SafeModeReason::CorruptJournal,
+                since_unix: now,
+                source: SafeModeSource::Automatic,
+                failed_identity,
+                attempts: 0,
+            });
+            write_marker(store, &marker)?;
+            return Ok(report(
+                store,
+                input,
+                Activation::SafeMode(safe_mode(
+                    store,
+                    spec_of(input),
+                    SafeModeReason::CorruptJournal,
+                    None,
+                    last_good,
+                    Vec::new(),
+                    0,
+                )),
+                last_good,
+                recovered,
+                Vec::new(),
+                Vec::new(),
+                marker.last_failure,
+            ));
+        }
     }
 
     // Step 4: `--safe-mode` applies to this boot only and writes nothing.
@@ -2826,7 +2854,7 @@ fn spec_of(input: BootInput<'_>) -> Option<&GenerationSpec> {
 }
 
 /// The next process-local nonce.
-fn next_nonce(store: &Store) -> u64 {
+pub(crate) fn next_nonce(store: &Store) -> u64 {
     store
         .now_unix()
         .wrapping_mul(1_000_000)

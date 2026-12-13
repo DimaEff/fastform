@@ -11,8 +11,8 @@ use fastform_store::{
     Activation, ActivationFault, BootInput, BootOptions, BundleEntry, BundleInventory,
     GenerationId, GenerationIdentity, GenerationManifest, GenerationPlugin, GenerationSpec, Hash,
     LockSnapshot, ManifestPlugin, OpenOptions, ProfileName, QuarantineEntry, QuarantineReason,
-    Reason, RecoveryKind, SafeAction, SafeModeReason, SourceClass, Store, StoreError, TargetSet,
-    Unresolved, bytes_hash, quarantine_hash, target_set_hash, tree_hash,
+    Reason, RecoveryKind, RollbackTarget, SafeAction, SafeModeReason, SourceClass, Store,
+    StoreError, TargetSet, Unresolved, bytes_hash, quarantine_hash, target_set_hash, tree_hash,
 };
 use tempfile::TempDir;
 
@@ -2498,4 +2498,791 @@ fn sticky_crash_loop_reports_the_trial_target() {
         }
         other => panic!("expected safe mode: {other:?}"),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Task 9: journaled rollback, `rollback_plan` and `re_enabled`.
+// ---------------------------------------------------------------------------
+
+fn generation_of(value: u32) -> GenerationId {
+    gid(value)
+}
+
+fn plugin_ref(id: &str, version_text: &str) -> PluginRef {
+    PluginRef {
+        id: plugin_id(id),
+        version: parse_version(version_text),
+    }
+}
+
+fn generation_dir(store: &Store, generation: GenerationId) -> std::path::PathBuf {
+    store
+        .profile_dir()
+        .join("generations")
+        .join(generation.to_string())
+}
+
+fn thirdparty_plugin() -> GenerationPlugin {
+    GenerationPlugin {
+        id: plugin_id("com.example.thirdparty"),
+        version: version(1, 0, 0),
+        source: SourceClass::File,
+        tier_label: String::from("local"),
+        required: false,
+        enabled: true,
+        api_level: 1,
+        artifact_hash: hash(0xAA),
+        tree_hash: hash(0xBB),
+        interfaces: Vec::new(),
+        capabilities: Vec::new(),
+        dependencies: Vec::new(),
+        optional_dependencies: Vec::new(),
+        settings_hash: hash(0xCC),
+    }
+}
+
+/// A profile with `count` structurally valid generations.
+///
+/// `current` is the newest generation, `last-good` is generation 1, and every
+/// generation carries a distinct `config.toml` snapshot so a rollback changes
+/// the live bytes. The real fixture artifact is installed, so recovery after a
+/// journal replay can verify the tree.
+fn store_with_generations(count: u32) -> (TempDir, Store) {
+    assert!(count >= 2, "the fixture needs a previous generation");
+    let (root, store) = installed();
+    for value in 1..=count {
+        let config = format!("[general]\n# generation {value}\n");
+        let spec = spec_with(
+            vec![plugin()],
+            hash(0x10 + u8::try_from(value).expect("generation fits a byte")),
+            config.as_bytes(),
+        );
+        seed_generation(&store, gid(value), &spec, spec.target.plugins(), &[]);
+    }
+    let live = format!("[general]\n# generation {count}\n");
+    std::fs::write(store.profile_dir().join("config.toml"), live.as_bytes()).expect("live config");
+    std::fs::write(store.profile_dir().join("lock.toml"), b"[lock]\n").expect("live lock");
+    write_current(&store, gid(count));
+    write_last_good(&store, gid(1));
+    write_boot_marker(&store, Some(gid(1)));
+    (root, store)
+}
+
+/// The `GenerationSpec` that `store_with_generations` seeded for a generation.
+fn stored_spec(value: u32) -> GenerationSpec {
+    let config = format!("[general]\n# generation {value}\n");
+    spec_with(
+        vec![plugin()],
+        hash(0x10 + u8::try_from(value).expect("generation fits a byte")),
+        config.as_bytes(),
+    )
+}
+
+fn make_quarantine_corrupt(store: &Store) {
+    std::fs::write(
+        store.profile_dir().join("state/quarantine.json"),
+        b"not json",
+    )
+    .expect("corrupt quarantine");
+}
+
+fn break_generation_toml(store: &Store, generation: GenerationId) {
+    std::fs::write(
+        generation_dir(store, generation).join("generation.toml"),
+        b"not toml",
+    )
+    .expect("broken generation.toml");
+}
+
+fn journal_path(store: &Store) -> std::path::PathBuf {
+    store.profile_dir().join("state/pending-change.json")
+}
+
+fn assert_journal_absent(store: &Store) {
+    assert!(
+        !journal_path(store).exists(),
+        "pending-change.json survived"
+    );
+}
+
+fn version_key(version: PrefixVersion) -> String {
+    format!("{}.{}.{}", version.major, version.minor, version.patch)
+}
+
+/// The full quarantine set a rollback journal must carry: the live set with
+/// exactly `re_enabled` released, expressed in the journal's key form.
+fn quarantine_after_keys(
+    store: &Store,
+    re_enabled: &[PluginRef],
+) -> Vec<support::QuarantineKeyJson> {
+    support::read_quarantine_json(store)
+        .expect("quarantine")
+        .into_iter()
+        .map(|entry| support::QuarantineKeyJson {
+            id: entry.id,
+            version: entry.version,
+        })
+        .filter(|key| {
+            !re_enabled.iter().any(|plugin| {
+                plugin.id.as_str() == key.id && version_key(plugin.version) == key.version
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn rollback_restores_config_and_lock_byte_for_byte() {
+    let (_root, mut store) = store_with_generations(2);
+    let data = store
+        .data_dir(&plugin_id("com.example.demo"))
+        .expect("data dir");
+    std::fs::write(data.join("user.dat"), b"keep").expect("user data");
+
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    let report = store.rollback(&plan, true).expect("rollback");
+
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("config.toml")).expect("live config"),
+        std::fs::read(generation_dir(&store, generation_of(1)).join("config.toml"))
+            .expect("snapshot config")
+    );
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("lock.toml")).expect("live lock"),
+        std::fs::read(generation_dir(&store, generation_of(1)).join("lock.toml"))
+            .expect("snapshot lock")
+    );
+    assert!(matches!(
+        report.activation,
+        Activation::Trial {
+            generation,
+            attempt: 0,
+            ..
+        } if generation == generation_of(1)
+    ));
+    assert_eq!(
+        std::fs::read(data.join("user.dat")).expect("user data"),
+        b"keep"
+    );
+}
+
+#[test]
+fn confirmation_required_blocks_rollback() {
+    let (_root, mut store) = store_with_generations(2);
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+
+    assert!(plan.requires_confirmation);
+    assert_eq!(
+        store.rollback(&plan, false),
+        Err(StoreError::ConfirmationRequired {
+            message_key: "store.rollback.confirm"
+        })
+    );
+    assert_eq!(store.current().expect("current"), Some(generation_of(2)));
+}
+
+#[test]
+fn rollback_plan_rejects_stale_quarantine_hash() {
+    let (_root, mut store) = store_with_generations(2);
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    write_quarantine_raw(&store, &[entry("com.example.thirdparty", "1.0.0")]);
+
+    assert!(matches!(
+        store.rollback(&plan, true),
+        Err(StoreError::RollbackPlanStale)
+    ));
+}
+
+#[test]
+fn rollback_plan_incomplete_inventory_refuses() {
+    let (_root, store) = store_with_generations(2);
+    make_quarantine_corrupt(&store);
+    break_generation_toml(&store, generation_of(2));
+
+    assert!(matches!(
+        store.rollback_plan(RollbackTarget::LastGood, None),
+        Err(StoreError::IncompleteInventory)
+    ));
+    assert_journal_absent(&store);
+}
+
+#[test]
+fn rollback_forward_writes_quarantine_after() {
+    let (_root, mut store) = store_with_generations(2);
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    store.rollback(&plan, true).expect("rollback");
+
+    let journal = support::read_journal_json(&store).expect("journal");
+    assert_eq!(journal.quarantine_after, Some(Vec::new()));
+    assert!(journal.phase >= support::ChangePhase::QuarantineRestored);
+}
+
+#[test]
+fn rollback_journal_done_requires_snapshots() {
+    let (_root, mut store) = store_with_generations(2);
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    store.rollback(&plan, true).expect("rollback");
+    // Everything the committed shortcut needs holds (current == to, phase
+    // done, no trial, quarantine applied) except the byte-equal snapshots.
+    assert_eq!(store.current().expect("current"), Some(generation_of(1)));
+    write_boot_marker(&store, Some(generation_of(1)));
+    let stale = std::fs::read(generation_dir(&store, generation_of(2)).join("config.toml"))
+        .expect("generation 2 config");
+    std::fs::write(store.profile_dir().join("config.toml"), stale).expect("stale live config");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&stored_spec(1)))
+        .expect("boot");
+
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("config.toml")).expect("live config"),
+        std::fs::read(generation_dir(&store, generation_of(1)).join("config.toml"))
+            .expect("snapshot config")
+    );
+    assert_journal_absent(&store);
+}
+
+#[test]
+fn open_replays_journal_before_host_resolution() {
+    let (root, store) = store_with_generations(2);
+    support::write_partial_journal(
+        &store,
+        support::ChangeKind::Rollback,
+        support::ChangePhase::ConfigRestored,
+        generation_of(2),
+        generation_of(1),
+    )
+    .expect("journal");
+    drop(store);
+
+    let store = open(root.path(), BundleInventory::empty());
+
+    assert_eq!(store.current().expect("current"), Some(generation_of(1)));
+    assert_journal_absent(&store);
+}
+
+#[test]
+fn rollback_recovers_from_kill_between_restores() {
+    let (_root, mut store) = store_with_generations(2);
+    support::write_partial_journal(
+        &store,
+        support::ChangeKind::Rollback,
+        support::ChangePhase::ConfigRestored,
+        generation_of(2),
+        generation_of(1),
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(matches!(
+        report.activation,
+        Activation::Trial { generation, .. } if generation == generation_of(1)
+    ));
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+    assert_journal_absent(&store);
+}
+
+#[test]
+fn rollback_journal_payload_restores_quarantine_after() {
+    let (_root, mut store) = store_with_generations(2);
+    write_quarantine_raw(&store, &[entry("com.example.other", "2.0.0")]);
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    assert_eq!(plan.re_enabled, Vec::<PluginRef>::new());
+    let after = quarantine_after_keys(&store, &plan.re_enabled);
+    support::write_partial_journal_with_quarantine(
+        &store,
+        support::ChangeKind::Rollback,
+        support::ChangePhase::Prepared,
+        generation_of(2),
+        generation_of(1),
+        after,
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert_eq!(report.quarantined.len(), 1);
+    assert_eq!(report.quarantined[0].id.as_str(), "com.example.other");
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+}
+
+#[test]
+fn rollback_kill_at_lock_restored_with_re_enabled_applies_quarantine() {
+    let (_root, mut store) = store_with_generations(2);
+    write_quarantine_raw(
+        &store,
+        &[
+            entry("com.example.demo", "1.0.0"),
+            entry("com.example.other", "2.0.0"),
+        ],
+    );
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    assert_ne!(plan.re_enabled, Vec::<PluginRef>::new());
+    let after = quarantine_after_keys(&store, &plan.re_enabled);
+    support::write_partial_journal_with_quarantine(
+        &store,
+        support::ChangeKind::Rollback,
+        support::ChangePhase::LockRestored,
+        generation_of(2),
+        generation_of(1),
+        after,
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+    assert!(report.quarantined.len() >= plan.re_enabled.len());
+}
+
+#[test]
+fn rollback_requires_release_for_quarantined_plugin() {
+    let (_root, mut store) = store_with_generations(2);
+    let with_third = spec_with(
+        vec![plugin(), thirdparty_plugin()],
+        hash(0x11),
+        b"[general]\n# generation 1\n",
+    );
+    seed_generation(
+        &store,
+        generation_of(1),
+        &with_third,
+        with_third.target.plugins(),
+        &[],
+    );
+    write_quarantine_raw(&store, &[entry("com.example.thirdparty", "1.0.0")]);
+
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    assert!(
+        plan.re_enabled
+            .contains(&plugin_ref("com.example.thirdparty", "1.0.0")),
+        "{:?}",
+        plan.re_enabled
+    );
+    assert!(plan.requires_confirmation);
+    // Without explicit consent the quarantine is not released.
+    assert!(matches!(
+        store.rollback(&plan, false),
+        Err(StoreError::ConfirmationRequired { .. })
+    ));
+
+    // `confirmed=true` consents exactly to the listed plan.
+    let report = store.rollback(&plan, true).expect("rollback");
+    assert!(
+        report
+            .quarantined
+            .iter()
+            .all(|record| record.id.as_str() != "com.example.thirdparty")
+    );
+}
+
+#[test]
+fn disable_then_rollback_keeps_third_party_disabled() {
+    let (_root, mut store) = store_with_generations(2);
+    let with_third = spec_with(
+        vec![plugin(), thirdparty_plugin()],
+        hash(0x11),
+        b"[general]\n# generation 1\n",
+    );
+    seed_generation(
+        &store,
+        generation_of(1),
+        &with_third,
+        with_third.target.plugins(),
+        &[],
+    );
+    write_quarantine_raw(&store, &[entry("com.example.thirdparty", "1.0.0")]);
+
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    assert!(plan.requires_confirmation);
+    assert!(matches!(
+        store.rollback(&plan, false),
+        Err(StoreError::ConfirmationRequired { .. })
+    ));
+
+    // A refused rollback leaves the user's decision and the pointer intact.
+    assert!(quarantined_contains(&store, "com.example.thirdparty"));
+    assert_eq!(store.current().expect("current"), Some(generation_of(2)));
+}
+
+#[test]
+fn rollback_plan_reports_downgraded_versions() {
+    let (_root, store) = store_with_generations(2);
+    let older = spec_with(vec![plugin()], hash(0x11), b"[general]\n# generation 1\n");
+    seed_generation(
+        &store,
+        generation_of(1),
+        &older,
+        older.target.plugins(),
+        &[],
+    );
+    let mut newer_plugin = plugin();
+    newer_plugin.version = version(2, 0, 0);
+    let newer = spec_with(
+        vec![newer_plugin],
+        hash(0x12),
+        b"[general]\n# generation 2\n",
+    );
+    seed_generation(
+        &store,
+        generation_of(2),
+        &newer,
+        newer.target.plugins(),
+        &[],
+    );
+
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+
+    assert_eq!(plan.downgraded.len(), 1);
+    assert_eq!(plan.downgraded[0].id.as_str(), "com.example.demo");
+    assert_eq!(plan.downgraded[0].from_version, "2.0.0");
+    assert_eq!(plan.downgraded[0].to_version, "1.0.0");
+}
+
+#[test]
+fn rollback_from_corrupt_quarantine_materializes_the_decision() {
+    let (_root, mut store) = store_with_generations(2);
+    make_quarantine_corrupt(&store);
+
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    // The fail-closed set quarantines every non-builtin plugin; rolling back to
+    // a generation that enables it is exactly the re-enable that needs consent.
+    assert!(
+        plan.re_enabled
+            .iter()
+            .any(|plugin| plugin.id.as_str() == "com.example.demo"),
+        "{:?}",
+        plan.re_enabled
+    );
+    assert!(plan.requires_confirmation);
+
+    store.rollback(&plan, true).expect("rollback");
+
+    // The corrupt file is replaced by a valid decision, not left corrupt.
+    assert!(support::read_quarantine_json(&store).is_ok());
+    assert!(!quarantined_contains(&store, "com.example.demo"));
+}
+
+#[test]
+fn corrupt_quarantine_inventory_dedupes_a_plugin_shared_by_generations() {
+    let (_root, mut store) = store_with_generations(2);
+    // Both generations carry the same non-builtin (id, version); the rollback
+    // target disables it, so the rollback does not re-enable it.
+    let mut disabled = plugin();
+    disabled.enabled = false;
+    let target = spec_with(vec![disabled], hash(0x11), b"[general]\n# generation 1\n");
+    seed_generation(
+        &store,
+        generation_of(1),
+        &target,
+        target.target.plugins(),
+        &[],
+    );
+    let source = spec_with(vec![plugin()], hash(0x12), b"[general]\n# generation 2\n");
+    seed_generation(
+        &store,
+        generation_of(2),
+        &source,
+        source.target.plugins(),
+        &[],
+    );
+    make_quarantine_corrupt(&store);
+
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    assert_eq!(plan.re_enabled, Vec::<PluginRef>::new());
+
+    // The fail-closed inventory must dedupe by (id, version); otherwise the
+    // read-back rejects the freshly written file as corrupt.
+    store
+        .rollback(&plan, true)
+        .expect("rollback must write a readable quarantine");
+    let quarantined = support::read_quarantine_json(&store).expect("valid quarantine");
+    assert_eq!(quarantined.len(), 1);
+    assert_eq!(quarantined[0].id, "com.example.demo");
+
+    assert!(
+        store
+            .boot(&boot_options(), BootInput::Resolved(&stored_spec(1)))
+            .is_ok()
+    );
+}
+
+#[test]
+fn duplicate_journal_payload_fails_closed() {
+    let (_root, mut store) = store_with_generations(2);
+    let live_config = std::fs::read(store.profile_dir().join("config.toml")).expect("config");
+    let key = support::QuarantineKeyJson {
+        id: String::from("com.example.demo"),
+        version: String::from("1.0.0"),
+    };
+    support::write_partial_journal_with_quarantine(
+        &store,
+        support::ChangeKind::Rollback,
+        support::ChangePhase::Prepared,
+        generation_of(2),
+        generation_of(1),
+        vec![key.clone(), key],
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CorruptJournal,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("config.toml")).expect("config"),
+        live_config
+    );
+}
+
+#[test]
+fn rollback_committed_shortcut_at_done_returns_normal() {
+    let (_root, mut store) = store_with_generations(2);
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    store.rollback(&plan, true).expect("rollback");
+    // A kill after `commit` wrote the marker and pointer but before the
+    // journal was removed leaves `phase == done` plus all postconditions.
+    write_last_good(&store, generation_of(1));
+    write_boot_marker(&store, Some(generation_of(1)));
+    let generations = count_generations(&store);
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&stored_spec(1)))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::Normal { generation } if generation == generation_of(1)
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+    assert_journal_absent(&store);
+    assert_eq!(count_generations(&store), generations);
+}
+
+#[test]
+fn rollback_committed_shortcut_uses_last_good_without_done() {
+    let (_root, mut store) = store_with_generations(2);
+    let plan = store
+        .rollback_plan(RollbackTarget::Generation(generation_of(1)), None)
+        .expect("plan");
+    store.rollback(&plan, true).expect("rollback");
+    // Same durable postconditions, but the journal stopped before `done`:
+    // `last_good == to` plus the snapshot/quarantine checks are sufficient.
+    support::write_partial_journal_with_quarantine(
+        &store,
+        support::ChangeKind::Rollback,
+        support::ChangePhase::TrialWritten,
+        generation_of(2),
+        generation_of(1),
+        Vec::new(),
+    )
+    .expect("journal");
+    write_last_good(&store, generation_of(1));
+    write_boot_marker(&store, Some(generation_of(1)));
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&stored_spec(1)))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::Normal { generation } if generation == generation_of(1)
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+    assert_journal_absent(&store);
+}
+
+#[test]
+fn rollback_replay_trial_commits_then_boots_normal_without_a_new_generation() {
+    let (_root, mut store) = store_with_generations(2);
+    support::write_partial_journal(
+        &store,
+        support::ChangeKind::Rollback,
+        support::ChangePhase::ConfigRestored,
+        generation_of(2),
+        generation_of(1),
+    )
+    .expect("journal");
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&stored_spec(1)))
+        .expect("boot");
+    let trial = report.activation.clone();
+    assert!(
+        matches!(trial, Activation::Trial { generation, .. } if generation == generation_of(1)),
+        "{trial:?}"
+    );
+    let generations = count_generations(&store);
+
+    let committed = store.commit(&trial).expect("commit of a recovery trial");
+    assert!(
+        matches!(committed, Activation::Normal { generation } if generation == generation_of(1)),
+        "{committed:?}"
+    );
+    let second = store
+        .boot(&boot_options(), BootInput::Resolved(&stored_spec(1)))
+        .expect("second boot");
+    assert!(
+        matches!(second.activation, Activation::Normal { generation } if generation == generation_of(1)),
+        "{:?}",
+        second.activation
+    );
+    assert_eq!(count_generations(&store), generations);
+}
+
+#[test]
+fn journal_replay_defers_a_too_new_boot_marker_to_boot() {
+    let (root, store) = store_with_generations(2);
+    support::write_partial_journal(
+        &store,
+        support::ChangeKind::Rollback,
+        support::ChangePhase::ConfigRestored,
+        generation_of(2),
+        generation_of(1),
+    )
+    .expect("journal");
+    let live_config = std::fs::read(store.profile_dir().join("config.toml")).expect("config");
+    std::fs::write(
+        store.profile_dir().join("state/boot.json"),
+        br#"{"boot_version":2}"#,
+    )
+    .expect("too-new marker");
+    drop(store);
+
+    // `open` must not fail on a parseable environmental state; it leaves the
+    // journal for `boot`, which reports the same `VersionTooNew` as step 1.
+    let mut store = open(root.path(), BundleInventory::empty());
+    assert!(journal_path(&store).exists());
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&stored_spec(1)))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::VersionTooNew,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert!(journal_path(&store).exists());
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("config.toml")).expect("config"),
+        live_config
+    );
+}
+
+#[test]
+fn corrupt_journal_boot_fails_closed_without_touching_files() {
+    let (_root, mut store) = store_with_generations(2);
+    let live_config = std::fs::read(store.profile_dir().join("config.toml")).expect("config");
+    std::fs::write(
+        store.profile_dir().join("state/pending-change.json"),
+        b"not json",
+    )
+    .expect("corrupt journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CorruptJournal,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("config.toml")).expect("config"),
+        live_config
+    );
+}
+
+#[test]
+fn rollback_journal_without_payload_fails_closed() {
+    let (_root, mut store) = store_with_generations(2);
+    support::write_journal_without_payload(
+        &store,
+        support::ChangeKind::Rollback,
+        support::ChangePhase::Prepared,
+        generation_of(2),
+        generation_of(1),
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CorruptJournal,
+                ..
+            })
+        ),
+        "{:?}",
+        report.activation
+    );
 }

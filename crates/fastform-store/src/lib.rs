@@ -28,6 +28,7 @@ mod hash;
 mod host_adapter;
 mod id;
 mod install;
+mod journal;
 mod limits;
 mod manifest;
 #[allow(
@@ -54,6 +55,7 @@ pub use hash::{
 pub use host_adapter::{parse_interface_ref, parse_plugin_ref};
 pub use id::{GenerationId, ProfileName};
 pub use install::{Artifact, ArtifactInput};
+pub use journal::{RollbackPlan, RollbackTarget};
 pub use limits::{
     MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_UNPACKED_BYTES,
     MAX_ARTIFACT_COMPRESSED_BYTES, MAX_BOOT_JSON_BYTES, MAX_CAPABILITIES_PER_PLUGIN,

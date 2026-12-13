@@ -10,8 +10,8 @@ use std::path::Path;
 
 use fastform_store::{
     Activation, BootInput, BootOptions, BundleEntry, BundleInventory, GenerationId,
-    GenerationManifest, GenerationSpec, Hash, LockSnapshot, Reason, SafeMode, SafeModeReason,
-    SourceClass, StoreError, TargetSet, bytes_hash, target_set_hash,
+    GenerationManifest, GenerationSpec, Hash, LockSnapshot, Reason, RollbackTarget, SafeMode,
+    SafeModeReason, SourceClass, StoreError, TargetSet, bytes_hash, target_set_hash,
 };
 use support::{
     DESCRIPTOR_ARTIFACT_HASH, PLUGIN_TREE_HASH, fixture_hash, install_file, open_store,
@@ -337,6 +337,30 @@ fn commit_with_corrupt_quarantine_fails_closed() {
         "{result:?}"
     );
     assert_eq!(store.last_good().expect("last good"), last_good_before);
+}
+
+#[test]
+fn rollback_plan_to_a_broken_generation_refuses() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let store = open_store(root.path(), BundleInventory::empty(), true);
+    let current = seed_empty_generation(root.path(), 1);
+    let broken = seed_empty_generation(root.path(), 2);
+    let profile = root.path().join("profiles/default");
+    std::fs::write(profile.join("current"), format!("{current}\n")).expect("current pointer");
+    std::fs::write(profile.join("last-good"), format!("{current}\n")).expect("last-good pointer");
+    std::fs::write(
+        profile
+            .join("generations")
+            .join(broken.to_string())
+            .join("generation.toml"),
+        b"not toml",
+    )
+    .expect("broken generation");
+
+    assert!(matches!(
+        store.rollback_plan(RollbackTarget::Generation(broken), None),
+        Err(StoreError::BrokenGeneration(_) | StoreError::GenerationNotFound(_))
+    ));
 }
 
 #[test]

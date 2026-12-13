@@ -406,6 +406,15 @@ red_status = "not-applicable"
 reason = "greenfield: M3 install, signature and bundle pins"
 
 [[test]]
+path = "crates/fastform-store/src/journal.rs"
+sha256 = "ad46f78ab0adcb79dbe1321ae1b077569bd9c561aa40f0ea75a19b8ffe6ef4ef"
+kind = "unit"
+invariant = "journal"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 journaled rollback"
+
+[[test]]
 path = "crates/fastform-store/src/manifest.rs"
 sha256 = "c0ddf8161664aa3f8e50a041a598b48160508f3bd76663b6dc991384f7dfabba"
 kind = "unit"
@@ -434,7 +443,7 @@ reason = "greenfield: M3 quarantine"
 
 [[test]]
 path = "crates/fastform-store/src/report.rs"
-sha256 = "5f94c4c05190bde104cf78b27856e73da127aa0a43cd46bf17fa9ae9cbc139de"
+sha256 = "074b3997345ba0791a92b27911d28cd9acf107914b3c6b4b13e70d5d7db8cfd3"
 kind = "unit"
 invariant = "report"
 red_commit = ""
@@ -470,7 +479,7 @@ reason = "greenfield: M3 install and signature"
 
 [[test]]
 path = "crates/fastform-store/src/store.rs"
-sha256 = "1a8d7b19eafcf560746555a82b1c7f3b8047dde989dc1288c46f4dd464590b57"
+sha256 = "fc4f9632463f801bb27b9cbc43f09c8de4191d1503a77ff6f01d7561c33beca8"
 kind = "unit"
 invariant = "store"
 red_commit = ""
@@ -488,7 +497,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/boot.rs"
-sha256 = "35e2a598a78ea7050beca02f828060cbf11e3b9bc898748cfed2d84de17df028"
+sha256 = "932aeccf553313bc4974e7e21cfda71292ad1e9e76facec7b67af0dc49c861bc"
 kind = "integration"
 invariant = "boot"
 red_commit = ""
@@ -497,7 +506,7 @@ reason = "greenfield: M3 boot, cache miss and quarantine"
 
 [[test]]
 path = "crates/fastform-store/tests/corrupt.rs"
-sha256 = "c53a876f0d28dbd19d08997b3910430e7c740d811115cbc37a21e60440012d09"
+sha256 = "79d701e11dc1da4ad34f9b4ce42b9696f067d6f7ec128f7d8f212864b7822dc8"
 kind = "integration"
 invariant = "corrupt"
 red_commit = ""
@@ -605,7 +614,7 @@ reason = "greenfield: M3 install, signature and bundle pins"
 
 [[test]]
 path = "crates/fastform-store/tests/support.rs"
-sha256 = "a7a0f698c2cd3ec62e2f5bb0fd69a54bb6e044ecc2505744915fde6721794864"
+sha256 = "0239f490198c13a3310008e993c70f9f797248a2d2a797a40278472f1014da3c"
 kind = "integration"
 invariant = "support"
 red_commit = ""
