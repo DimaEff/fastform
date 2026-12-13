@@ -282,6 +282,11 @@ impl Store {
         self.store_dir()
     }
 
+    /// The `$APP_DATA` root above `profiles/`, `store/` and `data/`.
+    pub(crate) fn root_dir(&self) -> &Path {
+        &self.root
+    }
+
     /// `state/trust/keys`, the TOFU trust store (`design/47 §9.2`).
     pub(crate) fn trust_keys_dir(&self) -> PathBuf {
         self.state_dir().join("trust").join("keys")

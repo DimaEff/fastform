@@ -1,9 +1,11 @@
 //! Plugin data directories and the recovered identities cache
 //! (`design/47 §2.1`, §3.5, §7.4).
 //!
-//! `data/<plugin_id>/` belongs to the plugin and is never removed in M3. The
-//! identities cache is a rebuildable cache of `(id, version) -> tree_hash`;
-//! a lost or corrupt file is recomputed from generation manifests.
+//! `data/<plugin_id>/` belongs to the plugin and is never removed in M3. GC
+//! never visits `data/`; `--purge` and `--restore-data` are M6 and have no API
+//! in M3 (`design/47 §7.4`). The identities cache is a rebuildable cache of
+//! `(id, version) -> tree_hash`; a lost or corrupt file is recomputed from
+//! generation manifests.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -174,6 +176,24 @@ pub(crate) fn register_identity(
         check: "identities_serialize",
     })?;
     write_atomic_collecting(&path, &bytes)
+}
+
+/// Reports whether `store/identities.json` exists but is not a valid cache.
+///
+/// GC fails closed on a corrupt cache (`design/47 §7.2`): the pass still
+/// returns a report, but it removes nothing. A missing file is not corruption;
+/// the cache is rebuilt from manifests.
+pub(crate) fn identities_cache_corrupt(store: &Path) -> Result<bool, StoreError> {
+    match read_identities_cache(&store.join(IDENTITIES_FILE)) {
+        Ok(_) => Ok(false),
+        Err(
+            StoreError::CorruptState { .. }
+            | StoreError::FormatTooNew { .. }
+            | StoreError::LimitExceeded { .. }
+            | StoreError::Parse { .. },
+        ) => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 /// Reads the identities cache, treating a missing file as empty.

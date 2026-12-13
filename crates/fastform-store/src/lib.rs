@@ -20,6 +20,7 @@ mod clock;
 #[allow(dead_code, reason = "Task 6 rebuilds the identities cache during boot")]
 mod data;
 mod error;
+mod gc;
 #[allow(
     clippy::module_name_repetitions,
     reason = "the module owns the `Hash` type; the name is the contract"
@@ -48,6 +49,7 @@ pub use boot::{ActivationFault, BootInput, BootOptions, BootReport, Unresolved, 
 pub use bundle::{BundleEntry, BundleInventory};
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use error::{SafeModeReason, SignatureFault, StoreError, StoreWarning};
+pub use gc::{GcError, GcKind, GcOptions, GcReport, KeepEntry, KeepReason, PendingDeletion};
 pub use hash::{
     Hash, HashParseError, QUARANTINE_DOMAIN, SIGNATURE_DOMAIN, TARGET_DOMAIN, TREE_DOMAIN,
     artifact_hash, bytes_hash, quarantine_hash, target_set_hash, tree_hash,

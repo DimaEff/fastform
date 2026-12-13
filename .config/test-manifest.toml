@@ -362,7 +362,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/src/data.rs"
-sha256 = "129f20284bd7961254f8af53bf2677ac8ea76220b8f1b21077f55fced5c22355"
+sha256 = "1067a4392a30d623578e55aed75451d689fa4f1d59af7d6ecb4d63d649dda334"
 kind = "unit"
 invariant = "data"
 red_commit = ""
@@ -479,7 +479,7 @@ reason = "greenfield: M3 install and signature"
 
 [[test]]
 path = "crates/fastform-store/src/store.rs"
-sha256 = "fc4f9632463f801bb27b9cbc43f09c8de4191d1503a77ff6f01d7561c33beca8"
+sha256 = "25fba2a1b71f3f1bd2a86eb0457abfd871fc8560328623a8dcc4a20788415c58"
 kind = "unit"
 invariant = "store"
 red_commit = ""
@@ -530,6 +530,15 @@ invariant = "fresh_root"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
+path = "crates/fastform-store/tests/gc.rs"
+sha256 = "f5ffa439e504405c29b5cee0658195ab78404d74eaea709fe744ea6476c49bff"
+kind = "integration"
+invariant = "gc"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 GC keep-set, fail-closed and trash"
 
 [[test]]
 path = "crates/fastform-store/tests/hash.rs"
