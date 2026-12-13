@@ -23,12 +23,12 @@ provenance из источника, диагностика; crash-harness `kill 
 (декодер, без C), `minisign-verify 0.2`; dev `proptest 1`, `tempfile 3`. Feature
 `crash-harness` — не default. Все сборки `--locked`, `Cargo.lock` коммитится.
 
-**Spec:** `design/47-store-generations.md` — **v2.1 + Appendix E**, коммит `a7aa2b8`,
-SHA-256 `121c1bfda0126ca5ff8ba125719897abbeb9a5d0c047e9ff62b9744549f0a8ce`
-(2872 строки). Спека — авторитет; при расхождении плана и спеки побеждает спека, кроме
+**Spec:** `design/47-store-generations.md` — **v2.1 + Appendix E**, коммит `8473406`,
+SHA-256 `4b54eee970fd2d2bb5aeaa6bc8c0e484e1bd0f0db57d1e44c719447f31d95a2b`
+(2886 строк). Спека — авторитет; при расхождении плана и спеки побеждает спека, кроме
 явных решений в разделе «Решённые противоречия»: они фиксируют трактовку.
 
-**Base:** `a7aa2b8` (`docs(m3): commit проверяет required-зависимых`). Предшественник M2 подписан:
+**Base:** `8473406` (`docs(m3): disable снимает trial детерминированно`). Предшественник M2 подписан:
 `plan/milestones/M2.md` — `status: signed`, iPad-демо проверено, `.ffgeom` не подписаны и
 M3 не блокируют. M3 не начинает `design/46`-код и не меняет M2 golden.
 
@@ -2285,7 +2285,8 @@ quarantine (включая ручные Builtin-записи) и всех `sourc
 `None`, если config битый), затем удаляется запрошенная запись; если хотя бы одно
 поколение нечитаемо — `SafeMode(CorruptQuarantine)` и **ничего не пишется**; пустой/
 частичный набор никогда не публикуется. `release` **не трогает trial/current**
-(`trial_cancelled=false`, `activation: None`). `quarantine` — отдельное журналируемое
+(`trial_cancelled=false`, `activation: None`); `disable_third_party` снимает trial и
+пишет `trial_cancelled=true` при наличии trial (`current_after=null`). `quarantine` — отдельное журналируемое
 действие (kind `quarantine`): во время Trial оно снимает trial, durable возвращает
 `current=last_good` и только затем пишет запись; если `last_good` конфликтует с новым
 карантином — `current` удаляется, `SafeMode(QuarantineConflict)`. `quarantine`/`release`
@@ -2405,6 +2406,27 @@ fn quarantine_decision_write_recovers() {
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
     assert!(quarantined_ids(&report).contains("com.example.a"));
     assert_journal_absent(&store);
+}
+
+#[test]
+fn disable_during_trial_kill_matches_completed() {
+    let mut store = store_with_trial_and_third_party(gen(2));
+    store.disable_third_party(Some(&spec())).unwrap();
+    assert!(store.read_boot_marker().unwrap().trial.is_none()); // completed снимает trial
+    let mut store = store_with_trial_and_third_party(gen(2));
+    write_partial_journal(&store, ChangeKind::DisableThirdParty, ChangePhase::Prepared,
+                          None, None, None);
+    let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
+    assert!(store.read_boot_marker().unwrap().trial.is_none()); // kill-recovery тоже
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+}
+
+#[test]
+fn release_clears_safe_mode_with_trial_returns_none() {
+    let mut store = store_with_safe_mode_trial_and_quarantined_plugin();
+    let out = store.release(Some(&spec()), &plugin_id("com.example.a"), version("1.0.0")).unwrap();
+    assert!(out.activation.is_none()); // trial приоритетнее Normal
+    assert!(store.read_boot_marker().unwrap().trial.is_some());
 }
 
 #[test]
