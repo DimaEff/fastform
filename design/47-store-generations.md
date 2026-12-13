@@ -246,7 +246,7 @@ impl Store {
 
     pub fn boot(&mut self, options: &BootOptions, input: BootInput<'_>)
         -> Result<BootReport, StoreError>;
-    pub fn commit(&mut self, activation: &Activation) -> Result<(), StoreError>;
+    pub fn commit(&mut self, activation: &Activation) -> Result<Activation, StoreError>;
     pub fn abort(&mut self, activation: &Activation, fault: ActivationFault)
         -> Result<Activation, StoreError>;
 
@@ -269,12 +269,19 @@ impl Store {
     pub fn enter_safe_mode(&mut self) -> Result<SafeMode, StoreError>;
     pub fn disable_third_party(&mut self) -> Result<SafeMode, StoreError>;
     pub fn quarantine(&mut self, id: &PluginId, version: PrefixVersion,
-                      reason: QuarantineReason) -> Result<(), StoreError>;
+                      reason: QuarantineReason) -> Result<ActionOutcome, StoreError>;
     pub fn release(&mut self, id: &PluginId, version: PrefixVersion)
-        -> Result<(), StoreError>;
+        -> Result<ActionOutcome, StoreError>;
 
     pub fn gc(&mut self, options: &GcOptions) -> Result<GcReport, StoreError>;
     pub fn export_diagnostics(&self, path: &Path) -> Result<(), StoreError>;
+}
+
+/// Результат `quarantine`/`release`: действие могло сменить активацию
+/// (например, снять Trial и вернуть `Normal{last_good}` или войти в safe mode).
+pub struct ActionOutcome {
+    pub activation: Option<Activation>,   // None — активация не менялась
+    pub warnings: Vec<StoreWarning>,
 }
 ```
 
@@ -282,9 +289,11 @@ impl Store {
 или `Retry` из `abort`), а не `BootReport`: отчёт — для человека, активация — для state machine.
 `BootReport.activation` — копия для рендера.
 
-`commit` идемпотентен: если `last_good == generation` и trial снят — `Ok`; если
-`current != generation` — `Invariant`. `abort` для `Activation::Normal { generation }`
-разрешён (MF2d): store сначала durable пишет `trial { generation, attempt: 0 }`, затем
+`commit` возвращает `Activation::Normal { generation }` при успехе (включая идемпотентный
+повтор, когда `last_good == generation` и trial снят) и `Activation::SafeMode` при отказе из-за
+карантина; `Err(Invariant)`, если `current != generation`. `abort` для
+`Activation::Normal { generation }`
+разрешён (MF2d): store сначала durable пишет `trial { target_gen, attempt: 0 }`, затем
 применяет ту же логику Retry/SafeMode. Это закрывает дыру «Normal не имеет abort-пути» и
 делает строку матрицы «trap после загрузки» реальной.
 
@@ -585,7 +594,7 @@ pub fn bytes_hash(bytes: &[u8]) -> Hash;                     // для сним�
 хранит их для identity и для отчёта. `settings_hash` — тоже opaque. Формулы
 `config_hash = BLAKE3(canonical_cbor(ResolvedConfig))` и
 `lock_hash = BLAKE3(LOCK_DOMAIN || canonical_cbor({host_api, config_hash, packages}))`
-принадлежат хосту (§8.4) и в store не дублируются.
+принадлежат хосту (§8) и в store не дублируются.
 
 ### 3.2 Каноническое дерево
 
@@ -781,7 +790,7 @@ Boot (`§4.6`) для каждого `enabled` плагина, включая bu
 
 Полная переhashировка дерева на каждом boot — осознанная цена: без неё «повреждённый
 артефакт не активируется» недоказуемо. Бюджет измеряется `reports/store/boot_verify_<target>.csv`
-(§10.6); если p99 выходит за `design/41 §5.3`, ленивая проверка для `bundled == false`
+(§10.6); если p99 выходит за `design/41 §5.3`, ленивая проверка для `source != Builtin`
 вводится отдельным решением (D-10) — не тихо.
 
 ## 4. Активация
@@ -811,7 +820,7 @@ pub enum Unresolved {
 
 `Unresolved` даёт `SafeMode` с причиной: `ConfigInvalid` (в т.ч. resolve-ошибки),
 `LockMissing`, `CorruptConfig`. Если есть валидный `last_good` и причина — отсутствие
-артефакта, допустим fallback на `last_good` с `Recovery::ArtifactFallback`; для ошибок
+артефакта, допустим fallback на `last_good` с `RecoveryKind::ArtifactFallback`; для ошибок
 конфига fallback не маскирует проблему: пользователь должен увидеть safe mode и действия.
 
 ### 4.2 Алгоритм boot
@@ -861,13 +870,13 @@ boot(options, input):
        может стать рабочим, и вечный latch здесь был бы ошибкой.
        если boot.json.safe_mode — sticky-причина:
           если input = Resolved(spec) и identity(spec) != safe_mode.failed_identity
-             -> продолжить (Recovery::SafeModeReconfigured), commit снимет запись;
+             -> продолжить (RecoveryKind::SafeModeReconfigured), commit снимет запись;
           иначе -> вернуть SafeMode(stored.reason, attempts, failed_identity),
                     ничего не писать и trial не трогать.
   6. если trial есть:
        a. load_generation(target) структурно:
             битое -> пометить broken durable, снять trial durable,
-                     Recovery::BrokenGeneration;
+                     RecoveryKind::BrokenGeneration;
                      last_good валиден -> durable repair current=last_good,
                        durable boot.json.last_good=last_good, Normal{last_good};
                      иначе -> durable SafeMode(NoUsableGeneration).
@@ -881,7 +890,7 @@ boot(options, input):
                target не активировать. Это защищает recovery-Trial от обхода
                карантина, даже если поколение создано до `disable_third_party`.
        b. если живые config.toml/lock.toml байт-в-байт не равны снимкам поколения
-          trial -> снять trial durable, Recovery::TrialExpired, перейти к шагу 7.
+          trial -> снять trial durable, RecoveryKind::TrialExpired, перейти к шагу 7.
           (Человек исправил конфиг — его правка побеждает trial.)
        c. attempts = trial.attempt; если attempts >= MAX_ATTEMPTS или attempts == 255
           -> durable SafeMode(CrashLoop, attempts), trial сохранить как evidence.
@@ -900,7 +909,7 @@ boot(options, input):
          Resolved(spec) ->
              7.1 применить quarantine overrides (§9.8) -> effective target;
                  dependents выключенных quarantine-плагинов выключаются с
-                 DisabledReason::Dependency.
+                 DisabledReason::DependencyDisabled.
              7.2 проверить деревья/подписи/манифесты effective target (§3.5):
                    дерево отсутствует/не совпало (cache miss):
                      артефакт есть и валиден -> re-extract по §3.5, проверить tree_hash,
@@ -908,7 +917,7 @@ boot(options, input):
                      артефакта нет/не совпал:
                        required=true -> fallback:
                           last_good структурно валиден -> durable repair current=last_good,
-                            Recovery::ArtifactFallback, Normal{last_good};
+                            RecoveryKind::ArtifactFallback, Normal{last_good};
                           иначе -> durable SafeMode(ArtifactUnavailable);
                        required=false -> исключить из activation, BootReport.skipped,
                             Warning; identity пересчитать без него.
@@ -924,9 +933,10 @@ boot(options, input):
                            durable SafeMode(NoUsableGeneration) с warning
                            store.generation_exhausted;
                            записать поколение durable, (G, created=true).
-             7.6 durable записать trial{G, attempt:0, cause:Boot, max_attempts, token}.
+             7.6 durable записать trial{G, attempt:0, cause:Boot, max_attempts}
+                 (токен в disk-формат не входит; он minted в памяти ниже).
              7.7 durable swap current=G.
-             7.8 вернуть Trial{G, 0, MAX_ATTEMPTS, token}.
+             7.8 вернуть Trial{G, 0, MAX_ATTEMPTS, token} — токен только in-memory.
 ```
 
 `reason` нового поколения берётся из `GenerationSpec` (хост вывел диффом: `boot`, `lock`,
@@ -950,8 +960,9 @@ MF8/A).
 commit(activation):
   0. пересчитать effective set target под **текущий** `quarantine.json` (§9.8). Если набор
      меняется (target-плагин теперь quarantined) -> durable SafeMode(QuarantineConflict),
-     `last_good` не писать, trial не коммитить; вернуть SafeMode. Это защищает commit от
-     карантина, записанного после активации (N-A/C-v3).
+     `last_good` не писать, trial не коммитить; вернуть
+     `Ok(Activation::SafeMode(..))`. Это защищает commit от карантина, записанного после
+     активации (N-A/C-v3).
   1. допустить Activation::Trial{..} или Activation::Retry{..};
      Activation::Normal{g} — только если last_good == g и trial снят: Ok (no-op,
      идемпотентное повторение); иначе InvalidArgument. Обычный Normal-путь commit
@@ -959,7 +970,7 @@ commit(activation):
      target = generation; токен обязан совпадать с текущим ожиданием store.
      Устаревший токен: если last_good == target и trial снят -> Ok (идемпотентно);
      иначе Conflict/Invariant.
-  2. прочитать durable boot.json; require trial.target == target.
+  2. прочитать durable boot.json; require trial.target_gen == target.
   3. require current == target (assertion; swap уже сделан boot/abort-путём).
   4. сначала вычислить clear_latch = (identity(target) != safe_mode.failed_identity).
      Если safe_mode есть и !clear_latch -> вернуть SafeModeRequired, **ничего не записывать**
@@ -968,7 +979,7 @@ commit(activation):
      last_failure=None, boot_nonce=новый.
   6. durable last-good pointer = target (temp + fsync + rename + fsync профиля).
   7. если pending-change.json указывает на target — удалить журнал durable.
-  8. вернуть Ok.
+  8. вернуть `Ok(Activation::Normal{target})`.
 ```
 
 `commit` не пишет `config.toml`/`lock.toml`, не пересчитывает target и не создаёт поколение.
@@ -1005,12 +1016,12 @@ abort(activation, fault):
        require current == g;
        если durable trial с target == g уже существует:
          вернуть сохранённый Activation (Retry/SafeMode) — no-op, attempt не сбрасывать;
-       иначе durable записать trial{g, attempt:0, cause:Boot, max_attempts, token};
-         текущий attempt = 0.
+       иначе durable записать trial{g, attempt:0, cause:Boot, max_attempts}
+         (без токена), mint TrialToken в памяти; текущий attempt = 0.
      иначе:
        токен должен совпадать с ожиданием store; устаревший токен ->
        вернуть текущий сохранённый Activation (no-op, не Invariant).
-       прочитать durable trial; require trial.target == target.
+       прочитать durable trial; require trial.target_gen == target.
        текущий attempt = trial.attempt.
   3. failed = attempt.saturating_add(1).
   4. durable записать last_failure = FailureRecord{fault, attempts: failed,
@@ -1100,7 +1111,7 @@ Cache miss обрабатывается re-extract из сжатого арте�
 читать исторические поколения и не помечать их broken.
 
 Любой структурный отказ: `state/broken/<id>.json` (bounded, atomic) и
-`Recovery::BrokenGeneration`. Broken-поколение **никогда не переиспользуется** шагом 7.5
+`RecoveryKind::BrokenGeneration`. Broken-поколение **никогда не переиспользуется** шагом 7.5
 (MF9/A): если единственное совпадение identity — broken, создаётся новое поколение или
 возвращается `SafeMode(NoUsableGeneration)`. Broken-манифест остаётся диагностикой; каталог
 поколения может быть удалён GC, если не входит в keep.
@@ -1108,7 +1119,7 @@ Cache miss обрабатывается re-extract из сжатого арте�
 Corrupt `state/broken/<id>.json` трактуется как «поколение broken»: reuse запрещён
 (fail-closed). Если broken оказался `last_good`: store один раз durable снимает
 `last_good` (demote),
-пишет `Recovery::LastGoodDemoted`, пробует новейшее структурно валидное поколение; иначе
+пишет `RecoveryKind::LastGoodDemoted`, пробует новейшее структурно валидное поколение; иначе
 `SafeMode(NoUsableGeneration)`. Это не повторяется каждый boot (A-D4).
 
 ### 4.7 Матрица крашей (M3)
@@ -1222,7 +1233,7 @@ reason: Explicit}` и снимает trial. Один enum-вариант, две
 `SafeModeRecord` остаётся на диске, пока его не снимет:
 
 - успешный `commit` поколения с identity, отличной от `failed_identity`
-  (`Recovery::SafeModeReconfigured`); или
+  (`RecoveryKind::SafeModeReconfigured`); или
 - явное действие (`release`, `rollback`, `disable_third_party`, `enter_safe_mode`);
 - `enter_safe_mode` пишет `source=Explicit`, снимает trial и ждёт действия.
 
@@ -1484,11 +1495,11 @@ pub struct DowngradedPlugin {
 «disable all third-party → rollback возвращает всё обратно» (C-N1).
 
 `rollback(plan, confirmed)`: если `requires_confirmation && !confirmed` →
-`ConfirmationRequired`. Подтверждение не является скрытым release: для каждой записи
-`re_enabled` требуется явный `release` (или `confirmed` вместе с перечислением, что store
-записывает в журнал как `quarantine_after`, §6.2). Без этого откат отвергается. Восстановление
-данных (`--restore-data`) в M3 — `Unsupported`; `SnapshotId` и `RestoreData` отсутствуют в API
-(B-#12). Текст подтверждения расширен и обязателен:
+`ConfirmationRequired`. `confirmed=true` — явное согласие ровно с перечисленным планом: store
+атомарно пишет в журнал `quarantine_after`, снимающий только записи `re_enabled`, поэтому
+отдельный `release` не нужен. Без `confirmed` откат отклоняется; скрытого снятия карантина
+нет. Восстановление данных (`--restore-data`) в M3 — `Unsupported`; `SnapshotId` и
+`RestoreData` отсутствуют в API (B-#12). Текст подтверждения расширен и обязателен:
 
 > «Код плагинов и настройки откатятся к состоянию от <дата>. Данные, созданные после этого,
 > останутся — но плагины старых версий могут их не понять. Текущие правки `config.toml` будут
@@ -1599,7 +1610,7 @@ GC его не посещает.
 keep_generations =
   current (если структурно валиден),
   last_good (если структурно валиден) — НИКОГДА не удаляется,
-  trial.target (если есть),
+  trial.target_gen (если есть),
   keep_recent (5) новейших структурно валидных поколений,
   id из pins.json (если файл есть; API pins в M3 нет).
 ```
@@ -2020,11 +2031,12 @@ store парсит `plugin.toml` из дерева и требует:
 - правило действует на **любой** путь активации, включая trial recovery и rollback (N1/C-v2):
   `rollback_plan` пересчитывает effective set цели под текущий quarantine; если rollback
   вернул бы в строй quarantined-плагин, план помечается `requires_confirmation` со списком
-  «будет включено», и без явного `release` этих записей откат отвергается
-  (`QuarantineConflict`). Recovery-Trial применяет текущий quarantine к цели; если набор
-  меняется, trial не возвращается как активный — `SafeMode(QuarantineConflict)`, старое
-  поколение и указатель не трогаются. Идентификатор rollback-цели сам по себе не является
-  разрешением обойти карантин;
+  «будет включено», и без `confirmed=true` откат возвращает `ConfirmationRequired`
+  (§6.1; `QuarantineConflict` — только для trial recovery/commit, не для rollback).
+  Recovery-Trial применяет текущий quarantine к цели; если набор меняется, trial не
+  возвращается как активный — `SafeMode(QuarantineConflict)`, старое поколение и указатель
+  не трогаются. Идентификатор rollback-цели сам по себе не является разрешением обойти
+  карантин;
 - `release` снимает ровно `(id, version)`; новая версия — новое решение;
 - `quarantine_hash` входит в identity, поэтому изменение quarantine создаёт новое поколение
   и trial; поколение с другим `quarantine_hash` не переиспользуется;
@@ -2220,8 +2232,8 @@ fallback). Набор:
 `export_file_mode_0600`, `safe_mode_explicit_boot_does_not_write`,
 `enter_safe_mode_writes_and_clears_trial`,
 `parseable_broken_returns_safe_mode_variants`, `release_journal_payload_recovers`,
-`rollback_journal_payload_restores_quarantine_after`, `static_rust_non_bundled_rejected`,
-`manifest_schema_2_rejected_at_boot`, `quarantine_is_journaled`,
+`rollback_journal_payload_restores_quarantine_after`,
+`quarantine_is_journaled`,
 `quarantine_during_trial_cancels_and_commit_refused`, `commit_rechecks_quarantine`,
 `disable_third_party_marks_unreadable_generation_broken`,
 `tree_symlink_rejected_after_install`, `state_dirs_mode_0700`.
