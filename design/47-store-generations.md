@@ -24,7 +24,7 @@ RFC 3339 — только для отображения; все решения �
 
 Входит (2 недели): крейт `fastform-store`; поколения и указатели; durable safe mode и его три
 действия; trial с Retry-token; crash-счётчик; журнал отката; GC с tombstone и fail-closed;
-dev-подпись minisign; provenance из источника; машина failpoint и `kill -9` 29 × 100.
+dev-подпись minisign; provenance из источника; машина failpoint и `kill -9` 30 × 100.
 
 Не входит: WASM-рантайм и загрузка плагинов (M6); реальный health check (его выполняет хост,
 store только фиксирует результат); сеть, канал, индекс и его подпись (M6); **любая работа
@@ -261,7 +261,7 @@ impl Store {
     pub fn tree_path(&self, hash: Hash) -> Result<PathBuf, StoreError>;
     pub fn data_dir(&self, id: &PluginId) -> Result<PathBuf, StoreError>;
 
-    pub fn rollback_plan(&self, target: RollbackTarget)
+    pub fn rollback_plan(&self, target: RollbackTarget, spec: Option<&GenerationSpec>)
         -> Result<RollbackPlan, StoreError>;
     pub fn rollback(&mut self, plan: &RollbackPlan, confirmed: bool)
         -> Result<BootReport, StoreError>;
@@ -356,6 +356,7 @@ pub enum StoreError {
     SourceNotAllowed { source: &'static str },
     ManifestMismatch { field: &'static str },
     RollbackPlanStale,
+    IncompleteInventory,
     DuplicateTreeIdentity { id: String, version: String },
     GenerationExhausted,
     FormatTooNew { file: &'static str, version: u32 },
@@ -385,7 +386,7 @@ impl StoreError {
 | `Unsupported` | `Unsupported` |
 | `FormatTooNew` | `FormatTooNew` |
 | `LimitExceeded`, `GenerationExhausted` | `LimitExceeded` |
-| `AlreadyOpen`, `BrokenGeneration`, `ManifestMismatch`, `RollbackPlanStale`, `DuplicateTreeIdentity`, `ConfirmationRequired`, `SafeModeRequired` | `Conflict` |
+| `AlreadyOpen`, `BrokenGeneration`, `ManifestMismatch`, `RollbackPlanStale`, `IncompleteInventory`, `DuplicateTreeIdentity`, `ConfirmationRequired`, `SafeModeRequired` | `Conflict` |
 | `InvalidArgument`, `PathEscape`, `DiagnosticsRefused` | `InvalidArgument` |
 | `GenerationNotFound`, `NoUsableGeneration`, `ArtifactUnavailable` | `NotFound` |
 | `SignatureInvalid`, `UnknownSigningKey`, `TierMismatch`, `SourceNotAllowed` | `Denied` |
@@ -893,11 +894,12 @@ boot(options, input):
                      артефакта нет -> снять trial durable, fallback/ArtifactUnavailable,
                        поколение НЕ помечать broken.
        a2. применить **текущий** quarantine к target (effective set, §9.8):
-             если **required** target-плагин quarantined -> durable
-               SafeMode(QuarantineConflict), trial снять, current не менять, target не
-               активировать. Optional quarantined-плагин не конфликт: он исключается из
-               activation с BootReport.skipped/Warning, как в 7.2 для required=false
-               (F10/adversary). Это защищает recovery-Trial от обхода карантина, даже
+             если **required** target-плагин quarantined или **required-зависимый** от
+               quarantined-плагина выключается -> durable SafeMode(QuarantineConflict),
+               trial снять, current не менять, target не активировать (R5/adversary).
+               Optional quarantined-плагин и его необязательные зависимые не конфликт:
+               исключаются из activation с BootReport.skipped/Warning, как в 7.2 для
+               required=false (F10/adversary). Это защищает recovery-Trial от обхода карантина, даже
                если поколение создано до `disable_third_party`.
        b. если живые config.toml/lock.toml байт-в-байт не равны снимкам поколения
           trial -> снять trial durable, RecoveryKind::TrialExpired, перейти к шагу 7.
@@ -1042,7 +1044,8 @@ abort(activation, fault):
      plugin version, generation}; health.log в M3 нет.
   5. если failed >= MAX_ATTEMPTS:
        a. если fault называет плагин и его source != Builtin — durable записать
-          quarantine-запись {id, version, ActivationFailed} ДО boot.json и БЕЗ снятия
+          quarantine-запись {id, version, ActivationFailed} **объединением** с текущим
+          quarantine (существующие записи не перезаписываются) ДО boot.json и БЕЗ снятия
           trial/current: это внутренний auto-quarantine, а не публичное действие §5.3
           (публичное `quarantine()` снимет trial — здесь trial нужен как evidence).
           Builtin-плагин не авто-карантинится: safe mode и так активирует только bundle
@@ -1335,7 +1338,9 @@ trial и начинают счёт заново.
 `disable_third_party` перечисляет id не из `config.toml` (он может быть битым), а из
 **всех** каталогов поколений профиля (включая `enabled=false`) и, если доступен,
 `GenerationSpec`. Для каждого non-bundled `(id, version)` пишется quarantine-запись
-`UserSafeMode`. Каждый каталог структурно валидируется: если `generation.toml` не читается,
+`UserSafeMode`, при этом `quarantine_after` — **объединение** с уже существующими записями:
+ручной карантин Builtin-плагина или другой записи не теряется (R3/adversary). Каждый
+каталог структурно валидируется: если `generation.toml` не читается,
 поколение durable помечается broken, **и** действие `release`/`disable_third_party`/
 `quarantine` отказывается писать (`SafeMode(CorruptQuarantine)`, файл не трогать), пока
 инвентарь неполон. Причина: плагин мог существовать только в нечитаемом поколении и не
@@ -1357,6 +1362,17 @@ durable возвращается на `last_good`, и только затем п
 нечего, но решение пользователя сохранено (C7/crosscheck). `release(id, version)` снимает
 ровно эту запись; следующая версия — новое решение (`design/41 §9.4`). `quarantine`/`release`
 используют журнал, чтобы решение и trial не разъехались при kill (N-A/C-v3).
+
+**Возврат действия проходит ту же проверку, что boot (R1/adversary).** Любой
+`ActionOutcome`, который возвращает активацию (`Normal{g}`/`Trial{g}`/`SafeMode`),
+пересчитывает `eff(g, Q_after)`; если **required**-плагин целевого набора оказывается
+quarantined (включая required-зависимых от него), действие не возвращает `Normal/Trial`:
+оно durable входит в `SafeMode(QuarantineConflict)` с `failed_generation = g`, а
+`current`/trial не указывают на такой набор. `release` во время Trial **не меняет**
+trial/current и возвращает `activation: None`; если release снимает safe mode, возвращается
+`Normal{current}` только после той же проверки, иначе `SafeMode(QuarantineConflict)`.
+`ActionOutcome.activation` без такой проверки запрещён контрактом, это L2-тест
+`action_return_is_quarantine_checked`.
 
 ### 5.4 Модель отчёта: человеку всё выводимо из состояния
 
@@ -1525,10 +1541,14 @@ pub struct DowngradedPlugin {
 проверяются структурно (§4.6). Версия, которую не удалось разобрать, считается downgrade
 (безопасное направление) (C-MF-14).
 
-`rollback_plan` пересчитывает effective set цели под **текущий** quarantine (§9.8), а не
-только исторические `enabled`-флаги: каждый quarantined-плагин, который откат вернул бы в
-строй, попадает в `re_enabled` и делает `requires_confirmation=true`. Это закрывает сценарий
-«disable all third-party → rollback возвращает всё обратно» (C-N1).
+`rollback_plan(target, spec)` пересчитывает effective set цели под **текущий** quarantine
+(§9.8), а не только исторические `enabled`-флаги: каждый quarantined-плагин, который откат
+вернул бы в строй, попадает в `re_enabled` и делает `requires_confirmation=true`. Это
+закрывает сценарий «disable all third-party → rollback возвращает всё обратно» (C-N1).
+Если `quarantine.json` corrupt и хотя бы одно поколение нечитаемо, `rollback_plan`
+возвращает `IncompleteInventory` и **не строит** частичный `quarantine_after`; `rollback`
+повторяет эту проверку перед записью журнала (R2/adversary). `spec` нужен только для
+неполного/битого config; при здоровом quarantine и читаемых поколениях допускается `None`.
 
 `rollback(plan, confirmed)`: если `plan.quarantine_hash != quarantine_hash(current)` →
 `RollbackPlanStale` (план устарел, нужен новый `rollback_plan`; F6/adversary). Если
@@ -1587,8 +1607,9 @@ Payload для действий с карантином определён (N10/
 - `release`: `plugin = {id, version}` и `quarantine_after` — полный целевой набор
   `(id, version)` после снятия записи. Если `quarantine.json` был corrupt, набор строится
   по fail-closed базе §9.8, а не из пустой карты;
-- `disable_third_party`: `plugin = null`, `quarantine_after` — полный набор, где
-  quarantined все `source != Builtin`;
+- `disable_third_party`: `plugin = null`, `quarantine_after` — **объединение** текущего
+  quarantine (включая ручные записи Builtin, если они есть) и всех `source != Builtin`;
+  существующие записи никогда не отбрасываются (R3/adversary);
 - `rollback`: `plugin = null`, `quarantine_after` — текущий quarantine плюс явно
   разрешённые `release`-записи, если план их требовал (§9.8); recovery применяет этот набор
   до `trial{to}`, поэтому откат не включает карантинный плагин.
@@ -2142,7 +2163,7 @@ C-MF-13).
 | GC, last-good, fail-closed, promoted generation | `fastform-store/tests/gc.rs` | L2 |
 | Lock identity, quarantine identity, historical generations | `fastform-store/tests/identity.rs` | L2 |
 | Fresh root, locking, report golden | `fastform-store/tests/` | L2 |
-| `kill -9` по 29 точкам | `fastform-conformance/tests/kill9.rs` | L3 |
+| `kill -9` по 30 точкам | `fastform-conformance/tests/kill9.rs` | L3 |
 | Host adapter (compose → GenerationSpec) без линковки compose в store | `fastform-conformance/tests/host_adapter.rs` | L2 |
 
 `kill -9` — L3, потому что это тысячи процессов; в L2 он не входит.
@@ -2187,7 +2208,7 @@ fastform-store-crash --root <tmp> --profile default --op <op> \
 затем бинарь ищется в `target/<profile>/fastform-store-crash`. Каждая итерация пересеивает
 root заново.
 
-### 10.3 Двадцать девять точек и ожидаемый исход
+### 10.3 Тридцать точек и ожидаемый исход
 
 | # | op | FailPoint | Ожидаемый исход recovery-boot |
 |---|---|---|---|
@@ -2220,6 +2241,7 @@ root заново.
 | 27 | quarantine | `AfterQuarantineJournalWrite` | action kind `quarantine`; trial снят/current=last_good, запись durable; повторный boot не активирует (N1) |
 | 28 | abort | `AfterAutoQuarantineWrite` | trial evidence сохранён, safe_mode(CrashLoop) durable, quarantined-плагин не активен |
 | 29 | disable | `AfterDisableDecisionWrite` | все non-bundled quarantined, trial/safe_mode сняты, partial inventory отвергнут |
+| 30 | quarantine | `AfterQuarantineDecisionWrite` | `quarantine.json` заменён, журнал ещё `decision_written`; boot доводит trial-cancel/current и `phase=done` |
 
 22–29 добавлены по N6/N10 (A/C-v2): журнал отката идемпотентен, но kill между фазами должен
 иметь точку, а release без payload не восстановим. Точки 10/11 дополнительно прогоняются
@@ -2230,7 +2252,7 @@ current=old`, инкрементирует до 2 и возвращает **`Saf
 остаётся evidence, `current` не меняется. Это ожидание объявлено в CSV; «Trial/current
 repaired» здесь неверно (H3/A-v3).
 
-29 точек × 100 итераций. «Old» в `expected` раскрывается в конкретную активацию
+30 точек × 100 итераций. «Old» в `expected` раскрывается в конкретную активацию
 (`Normal{old}` или `Trial{old}`) по seed, но **без нового поколения** при неизменной
 identity; «New» — `Normal{G}`; «Safe(reason)» — законный `Ok(BootReport)`, а не ошибка.
 
@@ -2340,7 +2362,11 @@ fallback). Набор:
 `open_replays_journal_before_host_resolution`,
 `release_exact_version_only_keeps_other_version`,
 `quarantine_json_duplicate_records_rejected`,
-`rollback_journal_done_requires_snapshots`, `manifest_schema_2_rejected_at_boot`.
+`rollback_journal_done_requires_snapshots`, `manifest_schema_2_rejected_at_boot`,
+`action_return_is_quarantine_checked`, `release_during_trial_returns_none`,
+`rollback_plan_incomplete_inventory_refuses`, `disable_preserves_builtin_quarantine`,
+`auto_quarantine_unions_existing`, `required_dependent_of_quarantined_conflicts`,
+`quarantine_decision_write_recovers`.
 
 Property-тесты: `Hash`/`GenerationId` roundtrip; `tree_hash` не зависит от порядка обхода,
 mtime и uid/gid; изменение одного байта меняет хеш; `target_set_hash` инвариантен к порядку
@@ -2361,9 +2387,9 @@ point,iteration,outcome,expected,activation,current,last_good,config_unchanged,c
 
 `next_boot`/`next_boot_new_generation` доказывают инвариант §10.4.7 (второй boot —
 `Normal{G}` без нового поколения), `safe_mode_reason`/`trial_attempt` — совпадение
-`SafeMode.attempts` и trial evidence (N5/A-v2). Ровно `29 × N` строк, по `N` на точку;
+`SafeMode.attempts` и trial evidence (N5/A-v2). Ровно `30 × N` строк, по `N` на точку;
 re-run точек 10/11 с `BeforeCurrentSwap` даёт отдельные строки с `point=boot/BeforeCurrentSwap`
-и тем же `expected=SafeMode(CrashLoop,2)`, поэтому счётчик — 24, а не 26. `outcome`
+и тем же `expected=SafeMode(CrashLoop,2)`, поэтому счётчик — 29, а не 31. `outcome`
 совпадает с `expected` из таблицы §10.3 и несёт конкретную активацию, а не коарсное «Old»
 (N8/A-v2, H2/A-v3). Producer: `mise run store-kill9`. Gate:
 `kill9_csv_one_row_per_point_iteration`.
@@ -2578,7 +2604,7 @@ lock, собранный старым писателем, не покроет в
 
 | Пункт `design/43` | Проверка | Критерий |
 |---|---|---|
-| `kill -9` в каждой стадии активации | `mise run store-kill9` | 29 точек × 100 итераций, 100/100 каждая; CSV §10.6; declared outcomes |
+| `kill -9` в каждой стадии активации | `mise run store-kill9` | 30 точек × 100 итераций, 100/100 каждая; CSV §10.6; declared outcomes |
 | Испорченный манифест не активируется | `cargo nextest run -p fastform-store --test corrupt` | испорченное поколение не активируется; активируется last_good; отчёт называет файл и поколение |
 | GC не трогает last-good | `cargo nextest run -p fastform-store --test gc` | артефакт и дерево last-good на месте; promoted generation переживает stale tombstone |
 | Отчёт по сбоям | golden `BootReport` + `fastform-store-crash --report` | есть «что сломалось», «что восстановилось», «что увидел пользователь», «доступные действия»; все поля выводимы из состояния |
@@ -2616,7 +2642,7 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | A-MF9 | §4.6, §4.2 (7.5) | broken-поколение никогда не переиспользуется |
 | A-MF10 | §7.1–7.3, §2.4 | fresh keep, fail-closed, lock lifetime, promoted generation |
 | A-MF11 | §3.5, §7.3, §2.5 | атомарная публикация/удаление через staging/trash |
-| A-MF12 | §10.2–10.6 | 29 точек, declared outcomes, per-point инварианты, CSV |
+| A-MF12 | §10.2–10.6 | 30 точек, declared outcomes, per-point инварианты, CSV |
 
 ### A.2 Суд B — API/integration (15)
 
@@ -2750,7 +2776,7 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | A-N10 | closed | §4.3 шаг 1: `commit(Normal)` контракт |
 | A-N11 | closed | §4.2 шаг 1: corrupt `boot.json` пишет `failed_identity` |
 | A-H1 | closed | §10.4.8: sticky-latch исключает только durable `pending-change.json`; §6.3: recovery снимает record |
-| A-H2 | closed | §10.6: `29 × N`, re-run 10/11 считается отдельными строками |
+| A-H2 | closed | §10.6: `30 × N`, re-run 10/11 считается отдельными строками |
 | A-H3 | closed | §10.3: re-run объявляет `SafeMode(CrashLoop,2)` и механику двух дочерних процессов |
 | A-H4 | closed | §4.3: `clear_latch` вычисляется до любой записи |
 | A-H5 | closed | §10.3 точка 24 + seed с тремя non-bundled плагинами |
@@ -2790,7 +2816,7 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | C-N13 | closed | §1.2: `BundleInventory` пинит версии/хеши |
 | C-N-A | closed | §5.3 `quarantine()` — journaled kind `quarantine`; §4.3 шаг 0 перепроверяет quarantine перед commit; тесты `quarantine_is_journaled`, `commit_rechecks_quarantine` |
 | C-N-B | closed | §5.3: `disable_third_party` структурно валидирует каждый каталог, нечитаемые помечает broken; тест `disable_third_party_marks_unreadable_generation_broken` |
-| C-N-C | closed | §10.6: `29 × N` (проверено grep) |
+| C-N-C | closed | §10.6: `30 × N` (проверено grep) |
 | C-N-D | closed | R1/B-R1: `InterfaceRef` — frozen api-тип с `u16` |
 
 ## Приложение E. Adversarial-карта v2.1 → v2.2
@@ -2810,10 +2836,23 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | F8 хост резолвит до journal replay | closed | §6.3/§8.1: `open` потребляет журнал до возврата |
 | F9 failed_identity до auto-quarantine | closed | §4.4 5b: identity после применения карантина |
 | F10 optional vs required | closed | §4.2 6a2: конфликт только required; optional -> skipped |
-| F11/R-счётчики 22 vs 24 | closed | §10.6 `29 × N` |
+| F11/R-счётчики 22 vs 24 | closed | §10.6 `30 × N` |
 | F13 duplicate quarantine/хеш corrupt | closed | §9.8: дубликат = corrupt; hash синтетического набора |
 | F14 done при `last_good == to` | closed | §6.3: нужны байт-равные снимки |
 | N1 abort auto-quarantine снимал trial | closed | §4.4 5a: внутренний путь без снятия trial; point 28 |
 
-Матрица расширена до 29 точек: 25 rollback-quarantine, 26 release-decision,
+Матрица расширена до 30 точек: 25 rollback-quarantine, 26 release-decision,
 27 quarantine-journal, 28 abort-auto-quarantine, 29 disable-decision.
+
+### E.1 Re-check v2.2 (r4)
+
+| ID | Статус | Где |
+|---|---|---|
+| R1 ActionOutcome без проверки карантина | closed | §5.3: любой возврат проходит `eff(g,Q_after)`; required-конфликт -> SafeMode; `release` во время Trial -> None; `action_return_is_quarantine_checked` |
+| R2 rollback без полного инвентаря | closed | `rollback_plan(target, spec)`; `IncompleteInventory` (Conflict); §6.1; `rollback_plan_incomplete_inventory_refuses` |
+| R3 disable теряет Builtin-карантин | closed | §5.3/§6.2: `quarantine_after` — union с текущим; `disable_preserves_builtin_quarantine` |
+| R4 auto-quarantine не union | closed | §4.4 5a: union; `auto_quarantine_unions_existing` |
+| R5 required dependent quarantined | closed | §4.2 6a2: required-зависимый -> QuarantineConflict; `required_dependent_of_quarantined_conflicts` |
+| R6 «24, а не 26» | closed | §10.6: 30 × N |
+| R7 нет point decision-write | closed | point 30 `AfterQuarantineDecisionWrite`; `quarantine_decision_write_recovers` |
+| R8 нет теста action-return | closed | §10.5: `action_return_is_quarantine_checked` |
