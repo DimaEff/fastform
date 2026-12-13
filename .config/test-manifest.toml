@@ -407,7 +407,7 @@ reason = "greenfield: M3 install, signature and bundle pins"
 
 [[test]]
 path = "crates/fastform-store/src/journal.rs"
-sha256 = "3df7148bacb649bc870d4af453891aad4b096f0561230bb2f26cc45b17fa7cfa"
+sha256 = "6c17753ce1fac6b5b10350b72fd041117f0e5aa5f5756ed83481ce1e555b830b"
 kind = "unit"
 invariant = "journal"
 red_commit = ""
@@ -452,7 +452,7 @@ reason = "greenfield: M3 report vocabulary"
 
 [[test]]
 path = "crates/fastform-store/src/safe_mode.rs"
-sha256 = "fc16bb5a5af1145a279d9b2d686e89307e77d7c2a6c1b91d75871d7b11ef8571"
+sha256 = "da92a90468e84696f7da38ef166db2ef56120df29089842456e9a715d941b4b2"
 kind = "unit"
 invariant = "safe_mode"
 red_commit = ""
@@ -497,7 +497,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/boot.rs"
-sha256 = "2fc4e648a9e55f4197ae74ff2384d7ac72dd56b52c49880aee2114e7fce9254b"
+sha256 = "4e3e1a016fa6a1a8aba3da7674e726beffb5584494154aba88539e8f26f8ba75"
 kind = "integration"
 invariant = "boot"
 red_commit = ""
@@ -614,7 +614,7 @@ reason = "greenfield: M3 install, signature and bundle pins"
 
 [[test]]
 path = "crates/fastform-store/tests/support.rs"
-sha256 = "9ad98c192a1f8806868ee3f122a7274b157fff27eacf8df98f7d68a2e07d7b56"
+sha256 = "99ddc65c3d4f3d08fddea35e0a5efd97e34c530fc5bd99a2886ac510f5a2f5b0"
 kind = "integration"
 invariant = "support"
 red_commit = ""

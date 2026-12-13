@@ -480,6 +480,39 @@ pub(crate) fn write_partial_journal_with_current(
     write_journal(store, &journal)
 }
 
+/// Writes a decision journal with an explicit payload and trial fields.
+///
+/// The caller supplies the exact `quarantine_after` set, `trial_cancelled` and
+/// `current_after`, so a fixture can model a `disable_third_party` journal
+/// whose union the support `apply_plugin` cannot compute (`design/47 §6.2`).
+///
+/// # Errors
+///
+/// Returns [`StoreError::Io`] when the file cannot be written.
+pub(crate) fn write_decision_journal(
+    store: &impl StoreRoot,
+    kind: ChangeKind,
+    phase: ChangePhase,
+    quarantine_after: Vec<QuarantineKeyJson>,
+    trial_cancelled: bool,
+    current_after: Option<GenerationId>,
+) -> Result<(), StoreError> {
+    let journal = JournalJson {
+        change_version: 1,
+        kind,
+        from: None,
+        to: None,
+        plugin: None,
+        quarantine_before: None,
+        quarantine_after: Some(quarantine_after),
+        trial_cancelled,
+        current_after: current_after.map(GenerationId::get),
+        phase,
+        created_at_unix: 1_790_000_000,
+    };
+    write_journal(store, &journal)
+}
+
 /// Writes a journal with an explicit, complete `quarantine_after` payload.
 ///
 /// Recovery applies this set verbatim; a journal without a payload is written

@@ -72,6 +72,17 @@ fn disable_third_party(
     spec: Option<&GenerationSpec>,
 ) -> Result<SafeMode, StoreError> {
     let now = store.now_unix();
+    if journal::journal_is_corrupt(store)? {
+        let last_good = store.last_good().unwrap_or(None);
+        return Ok(SafeMode {
+            reason: SafeModeReason::CorruptJournal,
+            failed_generation: None,
+            last_good,
+            disabled: Vec::new(),
+            attempts: 0,
+            available_actions: actions(store, spec, last_good),
+        });
+    }
     let Some(inventory) = journal::inventory(store, spec)? else {
         return Ok(refusal(store, spec));
     };
@@ -93,7 +104,10 @@ fn disable_third_party(
     };
 
     // Nothing to enumerate: the decision is still durable and journaled, so it
-    // releases the latch (`design/47 §5.3`, R-A).
+    // releases the latch (`design/47 §5.3`, R-A). With nothing to disable the
+    // action is a no-op for activation too: an existing trial is left alone
+    // (`trial_cancelled=false`), because there is no third-party plugin whose
+    // removal would justify cancelling it.
     if !corrupt && quarantine_hash(&after) == quarantine_hash(&base) {
         let pending = pending_change(now, current, &base, &after, false);
         journal::write(store, &pending)?;

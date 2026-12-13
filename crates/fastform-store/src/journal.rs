@@ -140,7 +140,7 @@ pub(crate) struct PendingChange {
     /// Target generation.
     pub(crate) to: Option<GenerationId>,
     /// The plugin the action acts on.
-    #[serde(default, with = "crate::report::optional_plugin_ref_serde")]
+    #[serde(with = "crate::report::optional_plugin_ref_serde")]
     pub(crate) plugin: Option<PluginRef>,
     /// Quarantine before the action, for diagnostics.
     pub(crate) quarantine_before: Option<Vec<QuarantineKey>>,
@@ -266,6 +266,48 @@ impl Store {
     }
 }
 
+/// Whether a corrupt journal is already pending.
+///
+/// An explicit action must never overwrite an unreadable journal: it would
+/// destroy the only record of an interrupted change. `journal_corrupt` catches
+/// a corrupt file seen at open time; the re-read catches one written since.
+pub(crate) fn journal_is_corrupt(store: &Store) -> Result<bool, StoreError> {
+    if store.journal_corrupt() {
+        return Ok(true);
+    }
+    Ok(match read(&store.state_dir())? {
+        JournalRead::Missing => false,
+        JournalRead::Corrupt => true,
+        // A parseable journal that recovery would reject (missing or
+        // inconsistent payload) is just as unusable: overwriting it would hide
+        // an interrupted decision.
+        JournalRead::Present(journal) => !payload_usable(&journal),
+    })
+}
+
+/// Whether recovery can safely apply this journal.
+fn payload_usable(journal: &PendingChange) -> bool {
+    if journal.quarantine_after.is_none() {
+        return false;
+    }
+    match journal.kind {
+        ChangeKind::Rollback => journal.to.is_some(),
+        ChangeKind::Quarantine | ChangeKind::Release | ChangeKind::DisableThirdParty => {
+            decision_consistent(journal)
+        }
+    }
+}
+
+/// The one legal payload shape per decision kind (`design/47 §6.2`).
+fn decision_consistent(journal: &PendingChange) -> bool {
+    match journal.kind {
+        ChangeKind::Release => !journal.trial_cancelled && journal.current_after.is_none(),
+        ChangeKind::DisableThirdParty => journal.current_after.is_none(),
+        ChangeKind::Quarantine => journal.trial_cancelled || journal.current_after.is_none(),
+        ChangeKind::Rollback => true,
+    }
+}
+
 /// The complete generation inventory of an explicit action.
 ///
 /// `None` means at least one generation is unreadable: the action must refuse
@@ -378,12 +420,22 @@ fn conflict_record(now: u64, identity: Option<GenerationIdentity>) -> SafeModeRe
 
 /// The outcome of an action that refuses an incomplete inventory.
 fn incomplete_outcome(store: &mut Store) -> ActionOutcome {
+    refusal_outcome(store, SafeModeReason::CorruptQuarantine)
+}
+
+/// The outcome of an action that refuses to touch a corrupt journal.
+fn corrupt_journal_outcome(store: &mut Store) -> ActionOutcome {
+    refusal_outcome(store, SafeModeReason::CorruptJournal)
+}
+
+/// A `SafeMode` refusal without any durable write.
+fn refusal_outcome(store: &mut Store, reason: SafeModeReason) -> ActionOutcome {
     let last_good = store.last_good().unwrap_or(None);
     let available_actions = safe_mode::actions(store, None, last_good);
     let warnings = store.take_warnings();
     ActionOutcome {
         activation: Some(Activation::SafeMode(SafeMode {
-            reason: SafeModeReason::CorruptQuarantine,
+            reason,
             failed_generation: None,
             last_good,
             disabled: Vec::new(),
@@ -408,6 +460,9 @@ fn quarantine(
     reason: QuarantineReason,
 ) -> Result<ActionOutcome, StoreError> {
     let now = store.now_unix();
+    if journal_is_corrupt(store)? {
+        return Ok(corrupt_journal_outcome(store));
+    }
     let Some(inventory) = inventory(store, spec)? else {
         return Ok(incomplete_outcome(store));
     };
@@ -544,6 +599,9 @@ fn release(
     version: PrefixVersion,
 ) -> Result<ActionOutcome, StoreError> {
     let now = store.now_unix();
+    if journal_is_corrupt(store)? {
+        return Ok(corrupt_journal_outcome(store));
+    }
     let Some(inventory) = inventory(store, spec)? else {
         return Ok(incomplete_outcome(store));
     };
@@ -590,6 +648,11 @@ fn release(
     let mut activation = None;
     let mut skipped = Vec::new();
     // A trial has priority: release never touches the trial or `current`.
+    //
+    // The post-journal conflict latch below is written after the journal is
+    // removed. A kill in that window loses only the latch, not the decision:
+    // `quarantine.json` already contains the conflicting plugin, so the next
+    // boot re-detects `QuarantineConflict` through the normal/trial paths.
     if !trial_present
         && had_safe_mode
         && let Some(generation) = current
@@ -1265,16 +1328,9 @@ pub(crate) fn apply_decision(
     let Some(keys) = journal.quarantine_after.as_ref() else {
         return Ok(Replay::Corrupt);
     };
-    // The payload fields have one legal shape per kind (`design/47 §6.2`).
     // A parseable but inconsistent journal is unknown intent: fail closed
-    // before touching any file.
-    let consistent = match journal.kind {
-        ChangeKind::Release => !journal.trial_cancelled && journal.current_after.is_none(),
-        ChangeKind::DisableThirdParty => journal.current_after.is_none(),
-        ChangeKind::Quarantine => journal.trial_cancelled || journal.current_after.is_none(),
-        ChangeKind::Rollback => true,
-    };
-    if !consistent {
+    // before touching any file (`design/47 §6.2`).
+    if !decision_consistent(journal) {
         return Ok(Replay::Corrupt);
     }
     let after = keys_to_entries(keys);

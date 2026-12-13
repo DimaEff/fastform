@@ -3427,6 +3427,16 @@ fn quarantined_ids(report: &fastform_store::BootReport) -> Vec<&str> {
         .collect()
 }
 
+fn quarantine_key_set(store: &Store) -> Vec<(String, String)> {
+    let mut keys: Vec<(String, String)> = support::read_quarantine_json(store)
+        .expect("quarantine")
+        .into_iter()
+        .map(|entry| (entry.id, entry.version))
+        .collect();
+    keys.sort();
+    keys
+}
+
 fn broken_contains(store: &Store, generation: GenerationId) -> bool {
     store
         .profile_dir()
@@ -3694,38 +3704,368 @@ fn quarantine_decision_write_recovers() {
 
 #[test]
 fn disable_during_trial_kill_matches_completed() {
-    let (_root, mut store, seed_spec) = store_with_trial_and_third_party(gid(2));
-    store
+    // `demo` is a non-builtin File plugin in this fixture, so disabling every
+    // third-party plugin quarantines both.
+    let expected = vec![
+        (String::from("com.example.demo"), String::from("1.0.0")),
+        (
+            String::from("com.example.thirdparty"),
+            String::from("1.0.0"),
+        ),
+    ];
+
+    let (_root, mut clean, seed_spec) = store_with_trial_and_third_party(gid(2));
+    clean
         .disable_third_party(Some(&seed_spec))
         .expect("disable");
+    let clean_marker = read_boot_marker_json(&clean).expect("marker");
+    assert!(clean_marker.trial.is_none());
+    assert!(clean.current().expect("current").is_none());
+    assert_eq!(quarantine_key_set(&clean), expected);
+
+    // The support `apply_plugin` cannot compute the disable union, so the kill
+    // fixture writes the exact `quarantine_after` the completed action produced.
+    let (_root, mut killed, seed_spec) = store_with_trial_and_third_party(gid(2));
+    let decision = expected
+        .iter()
+        .map(|(id, version)| support::QuarantineKeyJson {
+            id: id.clone(),
+            version: version.clone(),
+        })
+        .collect();
+    support::write_decision_journal(
+        &killed,
+        support::ChangeKind::DisableThirdParty,
+        support::ChangePhase::Prepared,
+        decision,
+        true,
+        None,
+    )
+    .expect("journal");
+
+    let report = killed
+        .boot(&boot_options(), BootInput::Resolved(&seed_spec))
+        .expect("boot");
+
+    let killed_marker = read_boot_marker_json(&killed).expect("marker");
+    assert!(killed_marker.trial.is_none());
+    assert!(killed.current().expect("current").is_none());
+    assert_eq!(quarantine_key_set(&killed), expected);
+    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+}
+
+#[test]
+fn quarantine_conflict_blocks_idempotent_commit() {
+    let (_root, mut store) = installed();
+    seed_state(&store, gid(2), &spec(), gid(2), Some(gid(2)), Some(0));
+    let trial = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+
+    let out = store
+        .quarantine(
+            Some(&spec()),
+            &plugin_id("com.example.demo"),
+            version(1, 0, 0),
+            QuarantineReason::Manual,
+        )
+        .expect("quarantine");
+    assert!(matches!(
+        out.activation,
+        Some(Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::QuarantineConflict,
+            ..
+        }))
+    ));
+    assert!(store.current().expect("current").is_none());
+
+    // last_good == target and the trial is gone, but a quarantine latch must
+    // never let a stale activation report Normal (`design/47 §4.3`).
+    assert!(matches!(
+        store.commit(&trial),
+        Ok(Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::QuarantineConflict,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn quarantine_during_trial_restores_last_good() {
+    let (_root, mut store) = installed();
+    let good = spec_with(vec![plugin()], hash(0x11), b"[general]\n# good\n");
+    seed_generation(&store, gid(1), &good, good.target.plugins(), &[]);
+    let target = spec_with(
+        vec![plugin(), thirdparty_plugin()],
+        hash(0x12),
+        b"[general]\n",
+    );
+    seed_state(&store, gid(2), &target, gid(2), Some(gid(1)), Some(0));
+
+    let out = store
+        .quarantine(
+            Some(&target),
+            &plugin_id("com.example.thirdparty"),
+            version(1, 0, 0),
+            QuarantineReason::Manual,
+        )
+        .expect("quarantine");
+
+    assert_eq!(
+        out.activation,
+        Some(Activation::Normal { generation: gid(1) })
+    );
+    assert_eq!(out.skipped, Vec::new());
+    assert_eq!(store.current().expect("current"), Some(gid(1)));
     assert!(
         read_boot_marker_json(&store)
             .expect("marker")
             .trial
             .is_none()
     );
+    assert!(
+        read_boot_marker_json(&store)
+            .expect("marker")
+            .safe_mode
+            .is_none()
+    );
+    assert_eq!(
+        quarantine_key_set(&store),
+        vec![(
+            String::from("com.example.thirdparty"),
+            String::from("1.0.0")
+        )]
+    );
+}
 
-    let (_root, mut store, seed_spec) = store_with_trial_and_third_party(gid(2));
-    support::write_partial_journal(
+#[test]
+fn decision_journal_without_payload_fails_closed() {
+    let (root, store) = store_with_quarantine(&[("com.example.a", "1.0.0")]);
+    support::write_journal_without_payload(
         &store,
-        support::ChangeKind::DisableThirdParty,
+        support::ChangeKind::Release,
         support::ChangePhase::Prepared,
         None,
         None,
     )
     .expect("journal");
+    let before =
+        std::fs::read(store.profile_dir().join("state/quarantine.json")).expect("quarantine bytes");
+    drop(store);
+
+    let mut store = open(root.path(), BundleInventory::empty());
+    assert!(
+        store.journal_corrupt(),
+        "open must flag the corrupt journal"
+    );
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("state/quarantine.json")).expect("quarantine bytes"),
+        before
+    );
 
     let report = store
-        .boot(&boot_options(), BootInput::Resolved(&seed_spec))
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
         .expect("boot");
 
+    assert!(matches!(
+        report.activation,
+        Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::CorruptJournal,
+            ..
+        })
+    ));
+    assert!(journal_path(&store).exists(), "boot must not remove it");
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("state/quarantine.json")).expect("quarantine bytes"),
+        before
+    );
+}
+
+#[test]
+fn inconsistent_decision_journal_fails_closed() {
+    let (_root, mut store) = store_with_quarantine(&[("com.example.a", "1.0.0")]);
+    let quarantine_path = store.profile_dir().join("state/quarantine.json");
+    let before = std::fs::read(&quarantine_path).expect("quarantine bytes");
+    let journal = support::JournalJson {
+        change_version: 1,
+        kind: support::ChangeKind::Release,
+        from: None,
+        to: None,
+        plugin: None,
+        quarantine_before: None,
+        quarantine_after: Some(vec![support::QuarantineKeyJson {
+            id: String::from("com.example.a"),
+            version: String::from("1.0.0"),
+        }]),
+        // `release` never touches the trial (`design/47 §6.2`).
+        trial_cancelled: true,
+        current_after: None,
+        phase: support::ChangePhase::Prepared,
+        created_at_unix: 1_790_000_000,
+    };
+    std::fs::write(
+        journal_path(&store),
+        serde_json::to_vec(&journal).expect("journal json"),
+    )
+    .expect("journal");
+
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+
+    assert!(matches!(
+        report.activation,
+        Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::CorruptJournal,
+            ..
+        })
+    ));
+    assert_eq!(
+        std::fs::read(&quarantine_path).expect("quarantine bytes"),
+        before
+    );
+    assert!(journal_path(&store).exists(), "boot must not remove it");
+}
+
+#[test]
+fn open_replays_decision_journals_before_host_resolution() {
+    // `release`: the exact `(id, version)` disappears.
+    let (root, store) =
+        store_with_quarantine(&[("com.example.a", "1.0.0"), ("com.example.b", "1.0.0")]);
+    support::write_partial_journal_with_plugin(
+        &store,
+        support::ChangeKind::Release,
+        support::ChangePhase::Prepared,
+        None,
+        None,
+        Some(plugin_ref("com.example.a", "1.0.0")),
+    )
+    .expect("journal");
+    drop(store);
+    let store = open(root.path(), BundleInventory::empty());
+    assert!(!journal_path(&store).exists());
+    assert_eq!(
+        quarantine_key_set(&store),
+        vec![(String::from("com.example.b"), String::from("1.0.0"))]
+    );
+
+    // `quarantine`: the record is added.
+    let (root, store) = store_with_quarantine(&[]);
+    support::write_partial_journal_with_plugin(
+        &store,
+        support::ChangeKind::Quarantine,
+        support::ChangePhase::Prepared,
+        None,
+        None,
+        Some(plugin_ref("com.example.a", "1.0.0")),
+    )
+    .expect("journal");
+    drop(store);
+    let store = open(root.path(), BundleInventory::empty());
+    assert!(!journal_path(&store).exists());
+    assert_eq!(
+        quarantine_key_set(&store),
+        vec![(String::from("com.example.a"), String::from("1.0.0"))]
+    );
+
+    // `disable_third_party`: the union is applied, not a recomputation.
+    let (root, store) = store_with_quarantine(&[("com.android.builtin", "1.0.0")]);
+    let decision = vec![
+        support::QuarantineKeyJson {
+            id: String::from("com.android.builtin"),
+            version: String::from("1.0.0"),
+        },
+        support::QuarantineKeyJson {
+            id: String::from("com.example.thirdparty"),
+            version: String::from("1.0.0"),
+        },
+    ];
+    support::write_decision_journal(
+        &store,
+        support::ChangeKind::DisableThirdParty,
+        support::ChangePhase::Prepared,
+        decision,
+        false,
+        None,
+    )
+    .expect("journal");
+    drop(store);
+    let store = open(root.path(), BundleInventory::empty());
+    assert!(!journal_path(&store).exists());
+    assert_eq!(
+        quarantine_key_set(&store),
+        vec![
+            (String::from("com.android.builtin"), String::from("1.0.0")),
+            (
+                String::from("com.example.thirdparty"),
+                String::from("1.0.0")
+            ),
+        ]
+    );
+
+    // `release` during a trial preserves the trial and `current`.
+    let (root, store) = store_with_trial(gid(2), 0, gid(2));
+    support::write_partial_journal_with_plugin(
+        &store,
+        support::ChangeKind::Release,
+        support::ChangePhase::Prepared,
+        None,
+        None,
+        Some(plugin_ref("com.example.demo", "1.0.0")),
+    )
+    .expect("journal");
+    drop(store);
+    let store = open(root.path(), BundleInventory::empty());
+    assert!(!journal_path(&store).exists());
     assert!(
         read_boot_marker_json(&store)
             .expect("marker")
             .trial
-            .is_none()
+            .is_some()
     );
-    assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
+    assert_eq!(store.current().expect("current"), Some(gid(2)));
+}
+
+#[test]
+fn actions_refuse_a_corrupt_journal() {
+    let (_root, mut store) = store_with_quarantine(&[("com.example.a", "1.0.0")]);
+    std::fs::write(journal_path(&store), b"not json").expect("corrupt journal");
+    let before =
+        std::fs::read(store.profile_dir().join("state/quarantine.json")).expect("quarantine bytes");
+
+    for out in [
+        store
+            .release(Some(&spec()), &plugin_id("com.example.a"), version(1, 0, 0))
+            .expect("release"),
+        store
+            .quarantine(
+                Some(&spec()),
+                &plugin_id("com.example.b"),
+                version(1, 0, 0),
+                QuarantineReason::Manual,
+            )
+            .expect("quarantine"),
+    ] {
+        assert!(matches!(
+            out.activation,
+            Some(Activation::SafeMode(SafeMode {
+                reason: SafeModeReason::CorruptJournal,
+                ..
+            }))
+        ));
+    }
+    let safe = store.disable_third_party(Some(&spec())).expect("disable");
+    assert_eq!(safe.reason, SafeModeReason::CorruptJournal);
+
+    assert_eq!(
+        std::fs::read(journal_path(&store)).expect("journal"),
+        b"not json"
+    );
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("state/quarantine.json")).expect("quarantine bytes"),
+        before
+    );
 }
 
 #[test]
@@ -3790,6 +4130,46 @@ fn disable_then_rollback_plan_keeps_third_party_disabled() {
         Err(StoreError::ConfirmationRequired { .. })
     ));
     assert!(quarantined_contains(&store, "com.example.thirdparty"));
+}
+
+#[test]
+fn actions_refuse_a_journal_without_payload() {
+    let (_root, mut store) = store_with_quarantine(&[("com.example.a", "1.0.0")]);
+    support::write_journal_without_payload(
+        &store,
+        support::ChangeKind::Release,
+        support::ChangePhase::Prepared,
+        None,
+        None,
+    )
+    .expect("journal");
+    let before =
+        std::fs::read(store.profile_dir().join("state/quarantine.json")).expect("quarantine bytes");
+
+    let out = store
+        .quarantine(
+            Some(&spec()),
+            &plugin_id("com.example.b"),
+            version(1, 0, 0),
+            QuarantineReason::Manual,
+        )
+        .expect("quarantine");
+
+    assert!(matches!(
+        out.activation,
+        Some(Activation::SafeMode(SafeMode {
+            reason: SafeModeReason::CorruptJournal,
+            ..
+        }))
+    ));
+    assert_eq!(
+        std::fs::read(store.profile_dir().join("state/quarantine.json")).expect("quarantine bytes"),
+        before
+    );
+    assert!(
+        journal_path(&store).exists(),
+        "the unusable journal must not be overwritten"
+    );
 }
 
 #[test]

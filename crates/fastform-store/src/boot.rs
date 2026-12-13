@@ -354,6 +354,16 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
         }
         Activation::Normal { generation } => {
             let mut marker = require_marker(store)?;
+            if let Some(record) = marker.safe_mode
+                && quarantine_refusal(record.reason)
+            {
+                return Ok(quarantine_refusal_activation(
+                    store,
+                    record,
+                    *generation,
+                    marker.last_good,
+                ));
+            }
             if marker.last_good == Some(*generation) && marker.trial.is_none() {
                 // A released sticky latch (a different current activation)
                 // must not survive the commit that made the boot successful.
@@ -371,34 +381,31 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
 
     // Step 2: the durable trial must describe this target.
     let mut marker = require_marker(store)?;
-    // A consumed activation whose trial is already gone is idempotent when
-    // the target is the durable last-good.
+    // A quarantine refusal always wins over the idempotent shortcut: an
+    // explicit action already cancelled the trial and removed `current`, so a
+    // stale activation must never report `Normal` (`design/47 §4.3`, §5.3).
     if marker.trial.is_none() {
+        if let Some(record) = marker.safe_mode
+            && quarantine_refusal(record.reason)
+        {
+            return Ok(quarantine_refusal_activation(
+                store,
+                record,
+                target,
+                marker.last_good,
+            ));
+        }
+        // A consumed activation whose trial is already gone is idempotent only
+        // when the target is both the durable last-good and the live current.
         if marker.last_good == Some(target) {
+            if store.current()? != Some(target) {
+                return Err(StoreError::Invariant {
+                    check: "commit_current",
+                });
+            }
             crate::safe_mode::clear_reconfigured_latch(store, &mut marker, target)?;
             store.clear_activation_expectation();
             return Ok(Activation::Normal { generation: target });
-        }
-        if let Some(record) = marker.safe_mode
-            && matches!(
-                record.reason,
-                SafeModeReason::QuarantineConflict | SafeModeReason::CorruptQuarantine
-            )
-        {
-            // An explicit action already cancelled the trial and durably latched
-            // safe mode: the stale activation cannot commit, and the quarantine
-            // reason is a refusal, not an invariant violation (`design/47 §5.3`).
-            let last_good = marker.last_good;
-            store.clear_activation_expectation();
-            return Ok(Activation::SafeMode(safe_mode(
-                store,
-                None,
-                record.reason,
-                Some(target),
-                last_good,
-                Vec::new(),
-                record.attempts,
-            )));
         }
         return Err(StoreError::Invariant {
             check: "commit_trial",
@@ -519,10 +526,50 @@ fn commit(store: &mut Store, activation: &Activation) -> Result<Activation, Stor
     Ok(Activation::Normal { generation: target })
 }
 
+/// True for the safe-mode reasons that refuse a commit (`design/47 §4.3` step 4).
+fn quarantine_refusal(reason: SafeModeReason) -> bool {
+    matches!(
+        reason,
+        SafeModeReason::QuarantineConflict | SafeModeReason::CorruptQuarantine
+    )
+}
+
+/// Returns the refusal activation for a durable quarantine latch.
+fn quarantine_refusal_activation(
+    store: &mut Store,
+    record: SafeModeRecord,
+    failed_generation: GenerationId,
+    last_good: Option<GenerationId>,
+) -> Activation {
+    store.clear_activation_expectation();
+    Activation::SafeMode(safe_mode(
+        store,
+        None,
+        record.reason,
+        Some(failed_generation),
+        last_good,
+        Vec::new(),
+        record.attempts,
+    ))
+}
+
 /// Documents that the token is consumed and the target already last-good.
-fn commit_stale(store: &Store, target: GenerationId) -> Result<Activation, StoreError> {
+fn commit_stale(store: &mut Store, target: GenerationId) -> Result<Activation, StoreError> {
     let marker = require_marker(store)?;
-    if marker.last_good == Some(target) && marker.trial.is_none() {
+    if let Some(record) = marker.safe_mode
+        && quarantine_refusal(record.reason)
+    {
+        return Ok(quarantine_refusal_activation(
+            store,
+            record,
+            target,
+            marker.last_good,
+        ));
+    }
+    if marker.last_good == Some(target)
+        && marker.trial.is_none()
+        && store.current()? == Some(target)
+    {
         return Ok(Activation::Normal { generation: target });
     }
     Err(StoreError::Invariant {
