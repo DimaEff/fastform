@@ -72,7 +72,8 @@ M3 не блокируют. M3 не начинает `design/46`-код и не 
   `quarantine.json` = corrupt. Crash-матрица — **30 точек × 100** (точка 30 —
   `AfterQuarantineDecisionWrite`).
 - `commit` перепроверяет effective required set (прямой карантин и required-зависимые) до
-  любой записи; `quarantine` во время Trial снимает trial и возвращает `current=last_good`
+  любой записи; `quarantine` во время Trial снимает trial и ставит
+  `current=current_after` (безопасный `last_good` или `null`)
   (или `SafeMode(QuarantineConflict)`, если last_good конфликтует); `release` во время
   Trial возвращает `activation: None`. Неполный инвентарь поколений — отказ, а не
   частичный набор.
@@ -2410,13 +2411,21 @@ quarantine (включая ручные Builtin-записи) и всех `sourc
 (`trial_cancelled=false`, `activation: None`); `disable_third_party` снимает trial и
 пишет `trial_cancelled=true` при наличии trial (`current_after=null`). `quarantine` — отдельное журналируемое
 действие (kind `quarantine`): во время Trial оно снимает trial, durable возвращает
-`current=last_good` и только затем пишет запись; если `last_good` конфликтует с новым
+`current=current_after` (безопасный `last_good` или `null`) и только затем пишет запись;
+если `last_good` конфликтует с новым
 карантином — `current` удаляется, `SafeMode(QuarantineConflict)`. `quarantine`/`release`
 используют журнал. `open` не удаляет corrupt `pending-change.json`: он оставляет файл, а
 `boot` возвращает `SafeMode(CorruptJournal)`; release/disable/quarantine отказываются
 писать при любом нечитаемом поколении (инвентарь неполон), помечая его broken.
 
 - [ ] **Step 1: Write the failing tests**
+
+Правило фикстур: `write_partial_journal` всегда заполняет `quarantine_after` полным
+целевым набором (для `release` — текущий набор минус запись; для `disable` — union;
+для `quarantine` — текущий плюс запись), иначе strict-recovery вернёт
+`SafeMode(CorruptJournal)`, а не `JournalCompleted`. Тесты, которые проверяют именно
+corrupt-journal, вызывают `write_partial_journal_without_payload` и ожидают
+`CorruptJournal` (I21).
 
 ```rust
 // tests/identity.rs
