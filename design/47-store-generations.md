@@ -1325,8 +1325,8 @@ trial и начинают счёт заново.
 
 | Действие | Метод | Что пишет | Чего не делает |
 |---|---|---|---|
-| Отключить все сторонние | `disable_third_party()` | журнал → `quarantine.json` для всех `source != Builtin`, снятие trial/safe_mode | не правит `config.toml` |
-| Карантин одного плагина | `quarantine(id, version, reason)` | журнал → одна запись `quarantine.json`; во время Trial — снятие trial и repair `current=last_good` | не правит `config.toml`/`data/` |
+| Отключить все сторонние | `disable_third_party(spec: Option<&GenerationSpec>)` | журнал → `quarantine.json` для всех `source != Builtin`, снятие trial/safe_mode | не правит `config.toml` |
+| Карантин одного плагина | `quarantine(spec: Option<&GenerationSpec>, id, version, reason)` | журнал → одна запись `quarantine.json`; во время Trial — снятие trial и repair `current=last_good` | не правит `config.toml`/`data/` |
 | Откатиться на last-good | `rollback_plan(LastGood)` + `rollback` | журнал → снимки config/lock, trial{Rollback}, указатель | не трогает `data/` |
 | Экспорт диагностики | `export_diagnostics(path)` | один JSON: версии, boot, поколения, quarantine, последний failure, инвентарь | не содержит секретов и приватных ключей |
 
