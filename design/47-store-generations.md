@@ -1377,6 +1377,8 @@ quarantined (включая required-зависимых от него), дейс
 `current`/trial не указывают на такой набор. `release` во время Trial **не меняет**
 trial/current и возвращает `activation: None`; если release снимает safe mode, возвращается
 `Normal{current}` только после той же проверки, иначе `SafeMode(QuarantineConflict)`.
+Если trial существует, приоритет у trial: `activation: None`, trial продолжается;
+`Normal{current}` возвращается только когда trial нет (§6.2, U6/adversary).
 `ActionOutcome.activation` без такой проверки запрещён контрактом, это L2-тест
 `action_return_is_quarantine_checked`. Если `last_good` сам конфликтует с `Q_after`,
 `quarantine` не оставляет `current` на нём: указатель удаляется durably (или остаётся
