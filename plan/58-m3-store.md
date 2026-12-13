@@ -1544,8 +1544,10 @@ fn generation_exhausted() {
 fn lock_manifest_mismatch_rejected() {
     let mut store = seeded_store_with_dev_key();
     write_generation_with_manifest_mismatch(&store, gen(2)); // plugin.toml vs spec interfaces
-    let err = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap_err();
-    assert!(matches!(err, StoreError::ManifestMismatch { .. }));
+    // §4.1: environmental mismatch -> Ok(BootReport), не Err.
+    let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
+    assert!(matches!(report.activation, Activation::SafeMode(_)));
+    assert!(broken_contains(&store, gen(2)));
 }
 
 #[test]
@@ -1616,7 +1618,7 @@ fn fallback_last_good_applies_current_quarantine() {
 #[test]
 fn quarantine_json_duplicate_records_rejected() {
     let store = store_with_duplicate_quarantine_records();
-    assert!(matches!(store.read_quarantine(),
+    assert!(matches!(read_quarantine_json(&store),
                      Err(StoreError::CorruptState { file: "quarantine.json" })));
 }
 
@@ -1656,7 +1658,7 @@ fn corrupt_boot_json_enters_safe_mode_and_writes_marker() {
     let mut store = store_with_history_but_corrupt_boot_json();
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
     assert!(matches!(report.activation, Activation::SafeMode(SafeMode { reason: SafeModeReason::CorruptBootMarker, .. })));
-    assert!(store.read_boot_marker().unwrap().safe_mode.is_some());
+    assert!(read_boot_marker_json(&store).unwrap().safe_mode.is_some());
     let state = store.root().join("profiles/default/state");
     let moved: Vec<_> = std::fs::read_dir(&state).unwrap()
         .filter_map(Result::ok)
@@ -1670,7 +1672,7 @@ fn missing_boot_json_with_state_enters_safe_mode() {
     let mut store = store_with_history_without_boot_json();
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
     assert!(matches!(report.activation, Activation::SafeMode(SafeMode { reason: SafeModeReason::CorruptBootMarker, .. })));
-    assert!(store.read_boot_marker().unwrap().last_good.is_some());
+    assert!(read_boot_marker_json(&store).unwrap().last_good.is_some());
 }
 
 #[test]
@@ -1834,7 +1836,7 @@ fn abort_auto_quarantine_keeps_trial_evidence() {
     let retry = store.abort(&trial, fault_health_plugin("com.example.thirdparty")).unwrap();
     let safe = store.abort(&retry, fault_health_plugin("com.example.thirdparty")).unwrap();
     assert!(matches!(safe, Activation::SafeMode(SafeMode { reason: SafeModeReason::CrashLoop, attempts: 2, .. })));
-    assert_eq!(store.trial_attempt().unwrap(), 2); // trial остаётся evidence
+    assert_eq!(trial_attempt_json(&store).unwrap(), 2); // trial остаётся evidence
     assert!(quarantined_contains(&store, "com.example.thirdparty"));
 }
 
@@ -1867,6 +1869,7 @@ fn commit_rechecks_quarantine() {
 
 #[test]
 fn commit_rechecks_required_dependents() {
+    // helper сидит trial attempt=0; boot ниже поднимает его до Trial{attempt=1}.
     let mut store = store_with_trial_and_required_dependent(gen(2));
     let trial = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap().activation;
     write_quarantine_raw(&store, &[entry("com.example.dep", "1.0.0")]);
@@ -1880,7 +1883,7 @@ fn attempt_255_enters_safe_mode() {
     let mut store = store_with_trial(gen(2), attempt: 255, current: gen(2));
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
     assert!(matches!(report.activation, Activation::SafeMode(SafeMode { reason: SafeModeReason::CrashLoop, attempts: 255, .. })));
-    assert!(store.trial_evidence().is_some());
+    assert!(trial_evidence_json(&store).is_some());
 }
 
 #[test]
@@ -1910,9 +1913,9 @@ fn abort_counter_advances_exactly_once() {
     let mut store = store_with_current(gen(2));
     let normal = Activation::Normal { generation: gen(2) };
     store.abort(&normal, fault_health()).unwrap();
-    assert_eq!(store.trial_attempt().unwrap(), 1);
+    assert_eq!(trial_attempt_json(&store).unwrap(), 1);
     store.abort(&normal, fault_health()).unwrap(); // replay того же Normal
-    assert_eq!(store.trial_attempt().unwrap(), 1);
+    assert_eq!(trial_attempt_json(&store).unwrap(), 1);
 }
 
 #[test]
@@ -1991,26 +1994,8 @@ temp. `kill -9`-доказательство — Task 14.
 // SafeModeSource/SafeModeRecord произведены Task 1b (`src/report.rs`);
 // Task 8 их использует и не переопределяет.
 
-pub struct SafeMode {
-    pub reason: SafeModeReason,
-    pub failed_generation: Option<GenerationId>,
-    pub last_good: Option<GenerationId>,
-    pub disabled: Vec<DisabledPlugin>,
-    pub attempts: u8,
-    pub available_actions: Vec<AvailableAction>,
-}
-pub struct AvailableAction { pub action: SafeAction, pub available: bool,
-                             pub unavailable_reason: Option<ActionUnavailable> }
-pub enum SafeAction { DisableThirdParty, RollbackLastGood, ExportDiagnostics }
-pub enum SafeModeReason { Explicit, CrashLoop, CorruptBootMarker, CorruptConfig,
-                          ConfigInvalid, LockMissing, ArtifactUnavailable,
-                          NoUsableGeneration, CorruptJournal, CorruptQuarantine,
-                          QuarantineConflict, VersionTooNew }
-pub enum RecoveryKind { TrialRetried, TrialExpired, FellBackToLastGood, BrokenGeneration,
-                        LastGoodDemoted, CorruptBootMarker, PointerReconciled,
-                        QuarantineApplied, StagingCleaned, UncommittedCurrent,
-                        SafeModeReconfigured, ArtifactFallback, JournalCompleted,
-                        LitterCleaned }
+// SafeMode/AvailableAction/SafeAction/SafeModeReason/RecoveryKind произведены
+// Task 1b (`src/report.rs`); Task 8 их использует и не переопределяет.
 
 impl Store {
     pub fn enter_safe_mode(&mut self) -> Result<SafeMode, StoreError>;
@@ -2044,8 +2029,8 @@ fn enter_safe_mode_writes_and_clears_trial() {
     let mut store = store_with_trial(gen(2), attempt: 1, current: gen(2));
     let safe = store.enter_safe_mode().unwrap();
     assert_eq!(safe.reason, SafeModeReason::Explicit);
-    assert!(store.read_boot_marker().unwrap().trial.is_none());
-    assert_eq!(store.read_boot_marker().unwrap().safe_mode.unwrap().source, SafeModeSource::Explicit);
+    assert!(read_boot_marker_json(&store).unwrap().trial.is_none());
+    assert_eq!(read_boot_marker_json(&store).unwrap().safe_mode.unwrap().source, SafeModeSource::Explicit);
 }
 
 #[test]
@@ -2493,7 +2478,7 @@ fn release_during_trial_returns_none() {
     let mut store = store_with_trial(gen(2), attempt: 0, current: gen(2));
     let out = store.release(Some(&spec()), &plugin_id("com.example.a"), version("1.0.0")).unwrap();
     assert!(out.activation.is_none());
-    assert!(store.read_boot_marker().unwrap().trial.is_some()); // release trial не трогает
+    assert!(read_boot_marker_json(&store).unwrap().trial.is_some()); // release trial не трогает
 }
 
 #[test]
@@ -2534,7 +2519,7 @@ fn quarantine_journal_clears_trial_before_activation() {
     store.quarantine(Some(&spec()), &plugin_id("com.example.thirdparty"), version("1.0.0"),
                      QuarantineReason::Manual).unwrap();
     assert_eq!(store.current().unwrap(), store.last_good().unwrap());
-    assert!(store.read_boot_marker().unwrap().trial.is_none());
+    assert!(read_boot_marker_json(&store).unwrap().trial.is_none());
 }
 
 #[test]
@@ -2565,12 +2550,12 @@ fn quarantine_decision_write_recovers() {
 fn disable_during_trial_kill_matches_completed() {
     let mut store = store_with_trial_and_third_party(gen(2));
     store.disable_third_party(Some(&spec())).unwrap();
-    assert!(store.read_boot_marker().unwrap().trial.is_none()); // completed снимает trial
+    assert!(read_boot_marker_json(&store).unwrap().trial.is_none()); // completed снимает trial
     let mut store = store_with_trial_and_third_party(gen(2));
     write_partial_journal(&store, ChangeKind::DisableThirdParty, ChangePhase::Prepared,
                           None, None, None);
     let report = store.boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
-    assert!(store.read_boot_marker().unwrap().trial.is_none()); // kill-recovery тоже
+    assert!(read_boot_marker_json(&store).unwrap().trial.is_none()); // kill-recovery тоже
     assert!(recovered_contains(&report, RecoveryKind::JournalCompleted));
 }
 
@@ -2579,7 +2564,7 @@ fn release_clears_safe_mode_with_trial_returns_none() {
     let mut store = store_with_safe_mode_trial_and_quarantined_plugin();
     let out = store.release(Some(&spec()), &plugin_id("com.example.a"), version("1.0.0")).unwrap();
     assert!(out.activation.is_none()); // trial приоритетнее Normal
-    assert!(store.read_boot_marker().unwrap().trial.is_some());
+    assert!(read_boot_marker_json(&store).unwrap().trial.is_some());
 }
 
 #[test]
@@ -3275,7 +3260,9 @@ fn store_test_csv_schema() {
 
 #[test]
 fn purge_is_unsupported() {
-    // §13: `--purge` в M3 отсутствует; публичной поверхности purge/purge_data нет.
+    // Отклонение (фиксируется в отчёте M3): §13 называет `purge_is_unsupported`, но CLI
+    // в M3 нет, поэтому недостижимый `--purge` нечем вызвать. Доказываем отсутствие
+    // операции в публичной поверхности; acceptance-строка помечается deviation.
     let api = cargo_public_api("fastform-store");
     assert!(!api.contains("purge"));
 }
@@ -3461,7 +3448,7 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
 }
 #[test] fn fresh_root_returns_first_run() {
     let mut store = fresh_store();
-    let report = store.boot(&boot_options(), BootInput::Unresolved(Unresolved::FreshRoot)).unwrap();
+    let report = store.boot(&boot_options(), BootInput::Unresolved(Unresolved::NoProfile)).unwrap();
     assert!(matches!(report.activation, Activation::FirstRun));
 }
 #[test] fn config_fix_expires_trial() {
@@ -3478,7 +3465,7 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
 }
 #[test] fn open_for_report_refuses_mutators() {
     let store = Store::open_for_report(root_path(), profile("default")).unwrap();
-    assert!(matches!(store.enter_safe_mode(), Err(StoreError::AlreadyOpen | StoreError::InvalidArgument { .. })));
+    assert!(matches!(store.enter_safe_mode(), Err(StoreError::Unsupported { .. } | StoreError::Invariant { .. })));
 }
 #[test] fn missing_dir_fsync_is_a_warning() {
     let report = store_on_fs_without_dir_fsync().boot(&boot_options(), BootInput::Resolved(&spec())).unwrap();
@@ -3498,8 +3485,8 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
     }
 }
 #[test] fn restore_data_is_unsupported() {
-    assert_eq!(store_with_generation().restore_data(&snapshot_id()),
-               Err(StoreError::Unsupported { what: "restore-data" }));
+    // Публичного restore_data нет (§6.1/B-#12); проверяем отсутствие в public-api.
+    assert!(!cargo_public_api("fastform-store").contains("restore_data"));
 }
 #[test] fn lock_only_change_creates_reason_lock() {
     let mut store = store_with_current(gen(1));
@@ -3510,11 +3497,17 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
 }
 #[test] fn disable_without_third_party_is_unavailable() {
     let safe = store_with_bundle_only().disable_third_party(Some(&spec())).unwrap();
-    assert!(safe.available_actions.iter().all(|a| a.action != SafeAction::DisableThirdParty));
+    let action = safe.available_actions.iter()
+        .find(|a| a.action == SafeAction::DisableThirdParty).unwrap();
+    assert!(!action.available);
+    assert_eq!(action.unavailable_reason, Some(ActionUnavailable::NoThirdParty));
 }
 #[test] fn state_file_limits() {
-    assert!(matches!(store_with_oversized_config().boot(&boot_options(), BootInput::Resolved(&spec())),
-                     Ok(r) if matches!(r.activation, Activation::SafeMode(_))));
+    for bad in [store_with_oversized_config(), store_with_oversized_lock(),
+                store_with_oversized_generation_toml(), store_with_oversized_state()] {
+        assert!(matches!(bad.boot(&boot_options(), BootInput::Resolved(&spec())),
+                         Ok(r) if matches!(r.activation, Activation::SafeMode(_))));
+    }
 }
 #[test] fn plugin_count_limit() {
     assert!(TargetSet::new(vec![plugin(); 4097]).is_err());
@@ -3525,11 +3518,13 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
 #[test] fn identities_cache_rebuilt_from_generations() {
     let mut store = store_with_deleted_identities_cache();
     assert!(store.boot(&boot_options(), BootInput::Resolved(&spec())).is_ok());
-    assert!(store.root().join("profiles/default/store/identities.json").exists());
+    assert!(store.root().join("store/identities.json").exists());
 }
 #[test] fn special_file_modes_rejected() {
-    assert!(extract_fixture("setuid.tar.zst").is_err());
-    assert!(extract_fixture("fifo.tar.zst").is_err());
+    assert!(matches!(extract_fixture("setuid.tar.zst"),
+                     Err(StoreError::InvalidArchive { .. })));
+    assert!(matches!(extract_fixture("fifo.tar.zst"),
+                     Err(StoreError::InvalidArchive { .. })));
 }
 #[test] fn boot_json_roundtrip() {
     let marker = boot_marker_fixture();
@@ -3540,6 +3535,14 @@ git commit -m "docs(m3): приёмка store и отказоустойчиво�
     let mut store = store_with_gc_pressure();
     let report = store.gc(&gc_options()).unwrap();
     assert!(report.kept.iter().any(|k| k.kind == GcKind::Generation && k.key == gen(1).to_string()));
+}
+#[test] fn quarantine_current_after_exact() {
+    let mut store = store_with_trial_and_conflicting_last_good(gen(2));
+    let out = store.quarantine(Some(&spec()), &plugin_id("com.example.thirdparty"),
+                               version("1.0.0"), QuarantineReason::Manual).unwrap();
+    let journal = read_journal_json(&store);
+    assert_eq!(journal.current_after, None); // конфликтный last_good не записан
+    assert!(matches!(out.activation, Some(Activation::SafeMode(_))));
 }
 #[test] fn rollback_plan_touches_no_data() {
     let plan = store_with_generations(2).rollback_plan(RollbackTarget::LastGood, None).unwrap();
