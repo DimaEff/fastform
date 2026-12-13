@@ -56,7 +56,7 @@ reason = "greenfield: M1 api scalars"
 
 [[test]]
 path = "crates/fastform-api/tests/cbor_canonical.rs"
-sha256 = "7197f777943d6ba1f24d62503368a4d50ebf213cb9469af3babd3a2c363ebcdb"
+sha256 = "cc1360853083ce11020471b7c364cfdeccd41d231b943d8b61d39b4b90c32500"
 kind = "integration"
 invariant = "cbor_canonical"
 red_commit = ""
@@ -65,7 +65,7 @@ reason = "greenfield: M1 cbor"
 
 [[test]]
 path = "crates/fastform-api/tests/change_set_contract.rs"
-sha256 = "ee7cabf25867411a5b012248595379fca6cd84c9a89917ae464f90ed09da8f34"
+sha256 = "bf0d202f27e462494feb851528c7f6258f78dfd16eca4adfd4f105deca614a0e"
 kind = "integration"
 invariant = "change_set_contract"
 red_commit = ""

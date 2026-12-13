@@ -361,7 +361,11 @@ fn validate_payload(payload: &Payload) -> Result<(), ErrorCode> {
             if plugin.schema == 0 || !plugin.type_id.is_valid() {
                 return Err(ErrorCode::Malformed);
             }
-            if plugin.data.len() > MAX_PAYLOAD_BYTES {
+            // `data` sits inside the 1 MiB payload map, so reserve the same
+            // framing budget the stroke path uses. Otherwise the validator
+            // would accept a record the encoder must reject (`I2`).
+            let framed = plugin.data.len().checked_add(MAX_PAYLOAD_OVERHEAD);
+            if framed.is_none_or(|bytes| bytes > MAX_PAYLOAD_BYTES) {
                 return Err(ErrorCode::LimitExceeded);
             }
             Ok(())

@@ -435,7 +435,9 @@ pub struct ResourceMeta {
   тип объекта, не добавляя варианта в ядро. Ядро знает только `type_id`,
   общие `bounds`/`transform`, `provider` и непрозрачный `data`; `data` оно
   не интерпретирует. `schema >= 1` и `type_id.name` из `[a-z0-9._-]`,
-  1..=64 байт; `data` ≤ 1 МиБ. `provider = None` или отсутствующий плагин
+  1..=64 байт; `data` входит в общий бюджет payload ≤ 1 МиБ — валидаторы
+  резервируют 1 КиБ на фрейминг карты, поэтому максимум `data` —
+  1 МиБ − 1 КиБ. `provider = None` или отсутствующий плагин
   оставляет объект `Plugin` с placeholder-состоянием, а не теряет его.
 - **Операции не меняются.** Плагинный объект создаётся и правится теми же
   `Add`/`Remove`/`Modify`/`Move`/`Ext`; новых видов `Op` нет. Слияние
@@ -941,7 +943,8 @@ payload-patch = { "k": "stroke-samples", "mode": "append"/"replace",
   закодированному payload; объект не теряется. Это же правило покрывает
   `"kind": "plugin"` в старом хосте: payload сохраняется целиком, включая
   `type_id`, `schema`, `provider` и `data`.
-- `plugin.data` — непрозрачный для ядра canonical CBOR ≤ 1 МиБ; `type_id`
+- `plugin.data` — непрозрачный для ядра canonical CBOR в бюджете payload
+  ≤ 1 МиБ (валидатор резервирует 1 КиБ фрейминга, как для stroke); `type_id`
   и `provider` — обычные `plugin-ref`/`PluginId`. Ядро проверяет только
   грамматику `type_id.name`, `schema >= 1` и размер `data`, но не читает
   `data`. `provider` отсутствует или `None` — объект остаётся `Plugin`.

@@ -764,7 +764,11 @@ fn validate_record_payload(payload: &Payload) -> Result<(), ApplyError> {
             if plugin.schema == 0 || !plugin.type_id.is_valid() {
                 return Err(ApplyError::Malformed);
             }
-            if plugin.data.len() > MAX_PAYLOAD_BYTES {
+            // `data` shares the 1 MiB payload budget with its framing; keep
+            // the same reserve as the stroke path so `apply` never accepts a
+            // record the encoder cannot write (`I2`).
+            let framed = plugin.data.len().checked_add(MAX_PAYLOAD_OVERHEAD);
+            if framed.is_none_or(|bytes| bytes > MAX_PAYLOAD_BYTES) {
                 return Err(ApplyError::LimitExceeded { limit: "payload" });
             }
         }

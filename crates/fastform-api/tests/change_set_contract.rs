@@ -362,7 +362,7 @@ fn sample_and_unavailable_limits_are_enforced() {
 }
 
 #[test]
-fn plugin_payload_data_limit_is_one_mib() {
+fn plugin_payload_data_budget_reserves_payload_framing() {
     let type_id = PluginTypeId::new(
         PluginId::new("com.example.widgets").expect("a plugin id"),
         "chart.bar-1",
@@ -378,13 +378,18 @@ fn plugin_payload_data_limit_is_one_mib() {
         })
     };
 
+    // The largest accepted `data` leaves the framing reserve inside the 1 MiB
+    // payload cap; one byte more makes the whole set invalid, so nothing of it
+    // can be applied.
+    let max_data = MAX_PAYLOAD_BYTES - MAX_PAYLOAD_OVERHEAD;
+
     let mut object = empty_object(oid(7, 5), ObjId::ROOT);
-    object.payload = plugin(vec![0; MAX_PAYLOAD_BYTES], 1);
+    object.payload = plugin(vec![0; max_data], 1);
     let cs = change_set(Origin::User, vec![Op::Add { object }]);
     assert_eq!(cs.validate(), Ok(()));
 
     let mut object = empty_object(oid(7, 6), ObjId::ROOT);
-    object.payload = plugin(vec![0; MAX_PAYLOAD_BYTES + 1], 1);
+    object.payload = plugin(vec![0; max_data + 1], 1);
     let cs = change_set(Origin::User, vec![Op::Add { object }]);
     assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
 

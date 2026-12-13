@@ -7,12 +7,12 @@ use proptest::prelude::*;
 use fastform_api::{
     ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, CborError, ChangeRef, ChangeSet, Color,
     DecodedDocument, DocumentHeader, DocumentId, EmbeddedPayload, FieldPatch, GroupPayload,
-    ImagePayload, InterfaceName, InterfaceRef, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord,
-    Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginPayload, PluginRef,
-    PluginTypeId, Precondition, PrefixVersion, Rect, ResourceBytes, ResourceId, Sample, SampleMode,
-    Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload, UnavailableReason,
-    decode_change_set, decode_container, decode_document, document_digest, encode_change_set,
-    encode_container, encode_document,
+    ImagePayload, InterfaceName, InterfaceRef, MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3,
+    MediaType, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch,
+    PluginId, PluginPayload, PluginRef, PluginTypeId, Precondition, PrefixVersion, Rect,
+    ResourceBytes, ResourceId, Sample, SampleMode, Sampling, StrokePayload, StrokeStyle, Tombstone,
+    TxId, UnavailablePayload, UnavailableReason, decode_change_set, decode_container,
+    decode_document, document_digest, encode_change_set, encode_container, encode_document,
 };
 
 fn actor(value: u64) -> ActorId {
@@ -586,6 +586,19 @@ fn plugin_payload_preserves_unknown_fields() {
     plugin.unknown = vec![(String::from("extra"), vec![0x18, 0x2a])];
     let document = document_with_payload(Payload::Plugin(plugin.clone()));
     let decoded = decode_document(&encode_document(&document).expect("encode")).expect("decode");
+    assert_eq!(decoded.objects[0].payload, Payload::Plugin(plugin));
+}
+
+#[test]
+fn plugin_payload_at_the_framing_budget_roundtrips() {
+    // The validators reserve `MAX_PAYLOAD_OVERHEAD` for the surrounding map,
+    // so this is the largest `data` they accept and the encoder can write.
+    let max_data = MAX_PAYLOAD_BYTES - MAX_PAYLOAD_OVERHEAD;
+    let mut plugin = plugin_payload();
+    plugin.data = vec![0x5a; max_data];
+    let document = document_with_payload(Payload::Plugin(plugin.clone()));
+    let bytes = encode_document(&document).expect("encode at the budget");
+    let decoded = decode_document(&bytes).expect("decode at the budget");
     assert_eq!(decoded.objects[0].payload, Payload::Plugin(plugin));
 }
 

@@ -60,7 +60,7 @@ embedded = { "kind": "embedded", "media_type": tstr, ? "provider": plugin-ref,
              ? "unknown": unknown-map }
 plugin = { "kind": "plugin", "type_id": plugin-type-id, "schema": uint,
            ? "provider": plugin-ref, "data": bstr,
-           ? "unknown": unknown-map }
+           ? "unknown": unknown-map }  ; whole payload <= 1 MiB
 plugin-type-id = { "plugin": tstr, "name": tstr }
 unavailable = { "kind": "unavailable", "original_type": tstr,
                 "original_bytes": bstr,
