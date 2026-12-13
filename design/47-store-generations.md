@@ -1,22 +1,24 @@
-# 47. Store, поколения и отказоустойчивость (M3) — v2
+# 47. Store, поколения и отказоустойчивость (M3) — v2.1
 
-Статус: **проект решения v2, 2026-12-13.** Реализуется в M3 (`design/43 §3`). Опирается на
+Статус: **проект решения v2.1, 2026-12-13.** Реализуется в M3 (`design/43 §3`). Опирается на
 `design/41 §3–5`, `design/42 §2`, `design/43` (M3, R3, R4, P4), `design/44 §7`,
 `design/45 §9, §11.2`. Здесь — только решения и точные формы; обоснование, уже записанное в
 `design/41`, не повторяется.
 
-v2 заменяет r1 после трёх независимых ревью. Изменена не косметика: граница крейта стала
-inputs-only (`store → api`), активация получила durable safe mode, журнал отката, repair
-указателя и Retry-token; подпись перестала быть самоссылочной; provenance выводится из
-источника; данные плагинов в M3 не удаляются вообще. Карта must-fix — Приложение A,
-отклонённые и отложенные пункты — Приложения B и C.
+v2.1 закрывает второй круг ревью: 52 must-fix v1 и 33 delta-пункта v2 (Приложение D).
+Изменена не косметика: граница крейта стала inputs-only (`store → api`), активация получила
+durable safe mode, журнал отката, repair указателя и Retry-token; подпись перестала быть
+самоссылочной; provenance выводится из источника; карантин применяется к rollback и trial
+recovery; cache miss отделён от broken; данные плагинов в M3 не удаляются вообще. Карта
+must-fix — Приложение A, delta — Приложение D, отклонённые и отложенные пункты —
+Приложения B и C.
 
 Соглашения: идентификаторы и имена файлов — английские, пояснения — русские. Время в UTC,
 RFC 3339 — только для отображения; все решения и грации хранятся в epoch-секундах
 (`*_unix: u64`). Все хеши — BLAKE3. `blake3:<64 lowercase hex>` — внешняя форма, 32 байта —
 внутренняя.
 
-## 0. Решения v2 и границы
+## 0. Решения v2.1 и границы
 
 ### 0.1 Что входит в M3 и что нет
 
@@ -94,9 +96,10 @@ Store касается периметра безопасности: он про�
 
 Store не копирует типы compose. Он определяет только свой входной словарь
 (`GenerationSpec`, `TargetSet`, `GenerationPlugin`, `LockSnapshot`); конверсия — адаптер хоста.
-Единственный общий словарь — `PluginId`/`PrefixVersion`, которые уже заморожены в
-`fastform-api` (`design/45 §2.3`). `Tier` из compose не переносится: store моделирует
-`source: SourceClass` (происхождение) и `tier_label: String` (только диагностика).
+Единственный общий словарь — замороженные `fastform-api` типы `PluginId`/`PrefixVersion`/
+`PluginRef`/`InterfaceName`/`InterfaceRef` (`design/45 §2.3`); своих двойников store не
+заводит. `Tier` из compose не переносится: store моделирует `source: SourceClass`
+(происхождение) и `tier_label: String` (только диагностика).
 
 Для проверки подписи и lock↔manifest store читает `plugin.toml` в приватное
 `BoundedManifest`-представление: только поля, которые он сверяет (`plugin.id/version/
@@ -139,7 +142,7 @@ pub struct GenerationPlugin {
     pub api_level: u32,
     pub artifact_hash: Hash,           // адрес сжатого файла, не identity активации
     pub tree_hash: Hash,               // identity активации; покрыт подписью
-    pub interfaces: Vec<InterfaceRef>, // name + version; версия входит в identity
+    pub interfaces: Vec<InterfaceRef>, // frozen api type: name + u16 min version
     pub capabilities: Vec<String>,     // канонический словарь §9.6
     pub dependencies: Vec<PluginRef>,  // точные id@version
     pub optional_dependencies: Vec<PluginRef>, // точные id@version, могут отсутствовать
@@ -148,11 +151,6 @@ pub struct GenerationPlugin {
 
 impl GenerationPlugin {
     pub fn bundled(&self) -> bool { matches!(self.source, SourceClass::Builtin) }
-}
-
-pub struct InterfaceRef {
-    pub name: InterfaceName,           // "namespace:name", без версии
-    pub version: PrefixVersion,        // из lock-формы "namespace:name@x.y.z"
 }
 
 pub struct LockSnapshot {
@@ -677,8 +675,8 @@ BLAKE3(TARGET_DOMAIN || canonical_cbor(sorted [
 `interfaces`, `capabilities` и `dependencies` — set-like: они сортируются канонически и в
 preimage, и при сравнении, поэтому перестановка элементов внутри массива не меняет
 `target_set_hash` (N4/B-v2). `SourceClass` в preimage — строка `builtin`/`local`/`file`/
-`channel`; `InterfaceRef` — `{name: tstr, version: tstr}`. Версия интерфейса — часть
-identity: `fastform:brush@1` и `fastform:brush@2` различаются.
+`channel`; `fastform_api::InterfaceRef` — `{name: tstr, version: uint}`. Версия интерфейса —
+часть identity: `fastform:brush@1` и `fastform:brush@2` различаются.
 
 `quarantine_hash = BLAKE3(QUARANTINE_DOMAIN || canonical_cbor(sorted [(id, version)]))` по
 всем записям `quarantine.json`, включая версии, которых нет в текущем target set. Это делает
@@ -1738,16 +1736,17 @@ pub struct GcError {
 
 ### 8.1a Грамматика адаптера хоста (N6/B-v2)
 
-Замороженные типы `fastform-api` не несут версий в `PluginRef`/`InterfaceName`, а lock
-`design/41 §3.2` пишет `id@x.y.z` и `namespace:name@v`. Адаптер хоста — единственное место,
-где строки lock превращаются в store-owned типы; грамматика фиксирована:
+Lock `design/41 §3.2` пишет `id@x.y.z` и `namespace:name@v`. Адаптер хоста — единственное
+место, где строки lock превращаются во входные типы store; грамматика фиксирована и не
+заводит двойников замороженных типов (R1/B-v3):
 
-- `id@version` → `PluginRef`/`PluginId` + `PrefixVersion`; `@` обязателен, иначе
-  `InvalidArgument`. `version` — только `[0-9]+(\.[0-9]+)*` (та же грамматика, что
+- `id@version` → `PluginId` + `PrefixVersion` (поле `PluginRef.version`); `@` обязателен,
+  иначе `InvalidArgument`. `version` — `[0-9]+(\.[0-9]+)*` (та же грамматика, что
   `PrefixVersion::new` в `fastform-api`).
-- `namespace:name@version` → `InterfaceRef { name: InterfaceName, version: PrefixVersion }`;
-  `InterfaceName` получает часть без `@version`. Отсутствие `@version` — `InvalidArgument`,
-  не «версия по умолчанию».
+- `namespace:name@v` → **`fastform_api::InterfaceRef`** `{ name: InterfaceName, version:
+  u16 }`; `InterfaceName` получает часть до последнего `@`, `v` — один `u16` (`@1` → 1),
+  как в `design/41 §3.2`. `@1.2.0` для интерфейса — `InvalidArgument`: версия интерфейса
+  не `PrefixVersion`. Своего `InterfaceRef` store не определяет.
 - Версия интерфейса **входит** в identity (`target_set_hash`, §3.4) и в сравнение с
   `plugin.toml` (§9.6); нормализации «снять версию» нет.
 - `capabilities` lock уже плоские строки; проекция `plugin.toml` в них — §9.6 и общий
@@ -2172,6 +2171,7 @@ fallback). Набор:
 `identity_comment_only_edit_reuses_current`, `tampered_snapshot_bytes_are_rejected`,
 `bundle_descriptor_tree_installs_and_activates`, `bundle_pin_mismatch_rejected`,
 `gc_grace_boundaries`, `gc_clock_back_no_early_delete`, `host_adapter_vectors`,
+`interface_ref_u16_grammar`, `interface_ref_prefix_version_rejected`,
 `safe_rel_path_vectors`, `capability_projection_vectors`,
 `disable_then_rollback_keeps_third_party_disabled`,
 `rollback_requires_release_for_quarantined_plugin`,
@@ -2445,7 +2445,7 @@ lock, собранный старым писателем, не покроет в
 гейта в M3 нет (§4.5). Человек проверяет: запускается ли `mise run store-kill9`, совпадают
 ли числа с порогом, не ослаблены ли гейты, приняты ли решения §12.3.
 
-## Приложение A. Карта must-fix трёх судов
+## Приложение A. Карта must-fix трёх судов (v1)
 
 52 пункта: A-MF1…A-MF12, B-#1…B-#15, C-MF-01…C-MF-25. Все подтверждённые Critical
 закрыты; принятые в v1 решения (truth/cache split, file pointers, two-phase activation,
@@ -2609,7 +2609,11 @@ reachability GC, явный crash-матрикс) сохранены, если �
 | B-N3 | closed | §3.4: byte-хеши вне identity; `identity_comment_only_edit_reuses_current`, `tampered_snapshot_bytes_are_rejected` |
 | B-N4 | closed | §1.2/§3.4: set-like сортировка; property-тест перестановок |
 | B-N5 | closed | §9.3/§9.6/§11: общие фикстуры `contracts/fixtures/store/*.tsv` |
-| B-N6 | closed | §8.1a: грамматика `id@v`, `ns:name@v`; `host_adapter.tsv` |
+| B-N6 | closed | §8.1a: грамматика `id@x.y.z` → `PrefixVersion`, `ns:name@v` → frozen `InterfaceRef{u16}`; `host_adapter.tsv` |
+| B-R1 | closed | §1.2/§8.1a: store не заводит свой `InterfaceRef`, использует `fastform_api::InterfaceRef` (`version: u16`) |
+| B-R2 | closed | заголовок/статус: v2.1, актуальный SHA фиксируется в отчёте пакета |
+| B-R3 | closed | §8.1a явно разделяет типы `id` и `interface` |
+| B-R4 | closed | документ самоидентифицируется как v2.1 |
 | B-N7 | closed | `KeepReason::Quarantined` удалён; тесты добавлены; §13 называет команды |
 
 ### D.3 Суд C (security/simplicity), v2
