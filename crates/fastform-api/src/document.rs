@@ -123,8 +123,78 @@ pub enum Payload {
     Group(GroupPayload),
     /// Embedded bytes such as a PDF or a 3D model.
     Embedded(EmbeddedPayload),
+    /// A plugin-defined object whose data the core does not interpret.
+    Plugin(PluginPayload),
     /// An object whose type or provider is unavailable.
     Unavailable(UnavailablePayload),
+}
+
+/// The longest plugin type name, in bytes.
+pub const MAX_PLUGIN_TYPE_NAME_LEN: usize = 64;
+
+/// A type defined by one plugin.
+///
+/// The core treats the pair as opaque identity: it never interprets the type,
+/// it only stores it and hands it back to a provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginTypeId {
+    /// The plugin that owns the type.
+    pub plugin: PluginId,
+    /// The type name inside the plugin; `[a-z0-9._-]`, 1..=64 bytes.
+    pub name: String,
+}
+
+impl PluginTypeId {
+    /// Parses a plugin type id, rejecting a name outside the grammar.
+    #[must_use]
+    pub fn new(plugin: PluginId, name: &str) -> Option<Self> {
+        if !is_valid_plugin_type_name(name) {
+            return None;
+        }
+        Some(Self {
+            plugin,
+            name: String::from(name),
+        })
+    }
+
+    /// Returns true when the stored name obeys the grammar.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        is_valid_plugin_type_name(&self.name)
+    }
+}
+
+/// True for the `[a-z0-9._-]` bytes allowed in a plugin type name.
+fn is_plugin_type_name_byte(byte: u8) -> bool {
+    byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+}
+
+/// Returns true when `name` is 1..=64 bytes over `[a-z0-9._-]`.
+pub(crate) fn is_valid_plugin_type_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= MAX_PLUGIN_TYPE_NAME_LEN
+        && bytes.iter().all(|&byte| is_plugin_type_name_byte(byte))
+}
+
+/// A plugin-defined object.
+///
+/// The core knows only the type, the provider and the opaque `data`; it never
+/// interprets the bytes. `provider = None`, or a provider that is not
+/// installed, leaves the object a [`Payload::Plugin`] with a placeholder
+/// state rather than losing it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginPayload {
+    /// The plugin-defined type.
+    pub type_id: PluginTypeId,
+    /// The plugin's data schema; at least `1`.
+    pub schema: u16,
+    /// Who renders and edits the object; `None` when unknown.
+    pub provider: Option<PluginRef>,
+    /// Opaque canonical `CBOR`; at most 1 MiB. The core never reads it.
+    pub data: Vec<u8>,
+    /// Unknown payload fields preserved across a read/write cycle.
+    pub unknown: Unknown,
 }
 
 /// A grouping marker: children come from `parent` and `pos`, not from here.

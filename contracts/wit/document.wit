@@ -179,6 +179,20 @@ interface document {
     schema-mismatch,
   }
 
+  record plugin-type-id {
+    plugin: plugin-id,
+    name: string,
+  }
+
+  /// A plugin-defined object; `data` is opaque canonical CBOR to the core.
+  record plugin-payload {
+    type-id: plugin-type-id,
+    schema: u16,
+    provider: option<plugin-ref>,
+    data: list<u8>,
+    unknown: unknown,
+  }
+
   record unavailable-payload {
     original-type: string,
     original-bytes: list<u8>,
@@ -191,6 +205,7 @@ interface document {
     image(image-payload),
     group(group-payload),
     embedded(embedded-payload),
+    plugin(plugin-payload),
     unavailable(unavailable-payload),
   }
 

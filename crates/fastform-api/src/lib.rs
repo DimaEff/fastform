@@ -93,8 +93,9 @@ pub use changeset::{
     Precondition,
 };
 pub use document::{
-    ActorRecord, DocumentHeader, EmbeddedPayload, GroupPayload, ImagePayload, ObjStamp,
-    ObjectRecord, Payload, StrokePayload, Tombstone, UnavailablePayload, UnavailableReason,
+    ActorRecord, DocumentHeader, EmbeddedPayload, GroupPayload, ImagePayload,
+    MAX_PLUGIN_TYPE_NAME_LEN, ObjStamp, ObjectRecord, Payload, PluginPayload, PluginTypeId,
+    StrokePayload, Tombstone, UnavailablePayload, UnavailableReason,
 };
 pub use docview::DocView;
 pub use error::ErrorCode;

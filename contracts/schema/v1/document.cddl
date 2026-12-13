@@ -43,7 +43,7 @@ object = {
 stamp = { "lamport": uint, "actor": uint }
 tombstone = { "id": bstr .size 16, "at": stamp }
 
-payload = stroke / image / group / embedded / unavailable
+payload = stroke / image / group / embedded / plugin / unavailable
 
 stroke = { "kind": "stroke", "brush": plugin-ref, "seed": uint,
            "samples": bstr, "style": stroke-style,
@@ -58,6 +58,10 @@ embedded = { "kind": "embedded", "media_type": tstr, ? "provider": plugin-ref,
              "resource": bstr .size 32, "natural": [2*2 uint],
              ? "poster": bstr .size 32, "settings": bstr,
              ? "unknown": unknown-map }
+plugin = { "kind": "plugin", "type_id": plugin-type-id, "schema": uint,
+           ? "provider": plugin-ref, "data": bstr,
+           ? "unknown": unknown-map }
+plugin-type-id = { "plugin": tstr, "name": tstr }
 unavailable = { "kind": "unavailable", "original_type": tstr,
                 "original_bytes": bstr,
                 "reason": "unknown-type" / "provider-missing" / "schema-mismatch",

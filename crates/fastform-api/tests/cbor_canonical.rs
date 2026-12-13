@@ -8,11 +8,11 @@ use fastform_api::{
     ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, CborError, ChangeRef, ChangeSet, Color,
     DecodedDocument, DocumentHeader, DocumentId, EmbeddedPayload, FieldPatch, GroupPayload,
     ImagePayload, InterfaceName, InterfaceRef, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord,
-    Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, Precondition,
-    PrefixVersion, Rect, ResourceBytes, ResourceId, Sample, SampleMode, Sampling, StrokePayload,
-    StrokeStyle, Tombstone, TxId, UnavailablePayload, UnavailableReason, decode_change_set,
-    decode_container, decode_document, document_digest, encode_change_set, encode_container,
-    encode_document,
+    Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginPayload, PluginRef,
+    PluginTypeId, Precondition, PrefixVersion, Rect, ResourceBytes, ResourceId, Sample, SampleMode,
+    Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload, UnavailableReason,
+    decode_change_set, decode_container, decode_document, document_digest, encode_change_set,
+    encode_container, encode_document,
 };
 
 fn actor(value: u64) -> ActorId {
@@ -531,6 +531,134 @@ fn unknown_payload_kind_becomes_unavailable() {
             0xa1, 0x64, b'k', b'i', b'n', b'd', 0x65, b'g', b'r', b'u', b'u', b'p'
         ]
     );
+}
+
+fn plugin_type(plugin: &str, name: &str) -> PluginTypeId {
+    PluginTypeId::new(
+        PluginId::new(plugin).expect("a reverse-DNS plugin id"),
+        name,
+    )
+    .expect("a valid plugin type name")
+}
+
+fn plugin_payload() -> PluginPayload {
+    PluginPayload {
+        type_id: plugin_type("com.example.widgets", "chart.bar-1"),
+        schema: 3,
+        provider: Some(plugin()),
+        data: vec![0xa1, 0x61, b'x', 0x01],
+        unknown: Vec::new(),
+    }
+}
+
+fn document_with_payload(payload: Payload) -> DecodedDocument {
+    let mut object = group_object(obj_id(1, 2), ObjId::ROOT, b"V");
+    object.payload = payload;
+    let mut document = empty_document();
+    document.objects = vec![object];
+    document
+}
+
+#[test]
+fn plugin_payload_roundtrips_with_provider() {
+    let payload = Payload::Plugin(plugin_payload());
+    let document = document_with_payload(payload.clone());
+    let decoded = decode_document(&encode_document(&document).expect("encode")).expect("decode");
+    assert_eq!(decoded.objects[0].payload, payload);
+}
+
+#[test]
+fn plugin_payload_roundtrips_without_provider() {
+    let mut plugin = plugin_payload();
+    plugin.provider = None;
+    let document = document_with_payload(Payload::Plugin(plugin.clone()));
+    let decoded = decode_document(&encode_document(&document).expect("encode")).expect("decode");
+    let Payload::Plugin(decoded) = &decoded.objects[0].payload else {
+        panic!("plugin payload must stay plugin");
+    };
+    assert_eq!(decoded.provider, None);
+    assert_eq!(decoded, &plugin);
+}
+
+#[test]
+fn plugin_payload_preserves_unknown_fields() {
+    let mut plugin = plugin_payload();
+    plugin.unknown = vec![(String::from("extra"), vec![0x18, 0x2a])];
+    let document = document_with_payload(Payload::Plugin(plugin.clone()));
+    let decoded = decode_document(&encode_document(&document).expect("encode")).expect("decode");
+    assert_eq!(decoded.objects[0].payload, Payload::Plugin(plugin));
+}
+
+#[test]
+fn plugin_payload_rejects_schema_zero() {
+    let mut plugin = plugin_payload();
+    plugin.schema = 0;
+    let document = document_with_payload(Payload::Plugin(plugin));
+    assert!(matches!(
+        encode_document(&document),
+        Err(CborError::Malformed)
+    ));
+}
+
+#[test]
+fn plugin_payload_rejects_a_bad_type_name() {
+    for name in ["", "Chart", "a b", &"a".repeat(65)] {
+        let plugin = PluginPayload {
+            type_id: PluginTypeId {
+                plugin: PluginId::new("com.example.widgets").expect("a reverse-DNS plugin id"),
+                name: String::from(name),
+            },
+            schema: 1,
+            provider: None,
+            data: Vec::new(),
+            unknown: Vec::new(),
+        };
+        assert!(
+            PluginTypeId::new(PluginId::new("com.example.widgets").expect("id"), name).is_none()
+        );
+        let document = document_with_payload(Payload::Plugin(plugin));
+        assert!(
+            matches!(encode_document(&document), Err(CborError::Malformed)),
+            "name {name:?} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn synthetic_unknown_kind_becomes_unavailable_with_original_bytes() {
+    let document = document_with_payload(Payload::Plugin(plugin_payload()));
+    let mut bytes = encode_document(&document).expect("encode");
+    let plugin_kind = [
+        0x64, b'k', b'i', b'n', b'd', 0x66, b'p', b'l', b'u', b'g', b'i', b'n',
+    ];
+    let position = find(&bytes, &plugin_kind).expect("plugin kind");
+    bytes[position + plugin_kind.len() - 1] = b'x';
+
+    // The payload map starts after the `"payload"` key and ends before the
+    // next object key, `"transform"`.
+    let payload_key = [0x67, b'p', b'a', b'y', b'l', b'o', b'a', b'd'];
+    let payload_start = find(&bytes, &payload_key).expect("payload key") + payload_key.len();
+    let transform_key = [0x69, b't', b'r', b'a', b'n', b's', b'f', b'o', b'r', b'm'];
+    let payload_end =
+        find(&bytes[payload_start..], &transform_key).expect("transform key") + payload_start;
+    let expected = bytes[payload_start..payload_end].to_vec();
+
+    let decoded = decode_document(&bytes).expect("decode");
+    let Payload::Unavailable(unavailable) = &decoded.objects[0].payload else {
+        panic!("unknown kind must become unavailable");
+    };
+    assert_eq!(unavailable.original_type, "plugix");
+    assert_eq!(unavailable.reason, UnavailableReason::UnknownType);
+    assert_eq!(unavailable.original_bytes, expected);
+    // The whole original map — type id, schema, provider and data — survived.
+    for marker in [
+        b"com.example.widgets".as_slice(),
+        b"chart.bar-1".as_slice(),
+        b"com.example.brush@1.2.3".as_slice(),
+        [0xa1, 0x61, b'x', 0x01].as_slice(),
+    ] {
+        assert!(find(&unavailable.original_bytes, marker).is_some());
+    }
 }
 
 #[test]

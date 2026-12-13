@@ -11,10 +11,10 @@ use fastform_api::{
     ChangeSet, CostHint, DocView, DocumentHeader, DocumentId, EmbeddedPayload, ErrorCode,
     FieldPatch, FrameStats, GeometryBuf, GroupPayload, ImagePayload, MAX_CHANGESET_BYTES,
     MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op,
-    OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, Precondition,
-    PrefixVersion, Rect, ResourceError, ResourceId, ResourceMeta, ResourceView, Sample, SampleMode,
-    Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload, UnavailableReason,
-    decode_change_set, encode_change_set,
+    OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginPayload, PluginRef,
+    PluginTypeId, Precondition, PrefixVersion, Rect, ResourceError, ResourceId, ResourceMeta,
+    ResourceView, Sample, SampleMode, Sampling, StrokePayload, StrokeStyle, Tombstone, TxId,
+    UnavailablePayload, UnavailableReason, decode_change_set, encode_change_set,
 };
 
 fn actor(value: u64) -> ActorId {
@@ -359,6 +359,53 @@ fn sample_and_unavailable_limits_are_enforced() {
     });
     let cs = change_set(Origin::User, vec![Op::Add { object }]);
     assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+}
+
+#[test]
+fn plugin_payload_data_limit_is_one_mib() {
+    let type_id = PluginTypeId::new(
+        PluginId::new("com.example.widgets").expect("a plugin id"),
+        "chart.bar-1",
+    )
+    .expect("a valid type name");
+    let plugin = |data: Vec<u8>, schema: u16| {
+        Payload::Plugin(PluginPayload {
+            type_id: type_id.clone(),
+            schema,
+            provider: None,
+            data,
+            unknown: Vec::new(),
+        })
+    };
+
+    let mut object = empty_object(oid(7, 5), ObjId::ROOT);
+    object.payload = plugin(vec![0; MAX_PAYLOAD_BYTES], 1);
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Ok(()));
+
+    let mut object = empty_object(oid(7, 6), ObjId::ROOT);
+    object.payload = plugin(vec![0; MAX_PAYLOAD_BYTES + 1], 1);
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+
+    let mut object = empty_object(oid(7, 7), ObjId::ROOT);
+    object.payload = plugin(Vec::new(), 0);
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Err(ErrorCode::Malformed));
+
+    let mut object = empty_object(oid(7, 8), ObjId::ROOT);
+    object.payload = Payload::Plugin(PluginPayload {
+        type_id: PluginTypeId {
+            plugin: PluginId::new("com.example.widgets").expect("a plugin id"),
+            name: String::from("Chart"),
+        },
+        schema: 1,
+        provider: None,
+        data: Vec::new(),
+        unknown: Vec::new(),
+    });
+    let cs = change_set(Origin::User, vec![Op::Add { object }]);
+    assert_eq!(cs.validate(), Err(ErrorCode::Malformed));
 }
 
 #[test]

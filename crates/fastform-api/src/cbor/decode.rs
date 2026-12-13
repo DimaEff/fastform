@@ -19,7 +19,8 @@ use crate::changeset::{
 };
 use crate::document::{
     ActorRecord, DocumentHeader, EmbeddedPayload, GroupPayload, ImagePayload, ObjStamp,
-    ObjectRecord, Payload, StrokePayload, Tombstone, UnavailablePayload, UnavailableReason,
+    ObjectRecord, Payload, PluginPayload, PluginTypeId, StrokePayload, Tombstone,
+    UnavailablePayload, UnavailableReason, is_valid_plugin_type_name,
 };
 use crate::error::ErrorCode;
 use crate::geometry::{Color, Sample, Sampling, StrokeStyle};
@@ -878,6 +879,12 @@ fn decode_payload(raw: &[u8]) -> Result<Payload, CborError> {
             }
             decode_embedded(&entries)
         }
+        "plugin" => {
+            if raw.len() > MAX_PAYLOAD_BYTES {
+                return Err(CborError::LimitExceeded);
+            }
+            decode_plugin(&entries)
+        }
         "unavailable" => decode_unavailable(&entries),
         _ => Ok(Payload::Unavailable(UnavailablePayload {
             original_type: String::from(kind),
@@ -996,6 +1003,50 @@ fn decode_embedded(entries: &[(&str, &[u8])]) -> Result<Payload, CborError> {
         natural,
         poster,
         settings: settings.to_vec(),
+        unknown,
+    }))
+}
+
+/// Decodes a plugin payload.
+///
+/// The `type_id` map is closed: an unknown key there is malformed rather than
+/// silently dropped. A missing `provider` decodes to `None`.
+fn decode_plugin(fields: &[(&str, &[u8])]) -> Result<Payload, CborError> {
+    let type_id_entries = with_value(entry(fields, "type_id")?, entries)?;
+    for (key, _) in &type_id_entries {
+        if *key != "plugin" && *key != "name" {
+            return Err(CborError::Malformed);
+        }
+    }
+    let plugin = with_value(entry(&type_id_entries, "plugin")?, Reader::text)?;
+    let name = with_value(entry(&type_id_entries, "name")?, Reader::text)?;
+    if !is_valid_plugin_type_name(name) {
+        return Err(CborError::Malformed);
+    }
+    let schema = with_value(entry(fields, "schema")?, read_u16)?;
+    if schema == 0 {
+        return Err(CborError::Malformed);
+    }
+    let provider = fields
+        .iter()
+        .find(|(key, _)| *key == "provider")
+        .map(|(_, raw)| with_value(raw, Reader::text))
+        .transpose()?
+        .map(parse_plugin_ref)
+        .transpose()?;
+    let data = with_value(entry(fields, "data")?, Reader::bytes)?;
+    if data.len() > MAX_PAYLOAD_BYTES {
+        return Err(CborError::LimitExceeded);
+    }
+    let unknown = unknown_from_entries(fields, &["kind", "type_id", "schema", "provider", "data"])?;
+    Ok(Payload::Plugin(PluginPayload {
+        type_id: PluginTypeId {
+            plugin: PluginId::new(plugin).ok_or(CborError::Malformed)?,
+            name: String::from(name),
+        },
+        schema,
+        provider,
+        data: data.to_vec(),
         unknown,
     }))
 }

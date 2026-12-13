@@ -16,7 +16,8 @@ use crate::Unknown;
 use crate::changeset::{Base, ChangeRef, ChangeSet, Op, Origin, Precondition};
 use crate::document::{
     ActorRecord, DocumentHeader, EmbeddedPayload, GroupPayload, ImagePayload, ObjStamp,
-    ObjectRecord, Payload, StrokePayload, Tombstone, UnavailablePayload, UnavailableReason,
+    ObjectRecord, Payload, PluginPayload, StrokePayload, Tombstone, UnavailablePayload,
+    UnavailableReason,
 };
 use crate::geometry::{Sample, Sampling, StrokeStyle};
 use crate::id::{ObjId, TxId};
@@ -624,6 +625,7 @@ fn write_payload(writer: &mut Writer, payload: &Payload) -> Result<(), CborError
         Payload::Image(image) => write_image(&mut map, image)?,
         Payload::Group(group) => write_group(&mut map, group)?,
         Payload::Embedded(embedded) => write_embedded(&mut map, embedded)?,
+        Payload::Plugin(plugin) => write_plugin(&mut map, plugin)?,
         Payload::Unavailable(unavailable) => write_unavailable(&mut map, unavailable)?,
     }
     let bytes = map.into_bytes()?;
@@ -734,6 +736,50 @@ fn write_embedded(map: &mut MapBuilder, embedded: &EmbeddedPayload) -> Result<()
         Ok(())
     })?;
     map.put_unknown(&embedded.unknown)
+}
+
+/// Writes a plugin payload.
+///
+/// `data` stays opaque: the core only checks its size and splices nothing
+/// into it. A missing `provider` is simply absent from the map.
+fn write_plugin(map: &mut MapBuilder, plugin: &PluginPayload) -> Result<(), CborError> {
+    if plugin.schema == 0 || !plugin.type_id.is_valid() {
+        return Err(CborError::Malformed);
+    }
+    if plugin.data.len() > MAX_PAYLOAD_BYTES {
+        return Err(CborError::LimitExceeded);
+    }
+    map.put("kind", |writer| {
+        writer.text("plugin");
+        Ok(())
+    })?;
+    map.put("type_id", |writer| {
+        let mut type_map = MapBuilder::new();
+        type_map.put("plugin", |writer| {
+            writer.text(plugin.type_id.plugin.as_str());
+            Ok(())
+        })?;
+        type_map.put("name", |writer| {
+            writer.text(&plugin.type_id.name);
+            Ok(())
+        })?;
+        type_map.finish(writer)
+    })?;
+    map.put("schema", |writer| {
+        writer.uint(u64::from(plugin.schema));
+        Ok(())
+    })?;
+    if let Some(provider) = &plugin.provider {
+        map.put("provider", |writer| {
+            writer.text(&plugin_ref_string(provider));
+            Ok(())
+        })?;
+    }
+    map.put("data", |writer| {
+        writer.bytes(&plugin.data);
+        Ok(())
+    })?;
+    map.put_unknown(&plugin.unknown)
 }
 
 /// Writes an unavailable payload.

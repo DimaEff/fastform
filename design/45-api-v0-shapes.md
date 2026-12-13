@@ -322,6 +322,7 @@ pub enum Payload {
     Image(ImagePayload),
     Group(GroupPayload),         // маркер: дети задаются деревом
     Embedded(EmbeddedPayload),   // PDF, 3D, будущие вложенные документы
+    Plugin(PluginPayload),       // тип и данные плагина; ядро их не читает
     Unavailable(UnavailablePayload), // I19: тип неизвестен или провайдер недоступен
 }
 ```
@@ -356,6 +357,19 @@ pub struct EmbeddedPayload {
     pub natural: [u32; 2],           // логический размер для начального placement
     pub poster: Option<ResourceId>,  // сохранённое превью для «провайдера нет»
     pub settings: Vec<u8>,           // ≤ 4 КиБ, synced, opaque; схема у плагина
+    pub unknown: Unknown,
+}
+
+pub struct PluginTypeId {
+    pub plugin: PluginId,
+    pub name: String,            // [a-z0-9._-], 1..=64
+}
+
+pub struct PluginPayload {
+    pub type_id: PluginTypeId,
+    pub schema: u16,             // >= 1
+    pub provider: Option<PluginRef>, // кто рендерит/редактирует; None = неизвестен
+    pub data: Vec<u8>,           // непрозрачный canonical CBOR; <= 1 МиБ
     pub unknown: Unknown,
 }
 
@@ -417,6 +431,18 @@ pub struct ResourceMeta {
   документа без плагина недопустима; объект остаётся в дереве и экспорте.
 - `original_bytes` — канонический CBOR payload. Границы: ≤ 1 МиБ на объект;
   больше — `LimitExceeded` при сохранении, а не тихая потеря.
+- **`PluginPayload` — расширение до подписи.** Плагин может объявить свой
+  тип объекта, не добавляя варианта в ядро. Ядро знает только `type_id`,
+  общие `bounds`/`transform`, `provider` и непрозрачный `data`; `data` оно
+  не интерпретирует. `schema >= 1` и `type_id.name` из `[a-z0-9._-]`,
+  1..=64 байт; `data` ≤ 1 МиБ. `provider = None` или отсутствующий плагин
+  оставляет объект `Plugin` с placeholder-состоянием, а не теряет его.
+- **Операции не меняются.** Плагинный объект создаётся и правится теми же
+  `Add`/`Remove`/`Modify`/`Move`/`Ext`; новых видов `Op` нет. Слияние
+  коллаборации — на уровне объекта: `data` непрозрачен, поэтому
+  плагин-специфичное слияние идёт через `ext` или собственную схему плагина.
+- Старый хост, не знающий `"kind": "plugin"`, сохраняет payload целиком как
+  `Unavailable` с `original_bytes` (штатный путь неизвестного `kind`).
 
 `MediaType` — обёртка над строкой с валидацией `type/subtype`; известные
 значения не перечисляются enum'ом, иначе новый формат требует новой версии
@@ -829,7 +855,7 @@ object = {
   ? "unknown": { * tstr => any }
 }
 
-payload = stroke / image / group / embedded / unavailable
+payload = stroke / image / group / embedded / plugin / unavailable
 ; дискриминатор payload — "kind"; у enum-значений внутри (origin,
 ; precondition, payload-patch) — "k". Это правило, а не вкусовщина:
 ; payload читается по "kind" до выбора варианта.
@@ -847,6 +873,10 @@ embedded = { "kind": "embedded", "media_type": tstr, ? "provider": plugin-ref,
              "resource": bstr .size 32, "natural": [2*2 uint],
              ? "poster": bstr .size 32, "settings": bstr,
              ? "unknown": unknown-map }  ; settings <= 4 KiB
+plugin = { "kind": "plugin", "type_id": plugin-type-id, "schema": uint,
+           ? "provider": plugin-ref, "data": bstr,
+           ? "unknown": unknown-map }  ; schema >= 1, data <= 1 MiB
+plugin-type-id = { "plugin": tstr, "name": tstr }  ; name: [a-z0-9._-], 1..=64
 unknown-map = { * tstr => any }
 unavailable = { "kind": "unavailable", "original_type": tstr,
                 "original_bytes": bstr,
@@ -908,7 +938,13 @@ payload-patch = { "k": "stroke-samples", "mode": "append"/"replace",
 - `produced_by`/`requires` — множества: писатель сортирует и удаляет
   дубликаты, читатель проверяет сортировку.
 - Неизвестный `kind` payload → `unavailable` с `original_bytes`, равными
-  закодированному payload; объект не теряется.
+  закодированному payload; объект не теряется. Это же правило покрывает
+  `"kind": "plugin"` в старом хосте: payload сохраняется целиком, включая
+  `type_id`, `schema`, `provider` и `data`.
+- `plugin.data` — непрозрачный для ядра canonical CBOR ≤ 1 МиБ; `type_id`
+  и `provider` — обычные `plugin-ref`/`PluginId`. Ядро проверяет только
+  грамматику `type_id.name`, `schema >= 1` и размер `data`, но не читает
+  `data`. `provider` отсутствует или `None` — объект остаётся `Plugin`.
 - `unavailable.original_bytes` > 1 МиБ: документ открывается, сохранение
   отказывает `LimitExceeded`; усечения нет.
 - Значения: объект ≤ 1 МиБ payload, объектов ≤ 1 000 000, один ресурс
@@ -1151,6 +1187,11 @@ pub enum Cap {
 - Понижение `api_level` запрещено; `min_host` проверяется до инстанцирования.
 - `data_schema` не влияет на открытие документа: объект с чужой схемой
   читается как `Unavailable`, а не теряется.
+- `Payload::Plugin` — pre-signature расширение C5: новый `kind` не меняет
+  `ChangeSet`/`Op`, `data` остаётся непрозрачным, а хост без этого варианта
+  сохраняет его как `Unavailable`. Поэтому добавление не требует
+  `format_version` bump; несовместимое изменение `data` — забота схемы
+  плагина, а не ядра.
 
 Внутренний формат `test-manifest` (C11) меняется в M1: запись получает
 `red_status = "commit" | "not-applicable"`. Контрактный тест формы не может

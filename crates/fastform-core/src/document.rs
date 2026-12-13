@@ -760,6 +760,14 @@ fn validate_record_payload(payload: &Payload) -> Result<(), ApplyError> {
                 return Err(ApplyError::LimitExceeded { limit: "payload" });
             }
         }
+        Payload::Plugin(plugin) => {
+            if plugin.schema == 0 || !plugin.type_id.is_valid() {
+                return Err(ApplyError::Malformed);
+            }
+            if plugin.data.len() > MAX_PAYLOAD_BYTES {
+                return Err(ApplyError::LimitExceeded { limit: "payload" });
+            }
+        }
         Payload::Unavailable(unavailable) => {
             if unavailable.original_bytes.len() > MAX_PAYLOAD_BYTES {
                 return Err(ApplyError::LimitExceeded { limit: "payload" });

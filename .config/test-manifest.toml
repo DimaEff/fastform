@@ -2,7 +2,7 @@ version = 1
 
 [[test]]
 path = "crates/fastform-api/src/cbor/decode.rs"
-sha256 = "e60bfce401538738d261b53eeecf268facc5dd262dee15611c17c5dbe5debab7"
+sha256 = "865975d1f0c763ec483b6900d8429d17c56381fd2adc41727248ac7d1a20848c"
 kind = "unit"
 invariant = "decode"
 red_commit = ""
@@ -11,7 +11,7 @@ reason = "greenfield: M1 cbor"
 
 [[test]]
 path = "crates/fastform-api/src/cbor/encode.rs"
-sha256 = "e09d77c0beac6830cfc589455588943f701a70bfca6bd07bb62323f7239727fb"
+sha256 = "8c08faa0ffa3f06b112de785999693e4e8723bf01678e0aaab0095cbe69467cd"
 kind = "unit"
 invariant = "encode"
 red_commit = ""
@@ -56,7 +56,7 @@ reason = "greenfield: M1 api scalars"
 
 [[test]]
 path = "crates/fastform-api/tests/cbor_canonical.rs"
-sha256 = "39d5ff6eba8bd5a36c8186701ed5547ca85b37af0fabe52a11670e891cb09302"
+sha256 = "7197f777943d6ba1f24d62503368a4d50ebf213cb9469af3babd3a2c363ebcdb"
 kind = "integration"
 invariant = "cbor_canonical"
 red_commit = ""
@@ -65,7 +65,7 @@ reason = "greenfield: M1 cbor"
 
 [[test]]
 path = "crates/fastform-api/tests/change_set_contract.rs"
-sha256 = "c7c79aa4e3d57d3ad0babea5d2b080052aefc94152970a7fbf8f9f6194d940d8"
+sha256 = "ee7cabf25867411a5b012248595379fca6cd84c9a89917ae464f90ed09da8f34"
 kind = "integration"
 invariant = "change_set_contract"
 red_commit = ""

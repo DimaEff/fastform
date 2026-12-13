@@ -357,6 +357,15 @@ fn validate_payload(payload: &Payload) -> Result<(), ErrorCode> {
             Ok(())
         }
         Payload::Embedded(embedded) => validate_opaque(&embedded.settings),
+        Payload::Plugin(plugin) => {
+            if plugin.schema == 0 || !plugin.type_id.is_valid() {
+                return Err(ErrorCode::Malformed);
+            }
+            if plugin.data.len() > MAX_PAYLOAD_BYTES {
+                return Err(ErrorCode::LimitExceeded);
+            }
+            Ok(())
+        }
         Payload::Unavailable(unavailable) => {
             if unavailable.original_bytes.len() > MAX_PAYLOAD_BYTES {
                 Err(ErrorCode::LimitExceeded)
