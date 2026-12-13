@@ -355,6 +355,7 @@ pub enum StoreError {
     TierMismatch { id: String, claimed: String, source: &'static str },
     SourceNotAllowed { source: &'static str },
     ManifestMismatch { field: &'static str },
+    RollbackPlanStale,
     DuplicateTreeIdentity { id: String, version: String },
     GenerationExhausted,
     FormatTooNew { file: &'static str, version: u32 },
@@ -384,7 +385,7 @@ impl StoreError {
 | `Unsupported` | `Unsupported` |
 | `FormatTooNew` | `FormatTooNew` |
 | `LimitExceeded`, `GenerationExhausted` | `LimitExceeded` |
-| `AlreadyOpen`, `BrokenGeneration`, `ManifestMismatch`, `DuplicateTreeIdentity`, `ConfirmationRequired`, `SafeModeRequired` | `Conflict` |
+| `AlreadyOpen`, `BrokenGeneration`, `ManifestMismatch`, `RollbackPlanStale`, `DuplicateTreeIdentity`, `ConfirmationRequired`, `SafeModeRequired` | `Conflict` |
 | `InvalidArgument`, `PathEscape`, `DiagnosticsRefused` | `InvalidArgument` |
 | `GenerationNotFound`, `NoUsableGeneration`, `ArtifactUnavailable` | `NotFound` |
 | `SignatureInvalid`, `UnknownSigningKey`, `TierMismatch`, `SourceNotAllowed` | `Denied` |
@@ -880,10 +881,10 @@ boot(options, input):
             битое -> пометить broken durable, снять trial durable,
                      RecoveryKind::BrokenGeneration;
                      last_good валиден:
-                       если effective-set(last_good) под текущий quarantine
-                         отличается от его manifest -> durable
-                         SafeMode(QuarantineConflict), НЕ возвращать Normal{last_good}
-                         (F3/adversary);
+                       если required-набор effective-set(last_good) под текущий
+                         quarantine меняется -> durable SafeMode(QuarantineConflict),
+                         НЕ возвращать Normal{last_good} (F3/adversary); optional
+                         quarantined-плагины исключаются со skipped/Warning, не конфликт;
                        иначе durable repair current=last_good,
                          durable boot.json.last_good=last_good, Normal{last_good};
                      иначе -> durable SafeMode(NoUsableGeneration).
@@ -926,8 +927,9 @@ boot(options, input):
                      артефакта нет/не совпал:
                        required=true -> fallback:
                           last_good структурно валиден:
-                            если effective-set(last_good) под текущий quarantine
-                              отличается -> durable SafeMode(QuarantineConflict);
+                            если required-набор effective-set(last_good) под текущий
+                              quarantine меняется -> durable SafeMode(QuarantineConflict);
+                              optional quarantined-плагины -> skipped/Warning, не конфликт;
                             иначе durable repair current=last_good,
                               RecoveryKind::ArtifactFallback, Normal{last_good};
                           иначе -> durable SafeMode(ArtifactUnavailable);
@@ -1529,7 +1531,7 @@ pub struct DowngradedPlugin {
 «disable all third-party → rollback возвращает всё обратно» (C-N1).
 
 `rollback(plan, confirmed)`: если `plan.quarantine_hash != quarantine_hash(current)` →
-`Conflict` (план устарел, нужен новый `rollback_plan`; F6/adversary). Если
+`RollbackPlanStale` (план устарел, нужен новый `rollback_plan`; F6/adversary). Если
 `requires_confirmation && !confirmed` → `ConfirmationRequired`. `confirmed=true` — явное
 согласие ровно с перечисленным планом: store пересчитывает `quarantine_after` из **текущего**
 quarantine и `re_enabled`, пишет его в журнал; снимаются только записи `re_enabled`,
@@ -1620,24 +1622,28 @@ recovery. Списки ограничены 4096 записями, журнал 
 
 `boot` потребляет журнал на шаге 3, **до** safe-mode latch и trial:
 
-- `rollback` и `phase != done`: заново применить оба снимка из `generations/<to>/`
-  (идемпотентно), проверить byte-hash, **записать `quarantine_after` из журнала**
-  (atomic, hash-check; фаза `quarantine_restored`), затем durable swap `current=to`,
-  durable `trial{Rollback{to}}` (если ещё нет), затем продолжить обычный trial recovery.
-  Никогда не возникает «новый config + старый lock»/`LockStale`: оба снимка из одного
-  поколения, и карантин применяется до активации. Journal recovery — явное действие,
-  поэтому снимает safe-mode record, но только по завершении записанного действия и только
-  если rollback не требует ещё одного подтверждения; это исключение из инварианта
-  §10.4.8 не ослабляет sticky-latch для boot-путей без журнала (H1/A-v3).
+- **Сначала committed-shortcut, до любого replay:** `phase == done`; или
+  `last_good == to` **и** trial снят **и** живые `config.toml`/`lock.toml` байт-в-байт
+  равны снимкам `to` — тогда удалить журнал и продолжить Normal. Одного
+  `last_good == to` недостаточно — иначе журнал незакоммиченного отката может быть
+  удалён. Shortcut должен проверяться **первым**, иначе kill после commit-записи
+  `last_good`, но до удаления журнала, заново создаст trial из `phase=trial_written`
+  (F14/A-v4).
+- `rollback` и `phase != done` (после shortcut): заново применить оба снимка из
+  `generations/<to>/` (идемпотентно), проверить byte-hash, **записать
+  `quarantine_after` из журнала** (atomic, hash-check; фаза `quarantine_restored`), затем
+  durable swap `current=to`, durable `trial{Rollback{to}}` (если ещё нет), затем
+  продолжить обычный trial recovery. Никогда не возникает «новый config + старый
+  lock»/`LockStale`: оба снимка из одного поколения, и карантин применяется до активации.
+  Journal recovery — явное действие, поэтому снимает safe-mode record, но только по
+  завершении записанного действия и только если rollback не требует ещё одного
+  подтверждения; это исключение из инварианта §10.4.8 не ослабляет sticky-latch для
+  boot-путей без журнала (H1/A-v3).
 - `quarantine`/`release`/`disable_third_party` и `phase != done`: записать
   `quarantine_after` из журнала (не пересчитывать заново и не начинать с пустой карты),
   применить `trial_cancelled`/`current=last_good` для `quarantine`, снять trial, снять safe
   mode, `phase=done`. Если `quarantine_after` отсутствует/невалиден —
   `SafeMode(CorruptJournal)`, файл не трогать.
-- `phase == done`; или `last_good == to` **и** trial снят **и** живые
-  `config.toml`/`lock.toml` байт-в-байт равны снимкам `to`: удалить журнал, продолжить
-  Normal. Одного `last_good == to` недостаточно — иначе журнал незакоммиченного отката
-  может быть удалён (F14/adversary).
 - битый журнал: `SafeMode(CorruptJournal)`, файлы не трогать. Это лучше, чем угадать
   намерение и перезаписать конфиг.
 
@@ -1651,6 +1657,12 @@ C-MF-14).
 он прочитает смешанную пару убитого отката. `open_for_report` журнал не потребляет и
 ничего не пишет; отчёт честно показывает `RecoveryKind::JournalCompleted`/warning.
 `boot` повторно проверяет отсутствие журнала как assertion.
+
+Corrupt journal (A-v4): `open` **не трогает** нечитаемый файл, не пытается угадать фазу и
+возвращает `Ok(Store)` с флагом `journal_corrupt`; контракт хоста — не строить активацию
+из смешанной пары, а вызвать `boot`, который на шаге 3 вернёт `SafeMode(CorruptJournal)`.
+`open` не может вернуть `BootReport`, поэтому safe mode здесь — ответственность `boot`,
+а не `open`. Флаг виден в `BootReport.warnings`.
 
 ### 6.4 Данные
 
