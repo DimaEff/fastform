@@ -52,9 +52,12 @@ struct AdapterRow {
     error: String,
 }
 
-fn adapter_rows() -> Vec<AdapterRow> {
-    let path = workspace_root().join("contracts/fixtures/store/host_adapter.tsv");
-    let text = std::fs::read_to_string(&path).expect("host adapter fixture");
+/// Number of vectors the shared grammar pins. Deleting a row is a contract
+/// change, not a silent reduction of coverage.
+const ADAPTER_VECTORS: usize = 19;
+
+fn adapter_rows(path: &Path) -> Vec<AdapterRow> {
+    let text = std::fs::read_to_string(path).expect("host adapter fixture");
     let mut rows = Vec::new();
     for line in text.lines() {
         if line.trim().is_empty() || line.starts_with('#') {
@@ -65,6 +68,7 @@ fn adapter_rows() -> Vec<AdapterRow> {
         let kind = columns.next().expect("kind column").to_owned();
         let input = columns.next().expect("input column").to_owned();
         let expected = columns.next().expect("expected column").to_owned();
+        // The fifth column is optional; a success row may omit it entirely.
         let error = columns.next().unwrap_or("").to_owned();
         assert!(columns.next().is_none(), "{name}: extra column");
         rows.push(AdapterRow {
@@ -75,7 +79,7 @@ fn adapter_rows() -> Vec<AdapterRow> {
             error,
         });
     }
-    assert!(!rows.is_empty(), "fixture has no vectors");
+    assert_eq!(rows.len(), ADAPTER_VECTORS, "fixture vector count");
     rows
 }
 
@@ -93,12 +97,12 @@ fn host_adapter_vectors() {
 fn build_spec_from_fixture(relative: &str) -> GenerationSpec {
     let path = workspace_root().join(relative);
     assert!(path.is_file(), "{} is missing", path.display());
-    check_adapter_vectors();
+    check_adapter_vectors(&path);
     spec_from_lock(&Lock::fixture())
 }
 
-fn check_adapter_vectors() {
-    for row in adapter_rows() {
+fn check_adapter_vectors(path: &Path) {
+    for row in adapter_rows(path) {
         match row.kind.as_str() {
             "plugin" => check_plugin_row(&row),
             "interface" => check_interface_row(&row),
@@ -149,6 +153,16 @@ fn check_interface_row(row: &AdapterRow) {
     }
 }
 
+/// Opaque lock token for the host stand-in.
+///
+/// M3 has no lock writer (`design/47 §8.5`), so no component computes the
+/// §8.4 semantic `lock_hash` yet. This byte hash of the canonical lock TOML is
+/// explicitly not that hash: it only makes two snapshots distinct for the
+/// target-set adapter, which never boots the fixture lock.
+fn opaque_lock_hash(lock_toml: &str) -> Hash {
+    bytes_hash(lock_toml.as_bytes())
+}
+
 /// The host side of §8.1: lock packages become `GenerationPlugin`s, the
 /// target set is topologically ordered, and only exact references get in.
 fn spec_from_lock(lock: &Lock) -> GenerationSpec {
@@ -161,7 +175,7 @@ fn spec_from_lock(lock: &Lock) -> GenerationSpec {
     GenerationSpec {
         host_api: 1,
         config_hash: lock.config_hash.parse().expect("lock fixture config hash"),
-        lock_hash: bytes_hash(lock_toml.as_bytes()),
+        lock_hash: opaque_lock_hash(&lock_toml),
         reason: Reason::Boot,
         target,
         snapshot: LockSnapshot {

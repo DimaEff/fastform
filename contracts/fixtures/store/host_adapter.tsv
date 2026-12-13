@@ -6,13 +6,14 @@
 # is the contract both the conformance adapter and any host implementation
 # must satisfy.
 #
-# Five tab-separated columns:
+# Four required tab-separated columns plus an optional fifth:
 #   name      fixture row name
 #   kind      `plugin` or `interface`
 #   input     the lock-file spelling
 #   expected  on success: `id|major|minor|patch` for a plugin,
 #             `name|version` for an interface; empty on error
-#   error     empty on success, otherwise `invalid_argument`
+#   error     optional; absent or empty on success, otherwise
+#             `invalid_argument`
 #
 # A plugin version is exactly three canonical decimal components in `u16`
 # range; an interface version is exactly one `u16`. `@1.2.0` is never a valid

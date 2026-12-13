@@ -46,8 +46,15 @@ enum HostError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HostSpec {
     config_hash: String,
-    lock_hash: String,
+    /// Opaque lock identity of the stand-in host, not the §8.4 semantic hash
+    /// (there is no lock writer in M3, `design/47 §8.5`).
+    lock_token: String,
     plugins: usize,
+}
+
+fn lock_token(lock: &Lock) -> String {
+    let text = lock.to_toml().expect("lock serializes");
+    format!("blake3:{}", blake3::hash(text.as_bytes()).to_hex())
 }
 
 /// A fixture host: real config/lock types, a real lock file, and a recorded
@@ -91,7 +98,7 @@ impl Pipeline {
         self.spec_built.set(true);
         Ok(HostSpec {
             config_hash: config_hash_string(&self.resolved),
-            lock_hash: self.lock.config_hash.clone(),
+            lock_token: lock_token(&self.lock),
             plugins: self.resolved.plugins.len(),
         })
     }
@@ -124,7 +131,7 @@ impl Pipeline {
     fn spec_built(&self) -> Option<HostSpec> {
         self.spec_built.get().then(|| HostSpec {
             config_hash: config_hash_string(&self.resolved),
-            lock_hash: self.lock.config_hash.clone(),
+            lock_token: lock_token(&self.lock),
             plugins: self.resolved.plugins.len(),
         })
     }
@@ -179,6 +186,17 @@ fn stale_lock_without_frozen_reports_lock_stale() {
         Err(HostError::LockStale { .. })
     ));
     assert!(!pipeline.boot_reached_store());
+    assert!(pipeline.spec_built().is_none());
+}
+
+#[test]
+fn frozen_with_matching_lock_boots() {
+    let pipeline = fixture_pipeline();
+    let spec = pipeline.boot(frozen()).expect("frozen boot");
+    assert!(pipeline.boot_reached_store());
+    assert_eq!(pipeline.spec_built(), Some(spec.clone()));
+    assert_eq!(spec.config_hash, config_hash_string(&pipeline.resolved));
+    assert_ne!(spec.lock_token, "");
 }
 
 #[test]

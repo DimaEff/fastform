@@ -119,7 +119,7 @@ reason = "greenfield: M1 api scalars"
 
 [[test]]
 path = "crates/fastform-compose/tests/host_pipeline.rs"
-sha256 = "e560e049d5de843667d70d4888c858ab46ca0ada175f5695b1fb29ad79b7246c"
+sha256 = "f426b50bcf7d9546d80658f7729d9e9e094c33c77afb040935d5a86801b71501"
 kind = "integration"
 invariant = "host_pipeline"
 red_commit = ""
@@ -155,7 +155,7 @@ reason = "tooling: conformance harness"
 
 [[test]]
 path = "crates/fastform-conformance/tests/host_adapter.rs"
-sha256 = "bd1d062007ea87070edd4cf5ed83cde4bf2669d42175b2c185a4e3b41db60851"
+sha256 = "f8fb9c6ffc43f1119cb4b521c194e4a4be45accbda40d52689c1a5fe8fcf9fee"
 kind = "integration"
 invariant = "host_adapter"
 red_commit = ""

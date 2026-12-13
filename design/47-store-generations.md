@@ -1983,9 +1983,12 @@ Lock `design/41 §3.2` пишет `id@x.y.z` и `namespace:name@v`. Адапте
   golden (N5/B-v2).
 
 Векторы конверсии лежат в `contracts/fixtures/store/host_adapter.tsv` (входная строка →
-`TargetSet`-поле или ошибка); тест `host_adapter_vectors` в `crates/fastform-store/tests/`
-читает файл и обязан пройти вместе с compose-стороной. Неизвестный синтаксис — ошибка
-адаптера до `install_artifact`, не молчаливый пропуск.
+`TargetSet`-поле или ошибка); тест `host_adapter_vectors` в
+`crates/fastform-conformance/tests/host_adapter.rs` читает файл и обязан пройти вместе с
+compose-стороной. Conformance — dev-only хост-адаптер: store-грамматика (`parse_plugin_ref` /
+`parse_interface_ref`) живёт в store, а чтение lock/compose — нет, поэтому тест не даёт ребра
+`store → compose`. Неизвестный синтаксис — ошибка адаптера до `install_artifact`, не
+молчаливый пропуск.
 
 ### 8.2 Пресеты
 
