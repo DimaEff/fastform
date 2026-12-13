@@ -434,7 +434,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/src/failpoint.rs"
-sha256 = "09e40b38bae67d79a6dd0a8f30e9523755a062be0ccc4cd84c969bdabc1bfead"
+sha256 = "e9a099b2d50a0179c72a678fa7748259027bf2f1d6b957cdbba01bb2f8c1178a"
 kind = "unit"
 invariant = "failpoint"
 red_commit = ""
@@ -569,7 +569,7 @@ reason = "greenfield: M3 store tree and archive"
 
 [[test]]
 path = "crates/fastform-store/tests/boot.rs"
-sha256 = "a4de5f759a3b6011c8b32b75a8e5998207414282e21dd700dc186dd68cbd9035"
+sha256 = "b975a76369971a138c65197a0246ed49881fec08e5981d7fa94e6df6a6626c6d"
 kind = "integration"
 invariant = "boot"
 red_commit = ""

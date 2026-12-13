@@ -73,6 +73,13 @@ pub(crate) enum FailPoint {
     AfterQuarantineDecisionWrite,
 }
 
+#[cfg_attr(
+    not(any(test, feature = "crash-harness")),
+    allow(
+        dead_code,
+        reason = "names and the full list are consumed only by the crash harness"
+    )
+)]
 impl FailPoint {
     /// Every declared point, in `design/47 §10.3` order.
     pub(crate) const ALL: [Self; 30] = [
@@ -184,6 +191,10 @@ mod counters {
     }
 
     /// Clears the counter, so the next hit counts as the first.
+    #[cfg_attr(
+        not(feature = "crash-harness"),
+        allow(dead_code, reason = "`arm` exists only in a crash-harness build")
+    )]
     pub(super) fn reset(point: FailPoint) {
         HITS.with(|hits| hits.borrow_mut()[point.index()] = 0);
     }
@@ -270,6 +281,13 @@ static ARMED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8:
 
 /// Reaches `point`. A production build compiles this away.
 #[cfg(any(test, feature = "crash-harness"))]
+#[cfg_attr(
+    not(feature = "crash-harness"),
+    allow(
+        clippy::needless_return,
+        reason = "the blocking block after the early return is feature-only"
+    )
+)]
 pub(crate) fn hit(point: FailPoint) {
     if !counters::record(point) {
         return;

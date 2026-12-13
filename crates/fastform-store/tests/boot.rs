@@ -2598,6 +2598,119 @@ fn journal_path(store: &Store) -> std::path::PathBuf {
     store.profile_dir().join("state/pending-change.json")
 }
 
+fn report_store(root: &Path) -> Store {
+    Store::open_for_report(root, ProfileName::new("default").expect("valid profile"))
+        .expect("report mode")
+}
+
+fn safe_reason(report: &fastform_store::BootReport) -> SafeModeReason {
+    match &report.activation {
+        Activation::SafeMode(safe_mode) => safe_mode.reason,
+        other => panic!("expected safe mode, got {other:?}"),
+    }
+}
+
+#[test]
+fn report_matches_boot_for_corrupt_quarantine() {
+    let (root, mut store) = store_with_generations(2);
+    make_quarantine_corrupt(&store);
+
+    let report = report_store(root.path()).read_report().expect("report");
+    let reported = safe_reason(&report);
+    assert_eq!(reported, SafeModeReason::CorruptQuarantine);
+    assert!(
+        !report.quarantined.is_empty(),
+        "the fail-closed set is evidence"
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "store.quarantine_corrupt")
+    );
+
+    let booted = store
+        .boot(&boot_options(), BootInput::Resolved(&stored_spec(2)))
+        .expect("boot");
+    assert_eq!(safe_reason(&booted), reported);
+}
+
+#[test]
+fn report_matches_boot_for_corrupt_journal() {
+    let (root, mut store) = store_with_generations(2);
+    std::fs::write(journal_path(&store), b"not json").expect("corrupt journal");
+
+    let report = report_store(root.path()).read_report().expect("report");
+    let reported = safe_reason(&report);
+    assert_eq!(reported, SafeModeReason::CorruptJournal);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "store.journal_corrupt")
+    );
+
+    let booted = store
+        .boot(&boot_options(), BootInput::Resolved(&stored_spec(2)))
+        .expect("boot");
+    assert_eq!(safe_reason(&booted), reported);
+}
+
+#[test]
+fn report_never_activates_a_broken_generation() {
+    let (root, mut store) = store_with_current(gid(1));
+    break_generation_toml(&store, gid(1));
+
+    let report = report_store(root.path()).read_report().expect("report");
+    assert!(
+        matches!(
+            report.activation,
+            Activation::SafeMode(SafeMode {
+                reason: SafeModeReason::NoUsableGeneration,
+                ..
+            })
+        ),
+        "a broken generation must not be reported as Normal: {:?}",
+        report.activation
+    );
+    assert!(report.recovered.iter().any(|recovery| {
+        recovery.kind == RecoveryKind::BrokenGeneration && recovery.generation == Some(gid(1))
+    }));
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "store.broken_generation")
+    );
+
+    let booted = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot");
+    assert!(
+        !matches!(booted.activation, Activation::Normal { .. }),
+        "boot must not report the broken generation as Normal"
+    );
+}
+
+#[test]
+fn report_falls_back_to_last_good_not_the_broken_current() {
+    let (root, store) = store_with_generations(2);
+    break_generation_toml(&store, gid(2));
+
+    let report = report_store(root.path()).read_report().expect("report");
+    assert!(
+        matches!(
+            report.activation,
+            Activation::Normal { generation } if generation == gid(1)
+        ),
+        "the report must fall back to last-good, not the broken current: {:?}",
+        report.activation
+    );
+    assert!(report.recovered.iter().any(|recovery| {
+        recovery.kind == RecoveryKind::BrokenGeneration && recovery.generation == Some(gid(2))
+    }));
+}
+
 fn assert_journal_absent(store: &Store) {
     assert!(
         !journal_path(store).exists(),

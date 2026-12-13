@@ -343,16 +343,38 @@ impl Store {
     ///
     /// [`StoreError::Io`] when durable state cannot be read, and the pointer
     /// errors of [`Self::current`]/[`Self::last_good`].
+    /// The classification follows boot's order: corrupt journal, durable
+    /// latch, trial target, corrupt quarantine, then `current`. A broken
+    /// generation is reported through `recovered`/`warnings` and never as
+    /// `Normal`; a usable last-good is the fallback. The report never invents
+    /// an activation that needs host input, so a profile with no usable
+    /// generation reports `SafeMode(NoUsableGeneration)`.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`] when durable state cannot be read, and the pointer
+    /// errors of [`Self::current`]/[`Self::last_good`].
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one ordered classification checklist mirroring boot §4.2"
+    )]
     pub fn read_report(&self) -> Result<BootReport, StoreError> {
         let last_good_pointer = self.last_good()?;
         let marker = match read_marker(&self.state_dir().join(BOOT_FILE))? {
             MarkerRead::Present(marker) => marker,
             MarkerRead::TooNew(_version) => {
-                return self.safe_mode_report(
+                return self.read_safe_report(
                     SafeModeReason::VersionTooNew,
                     None,
                     last_good_pointer,
                     0,
+                    Vec::new(),
+                    vec![StoreWarning::new(
+                        "store.version_too_new",
+                        "boot.json was written by a newer build",
+                    )],
+                    Vec::new(),
+                    None,
                 );
             }
             MarkerRead::Missing | MarkerRead::Corrupt => {
@@ -368,16 +390,58 @@ impl Store {
                         None,
                     ));
                 }
-                return self.safe_mode_report(
+                let recovered = vec![recovery(
+                    RecoveryKind::CorruptBootMarker,
+                    last_good_pointer,
+                    "boot marker is missing or unreadable",
+                )];
+                let warnings = vec![StoreWarning::new(
+                    "store.corrupt_boot_marker",
+                    "boot marker is missing or unreadable; safe mode is reported",
+                )];
+                return self.read_safe_report(
                     SafeModeReason::CorruptBootMarker,
                     None,
                     last_good_pointer,
                     0,
+                    recovered,
+                    warnings,
+                    Vec::new(),
+                    None,
                 );
             }
         };
+        let mut recovered = Vec::new();
+        let mut warnings = Vec::new();
         let last_good = marker.last_good.or(last_good_pointer);
-        let quarantined = self.report_quarantine()?;
+        if last_good_pointer != marker.last_good {
+            recovered.push(recovery(
+                RecoveryKind::PointerReconciled,
+                last_good,
+                "last-good pointer follows the durable marker",
+            ));
+        }
+
+        // Step 3: a corrupt journal is unknown intent; boot fails closed here.
+        let journal_read = journal::read(&self.state_dir())?;
+        if self.journal_corrupt() || matches!(journal_read, JournalRead::Corrupt) {
+            warnings.push(StoreWarning::new(
+                "store.journal_corrupt",
+                "pending-change.json is corrupt; safe mode is reported",
+            ));
+            return self.read_safe_report(
+                SafeModeReason::CorruptJournal,
+                None,
+                last_good,
+                0,
+                recovered,
+                warnings,
+                Vec::new(),
+                marker.last_failure,
+            );
+        }
+
+        // Step 5: a durable latch wins over trial and normal classification.
         if let Some(record) = marker.safe_mode {
             let current = self.current()?;
             let trial_target = marker.trial.as_ref().map(|trial| trial.target_gen);
@@ -397,74 +461,278 @@ impl Store {
                 disabled,
                 record.attempts,
             ));
-            return Ok(report(
+            let (quarantined, corrupt) = self.read_quarantine_view()?;
+            if corrupt {
+                warnings.push(quarantine_warning());
+            }
+            let mut built = report(
                 self,
                 BootInput::Unresolved(Unresolved::NoProfile),
                 activation,
                 last_good,
-                Vec::new(),
+                recovered,
                 quarantined,
                 Vec::new(),
                 marker.last_failure,
-            ));
+            );
+            built.warnings = warnings;
+            return Ok(built);
         }
-        let activation = if let Some(trial) = marker.trial {
-            Activation::Trial {
-                generation: trial.target_gen,
-                attempt: trial.attempt,
-                max_attempts: trial.max_attempts,
-                token: TrialToken::mint(),
+
+        // Step 6: the trial target must be a readable generation.
+        if let Some(trial) = marker.trial {
+            if self.load_generation(trial.target_gen).is_err() {
+                return self.read_broken_report(
+                    trial.target_gen,
+                    last_good,
+                    recovered,
+                    warnings,
+                    marker.last_failure,
+                );
             }
-        } else if let Some(generation) = self.current()? {
-            Activation::Normal { generation }
+            if self.current()? != Some(trial.target_gen) {
+                recovered.push(recovery(
+                    RecoveryKind::UncommittedCurrent,
+                    Some(trial.target_gen),
+                    "the trial's current pointer is not swapped yet",
+                ));
+            }
+            let (quarantined, corrupt) = self.read_quarantine_view()?;
+            if corrupt {
+                warnings.push(quarantine_warning());
+            }
+            let mut built = report(
+                self,
+                BootInput::Unresolved(Unresolved::NoProfile),
+                Activation::Trial {
+                    generation: trial.target_gen,
+                    attempt: trial.attempt,
+                    max_attempts: trial.max_attempts,
+                    token: TrialToken::mint(),
+                },
+                last_good,
+                recovered,
+                quarantined,
+                Vec::new(),
+                marker.last_failure,
+            );
+            built.warnings = warnings;
+            return Ok(built);
+        }
+
+        // Step 7.1: the quarantine decision is read before the target set.
+        let (quarantined, corrupt) = self.read_quarantine_view()?;
+        if corrupt {
+            warnings.push(quarantine_warning());
+            return self.read_safe_report(
+                SafeModeReason::CorruptQuarantine,
+                last_good,
+                last_good,
+                0,
+                recovered,
+                warnings,
+                quarantined,
+                marker.last_failure,
+            );
+        }
+
+        // Step 7.4: the current generation must load.
+        if let Some(current) = self.current()? {
+            if self.load_generation(current).is_err() {
+                return self.read_broken_report(
+                    current,
+                    last_good,
+                    recovered,
+                    warnings,
+                    marker.last_failure,
+                );
+            }
+            Ok(report(
+                self,
+                BootInput::Unresolved(Unresolved::NoProfile),
+                Activation::Normal {
+                    generation: current,
+                },
+                last_good,
+                recovered,
+                quarantined,
+                Vec::new(),
+                marker.last_failure,
+            ))
         } else {
-            Activation::FirstRun
-        };
-        Ok(report(
-            self,
-            BootInput::Unresolved(Unresolved::NoProfile),
-            activation,
-            last_good,
-            Vec::new(),
-            quarantined,
-            Vec::new(),
-            marker.last_failure,
-        ))
+            if let Some(good) = last_good
+                && self.load_generation(good).is_ok()
+            {
+                recovered.push(recovery(
+                    RecoveryKind::FellBackToLastGood,
+                    Some(good),
+                    "current is absent; the report uses last-good",
+                ));
+                return Ok(report(
+                    self,
+                    BootInput::Unresolved(Unresolved::NoProfile),
+                    Activation::Normal { generation: good },
+                    last_good,
+                    recovered,
+                    quarantined,
+                    Vec::new(),
+                    marker.last_failure,
+                ));
+            }
+            self.read_safe_report(
+                SafeModeReason::NoUsableGeneration,
+                None,
+                last_good,
+                0,
+                recovered,
+                warnings,
+                quarantined,
+                marker.last_failure,
+            )
+        }
     }
 
-    /// Renders the durable safe-mode state for `read_report`.
-    fn safe_mode_report(
+    /// Renders a durable safe-mode state for `read_report`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one report row: reason, evidence and the already-read state"
+    )]
+    fn read_safe_report(
         &self,
         reason: SafeModeReason,
         failed: Option<GenerationId>,
         last_good: Option<GenerationId>,
         attempts: u8,
+        recovered: Vec<Recovery>,
+        warnings: Vec<StoreWarning>,
+        quarantined: Vec<QuarantineEntry>,
+        last_failure: Option<FailureRecord>,
     ) -> Result<BootReport, StoreError> {
         let current = self.current()?;
         let disabled = crate::safe_mode::effective_activation(self, failed.or(current)).disabled;
         let activation = Activation::SafeMode(safe_mode(
             self, None, reason, failed, last_good, disabled, attempts,
         ));
-        Ok(report(
+        let mut report = report(
             self,
             BootInput::Unresolved(Unresolved::NoProfile),
             activation,
             last_good,
+            recovered,
+            quarantined,
             Vec::new(),
-            self.report_quarantine()?,
-            Vec::new(),
-            None,
-        ))
+            last_failure,
+        );
+        report.warnings = warnings;
+        Ok(report)
     }
 
-    /// The quarantine view for `read_report`; a corrupt file degrades to empty.
-    fn report_quarantine(&self) -> Result<Vec<QuarantineEntry>, StoreError> {
+    /// Reports a structurally broken generation without writing a tombstone.
+    fn read_broken_report(
+        &self,
+        broken: GenerationId,
+        last_good: Option<GenerationId>,
+        mut recovered: Vec<Recovery>,
+        mut warnings: Vec<StoreWarning>,
+        last_failure: Option<FailureRecord>,
+    ) -> Result<BootReport, StoreError> {
+        recovered.push(recovery(
+            RecoveryKind::BrokenGeneration,
+            Some(broken),
+            "generation does not parse; the report does not activate it",
+        ));
+        warnings.push(StoreWarning::new(
+            "store.broken_generation",
+            format!(
+                "generation {} does not parse; the report does not activate it",
+                broken.get()
+            ),
+        ));
+        let (quarantined, corrupt) = self.read_quarantine_view()?;
+        if corrupt {
+            warnings.push(quarantine_warning());
+        }
+        if let Some(good) = last_good
+            && good != broken
+            && self.load_generation(good).is_ok()
+        {
+            recovered.push(recovery(
+                RecoveryKind::FellBackToLastGood,
+                Some(good),
+                "broken generation; the report uses last-good",
+            ));
+            return Ok(report(
+                self,
+                BootInput::Unresolved(Unresolved::NoProfile),
+                Activation::Normal { generation: good },
+                last_good,
+                recovered,
+                quarantined,
+                Vec::new(),
+                last_failure,
+            ));
+        }
+        self.read_safe_report(
+            SafeModeReason::NoUsableGeneration,
+            None,
+            last_good,
+            0,
+            recovered,
+            warnings,
+            quarantined,
+            last_failure,
+        )
+    }
+
+    /// The quarantine decision and whether it is corrupt.
+    ///
+    /// A corrupt file yields the same fail-closed set boot applies; the caller
+    /// classifies it as `SafeMode(CorruptQuarantine)` and keeps the set as
+    /// evidence.
+    fn read_quarantine_view(&self) -> Result<(Vec<QuarantineEntry>, bool), StoreError> {
         match quarantine::read(&self.state_dir()) {
-            Ok(entries) => Ok(entries),
-            Err(StoreError::CorruptState { .. }) => Ok(Vec::new()),
+            Ok(entries) => Ok((entries, false)),
+            Err(StoreError::CorruptState { .. }) => {
+                let plugins = self.report_plugins()?;
+                Ok((quarantine::fail_closed(&plugins, self.now_unix()), true))
+            }
             Err(error) => Err(error),
         }
     }
+
+    /// The plugins of the readable durable inventory, for the fail-closed set.
+    fn report_plugins(&self) -> Result<Vec<GenerationPlugin>, StoreError> {
+        let mut selected: Vec<GenerationPlugin> = Vec::new();
+        if let Some(current) = self.current()?
+            && let Ok(manifest) = self.load_generation(current)
+        {
+            selected.extend(manifest.plugins.iter().map(GenerationPlugin::from));
+        }
+        if selected.is_empty()
+            && let Some(good) = self.last_good()?
+            && let Ok(manifest) = self.load_generation(good)
+        {
+            selected.extend(manifest.plugins.iter().map(GenerationPlugin::from));
+        }
+        if selected.is_empty() {
+            for id in pointer::scan_generation_ids(&self.profile_dir().join("generations"))? {
+                if let Ok(manifest) = self.load_generation(id) {
+                    selected.extend(manifest.plugins.iter().map(GenerationPlugin::from));
+                }
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        selected.retain(|plugin| seen.insert((plugin.id.clone(), plugin.version)));
+        Ok(selected)
+    }
+}
+
+/// The warning attached to a corrupt quarantine in `--report`.
+fn quarantine_warning() -> StoreWarning {
+    StoreWarning::new(
+        "store.quarantine_corrupt",
+        "quarantine.json is corrupt; the report uses the fail-closed set",
+    )
 }
 
 /// Validates and performs a commit (`design/47 §4.3`).
