@@ -25,17 +25,19 @@
   `dev.fastform.spike`; профиль содержит идентификатор устройства, `codesign`
   валиден.
 
-## Запуск — заблокирован
+## Запуск — проверен на устройстве
 
-`devicectl device process launch` вернул `FBSOpenApplicationErrorDomain error 3`
-(«invalid code signature, inadequate entitlements or its profile has not been
-explicitly trusted by the user»). iPad показал «Untrusted Developer»;
-скриншот — `task-7-ipad-untrusted.png`. Это не расхождение подписи, а ручной
-Trust-шаг человека.
-
-Поэтому: штрих на устройстве не отрисован и не проверен, `push.csv` с
-устройства не получен, числа не заявляются. Runtime симулятора на машине
-отсутствует, XCTest/XCUITest из плана не добавлены.
+Первая попытка `devicectl device process launch` вернула
+`FBSOpenApplicationErrorDomain error 3` («Untrusted Developer»), скриншот —
+`task-7-ipad-untrusted.png`. После ручного Trust на iPad запуск успешен.
+При первом запуске приложение падало: Metal отверг `uchar4Normalized` как
+`uchar4`, затем `CAMetalDisplayLink` запретил `nextDrawable`. Исправлено в
+`89b2f3f`: шейдер принимает `float4`, drawable берётся из
+`CAMetalDisplayLink.Update`. После пересборки и установки штрих пальцем и
+Pencil рисуется, счётчик доходит до 18, Undo/Redo/Clear работают; скриншот —
+`device/stroke.png`. Задержка субъективно заметна; e2e-числа с устройства не
+снимались (нет signpost-экспорта), поэтому заявляется только CPU-proxy
+p99 34 625 ns из M2 bench.
 
 ## Отклонения
 

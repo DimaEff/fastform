@@ -57,13 +57,12 @@
 
 ## Что не сделано / блокеры
 
-1. **iPad-демо:** приложение собрано (`BUILD SUCCEEDED`) и установлено
-   (`dev.fastform.spike`), но iPadOS требует ручного Trust:
-   Settings → General → VPN & Device Management → Developer App →
-   «Apple Development: fominienkovd@mail.ru (9ZN2GGXHNM)» → Trust.
-   После этого: `xcrun devicectl device process launch --device
-   00008122-000C184022DA801C dev.fastform.spike`. Отрисованный штрих не
-   проверялся, чисел с устройства нет.
+1. **iPad-демо — проверено.** После Trust приложение запускается, штрих
+   пальцем/Pencil рисуется, счётчик дошёл до 18, Undo/Redo/Clear работают;
+   скриншот `device/stroke.png`. Два дефекта пайплайна исправлены в
+   `89b2f3f` (`uchar4Normalized` → `float4`; drawable из
+   `CAMetalDisplayLink`). Задержка субъективно заметна; e2e-числа с
+   устройства (signposts/push.csv) — M3, не заявляются как сделанные.
 2. **Golden-фикстуры:** `.ffgeom` не подписаны человеком; writer создаёт
    их в `target/geometry-fixtures`, `golden-cross` без файлов падает
    закрыто. Нужен human bless (`GOLDEN_BLESS=human`).
@@ -73,6 +72,8 @@
 
 ## Что нужно от человека утром
 
-1. Trust приложения на iPad и одно нажатие/штрих для демо.
+1. Демо уже проверено; при желании повторить штрих и посмотреть субъективную
+   задержку.
 2. Подписать (или отклонить) C1/C2/C5/C6/C7 в `plan/milestones/M1.md`.
-3. Решить, продолжать ли M3 (store/поколения/safe mode) или M4 (UI).
+3. Подписать `.ffgeom` (`GOLDEN_BLESS=human`) или отложить.
+4. Решить, продолжать ли M3 (store/поколения/safe mode, e2e-замер) или M4 (UI).

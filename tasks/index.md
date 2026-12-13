@@ -19,5 +19,5 @@
 | T-0015 | M2 | done | m2-task4-impl | T-0012, T-0013, T-0014 |
 | T-0016 | M2 | review | m2-task5-impl | T-0013, T-0014 |
 | T-0017 | M2 | done | m2-task6-impl | T-0014 |
-| T-0018 | M2 | blocked | m2-task7-impl | T-0015 |
+| T-0018 | M2 | done | m2-task7-impl | T-0015 |
 | T-0019 | M2 | review | m2-acceptance | T-0012, T-0013, T-0014, T-0015, T-0016, T-0017, T-0018 |
