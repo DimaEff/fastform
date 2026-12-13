@@ -371,7 +371,7 @@ reason = "greenfield: M3 store layout and atomic writer"
 
 [[test]]
 path = "crates/fastform-store/src/error.rs"
-sha256 = "959492760dba6485dabb03f0546fbc89820e51e4378f6597b7b20680f217a66c"
+sha256 = "bbdb011577814abb446d4b53cf8460fb9030a886c802c8862709509cb8d2b87e"
 kind = "unit"
 invariant = "error"
 red_commit = ""
@@ -461,7 +461,7 @@ reason = "greenfield: M3 report vocabulary"
 
 [[test]]
 path = "crates/fastform-store/src/safe_mode.rs"
-sha256 = "b3a759e45849803b05947e9347331cd7fdb842ca217da849e4b77c7b2abdb06b"
+sha256 = "1da716e75f39332a604c6dcedd2277f273eb585840761c04e5284184854439bd"
 kind = "unit"
 invariant = "safe_mode"
 red_commit = ""
@@ -614,7 +614,7 @@ reason = "greenfield: M3 store skeleton"
 
 [[test]]
 path = "crates/fastform-store/tests/report.rs"
-sha256 = "931a1809af7286e5be2e23e12b4554415a83225ddfb9a7caca4b203e3d4dd5dc"
+sha256 = "baf79f5d91dedc70f80caa8465ade7116d24f43e0654ed443ce968c69761412f"
 kind = "integration"
 invariant = "report"
 red_commit = ""

@@ -88,6 +88,13 @@ impl Store {
     /// state files must belong to the closed diagnostics vocabulary before
     /// they are echoed; anything else becomes `store.unknown`.
     ///
+    /// A source that cannot be read (permissions, corrupt state) degrades to a
+    /// status in `boot.marker`/`boot.pointers`, `quarantine.status` or
+    /// `inventory.unreadable` instead of failing the export: the file exists
+    /// precisely to explain a broken store. `inventory` counters cover every
+    /// generation; the `generations`, `plugins` and `broken` arrays are
+    /// bounded and flag their own truncation.
+    ///
     /// The file is created with `create_new` and mode `0600`, so an existing
     /// file (including a symlink) is never overwritten. A target inside the
     /// store root is refused.
@@ -96,12 +103,12 @@ impl Store {
     ///
     /// [`StoreError::DiagnosticsRefused`] when `path` is inside `$APP_DATA`,
     /// already exists, is a symlink, or its parent is missing or a symlink;
-    /// [`StoreError::Io`] for other filesystem failures;
+    /// [`StoreError::Io`] for target filesystem failures;
     /// [`StoreError::LimitExceeded`] when even the bounded document is too
     /// large; and [`StoreError::Invariant`] when serialization fails.
     pub fn export_diagnostics(&self, path: &Path) -> Result<(), StoreError> {
         let destination = self.diagnostics_destination(path)?;
-        let document = self.diagnostics_document()?;
+        let document = self.diagnostics_document();
         let bytes = serde_json::to_vec(&document).map_err(|_| StoreError::Invariant {
             check: "diagnostics_serialize",
         })?;
@@ -153,18 +160,31 @@ impl Store {
     }
 
     /// Builds the allowlisted document from durable state without writing.
-    fn diagnostics_document(&self) -> Result<DiagnosticsDocument, StoreError> {
-        let marker = read_marker(&self.state_dir().join(BOOT_FILE))?;
+    ///
+    /// Every source that can be unreadable degrades to a status field instead
+    /// of aborting the export: the diagnostics file exists precisely to
+    /// explain a broken store.
+    fn diagnostics_document(&self) -> DiagnosticsDocument {
+        let marker = read_marker(&self.state_dir().join(BOOT_FILE));
         let (marker_status, marker_value) = match &marker {
-            MarkerRead::Present(value) => ("present", Some(value)),
-            MarkerRead::Missing => ("missing", None),
-            MarkerRead::Corrupt => ("corrupt", None),
-            MarkerRead::TooNew(_) => ("too_new", None),
+            Ok(MarkerRead::Present(value)) => ("present", Some(value)),
+            Ok(MarkerRead::Missing) => ("missing", None),
+            Ok(MarkerRead::Corrupt) => ("corrupt", None),
+            Ok(MarkerRead::TooNew(_)) => ("too_new", None),
+            Err(_) => ("unreadable", None),
         };
-        let current = self.current()?;
+        let current_result = self.current();
+        let last_good_result = self.last_good();
+        let pointers = if current_result.is_ok() && last_good_result.is_ok() {
+            "ok"
+        } else {
+            "unreadable"
+        };
+        let current = current_result.ok().flatten();
+        let pointer_last_good = last_good_result.ok().flatten();
         let last_good = match marker_value {
             Some(value) => value.last_good,
-            None => self.last_good()?,
+            None => pointer_last_good,
         };
         let trial = marker_value.and_then(|value| value.trial.as_ref());
         let safe_mode = marker_value.and_then(|value| value.safe_mode.as_ref());
@@ -178,10 +198,15 @@ impl Store {
             "first_run"
         };
 
-        let (total_broken, broken) = self.diagnostics_broken()?;
-        let broken_ids: Vec<GenerationId> = broken.iter().map(|record| record.generation).collect();
-        let (generations, mut inventory) =
-            self.diagnostics_generations(&broken_ids, total_broken)?;
+        let broken = self.diagnostics_broken();
+        let broken_ids: Vec<GenerationId> = broken
+            .records
+            .iter()
+            .map(|record| record.generation)
+            .collect();
+        let (generations, mut inventory) = self.diagnostics_generations(&broken_ids, broken.total);
+        inventory.truncated.broken = broken.truncated;
+        inventory.unreadable.broken = broken.unreadable;
         let (quarantine_status, mut quarantine_entries) = match quarantine::read(&self.state_dir())
         {
             Ok(entries) => ("ok", entries),
@@ -199,7 +224,7 @@ impl Store {
             .and_then(|value| value.last_failure.as_ref())
             .map(failure_diagnostics);
 
-        Ok(DiagnosticsDocument {
+        DiagnosticsDocument {
             diagnostics_version: DIAGNOSTICS_VERSION,
             generated_at_unix: self.now_unix(),
             generated_at: self.now_rfc3339(),
@@ -212,6 +237,7 @@ impl Store {
                 marker: marker_status,
                 boot_version: marker_value.map(|value| value.boot_version),
                 activation,
+                pointers,
                 current,
                 last_good,
                 trial: trial.map(trial_diagnostics),
@@ -223,34 +249,36 @@ impl Store {
                 entries: quarantine_entries,
             },
             last_failure,
-            broken,
+            broken: broken.records,
             inventory,
-        })
+        }
     }
 
-    /// The bounded generation inventory and its counters.
+    /// The generation inventory: the newest entries plus counters over all.
+    ///
+    /// Counters (`generations`, `plugins`, `third_party`) deliberately cover
+    /// every generation, not only the bounded `generations` array, so an
+    /// export never silently undercounts.
     fn diagnostics_generations(
         &self,
         broken_ids: &[GenerationId],
         total_broken: u64,
-    ) -> Result<(Vec<GenerationDiagnostics>, InventoryDiagnostics), StoreError> {
-        let ids = pointer::scan_generation_ids(&self.profile_dir().join("generations"))?;
+    ) -> (Vec<GenerationDiagnostics>, InventoryDiagnostics) {
+        let (ids, generations_unreadable) =
+            match pointer::scan_generation_ids(&self.profile_dir().join("generations")) {
+                Ok(ids) => (ids, false),
+                Err(_) => (Vec::new(), true),
+            };
         let total_generations = ids.len() as u64;
-        let mut included: Vec<GenerationId> = ids
-            .iter()
-            .rev()
-            .take(MAX_DIAGNOSTICS_GENERATIONS)
-            .copied()
-            .collect();
-        included.reverse();
-        let generations_truncated = included.len() < ids.len();
+        let first_included = ids.len().saturating_sub(MAX_DIAGNOSTICS_GENERATIONS);
+        let generations_truncated = first_included > 0;
         let mut plugin_budget = MAX_DIAGNOSTICS_PLUGINS;
         let mut plugins_truncated = false;
         let mut total_plugins = 0_u64;
         let mut third_party = 0_u64;
-        let mut generations = Vec::with_capacity(included.len());
-        for id in included {
-            let is_broken = broken_ids.contains(&id);
+        let mut generations = Vec::with_capacity(MAX_DIAGNOSTICS_GENERATIONS);
+        for (index, id) in ids.iter().copied().enumerate() {
+            let included = index >= first_included;
             match self.load_generation(id) {
                 Ok(manifest) => {
                     total_plugins += manifest.plugins.len() as u64;
@@ -259,26 +287,36 @@ impl Store {
                         .iter()
                         .filter(|plugin| !matches!(plugin.source, SourceClass::Builtin))
                         .count() as u64;
-                    let (plugins, truncated) =
-                        diagnostics_plugins(&manifest.plugins, &mut plugin_budget);
-                    plugins_truncated |= truncated;
-                    generations.push(generation_diagnostics(
-                        id, &manifest, is_broken, plugins, truncated,
-                    ));
+                    if included {
+                        let (plugins, truncated) =
+                            diagnostics_plugins(&manifest.plugins, &mut plugin_budget);
+                        plugins_truncated |= truncated;
+                        generations.push(generation_diagnostics(
+                            id,
+                            &manifest,
+                            broken_ids.contains(&id),
+                            plugins,
+                            truncated,
+                        ));
+                    }
                 }
-                Err(_) => generations.push(GenerationDiagnostics {
-                    generation: id,
-                    gen_version: None,
-                    created_at: None,
-                    reason: None,
-                    target_set_hash: None,
-                    broken: true,
-                    plugins: Vec::new(),
-                    plugins_truncated: false,
-                }),
+                Err(_) => {
+                    if included {
+                        generations.push(GenerationDiagnostics {
+                            generation: id,
+                            gen_version: None,
+                            created_at: None,
+                            reason: None,
+                            target_set_hash: None,
+                            broken: true,
+                            plugins: Vec::new(),
+                            plugins_truncated: false,
+                        });
+                    }
+                }
             }
         }
-        Ok((
+        (
             generations,
             InventoryDiagnostics {
                 generations: total_generations,
@@ -286,29 +324,46 @@ impl Store {
                 quarantined: 0,
                 broken: total_broken,
                 third_party,
-                generations_truncated,
-                plugins_truncated,
+                truncated: TruncationDiagnostics {
+                    generations: generations_truncated,
+                    plugins: plugins_truncated,
+                    broken: false,
+                },
+                unreadable: UnreadableDiagnostics {
+                    generations: generations_unreadable,
+                    broken: false,
+                },
             },
-        ))
+        )
     }
 
-    /// The broken-generation tombstones, bounded and ordered by generation.
-    fn diagnostics_broken(&self) -> Result<(u64, Vec<BrokenDiagnostics>), StoreError> {
+    /// The broken-generation tombstones, sorted and deduplicated before the cap.
+    fn diagnostics_broken(&self) -> BrokenReading {
         let dir = self.state_dir().join("broken");
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                return Ok((0, Vec::new()));
+                return BrokenReading::default();
             }
-            Err(source) => return Err(io_error(&dir, source)),
+            Err(_) => {
+                return BrokenReading {
+                    unreadable: true,
+                    ..BrokenReading::default()
+                };
+            }
         };
         let mut total = 0_u64;
+        let mut unreadable = false;
         let mut records = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(|source| io_error(&dir, source))?;
-            let file_type = entry
-                .file_type()
-                .map_err(|source| io_error(&entry.path(), source))?;
+            let Ok(entry) = entry else {
+                unreadable = true;
+                continue;
+            };
+            let Ok(file_type) = entry.file_type() else {
+                unreadable = true;
+                continue;
+            };
             if file_type.is_symlink() || !file_type.is_file() {
                 continue;
             }
@@ -323,21 +378,37 @@ impl Store {
                 continue;
             };
             total += 1;
-            if records.len() >= MAX_DIAGNOSTICS_BROKEN {
-                continue;
-            }
-            let code = broken_code(&entry.path());
-            records.push(BrokenDiagnostics {
-                generation: id,
+            records.push((id, broken_code(&entry.path())));
+        }
+        records.sort_by_key(|(id, _)| *id);
+        records.dedup_by_key(|(id, _)| *id);
+        let truncated = records.len() > MAX_DIAGNOSTICS_BROKEN;
+        records.truncate(MAX_DIAGNOSTICS_BROKEN);
+        let records = records
+            .into_iter()
+            .map(|(generation, code)| BrokenDiagnostics {
+                generation,
                 i18n_key: format!("error.{code}"),
                 code,
                 detail: DIAGNOSTICS_REDACTED,
-            });
+            })
+            .collect();
+        BrokenReading {
+            total,
+            records,
+            truncated,
+            unreadable,
         }
-        records.sort_by_key(|record| record.generation);
-        records.dedup_by_key(|record| record.generation);
-        Ok((total, records))
     }
+}
+
+/// The bounded tombstone view and the statuses needed by `inventory`.
+#[derive(Default)]
+struct BrokenReading {
+    total: u64,
+    records: Vec<BrokenDiagnostics>,
+    truncated: bool,
+    unreadable: bool,
 }
 
 /// Format version of the diagnostics JSON (`design/47 §9.7`).
@@ -356,14 +427,50 @@ const MAX_DIAGNOSTICS_BROKEN: usize = 1024;
 const MAX_DIAGNOSTICS_BYTES: u64 = 4 * 1024 * 1024;
 /// Closed set of codes that `boot.json` and `broken/*.json` can name.
 ///
-/// Only these codes are echoed; a hostile state file cannot smuggle free text
-/// through the `code` field (`design/47 §9.7`).
-const DIAGNOSTICS_CODES: &[&str] = &[
+/// This is every [`StoreError::store_code`](crate::StoreError::store_code)
+/// value (tombstones store the structural error that broke the generation)
+/// plus the four `ActivationFault` codes and the local `store.unknown`
+/// fallback. Only these codes are echoed; a hostile state file cannot smuggle
+/// free text through the `code` field (`design/47 §9.7`). The list is guarded
+/// by `every_store_code_is_exportable` in `error.rs`.
+pub(crate) const DIAGNOSTICS_CODES: &[&str] = &[
     "store.activation.health",
     "store.activation.host",
     "store.activation.load",
     "store.activation.timeout",
+    "store.already_open",
+    "store.artifact_hash_mismatch",
+    "store.artifact_unavailable",
     "store.broken_generation",
+    "store.confirmation_required",
+    "store.corrupt_state",
+    "store.diagnostics_refused",
+    "store.duplicate_tree_identity",
+    "store.format_too_new",
+    "store.gc_incomplete",
+    "store.generation_exhausted",
+    "store.generation_not_found",
+    "store.incomplete_inventory",
+    "store.invalid_archive",
+    "store.invalid_argument",
+    "store.invariant",
+    "store.io",
+    "store.limit_exceeded",
+    "store.manifest_mismatch",
+    "store.no_usable_generation",
+    "store.parse",
+    "store.path_escape",
+    "store.pending_change_corrupt",
+    "store.quarantine_corrupt",
+    "store.rollback_plan_stale",
+    "store.safe_mode_required",
+    "store.signature_invalid",
+    "store.source_not_allowed",
+    "store.tier_mismatch",
+    "store.tree_hash_mismatch",
+    "store.unknown",
+    "store.unknown_signing_key",
+    "store.unsupported",
 ];
 /// Longest timestamp echoed from a state file.
 const MAX_DIAGNOSTICS_TIMESTAMP_BYTES: usize = 40;
@@ -400,6 +507,7 @@ struct BootDiagnostics {
     marker: &'static str,
     boot_version: Option<u32>,
     activation: &'static str,
+    pointers: &'static str,
     current: Option<GenerationId>,
     last_good: Option<GenerationId>,
     trial: Option<TrialDiagnostics>,
@@ -489,8 +597,23 @@ struct InventoryDiagnostics {
     quarantined: u64,
     broken: u64,
     third_party: u64,
-    generations_truncated: bool,
-    plugins_truncated: bool,
+    truncated: TruncationDiagnostics,
+    unreadable: UnreadableDiagnostics,
+}
+
+/// Which bounded lists dropped records.
+#[derive(Serialize)]
+struct TruncationDiagnostics {
+    generations: bool,
+    plugins: bool,
+    broken: bool,
+}
+
+/// Which sources could not be read at all.
+#[derive(Serialize)]
+struct UnreadableDiagnostics {
+    generations: bool,
+    broken: bool,
 }
 
 /// Lenient view of `state/broken/<id>.json`.
@@ -624,24 +747,56 @@ fn safe_code(code: &str) -> &str {
     }
 }
 
-/// Accepts only the stored `YYYY-MM-DDTHH:MM:SSZ` shape.
+/// Accepts only the store's strict UTC RFC 3339 spelling.
 ///
 /// `FailureRecord.at` and `GenerationManifest.created_at` are host-writable
-/// strings; anything outside this shape is dropped instead of echoed.
+/// strings; anything outside `YYYY-MM-DDTHH:MM:SS[.fraction]Z` with in-range
+/// fields is dropped instead of echoed. Offsets and lowercase `t`/`z` are
+/// deliberately not accepted: the store clock never emits them.
 fn safe_timestamp(value: &str) -> Option<&str> {
     let bytes = value.as_bytes();
-    if !(20..=MAX_DIAGNOSTICS_TIMESTAMP_BYTES).contains(&bytes.len())
-        || bytes.get(4) != Some(&b'-')
+    if bytes.len() < 20 || bytes.len() > MAX_DIAGNOSTICS_TIMESTAMP_BYTES {
+        return None;
+    }
+    let year = decimal(bytes.get(0..4)?)?;
+    let month = decimal(bytes.get(5..7)?)?;
+    let day = decimal(bytes.get(8..10)?)?;
+    let hour = decimal(bytes.get(11..13)?)?;
+    let minute = decimal(bytes.get(14..16)?)?;
+    let second = decimal(bytes.get(17..19)?)?;
+    if bytes.get(4) != Some(&b'-')
         || bytes.get(7) != Some(&b'-')
         || bytes.get(10) != Some(&b'T')
-        || !value.ends_with('Z')
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+        || bytes.last() != Some(&b'Z')
+        || year == 0
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
     {
         return None;
     }
-    let shaped = bytes.iter().all(|byte| {
-        byte.is_ascii_digit() || matches!(byte, b'-' | b':' | b'.' | b'+' | b'T' | b'Z')
-    });
-    shaped.then_some(value)
+    let tail = bytes.get(19..bytes.len() - 1)?;
+    if !tail.is_empty() {
+        let fraction = tail.strip_prefix(b".")?;
+        if fraction.is_empty() || !fraction.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+    }
+    Some(value)
+}
+
+/// Parses an ASCII-decimal byte slice, rejecting signs and overflow.
+fn decimal(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    bytes.iter().try_fold(0_u32, |value, byte| {
+        value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))
+    })
 }
 
 /// Creates `path` exclusively with mode `0600`, never overwriting anything.

@@ -600,6 +600,17 @@ mod tests {
     }
 
     #[test]
+    fn every_store_code_is_exportable_by_diagnostics() {
+        for error in StoreError::all_variants() {
+            assert!(
+                crate::safe_mode::DIAGNOSTICS_CODES.contains(&error.store_code()),
+                "{} is missing from DIAGNOSTICS_CODES",
+                error.store_code()
+            );
+        }
+    }
+
+    #[test]
     fn warning_roundtrips_with_an_interned_code() {
         let warning = StoreWarning::new("store.dir_fsync", "directory fsync is unsupported");
         let text = serde_json::to_string(&warning).expect("serialize warning");

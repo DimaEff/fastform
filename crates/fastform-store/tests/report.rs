@@ -299,10 +299,10 @@ mod diagnostics {
         .expect("quarantine.json");
     }
 
-    fn seed_broken(fixture: &Fixture, value: u32, detail: &str) {
+    fn seed_broken(fixture: &Fixture, value: u32, code: &str, detail: &str) {
         let record = serde_json::json!({
             "generation": value,
-            "code": "store.broken_generation",
+            "code": code,
             "detail": detail,
         });
         std::fs::write(
@@ -382,6 +382,7 @@ mod diagnostics {
                 "marker",
                 "boot_version",
                 "activation",
+                "pointers",
                 "current",
                 "last_good",
                 "trial",
@@ -465,6 +466,13 @@ mod diagnostics {
                 ],
                 "last_failure",
             );
+            if !json["last_failure"]["plugin"].is_null() {
+                assert_keys(
+                    &json["last_failure"]["plugin"],
+                    &["id", "version"],
+                    "last_failure.plugin",
+                );
+            }
         }
         for broken in json["broken"].as_array().expect("broken") {
             assert_keys(
@@ -481,10 +489,20 @@ mod diagnostics {
                 "quarantined",
                 "broken",
                 "third_party",
-                "generations_truncated",
-                "plugins_truncated",
+                "truncated",
+                "unreadable",
             ],
             "inventory",
+        );
+        assert_keys(
+            &json["inventory"]["truncated"],
+            &["generations", "plugins", "broken"],
+            "inventory.truncated",
+        );
+        assert_keys(
+            &json["inventory"]["unreadable"],
+            &["generations", "broken"],
+            "inventory.unreadable",
         );
     }
 
@@ -551,6 +569,69 @@ mod diagnostics {
     }
 
     #[test]
+    fn diagnostics_keeps_structural_tombstone_codes() {
+        let fixture = open();
+        seed_broken(
+            &fixture,
+            4,
+            "store.tree_hash_mismatch",
+            "tree bytes differ from the manifest",
+        );
+        let out_dir = tempfile::tempdir().expect("out dir");
+
+        let text = export_text(&fixture, out_dir.path());
+        let json: serde_json::Value = serde_json::from_str(&text).expect("diagnostics json");
+        assert_eq!(json["broken"][0]["code"], "store.tree_hash_mismatch");
+        assert_eq!(
+            json["broken"][0]["i18n_key"],
+            "error.store.tree_hash_mismatch"
+        );
+        assert_eq!(json["inventory"]["broken"], 1);
+    }
+
+    #[test]
+    fn diagnostics_counters_cover_all_generations() {
+        let fixture = open();
+        for value in 1..=257 {
+            seed_generation(&fixture, value, "com.example.a", SourceClass::Builtin, true);
+        }
+        let out_dir = tempfile::tempdir().expect("out dir");
+
+        let text = export_text(&fixture, out_dir.path());
+        let json: serde_json::Value = serde_json::from_str(&text).expect("diagnostics json");
+        let generations = json["generations"].as_array().expect("generations");
+        assert_eq!(generations.len(), 256, "the array is bounded");
+        assert_eq!(generations[0]["generation"], 2, "the newest 256 are kept");
+        assert_eq!(json["inventory"]["generations"], 257);
+        assert_eq!(json["inventory"]["plugins"], 257, "counters are not capped");
+        assert_eq!(json["inventory"]["third_party"], 0);
+        assert_eq!(json["inventory"]["truncated"]["generations"], true);
+        assert_eq!(json["inventory"]["truncated"]["plugins"], false);
+    }
+
+    #[test]
+    fn diagnostics_survives_unreadable_sources() {
+        let fixture = open();
+        let broken = fixture.state().join("broken");
+        std::fs::remove_dir_all(&broken).expect("remove broken dir");
+        std::fs::write(&broken, b"not a directory").expect("broken file");
+        let generations = fixture.profile().join("generations");
+        std::fs::remove_dir_all(&generations).expect("remove generations dir");
+        std::fs::write(&generations, b"not a directory").expect("generations file");
+        let out_dir = tempfile::tempdir().expect("out dir");
+
+        let text = export_text(&fixture, out_dir.path());
+        let json: serde_json::Value = serde_json::from_str(&text).expect("diagnostics json");
+        assert_eq!(json["inventory"]["unreadable"]["generations"], true);
+        assert_eq!(json["inventory"]["unreadable"]["broken"], true);
+        assert_eq!(
+            json["generations"].as_array().expect("generations").len(),
+            0
+        );
+        assert_eq!(json["broken"].as_array().expect("broken").len(), 0);
+    }
+
+    #[test]
     fn diagnostics_allowlisted_fields_only() {
         let fixture = open();
         seed_generation(&fixture, 1, "com.example.a", SourceClass::Builtin, true);
@@ -567,7 +648,7 @@ mod diagnostics {
                 }
             ]),
         );
-        seed_broken(&fixture, 2, "DETAIL-SECRET-99");
+        seed_broken(&fixture, 2, "store.broken_generation", "DETAIL-SECRET-99");
         seed_sentinel_marker(&fixture);
         let out_dir = tempfile::tempdir().expect("out dir");
 
@@ -665,7 +746,12 @@ mod diagnostics {
     fn diagnostics_last_errors_source_defined() {
         let fixture = open();
         seed_generation(&fixture, 7, "com.example.a", SourceClass::Builtin, true);
-        seed_broken(&fixture, 3, "BROKEN-DETAIL-SECRET-77");
+        seed_broken(
+            &fixture,
+            3,
+            "store.broken_generation",
+            "BROKEN-DETAIL-SECRET-77",
+        );
         seed_sentinel_marker(&fixture);
         std::fs::write(fixture.state().join("health.log"), b"HEALTH-LOG-SECRET-77")
             .expect("health.log");
