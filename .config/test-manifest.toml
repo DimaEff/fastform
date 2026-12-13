@@ -748,6 +748,15 @@ red_status = "not-applicable"
 reason = "tooling: gate check"
 
 [[test]]
+path = "xtask/tests/store_gates.rs"
+sha256 = "ddfc9747b48a4a385807c04f25bbc478f1c5eff681f2fa71e1bcd700c4c7c242"
+kind = "integration"
+invariant = "store_gates"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M3 store landing gates"
+
+[[test]]
 path = "xtask/tests/wit.rs"
 sha256 = "19029880acf5231bcedee72a416e0a9cef1dbf56b46f62a3387eb0456be774a2"
 kind = "integration"

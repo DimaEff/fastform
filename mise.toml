@@ -29,10 +29,23 @@ run = "cargo nextest run --workspace --locked"
 
 # M3 store suite (design/47 §10.6–10.7). `store-tests` is the single entry
 # point for the store tests: nextest, then the CSV reporter that produces
-# `reports/store/tests_<target>.csv`. The crash harness is not a default
-# feature; `store-kill9` runs 30 points × `KILL9_ITERATIONS` (default 100).
+# `reports/store/tests_<target>.csv`. The JSON stream is the reporter's only
+# input; `--no-fail-fast` keeps every suite in the evidence, and the reporter
+# exits non-zero on any failure after writing the rows. The crash harness is
+# not a default feature; `store-kill9` runs 30 points × `KILL9_ITERATIONS`
+# (default 100).
 [tasks.store-tests]
-run = "cargo nextest run --locked -p fastform-store && cargo run -q -p xtask -- store-tests-csv"
+run = """
+set +e
+mkdir -p target
+rm -f target/store-nextest.jsonl
+NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1 cargo nextest run --locked -p fastform-store --no-fail-fast --message-format libtest-json-plus > target/store-nextest.jsonl
+tests=$?
+cargo run -q -p xtask -- store-tests-csv
+report=$?
+if [ "$tests" -ne 0 ]; then exit "$tests"; fi
+exit "$report"
+"""
 
 [tasks.store-kill9]
 # The matrix is `#[ignore]` so L2/nextest never spawns thousands of processes,
