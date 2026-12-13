@@ -118,6 +118,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 api scalars"
 
 [[test]]
+path = "crates/fastform-compose/tests/host_pipeline.rs"
+sha256 = "e560e049d5de843667d70d4888c858ab46ca0ada175f5695b1fb29ad79b7246c"
+kind = "integration"
+invariant = "host_pipeline"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 host frozen and preset modes"
+
+[[test]]
 path = "crates/fastform-compose/tests/schemas.rs"
 sha256 = "06b5bcd2c14b3b8cae1b523b9675c1fb3ae3a4fa1b9734553082669e165aa2a6"
 kind = "integration"
@@ -127,6 +136,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 compose"
 
 [[test]]
+path = "crates/fastform-compose/tests/store_contract.rs"
+sha256 = "f1c6060d293382906f34878fd80889670a1c95014625df4ce472a0d7f22b0130"
+kind = "integration"
+invariant = "store_contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 shared capability and path fixtures"
+
+[[test]]
 path = "crates/fastform-conformance/tests/golden_geometry.rs"
 sha256 = "50b0e4ca58ec028103a53bc91bcdbdc4ecf275b1e2daf0fec277cdcbf8fa77e2"
 kind = "integration"
@@ -134,6 +152,24 @@ invariant = "golden_geometry"
 red_commit = ""
 red_status = "not-applicable"
 reason = "tooling: conformance harness"
+
+[[test]]
+path = "crates/fastform-conformance/tests/host_adapter.rs"
+sha256 = "bd1d062007ea87070edd4cf5ed83cde4bf2669d42175b2c185a4e3b41db60851"
+kind = "integration"
+invariant = "host_adapter"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M3 host adapter grammar and lock-to-target e2e"
+
+[[test]]
+path = "crates/fastform-conformance/tests/locking.rs"
+sha256 = "6ea5e5552a62cec9c4e3edbf597966d81452debb47497d1ad656193acf5febed"
+kind = "integration"
+invariant = "locking"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M3 two-process store lock driver"
 
 [[test]]
 path = "crates/fastform-conformance/tests/push_bench.rs"

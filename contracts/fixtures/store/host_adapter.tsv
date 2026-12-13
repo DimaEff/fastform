@@ -1,0 +1,38 @@
+# host_adapter.tsv — shared host-adapter grammar vectors (design/47 §8.1a).
+#
+# Lock files spell plugin references as `id@x.y.z` and interface references as
+# `namespace:name@v`. The store parses those strings only through
+# `fastform_store::parse_plugin_ref` / `parse_interface_ref` (Task 3); this file
+# is the contract both the conformance adapter and any host implementation
+# must satisfy.
+#
+# Five tab-separated columns:
+#   name      fixture row name
+#   kind      `plugin` or `interface`
+#   input     the lock-file spelling
+#   expected  on success: `id|major|minor|patch` for a plugin,
+#             `name|version` for an interface; empty on error
+#   error     empty on success, otherwise `invalid_argument`
+#
+# A plugin version is exactly three canonical decimal components in `u16`
+# range; an interface version is exactly one `u16`. `@1.2.0` is never a valid
+# interface version because `InterfaceRef.version` is not a `PrefixVersion`.
+plugin_exact	plugin	com.example.a@1.2.3	com.example.a|1|2|3
+plugin_zero	plugin	com.example.a@0.0.0	com.example.a|0|0|0
+plugin_max_u16	plugin	com.example.a@65535.65535.65535	com.example.a|65535|65535|65535
+plugin_missing_at	plugin	com.example.a		invalid_argument
+plugin_two_components	plugin	com.example.a@1.2		invalid_argument
+plugin_four_components	plugin	com.example.a@1.2.3.4		invalid_argument
+plugin_leading_zero	plugin	com.example.a@01.2.3		invalid_argument
+plugin_minor_leading_zero	plugin	com.example.a@1.02.3		invalid_argument
+plugin_out_of_u16	plugin	com.example.a@65536.0.0		invalid_argument
+plugin_not_reverse_dns	plugin	example@1.2.3		invalid_argument
+plugin_empty_version	plugin	com.example.a@		invalid_argument
+interface_u16	interface	fastform:brush@1	fastform:brush|1
+interface_zero	interface	fastform:brush@0	fastform:brush|0
+interface_max_u16	interface	fastform:brush@65535	fastform:brush|65535
+interface_prefix_version_rejected	interface	fastform:brush@1.2.0		invalid_argument
+interface_leading_zero	interface	fastform:brush@01		invalid_argument
+interface_missing_at	interface	fastform:brush		invalid_argument
+interface_missing_namespace	interface	fastform@1		invalid_argument
+interface_out_of_u16	interface	fastform:brush@65536		invalid_argument

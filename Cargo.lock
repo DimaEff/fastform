@@ -362,6 +362,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "toml 0.8.23",
 ]
 
@@ -371,11 +372,14 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "fastform-api",
+ "fastform-compose",
  "fastform-core",
  "fastform-plugin-brush-pencil",
  "fastform-render",
+ "fastform-store",
  "proptest",
  "serde",
+ "tempfile",
  "toml 1.2.3+spec-1.1.0",
 ]
 

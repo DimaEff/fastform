@@ -455,3 +455,107 @@ fn validate_media_type(field: &'static str, value: &str) -> Result<(), ManifestE
         })
     }
 }
+
+/// Projects a `plugin.toml` fragment into the canonical capability vocabulary
+/// shared with the store (`design/47 §9.6`).
+///
+/// This is the lock writer's half of
+/// `contracts/fixtures/store/capability_projection.tsv`: the store checker runs
+/// the same projection independently, and both are pinned by the fixture. The
+/// walk covers `[capabilities]` and `[permissions]`; the latter gets the
+/// `permissions.` prefix. Strings and integers render as `path=value`, `true`
+/// renders as the bare path, and `false`, `null`, empty arrays and empty tables
+/// are omitted. Non-empty arrays render as `path=[sorted,values]`; empty
+/// strings and duplicates are rejected because `[""]` would be ambiguous with
+/// an omitted array.
+///
+/// # Errors
+///
+/// Returns a [`ManifestError`] with `field = "capabilities"` when the fragment
+/// is not a TOML table, a leaf is a float or datetime, an array holds a
+/// non-string or an empty string, or an array value occurs twice.
+pub fn project_capabilities(plugin_toml: &str) -> Result<Vec<String>, ManifestError> {
+    let value: toml::Value = plugin_toml.parse().map_err(|_| projection_error())?;
+    let table = value.as_table().ok_or_else(projection_error)?;
+    project_value(table)
+}
+
+/// The single `capabilities` mismatch, matching the store's `ManifestMismatch`.
+fn projection_error() -> ManifestError {
+    ManifestError {
+        field: "capabilities",
+        value: String::new(),
+        reason: "invalid capability projection",
+    }
+}
+
+/// Walks the two capability sections and returns sorted unique leaves.
+fn project_value(table: &toml::Table) -> Result<Vec<String>, ManifestError> {
+    let mut projected = Vec::new();
+    for (section, prefix) in [("capabilities", ""), ("permissions", "permissions")] {
+        let Some(value) = table.get(section) else {
+            continue;
+        };
+        let nested = value.as_table().ok_or_else(projection_error)?;
+        project_table(prefix, nested, &mut projected)?;
+    }
+
+    projected.sort();
+    if projected.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(projection_error());
+    }
+    Ok(projected)
+}
+
+/// Walks one capability table and emits sorted leaf lines.
+fn project_table(
+    prefix: &str,
+    table: &toml::Table,
+    projected: &mut Vec<String>,
+) -> Result<(), ManifestError> {
+    for (key, value) in table {
+        let path = if prefix.is_empty() {
+            key.clone()
+        } else {
+            format!("{prefix}.{key}")
+        };
+        match value {
+            toml::Value::Table(nested) => project_table(&path, nested, projected)?,
+            toml::Value::String(text) => projected.push(format!("{path}={text}")),
+            toml::Value::Integer(number) => projected.push(format!("{path}={number}")),
+            toml::Value::Boolean(true) => projected.push(path),
+            toml::Value::Boolean(false) => {}
+            toml::Value::Array(items) => project_array(&path, items, projected)?,
+            toml::Value::Float(_) | toml::Value::Datetime(_) => {
+                return Err(projection_error());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Emits a non-empty string array as `path=[a,b]` with sorted unique values.
+fn project_array(
+    path: &str,
+    items: &[toml::Value],
+    projected: &mut Vec<String>,
+) -> Result<(), ManifestError> {
+    if items.is_empty() {
+        return Ok(());
+    }
+
+    let mut values = Vec::with_capacity(items.len());
+    for item in items {
+        let value = item.as_str().ok_or_else(projection_error)?;
+        if value.is_empty() {
+            return Err(projection_error());
+        }
+        values.push(value.to_owned());
+    }
+    values.sort();
+    if values.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(projection_error());
+    }
+    projected.push(format!("{path}=[{}]", values.join(",")));
+    Ok(())
+}
