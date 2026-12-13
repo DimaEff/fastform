@@ -1870,6 +1870,50 @@ fn abort_normal_under_sticky_latch_returns_safe_mode_without_writes() {
 }
 
 #[test]
+fn abort_normal_after_non_sticky_latch_counts_the_failure() {
+    // Boot step 5 ignores non-sticky records, so the Normal boot is real and
+    // abort must start a trial instead of returning a saved safe mode.
+    let (_root, mut store) = store_with_current(gid(2));
+    write_boot_marker_with_latch(
+        &store,
+        Some(gid(2)),
+        None,
+        Some(("config_invalid", spec_identity())),
+    );
+    let normal = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+    assert_eq!(normal, Activation::Normal { generation: gid(2) });
+
+    let retry = store.abort(&normal, fault_health()).expect("abort");
+
+    assert_eq!(activation_attempt(&retry), 1);
+    let trial = support::trial_evidence_json(&store).expect("durable trial");
+    assert_eq!(trial.attempt, 1);
+}
+
+#[test]
+fn abort_normal_after_sticky_latch_for_another_identity_counts_the_failure() {
+    // A sticky record written for another identity lets boot reach Normal; the
+    // abort must not treat it as a blocking latch.
+    let (_root, mut store) = store_with_current(gid(2));
+    let mut other = spec_identity();
+    other.config_hash = hash(0x55);
+    write_boot_marker_with_latch(&store, Some(gid(2)), None, Some(("crash_loop", other)));
+    let normal = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("boot")
+        .activation;
+    assert_eq!(normal, Activation::Normal { generation: gid(2) });
+
+    let retry = store.abort(&normal, fault_health()).expect("abort");
+
+    assert_eq!(activation_attempt(&retry), 1);
+    assert!(support::trial_evidence_json(&store).is_some());
+}
+
+#[test]
 fn first_generation_abort_loop_offers_disable_third_party() {
     // No last_good exists, so the action must be derived from the target
     // manifest `abort` loads, not from `has_third_party(spec, last_good)`.
@@ -1993,4 +2037,15 @@ fn abort_crash_loop_with_corrupt_quarantine_keeps_a_derivable_identity() {
         marker["safe_mode"]["failed_identity"].is_object(),
         "a derivable target identity must key the latch: {marker}"
     );
+
+    // The stored CrashLoop latch is keyed to the fail-closed identity, so the
+    // next boot with the same corrupt file keeps the recorded reason instead of
+    // reclassifying it as `CorruptQuarantine`.
+    let report = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("next boot");
+    match report.activation {
+        Activation::SafeMode(safe) => assert_eq!(safe.reason, SafeModeReason::CrashLoop),
+        other => panic!("expected safe mode: {other:?}"),
+    }
 }

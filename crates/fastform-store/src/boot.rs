@@ -505,11 +505,17 @@ fn abort(
                     check: "abort_current",
                 });
             }
-            if marker.safe_mode.is_some() {
-                // A durable latch means boot would not honor a retry of this
-                // generation; return the saved safe-mode activation instead of
-                // minting a Retry the next boot rejects (`design/47 §5.1`).
-                return saved_activation(store, &marker, *generation);
+            // Mirror boot step 5: only a sticky latch keyed to the same
+            // effective identity blocks a retry. A non-sticky record, or a
+            // sticky one written for another identity, can coexist with a
+            // legitimate `Normal` boot and must not swallow the failure.
+            if let Some(record) = marker.safe_mode
+                && is_sticky(record.reason)
+            {
+                let effective = effective_for_abort(store, *generation);
+                if effective.identity.is_some() && effective.identity == record.failed_identity {
+                    return saved_activation(store, &marker, *generation);
+                }
             }
             if marker
                 .trial
@@ -817,6 +823,10 @@ fn effective_for_abort(store: &Store, target: GenerationId) -> AbortEffective {
             // An I/O failure is not a user decision we may rewrite, but the
             // identity of the applied state is still derivable from the
             // synthetic set; keying the latch to it is safer than `None`.
+            store.record_warnings(vec![StoreWarning::new(
+                "store.quarantine_corrupt",
+                "quarantine.json is unreadable; the latch uses the fail-closed set",
+            )]);
             quarantine::fail_closed(&plugins, store.now_unix())
         }
     };
