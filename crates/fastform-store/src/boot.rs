@@ -1115,17 +1115,28 @@ fn boot_state(
         // optional unavailable plugin, and `enabled` is part of the target-set
         // hash. A spec-derived identity would release the latch early.
         let identity = crate::safe_mode::effective_identity(store, store.current()?);
-        // An explicit record with no identity (fresh root: nothing was
-        // activated yet) latches unconditionally until an explicit action.
-        // Other sticky reasons keep the N11 rule: an unresolvable recorded
-        // identity is treated as "reconfigured", so a fixed profile can boot.
-        let reconfigured = match record.reason {
-            SafeModeReason::Explicit => record.failed_identity.is_some_and(|failed| {
-                spec_of(input).is_some() && identity.is_some_and(|current| current != failed)
-            }),
-            _ => {
-                spec_of(input).is_some() && identity.is_some() && identity != record.failed_identity
+        // A config/lock edit changes only the host's spec, not `current`;
+        // comparing the full identity alone would keep the latch forever.
+        // Compare the two semantic hashes the edit moves, deliberately not
+        // `target_set_hash`: an optional plugin that `prepare` disabled must
+        // not release the latch.
+        let spec_changed = match (spec_of(input), record.failed_identity) {
+            // N11: an unresolvable recorded identity is treated as changed, so
+            // a fixed profile can boot.
+            (Some(_), None) => true,
+            (Some(spec), Some(failed)) => {
+                spec.config_hash != failed.config_hash || spec.lock_hash != failed.lock_hash
             }
+            (None, _) => false,
+        };
+        let current_changed = record
+            .failed_identity
+            .is_some_and(|failed| identity.is_some_and(|current| current != failed));
+        // An explicit record with no identity (fresh root, or an unreadable
+        // current/quarantine) latches unconditionally until an explicit action.
+        let reconfigured = match record.reason {
+            SafeModeReason::Explicit if record.failed_identity.is_none() => false,
+            _ => spec_of(input).is_some() && (spec_changed || current_changed),
         };
         if !reconfigured {
             let last_good = marker.last_good;

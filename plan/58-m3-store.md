@@ -2428,12 +2428,13 @@ quarantine (включая ручные Builtin-записи) и всех `sourc
 `boot` возвращает `SafeMode(CorruptJournal)`; release/disable/quarantine отказываются
 писать при любом нечитаемом поколении (инвентарь неполон), помечая его broken.
 
-**Latch (R-A):** `quarantine`/`release`/`disable_third_party` обязаны снимать durable
-`Explicit`-запись (включая `failed_identity=None`) через `safe_mode::clear_latch` даже
-тогда, когда перечислять нечего (`NoThirdParty`, пустой quarantine): решение действия
+**Latch (R-A):** `quarantine`/`release`/`rollback`/`disable_third_party` обязаны снимать
+durable `Explicit`-запись (включая `failed_identity=None`) через `safe_mode::clear_latch`
+даже тогда, когда перечислять нечего (`NoThirdParty`, пустой quarantine): решение действия
 durable и journaled, и отсутствие записей не должно оставлять пользователя в safe mode без
-доступного действия. Ручной аварийный выход задокументирован в `design/47 §5.3`
-(`safe_mode: null` в `state/boot.json` при остановленном хосте).
+доступного действия. `rollback` реализуется в Task 9, остальные — в Task 10; obligation
+общая. Ручной аварийный выход задокументирован в `design/47 §5.3` (`safe_mode: null` в
+`state/boot.json` при остановленном хосте).
 
 - [ ] **Step 1: Write the failing tests**
 

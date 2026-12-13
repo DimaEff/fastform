@@ -113,6 +113,11 @@ fn spec_changed() -> GenerationSpec {
     spec_with(vec![plugin()], hash(0x21), b"[general]\n")
 }
 
+/// A real config edit: both the semantic hash and the snapshot bytes move.
+fn spec_edited() -> GenerationSpec {
+    spec_with(vec![plugin()], hash(0x21), b"[general]\n# edited\n")
+}
+
 fn spec_same_semantics() -> GenerationSpec {
     spec_with(vec![plugin()], hash(0x11), b"[general]\n# reformatted\n")
 }
@@ -2220,6 +2225,78 @@ fn enter_safe_mode_latches_the_next_plain_boot() {
         let record = marker.safe_mode.expect("durable record");
         assert_eq!(record.source, support::SafeModeSource::Explicit);
     }
+
+    // A config edit changes only the host spec, not `current`; boot must
+    // release the latch instead of keeping safe mode forever.
+    let edited = spec_edited();
+    write_live_snapshot(&store, &edited);
+    let changed = store
+        .boot(&boot_options(), BootInput::Resolved(&edited))
+        .expect("edited boot");
+    assert!(
+        !matches!(changed.activation, Activation::SafeMode(_)),
+        "{:?}",
+        changed.activation
+    );
+    assert!(recovered_contains(
+        &changed,
+        RecoveryKind::SafeModeReconfigured
+    ));
+    let activation = changed.activation.clone();
+    store.commit(&activation).expect("commit the edited config");
+    let marker = support::read_boot_marker_json(&store).expect("marker");
+    assert!(
+        marker.safe_mode.is_none(),
+        "a config edit must release the explicit latch through commit"
+    );
+}
+
+#[test]
+fn crash_loop_latch_is_released_by_config_change() {
+    let (_root, mut store) = store_with_trial(gid(2), 2, gid(2));
+    let first = store
+        .boot(&boot_options(), BootInput::Resolved(&spec()))
+        .expect("first boot");
+    assert!(
+        matches!(
+            first.activation,
+            Activation::SafeMode(fastform_store::SafeMode {
+                reason: SafeModeReason::CrashLoop,
+                ..
+            })
+        ),
+        "{:?}",
+        first.activation
+    );
+
+    // Editing config.toml changes only the host spec; the old trial snapshot
+    // no longer matches the live files, so recovery expires it and the new
+    // generation commits over the latch.
+    let edited = spec_edited();
+    write_live_snapshot(&store, &edited);
+    let changed = store
+        .boot(&boot_options(), BootInput::Resolved(&edited))
+        .expect("edited boot");
+    assert!(
+        !matches!(changed.activation, Activation::SafeMode(_)),
+        "{:?}",
+        changed.activation
+    );
+    assert!(recovered_contains(
+        &changed,
+        RecoveryKind::SafeModeReconfigured
+    ));
+    assert!(recovered_contains(&changed, RecoveryKind::TrialExpired));
+    let activation = changed.activation.clone();
+    assert_eq!(
+        store.commit(&activation).expect("commit the edited config"),
+        Activation::Normal { generation: gid(3) }
+    );
+    let marker = support::read_boot_marker_json(&store).expect("marker");
+    assert!(
+        marker.safe_mode.is_none(),
+        "a config edit must release the crash-loop latch through commit"
+    );
 }
 
 #[test]

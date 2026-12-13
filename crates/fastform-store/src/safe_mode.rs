@@ -12,7 +12,7 @@ use crate::GenerationPlugin;
 use crate::boot::{
     BOOT_FILE, BootMarker, MarkerRead, read_marker, reconstruct_last_good, write_marker,
 };
-use crate::error::{SafeModeReason, StoreError};
+use crate::error::{SafeModeReason, StoreError, StoreWarning};
 use crate::hash::{quarantine_hash, target_set_hash};
 use crate::manifest::{GenerationManifest, GenerationSpec};
 use crate::pointer;
@@ -343,15 +343,27 @@ pub(crate) fn effective_identity(
 
 /// The quarantine entries in force: the user's file or the fail-closed set.
 ///
-/// A corrupt quarantine uses the same synthetic set boot applies. An I/O
-/// failure is not rewritten; callers treat `None` as "cannot derive".
+/// A corrupt quarantine uses the same synthetic set boot applies and surfaces
+/// `store.quarantine_corrupt`, as the abort latch did before the identity
+/// unification. An I/O failure is not rewritten either: it surfaces the same
+/// warning and callers treat `None` as "cannot derive" (`design/47 §9.8`).
 fn applied_quarantine(store: &Store, plugins: &[GenerationPlugin]) -> Option<Vec<QuarantineEntry>> {
     match quarantine::read(&store.state_dir()) {
         Ok(entries) => Some(entries),
         Err(StoreError::CorruptState { .. }) => {
+            store.record_warnings(vec![StoreWarning::new(
+                "store.quarantine_corrupt",
+                "quarantine.json is corrupt; the latch uses the fail-closed set",
+            )]);
             Some(quarantine::fail_closed(plugins, store.now_unix()))
         }
-        Err(_) => None,
+        Err(_) => {
+            store.record_warnings(vec![StoreWarning::new(
+                "store.quarantine_corrupt",
+                "quarantine.json is unreadable; the effective identity cannot be derived",
+            )]);
+            None
+        }
     }
 }
 
@@ -394,5 +406,27 @@ mod tests {
 
         // A second clear is a no-op, not an error.
         assert!(!clear_latch(&mut store).expect("clear again"));
+    }
+
+    #[test]
+    fn unreadable_quarantine_records_the_warning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = open(dir.path());
+        std::fs::write(
+            store.profile_dir().join("state/quarantine.json"),
+            b"not json",
+        )
+        .expect("corrupt quarantine");
+
+        let entries = applied_quarantine(&store, &[]).expect("fail-closed set");
+        assert_eq!(entries.len(), 0);
+
+        let warnings = store.take_warnings();
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.code == "store.quarantine_corrupt"),
+            "the lost Task 7 R2 warning must be recorded: {warnings:?}"
+        );
     }
 }

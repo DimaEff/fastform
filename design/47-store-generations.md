@@ -887,9 +887,12 @@ boot(options, input):
              (fresh root: активировать ещё нечего)
              -> вернуть SafeMode(Explicit), ничего не писать: запись латчит
                 любой Resolved boot до явного действия;
-          иначе если input = Resolved(spec) и identity(current effective
-             активации) != safe_mode.failed_identity
+          иначе если input = Resolved(spec) и
+             (spec.config_hash != failed_identity.config_hash или
+              spec.lock_hash != failed_identity.lock_hash или
+              identity(current effective активации) != failed_identity)
              -> продолжить (RecoveryKind::SafeModeReconfigured), commit снимет запись;
+                target_set_hash в сравнении spec не участвует;
           иначе -> вернуть SafeMode(stored.reason, attempts, failed_identity),
                     ничего не писать и trial не трогать.
        identity везде (enter_safe_mode, boot step 5, abort, commit) — одна
@@ -1292,11 +1295,17 @@ effective-поколения>}` и снимает trial, поэтому след
 `enter_safe_mode_replaces_an_existing_record`,
 `explicit_action_clear_latch_removes_the_record`,
 `optional_unavailable_plugin_does_not_release_explicit_latch`,
-`commit_of_another_identity_clears_the_sticky_latch`.
+`commit_of_another_identity_clears_the_sticky_latch`,
+`crash_loop_latch_is_released_by_config_change`.
 `SafeModeRecord` остаётся на диске, пока его не снимет:
 
 - успешный `commit` поколения с identity, отличной от `failed_identity`
   (`RecoveryKind::SafeModeReconfigured`); или
+- смена `config.toml`/`lock.toml`: `config_hash` или `lock_hash` из spec
+  отличаются от `failed_identity`. Boot step 5 продолжает
+  (`SafeModeReconfigured`), создаёт/активирует новое поколение, `commit`
+  снимает запись. `target_set_hash` в этом сравнении **не участвует**, чтобы
+  optional-плагин, выключенный `prepare`, не снимал латч; или
 - явное действие (`quarantine`, `release`, `rollback`, `disable_third_party`).
 
 `enter_safe_mode` запись **не снимает, а пишет/заменяет**: `source=Explicit`,
@@ -1387,7 +1396,8 @@ trial и начинают счёт заново. `release` — исключен�
 | Откатиться на last-good | `rollback_plan(LastGood)` + `rollback` | журнал → снимки config/lock, trial{Rollback}, указатель | не трогает `data/` |
 | Экспорт диагностики | `export_diagnostics(path)` | один JSON: версии, boot, поколения, quarantine, последний failure, инвентарь | не содержит секретов и приватных ключей |
 
-**Явное действие снимает durable `Explicit`-запись всегда**, включая `failed_identity=None`
+**Явное действие снимает durable `Explicit`-запись всегда** — `quarantine`, `release`,
+`rollback`, `disable_third_party` (Tasks 9–10), — включая `failed_identity=None`
 (fresh root или нечитаемый current/quarantine), даже когда перечислять нечего:
 `NoThirdParty`, пустой quarantine или отсутствие поколений не отменяют снятие латча —
 действие journaled, и его решение (включая «ничего не карантинить») durable. Иначе
@@ -2433,6 +2443,7 @@ fallback). Набор:
 `explicit_action_clear_latch_removes_the_record`,
 `optional_unavailable_plugin_does_not_release_explicit_latch`,
 `commit_of_another_identity_clears_the_sticky_latch`,
+`crash_loop_latch_is_released_by_config_change`,
 `parseable_broken_returns_safe_mode_variants`, `release_journal_payload_recovers`,
 `rollback_journal_payload_restores_quarantine_after`,
 `quarantine_is_journaled`,
