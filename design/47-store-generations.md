@@ -2764,6 +2764,13 @@ lock, собранный старым писателем, не покроет в
 гейта в M3 нет (§4.5). Человек проверяет: запускается ли `mise run store-kill9`, совпадают
 ли числа с порогом, не ослаблены ли гейты, приняты ли решения §12.3.
 
+Принятое ограничение `--report` (V2 r3, 0 Critical / 0 Important / 1 Minor): при активном
+durable Trial и corrupt `quarantine.json` отчёт отражает durable snapshot (`Trial` с
+fail-closed списком карантина и warning `store.quarantine_corrupt`), тогда как настоящий
+boot в этом состоянии вернёт `SafeMode(CorruptQuarantine)`. Отчёт read-only, `commit`
+перепроверяет quarantine до записи — активационного риска нет; расхождение
+диагностическое и принято, гейты не ослаблены.
+
 ## Приложение A. Карта must-fix трёх судов (v1)
 
 52 пункта: A-MF1…A-MF12, B-#1…B-#15, C-MF-01…C-MF-25. Все подтверждённые Critical
