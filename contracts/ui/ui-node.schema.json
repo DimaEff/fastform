@@ -1,0 +1,650 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fastform.dev/contracts/ui/ui-node.schema.json",
+  "title": "UiNode",
+  "description": "Closed semantic UI descriptor. Source of truth for Swift UiNode/SlotContent/Leaf/StyleRef (design/48 §3.3, ADR-0002). No pixels, closures, view types, z-index or height.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "slot", "content"],
+  "properties": {
+    "id": {"$ref": "#/$defs/StableID"},
+    "slot": {"$ref": "#/$defs/SlotId"},
+    "content": {"$ref": "#/$defs/SlotContent"},
+    "a11y": {"$ref": "#/$defs/A11yNode"},
+    "focusOrder": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["content"],
+        "properties": {
+          "content": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {"type": {"const": "pluginPanel"}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "pattern": "^plugin-panel\\."
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "StableID": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "I18nKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.-]*$"
+    },
+    "ValueRef": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.-]*$"
+    },
+    "ItemIDRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.-]*$"
+    },
+    "PluginInstanceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+    },
+    "DocumentRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "ResourceRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "IconId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_.-]*$"
+    },
+    "SlotId": {
+      "type": "string",
+      "enum": [
+        "canvas",
+        "canvas.surface",
+        "toolbar",
+        "toolbar.leading",
+        "toolbar.title",
+        "toolbar.center",
+        "toolbar.trailing",
+        "toolbar.overflow",
+        "inspector",
+        "inspector.properties",
+        "inspector.contextual",
+        "overlay",
+        "overlay.presence",
+        "overlay.handles",
+        "overlay.hud",
+        "dialogs",
+        "dialogs.export",
+        "dialogs.settings",
+        "dialogs.recovery",
+        "dialogs.confirm",
+        "dialogs.error",
+        "empty-state",
+        "empty-state.primary",
+        "empty-state.recent",
+        "empty-state.tip",
+        "status",
+        "status.left",
+        "status.right",
+        "plugin-panel",
+        "plugin-panel.tool-options",
+        "plugin-panel.inspector",
+        "plugin-panel.contextual",
+        "plugin-panel.status"
+      ]
+    },
+    "PanelZone": {
+      "type": "string",
+      "enum": ["tool-options", "inspector", "contextual", "status"]
+    },
+    "ColorToken": {
+      "type": "string",
+      "enum": [
+        "color.canvas",
+        "color.surface",
+        "color.accent",
+        "color.selection",
+        "color.danger",
+        "color.plugin"
+      ]
+    },
+    "RoleToken": {
+      "type": "string",
+      "enum": ["primary", "secondary", "danger", "ghost"]
+    },
+    "TypeToken": {
+      "type": "string",
+      "enum": ["type.title", "type.body", "type.caption"]
+    },
+    "SpaceToken": {
+      "type": "string",
+      "enum": ["space.1", "space.2", "space.3", "space.4", "space.5", "space.6"]
+    },
+    "RadiusToken": {
+      "type": "string",
+      "enum": ["radius.s", "radius.m", "radius.l"]
+    },
+    "PreviewSizeToken": {
+      "type": "string",
+      "enum": ["s", "m", "l"]
+    },
+    "CommandId": {
+      "type": "string",
+      "enum": [
+        "document.new",
+        "document.open",
+        "document.save",
+        "document.export",
+        "edit.undo",
+        "edit.redo",
+        "edit.delete",
+        "edit.duplicate",
+        "edit.group",
+        "edit.ungroup",
+        "edit.arrange.forward",
+        "edit.arrange.backward",
+        "edit.arrange.front",
+        "edit.arrange.back",
+        "tool.brush",
+        "tool.eraser",
+        "tool.select",
+        "tool.insert",
+        "insert.note",
+        "insert.text",
+        "insert.shape",
+        "insert.image",
+        "insert.file",
+        "insert.drawing",
+        "selection.mode.tap",
+        "selection.mode.marquee",
+        "selection.mode.lasso",
+        "view.fit",
+        "view.zoom.reset",
+        "view.zoom.50",
+        "view.zoom.100",
+        "view.zoom.200",
+        "view.zoom.in",
+        "view.zoom.out",
+        "library.new",
+        "library.open",
+        "library.rename",
+        "library.duplicate",
+        "library.delete",
+        "export.confirm",
+        "export.cancel",
+        "confirm.accept",
+        "ui.library",
+        "ui.settings",
+        "ui.recovery",
+        "ui.collaborate"
+      ]
+    },
+    "PredicateId": {
+      "type": "string",
+      "enum": [
+        "selection.nonempty",
+        "selection.single",
+        "selection.multi",
+        "tool.brush",
+        "tool.eraser",
+        "tool.select",
+        "document.empty",
+        "document.saved",
+        "document.save_failed",
+        "history.can_undo",
+        "history.can_redo",
+        "library.empty",
+        "recovery.active"
+      ]
+    },
+    "PayloadRef": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "id"],
+          "properties": {
+            "kind": {"const": "tool"},
+            "id": {"type": "string", "minLength": 1, "maxLength": 128}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "id"],
+          "properties": {
+            "kind": {"const": "obj"},
+            "id": {"type": "string", "minLength": 1, "maxLength": 128}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "id"],
+          "properties": {
+            "kind": {"const": "plugin"},
+            "id": {"type": "string", "minLength": 1, "maxLength": 128}
+          }
+        }
+      ]
+    },
+    "A11yNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "a11y_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(plugin\\.[a-z0-9][a-z0-9._-]*\\.[a-z0-9._-]+|[a-z][a-z0-9._-]*)$"
+        },
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "hint_key": {"$ref": "#/$defs/I18nKey"},
+        "role": {
+          "type": "string",
+          "enum": [
+            "button",
+            "image",
+            "staticText",
+            "adjustable",
+            "header",
+            "link",
+            "list",
+            "grid",
+            "textField",
+            "switchButton",
+            "slider",
+            "none"
+          ]
+        },
+        "traits": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "button",
+              "header",
+              "image",
+              "selected",
+              "adjustable",
+              "summaryElement",
+              "updatesFrequently",
+              "searchField"
+            ]
+          }
+        }
+      }
+    },
+    "StyleRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "color": {"$ref": "#/$defs/ColorToken"},
+        "role": {"$ref": "#/$defs/RoleToken"},
+        "type": {"$ref": "#/$defs/TypeToken"},
+        "space": {"$ref": "#/$defs/SpaceToken"},
+        "radius": {"$ref": "#/$defs/RadiusToken"}
+      }
+    },
+    "LeafKind": {
+      "type": "string",
+      "enum": [
+        "text",
+        "icon",
+        "button",
+        "toggle",
+        "slider",
+        "color-swatch",
+        "segmented",
+        "menu",
+        "spacer",
+        "divider",
+        "progress",
+        "canvas-surface",
+        "poster",
+        "placeholder",
+        "image-thumb",
+        "canvas-preview"
+      ]
+    },
+    "TextFieldFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {"required": ["text_key"]},
+        {"required": ["value_ref"]}
+      ],
+      "properties": {
+        "text_key": {"$ref": "#/$defs/I18nKey"},
+        "value_ref": {"$ref": "#/$defs/ValueRef"}
+      }
+    },
+    "IconFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["icon_id"],
+      "properties": {
+        "icon_id": {"$ref": "#/$defs/IconId"},
+        "label_key": {"$ref": "#/$defs/I18nKey"}
+      }
+    },
+    "ButtonFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label_key"],
+      "properties": {
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "icon_id": {"$ref": "#/$defs/IconId"},
+        "role": {"type": "string", "enum": ["normal", "primary", "danger"]}
+      }
+    },
+    "ToggleFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label_key", "value_ref"],
+      "properties": {
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "value_ref": {"$ref": "#/$defs/ValueRef"}
+      }
+    },
+    "SliderFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label_key", "value_ref", "min", "max", "step"],
+      "properties": {
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "value_ref": {"$ref": "#/$defs/ValueRef"},
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "step": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "ColorSwatchFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value_ref"],
+      "properties": {
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "value_ref": {"$ref": "#/$defs/ValueRef"}
+      }
+    },
+    "SegmentedOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label_key", "value"],
+      "properties": {
+        "id": {"$ref": "#/$defs/StableID"},
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "icon_id": {"$ref": "#/$defs/IconId"},
+        "value": {"type": ["string", "integer", "number", "boolean"]}
+      }
+    },
+    "SegmentedFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["options", "value_ref"],
+      "properties": {
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/SegmentedOption"}
+        },
+        "value_ref": {"$ref": "#/$defs/ValueRef"}
+      }
+    },
+    "MenuItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label_key", "command"],
+      "properties": {
+        "id": {"$ref": "#/$defs/StableID"},
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "icon_id": {"$ref": "#/$defs/IconId"},
+        "command": {"$ref": "#/$defs/CommandId"},
+        "destructive": {"type": "boolean"}
+      }
+    },
+    "MenuFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label_key", "items"],
+      "properties": {
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/MenuItem"}
+        }
+      }
+    },
+    "SpacerFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["space"],
+      "properties": {
+        "space": {"$ref": "#/$defs/SpaceToken"}
+      }
+    },
+    "DividerFields": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "ProgressFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value_ref"],
+      "properties": {
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "value_ref": {"$ref": "#/$defs/ValueRef"}
+      }
+    },
+    "CanvasSurfaceFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document_ref", "surface_id"],
+      "properties": {
+        "document_ref": {"$ref": "#/$defs/DocumentRef"},
+        "surface_id": {"$ref": "#/$defs/StableID"},
+        "camera_ref": {"$ref": "#/$defs/ValueRef"}
+      }
+    },
+    "PosterFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {"required": ["resource_ref"]},
+        {"required": ["placeholder"]}
+      ],
+      "properties": {
+        "resource_ref": {"$ref": "#/$defs/ResourceRef"},
+        "placeholder": {"type": "boolean"},
+        "media_type": {"type": "string", "minLength": 1, "maxLength": 64},
+        "alt_key": {"$ref": "#/$defs/I18nKey"}
+      }
+    },
+    "PlaceholderFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason_key"],
+      "properties": {
+        "reason_key": {"$ref": "#/$defs/I18nKey"},
+        "detail_key": {"$ref": "#/$defs/I18nKey"},
+        "icon_id": {"$ref": "#/$defs/IconId"}
+      }
+    },
+    "ImageThumbFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {"required": ["document_ref"]},
+        {"required": ["resource_ref"]}
+      ],
+      "properties": {
+        "document_ref": {"$ref": "#/$defs/DocumentRef"},
+        "resource_ref": {"$ref": "#/$defs/ResourceRef"},
+        "alt_key": {"$ref": "#/$defs/I18nKey"}
+      }
+    },
+    "CanvasPreviewFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preview_ref", "preview_size"],
+      "properties": {
+        "preview_ref": {"type": "string", "minLength": 1, "maxLength": 128},
+        "preview_size": {"$ref": "#/$defs/PreviewSizeToken"}
+      }
+    },
+    "Leaf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "fields", "style"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/LeafKind"},
+        "fields": {"type": "object"},
+        "style": {"$ref": "#/$defs/StyleRef"},
+        "command": {"$ref": "#/$defs/CommandId"},
+        "valueRef": {"$ref": "#/$defs/ValueRef"},
+        "enabled": {"$ref": "#/$defs/ValueRef"},
+        "selected": {"$ref": "#/$defs/ValueRef"},
+        "payload": {"$ref": "#/$defs/PayloadRef"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "text"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/TextFieldFields"}}}},
+        {"if": {"properties": {"kind": {"const": "icon"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/IconFields"}}}},
+        {"if": {"properties": {"kind": {"const": "button"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/ButtonFields"}}}},
+        {"if": {"properties": {"kind": {"const": "toggle"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/ToggleFields"}}}},
+        {"if": {"properties": {"kind": {"const": "slider"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/SliderFields"}}}},
+        {"if": {"properties": {"kind": {"const": "color-swatch"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/ColorSwatchFields"}}}},
+        {"if": {"properties": {"kind": {"const": "segmented"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/SegmentedFields"}}}},
+        {"if": {"properties": {"kind": {"const": "menu"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/MenuFields"}}}},
+        {"if": {"properties": {"kind": {"const": "spacer"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/SpacerFields"}}}},
+        {"if": {"properties": {"kind": {"const": "divider"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/DividerFields"}}}},
+        {"if": {"properties": {"kind": {"const": "progress"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/ProgressFields"}}}},
+        {"if": {"properties": {"kind": {"const": "canvas-surface"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/CanvasSurfaceFields"}}}},
+        {"if": {"properties": {"kind": {"const": "poster"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/PosterFields"}}}},
+        {"if": {"properties": {"kind": {"const": "placeholder"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/PlaceholderFields"}}}},
+        {"if": {"properties": {"kind": {"const": "image-thumb"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/ImageThumbFields"}}}},
+        {"if": {"properties": {"kind": {"const": "canvas-preview"}}}, "then": {"properties": {"fields": {"$ref": "#/$defs/CanvasPreviewFields"}}}}
+      ]
+    },
+    "SlotContent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {"type": {"const": "empty"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "leaf"],
+          "properties": {
+            "type": {"const": "leaf"},
+            "leaf": {"$ref": "#/$defs/Leaf"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "axis", "gap", "children"],
+          "properties": {
+            "type": {"const": "stack"},
+            "axis": {"type": "string", "enum": ["vertical", "horizontal"]},
+            "gap": {"$ref": "#/$defs/SpaceToken"},
+            "children": {
+              "type": "array",
+              "items": {"$ref": "#"}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "child"],
+          "properties": {
+            "type": {"const": "keyed"},
+            "child": {"$ref": "#"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "items", "itemKey"],
+          "properties": {
+            "type": {"const": "list"},
+            "items": {
+              "type": "array",
+              "items": {"$ref": "#"}
+            },
+            "itemKey": {"$ref": "#/$defs/ItemIDRef"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "predicate", "then"],
+          "properties": {
+            "type": {"const": "when"},
+            "predicate": {"$ref": "#/$defs/PredicateId"},
+            "then": {"$ref": "#"},
+            "else": {"$ref": "#"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "name", "child"],
+          "properties": {
+            "type": {"const": "slot"},
+            "name": {"$ref": "#/$defs/SlotId"},
+            "child": {"$ref": "#"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "zone", "pluginInstance", "panel"],
+          "properties": {
+            "type": {"const": "pluginPanel"},
+            "zone": {"$ref": "#/$defs/PanelZone"},
+            "pluginInstance": {"$ref": "#/$defs/PluginInstanceId"},
+            "panel": {"type": "object"}
+          }
+        }
+      ]
+    }
+  }
+}

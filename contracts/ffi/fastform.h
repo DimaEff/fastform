@@ -226,7 +226,7 @@ typedef struct FfSample {
 // and in [`Self::key`], and the tests reject a duplicate key or number.
 #define ErrorCode_ALL { Ok, Denied, InvalidArgument, Unsupported, LimitExceeded, Internal, Cancelled, Poisoned, NotFound, Conflict, Malformed, BufferFull, FormatTooNew, Protocol, AlreadyApplied, }
 
-// Returns the ABI version; always [`FF_API_VERSION`] in this build.
+// Returns the C ABI version; always `2` ([`FF_API_VERSION`]) in this build.
 uint32_t ff_api_version(void);
 
 // Returns the static NUL-terminated i18n key of `status`.

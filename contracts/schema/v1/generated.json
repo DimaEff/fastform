@@ -5,17 +5,25 @@
   },
   "schema_version": 1,
   "schemas": {
+    "capabilities": {
+      "id": "https://fastform.dev/schema/capabilities.schema.json",
+      "sha256": "2d6261c1cdfd5fd8ab0fe62a91b51401944b48454927d5be0e13c2bb074a1e62"
+    },
     "config": {
       "id": "https://fastform.dev/schema/v1/config.schema.json",
       "sha256": "db60af8ebe426e9e0d17faab9b883a5159ddd08d0da1ff5089d3e6793ba7d043"
     },
     "lock": {
       "id": "https://fastform.dev/schema/v1/lock.schema.json",
-      "sha256": "4c470ba7ccff49818fca61f27cb63b71818b47da980d343733ee105cec78623a"
+      "sha256": "d0844edb4727c419373b2e289a8c15b799b7179b35108d15150931990bba69d4"
     },
     "plugin": {
       "id": "https://fastform.dev/schema/v1/plugin.schema.json",
       "sha256": "7243418fa6036a078c29a55ff0b83a563b06ada0759f36eb1e23ab1a888221a3"
+    },
+    "plugin_v2": {
+      "id": "https://fastform.dev/schema/v2/plugin.schema.json",
+      "sha256": "303aad75d40c278e538ec52bf24345f8811f9ac4c28f3d056874a6f0afa198a3"
     }
   }
 }

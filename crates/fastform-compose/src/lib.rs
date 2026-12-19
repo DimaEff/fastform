@@ -9,6 +9,11 @@
 
 #[allow(
     clippy::module_name_repetitions,
+    reason = "the module owns the `CapabilitySet` and host requirements contracts"
+)]
+pub mod capabilities;
+#[allow(
+    clippy::module_name_repetitions,
     reason = "the module owns `Config`/`ResolvedConfig`; the prefix is the contract name"
 )]
 pub mod config;
@@ -32,6 +37,11 @@ pub mod path;
     reason = "the module owns the schema renderer; the name is the artifact kind"
 )]
 pub mod schema;
+#[allow(
+    clippy::module_name_repetitions,
+    reason = "the module owns the `UiNode` contract helpers; the name is the contract name"
+)]
+pub mod ui;
 
 use std::path::Path;
 
@@ -54,14 +64,25 @@ pub fn brush_engine(id: PluginIdRef<'_>) -> Option<&'static dyn BrushEngine> {
     }
 }
 
+pub use capabilities::{
+    Arch, ArtifactMetadata, CapabilityPermissions, CapabilityRequirements, CapabilitySet,
+    HostFeature, HostRequirements, HostRequirementsError, validate_capabilities,
+    validate_capability_requirements,
+};
 pub use config::{
     BUILTIN_PRESETS, Config, ConfigError, Preset, ResolvedConfig, config_hash, config_hash_string,
     resolve_config,
 };
 pub use lock::Lock;
-pub use manifest::{Manifest, project_capabilities};
+pub use manifest::{
+    Manifest, ManifestV2, ManifestV2Error, parse_manifest_v2, project_capabilities,
+};
 pub use path::{MAX_PATH_BYTES, MAX_PATH_COMPONENT_BYTES, PathError, SafeRelPath};
-pub use schema::{config_schema, generated_files, generated_json, lock_schema, plugin_schema};
+pub use schema::{
+    capabilities_schema, config_schema, generated_files, generated_json, lock_schema,
+    plugin_schema, plugin_v2_schema,
+};
+pub use ui::{normalize_panel, render_ui_tokens, validate_panel, validate_ui_node};
 
 /// Version of every TOML contract and of the generated schemas.
 pub const CONTRACT_VERSION: u32 = 1;

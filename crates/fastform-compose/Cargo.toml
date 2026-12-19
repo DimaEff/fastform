@@ -14,6 +14,7 @@ cbor2 = { version = "1.2", default-features = false, features = [
 ] }
 fastform-api = { version = "0.1.0", path = "../fastform-api" }
 fastform-plugin-brush-pencil = { version = "0.1.0", path = "../../plugins/brush-pencil" }
+jsonschema = { version = "0.66", default-features = false }
 schemars = { version = "=1.2.3", default-features = false, features = [
   "derive",
   "std",
@@ -30,7 +31,6 @@ toml = { version = "0.8", default-features = false, features = [
 ] }
 
 [dev-dependencies]
-jsonschema = { version = "0.66", default-features = false }
 tempfile = { version = "3", default-features = false }
 
 [lints]

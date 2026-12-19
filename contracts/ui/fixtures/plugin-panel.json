@@ -1,0 +1,41 @@
+{
+  "id": "tool-options.root",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "stack",
+    "axis": "vertical",
+    "gap": "space.2",
+    "children": [
+      {
+        "id": "tool-options.title",
+        "slot": "plugin-panel.tool-options",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "panel.brush.title"},
+            "style": {"type": "type.body"}
+          }
+        }
+      },
+      {
+        "id": "tool-options.size",
+        "slot": "plugin-panel.tool-options",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "slider",
+            "fields": {
+              "label_key": "panel.brush.size",
+              "value_ref": "panel.brush.size",
+              "min": 1,
+              "max": 64,
+              "step": 1
+            },
+            "style": {}
+          }
+        }
+      }
+    ]
+  }
+}

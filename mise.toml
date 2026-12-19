@@ -98,6 +98,22 @@ mkdir -p apps/ios/Vendor
 cp target/aarch64-apple-ios/release/libfastform_ffi.a apps/ios/Vendor/libfastform_ffi.a
 """
 
+# C ABI smoke (`plan/59` Task 0): the static library is linked into
+# `tests/c_smoke.c` with the strict C11 flags and run on fresh fixtures. The
+# Rust integration test compiles the same source, so this task is the shell
+# register check for `xtask codegen` and the public C header.
+[tasks.ffi-smoke]
+description = "Compile and run the C ABI smoke test with cc -std=c11 -Wall -Werror"
+run = """
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cargo build --locked -p fastform-ffi --lib
+cargo run --locked -q -p fastform-ffi --example smoke_fixtures -- "$tmp"
+cc -std=c11 -Wall -Werror -I contracts/ffi crates/fastform-ffi/tests/c_smoke.c target/debug/libfastform_ffi.a -o "$tmp/c_smoke"
+"$tmp/c_smoke" "$tmp/fixture.fastform" "$tmp/empty.cbor"
+"""
+
 [tasks.golden]
 run = "cargo run -q -p xtask -- golden compare"
 

@@ -29,6 +29,15 @@ pub const LOCK_SCHEMA_FILE: &str = "lock.schema.json";
 /// File name of the generated-artifact registry.
 pub const GENERATED_FILE: &str = "generated.json";
 
+/// Repository-relative directory of the schema-2 manifest.
+pub const V2_SCHEMA_DIR: &str = "contracts/schema/v2";
+
+/// Repository-relative path of the schema-2 plugin manifest.
+pub const PLUGIN_V2_SCHEMA_PATH: &str = "contracts/schema/v2/plugin.schema.json";
+
+/// Repository-relative path of the capability requirements schema.
+pub const CAPABILITIES_SCHEMA_PATH: &str = "contracts/schema/capabilities.schema.json";
+
 /// Handwritten CDDL oracles listed in `generated.json` but never generated.
 pub const CDDL_FILES: [&str; 2] = ["changeset.cddl", "document.cddl"];
 
@@ -36,6 +45,28 @@ pub const CDDL_FILES: [&str; 2] = ["changeset.cddl", "document.cddl"];
 #[must_use]
 pub fn plugin_schema() -> String {
     render(schema_for!(Manifest), "plugin")
+}
+
+/// The schema-2 `plugin.toml` JSON Schema with `[host_requirements]`.
+#[must_use]
+pub fn plugin_v2_schema() -> String {
+    render_for(
+        schema_for!(crate::manifest::ManifestV2),
+        &format!(
+            "{}/{}",
+            crate::SCHEMA_ID_BASE.replace("/v1", "/v2"),
+            PLUGIN_SCHEMA_FILE
+        ),
+    )
+}
+
+/// The capability requirements JSON Schema (`design/48 §4.9`).
+#[must_use]
+pub fn capabilities_schema() -> String {
+    render_for(
+        schema_for!(crate::capabilities::CapabilityRequirements),
+        "https://fastform.dev/schema/capabilities.schema.json",
+    )
 }
 
 /// The `config.toml` JSON Schema.
@@ -50,6 +81,36 @@ pub fn lock_schema() -> String {
     render(schema_for!(Lock), "lock")
 }
 
+/// Validates `value` against the JSON Schema at `root.join(relative)`.
+///
+/// # Errors
+///
+/// Returns the read, parse, schema-compilation or validation error as text.
+pub fn validate_instance(root: &Path, relative: &str, value: &Value) -> Result<(), String> {
+    let path = root.join(relative);
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let schema: Value =
+        serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+    let validator =
+        json_schema_validator(&schema).map_err(|error| format!("{}: {error}", path.display()))?;
+    validator
+        .validate(value)
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Compiles one JSON Schema value with the repository's 2020-12 options.
+///
+/// # Errors
+///
+/// Returns the schema compilation error as text.
+pub fn json_schema_validator(schema: &Value) -> Result<jsonschema::Validator, String> {
+    jsonschema::options()
+        .should_validate_formats(true)
+        .build(schema)
+        .map_err(|error| error.to_string())
+}
+
 /// Every generated artifact, as repository-relative paths and exact bytes.
 ///
 /// `root` is needed only to hash the handwritten CDDL oracles into
@@ -62,11 +123,15 @@ pub fn generated_files(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
     let plugin = plugin_schema();
     let config = config_schema();
     let lock = lock_schema();
-    let generated = registry_json(root, &plugin, &config, &lock)?;
+    let plugin_v2 = plugin_v2_schema();
+    let capabilities = capabilities_schema();
+    let generated = registry_json(root, &plugin, &config, &lock, &plugin_v2, &capabilities)?;
     Ok(vec![
         (schema_path(PLUGIN_SCHEMA_FILE), plugin),
         (schema_path(CONFIG_SCHEMA_FILE), config),
         (schema_path(LOCK_SCHEMA_FILE), lock),
+        (PathBuf::from(PLUGIN_V2_SCHEMA_PATH), plugin_v2),
+        (PathBuf::from(CAPABILITIES_SCHEMA_PATH), capabilities),
         (schema_path(GENERATED_FILE), generated),
     ])
 }
@@ -80,15 +145,43 @@ pub fn generated_files(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
 ///
 /// Returns the filesystem error when a CDDL oracle cannot be read.
 pub fn generated_json(root: &Path) -> io::Result<String> {
-    registry_json(root, &plugin_schema(), &config_schema(), &lock_schema())
+    registry_json(
+        root,
+        &plugin_schema(),
+        &config_schema(),
+        &lock_schema(),
+        &plugin_v2_schema(),
+        &capabilities_schema(),
+    )
 }
 
 /// Renders the registry from already-rendered schema texts.
-fn registry_json(root: &Path, plugin: &str, config: &str, lock: &str) -> io::Result<String> {
+fn registry_json(
+    root: &Path,
+    plugin: &str,
+    config: &str,
+    lock: &str,
+    plugin_v2: &str,
+    capabilities: &str,
+) -> io::Result<String> {
     let mut schemas = Map::new();
-    for (name, text) in [("plugin", plugin), ("config", config), ("lock", lock)] {
+    for (name, id, text) in [
+        ("plugin", schema_id("plugin"), plugin),
+        ("config", schema_id("config"), config),
+        ("lock", schema_id("lock"), lock),
+        (
+            "plugin_v2",
+            "https://fastform.dev/schema/v2/plugin.schema.json".to_owned(),
+            plugin_v2,
+        ),
+        (
+            "capabilities",
+            "https://fastform.dev/schema/capabilities.schema.json".to_owned(),
+            capabilities,
+        ),
+    ] {
         let mut entry = Map::new();
-        entry.insert("id".to_owned(), json!(schema_id(name)));
+        entry.insert("id".to_owned(), json!(id));
         entry.insert("sha256".to_owned(), json!(sha256_hex(text.as_bytes())));
         schemas.insert(name.to_owned(), Value::Object(entry));
     }
@@ -109,11 +202,16 @@ fn registry_json(root: &Path, plugin: &str, config: &str, lock: &str) -> io::Res
 
 /// Renders one schema with its `$id`, `$comment` and TOML-safe integer bounds.
 fn render(schema: Schema, name: &str) -> String {
+    render_for(schema, &schema_id(name))
+}
+
+/// Renders one schema with an explicit `$id`.
+fn render_for(schema: Schema, id: &str) -> String {
     let mut value = schema.to_value();
     let object = value
         .as_object_mut()
         .expect("a derived root schema is an object");
-    object.insert("$id".to_owned(), json!(schema_id(name)));
+    object.insert("$id".to_owned(), json!(id));
     object.insert("$comment".to_owned(), json!(SCHEMA_COMMENT));
     clamp_integer_maximums(&mut value);
     pretty(&value)

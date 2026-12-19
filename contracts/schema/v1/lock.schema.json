@@ -25,6 +25,43 @@
       ],
       "type": "object"
     },
+    "HostFeature": {
+      "description": "One closed host feature name.",
+      "oneOf": [
+        {
+          "const": "pencil",
+          "description": "The host exposes the Pencil input path (pressure, tilt, hover).",
+          "type": "string"
+        },
+        {
+          "const": "metal",
+          "description": "The host provides a Metal GPU backend.",
+          "type": "string"
+        },
+        {
+          "const": "surface:embedded",
+          "description": "The host can mount an embedded interactive surface.",
+          "type": "string"
+        }
+      ]
+    },
+    "HostRequirements": {
+      "additionalProperties": false,
+      "description": "A host requirement declaration (`[host_requirements]`).",
+      "properties": {
+        "features": {
+          "default": [],
+          "description": "Closed host feature names; duplicates and unknown names are errors.",
+          "items": {
+            "$ref": "#/$defs/HostFeature"
+          },
+          "maxItems": 16,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
     "Package": {
       "additionalProperties": false,
       "description": "One locked plugin package.",
@@ -53,6 +90,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "host_requirements": {
+          "$ref": "#/$defs/HostRequirements",
+          "description": "Host features the schema-2 manifest requires (`design/48 §4.9`)."
         },
         "id": {
           "description": "Plugin id.",

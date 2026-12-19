@@ -281,7 +281,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-ffi/src/lib.rs"
-sha256 = "602e387997407ab58a6949f8376db23b9e6aca758f77ffe2c64eb86be1448964"
+sha256 = "91ec44a4e655499fa029629578f9bddce79ad840edcf3055e7a940f2632c2001"
 kind = "unit"
 invariant = "lib"
 red_commit = ""
@@ -314,6 +314,15 @@ invariant = "stroke"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_abi_v2.rs"
+sha256 = "546bcf6fd16f98515bbb652cad81343e0d625a8f1a80da60d5c0cdc20f10bce1"
+kind = "integration"
+invariant = "ffi_abi_v2"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 ABI v2"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_scene.rs"
@@ -746,6 +755,15 @@ invariant = "no_alloc"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M2 brush"
+
+[[test]]
+path = "xtask/tests/codegen_ui.rs"
+sha256 = "034f3339931ab3aa5ce89e47059153ee6731c0f863f6da093a32c98ecf8c7e03"
+kind = "integration"
+invariant = "codegen_ui"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 contract codegen gates"
 
 [[test]]
 path = "xtask/tests/forbidden_api_plugins.rs"

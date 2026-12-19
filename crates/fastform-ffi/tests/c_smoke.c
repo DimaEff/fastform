@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    if (ff_api_version() != 1) {
+    if (ff_api_version() != 2) {
         fprintf(stderr, "unexpected api version %u\n", ff_api_version());
         return 1;
     }

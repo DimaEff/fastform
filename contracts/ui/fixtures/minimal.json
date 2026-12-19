@@ -1,0 +1,20 @@
+{
+  "id": "canvas.main",
+  "slot": "canvas.surface",
+  "content": {
+    "type": "leaf",
+    "leaf": {
+      "kind": "canvas-surface",
+      "fields": {
+        "document_ref": "document.current",
+        "surface_id": "surface.main"
+      },
+      "style": {}
+    }
+  },
+  "a11y": {
+    "a11y_id": "canvas",
+    "label_key": "canvas.title",
+    "role": "image"
+  }
+}

@@ -19,6 +19,8 @@ use fastform_api::{MediaType, PluginId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::capabilities::HostRequirements;
+
 /// A plugin manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +53,122 @@ pub struct Manifest {
     pub build: Option<Build>,
     /// Artifact signature.
     pub signature: Signature,
+}
+
+/// A schema-2 plugin manifest with `[host_requirements]` (`design/48 §4.9`,
+/// C4).
+///
+/// The historical schema 1 lives in [`Manifest`] and in
+/// `contracts/schema/v1/plugin.schema.json`; v2 is additive and requires the
+/// explicit `[host_requirements]` table so host feature requirements never
+/// hide inside `[capabilities]` or `[interfaces]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestV2 {
+    /// Manifest format version; must be 2.
+    pub schema: u32,
+    /// Plugin identity and promotion metadata.
+    pub plugin: Plugin,
+    /// How the host loads the plugin.
+    pub entry: Entry,
+    /// Interfaces the plugin provides and requires.
+    pub interfaces: Interfaces,
+    /// Inter-plugin service surface.
+    pub services: Services,
+    /// Declarative activation triggers.
+    pub activation: Activation,
+    /// Capabilities checked at every boundary.
+    pub capabilities: Capabilities,
+    /// Closed host features the plugin requires.
+    pub host_requirements: HostRequirements,
+    /// What the plugin may do outside the document.
+    pub permissions: Permissions,
+    /// Upper bounds the host may lower but never raise.
+    pub limits: Limits,
+    /// Exact plugin dependencies.
+    pub dependencies: BTreeMap<String, String>,
+    /// Exact optional plugin dependencies.
+    pub optional_dependencies: BTreeMap<String, String>,
+    /// Optional icons and parameter schema.
+    pub assets: Option<Assets>,
+    /// Optional reproducibility metadata.
+    pub build: Option<Build>,
+    /// Artifact signature.
+    pub signature: Signature,
+}
+
+/// A schema-2 manifest that cannot be loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestV2Error {
+    /// Field or section that failed.
+    pub field: &'static str,
+    /// Human-readable explanation.
+    pub message: String,
+}
+
+impl std::fmt::Display for ManifestV2Error {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.field, self.message)
+    }
+}
+
+impl std::error::Error for ManifestV2Error {}
+
+impl ManifestV2 {
+    /// Validates the schema version, the host feature list and the semantic
+    /// rules shared with schema 1.
+    ///
+    /// # Errors
+    ///
+    /// Returns the offending field when the schema is not 2, the host
+    /// requirements are invalid, or a plugin id/media type is malformed.
+    pub fn validate(&self) -> Result<(), ManifestV2Error> {
+        if self.schema != crate::capabilities::HOST_REQUIREMENTS_SCHEMA {
+            return Err(ManifestV2Error {
+                field: "schema",
+                message: format!("expected schema 2, found {}", self.schema),
+            });
+        }
+        self.host_requirements
+            .validate()
+            .map_err(|error| ManifestV2Error {
+                field: "host_requirements.features",
+                message: error.to_string(),
+            })?;
+        validate_common(
+            &self.capabilities,
+            &self.activation,
+            &self.plugin.id,
+            &self.dependencies,
+            &self.optional_dependencies,
+        )
+        .map_err(|error| ManifestV2Error {
+            field: error.field,
+            message: error.reason.to_owned(),
+        })
+    }
+
+    /// Exact `api_level` equality against the host API level.
+    #[must_use]
+    pub const fn accepts_host_api(&self, host_api: u32) -> bool {
+        self.plugin.api_level == host_api
+    }
+}
+
+/// Parses and validates a schema-2 `plugin.toml`.
+///
+/// # Errors
+///
+/// Returns a parse error for malformed TOML, an unknown field or a type
+/// mismatch, and a validation error for an unsupported schema or invalid
+/// host requirements.
+pub fn parse_manifest_v2(text: &str) -> Result<ManifestV2, ManifestV2Error> {
+    let manifest: ManifestV2 = toml::from_str(text).map_err(|error| ManifestV2Error {
+        field: "manifest",
+        message: error.to_string(),
+    })?;
+    manifest.validate()?;
+    Ok(manifest)
 }
 
 /// Plugin identity.
@@ -403,31 +521,48 @@ impl Manifest {
     ///
     /// Returns the first invalid value with the field that contains it.
     pub fn validate(&self) -> Result<(), ManifestError> {
-        if self.capabilities.document.history {
-            return Err(ManifestError {
-                field: "capabilities.document.history",
-                value: String::from("true"),
-                reason: "history access must stay false in the MVP",
-            });
-        }
-        validate_plugin_id("plugin.id", &self.plugin.id)?;
-        for media_type in &self.activation.on_media_type {
-            validate_media_type("activation.on_media_type", media_type)?;
-        }
-        for media_type in &self.capabilities.embedded {
-            validate_media_type("capabilities.embedded", media_type)?;
-        }
-        for id in self.dependencies.keys() {
-            validate_plugin_id("dependencies", id)?;
-        }
-        for id in self.optional_dependencies.keys() {
-            validate_plugin_id("optional_dependencies", id)?;
-        }
-        for id in &self.capabilities.interop.other_plugin {
-            validate_plugin_id("capabilities.interop.other_plugin", id)?;
-        }
-        Ok(())
+        validate_common(
+            &self.capabilities,
+            &self.activation,
+            &self.plugin.id,
+            &self.dependencies,
+            &self.optional_dependencies,
+        )
     }
+}
+
+/// Semantic rules shared by the schema-1 and schema-2 manifests.
+fn validate_common(
+    capabilities: &Capabilities,
+    activation: &Activation,
+    plugin_id: &str,
+    dependencies: &BTreeMap<String, String>,
+    optional_dependencies: &BTreeMap<String, String>,
+) -> Result<(), ManifestError> {
+    if capabilities.document.history {
+        return Err(ManifestError {
+            field: "capabilities.document.history",
+            value: String::from("true"),
+            reason: "history access must stay false in the MVP",
+        });
+    }
+    validate_plugin_id("plugin.id", plugin_id)?;
+    for media_type in &activation.on_media_type {
+        validate_media_type("activation.on_media_type", media_type)?;
+    }
+    for media_type in &capabilities.embedded {
+        validate_media_type("capabilities.embedded", media_type)?;
+    }
+    for id in dependencies.keys() {
+        validate_plugin_id("dependencies", id)?;
+    }
+    for id in optional_dependencies.keys() {
+        validate_plugin_id("optional_dependencies", id)?;
+    }
+    for id in &capabilities.interop.other_plugin {
+        validate_plugin_id("capabilities.interop.other_plugin", id)?;
+    }
+    Ok(())
 }
 
 /// Rejects a string that is not a reverse-DNS plugin id.

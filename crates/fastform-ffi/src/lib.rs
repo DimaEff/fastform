@@ -74,7 +74,7 @@ pub use stroke::{
 };
 
 /// The ABI version returned by [`ff_api_version`].
-pub const FF_API_VERSION: u32 = 1;
+pub const FF_API_VERSION: u32 = 2;
 
 /// A stable status code (`design/45 §11.2`).
 ///
@@ -112,7 +112,7 @@ struct DocHandle {
     owner: ThreadId,
 }
 
-/// Returns the ABI version; always [`FF_API_VERSION`] in this build.
+/// Returns the C ABI version; always `2` ([`FF_API_VERSION`]) in this build.
 #[unsafe(no_mangle)]
 #[must_use]
 pub extern "C" fn ff_api_version() -> u32 {

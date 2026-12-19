@@ -1,0 +1,23 @@
+{
+  "id": "tool-options.mount",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "tool-options",
+    "pluginInstance": "com.example.brush",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "tool-options",
+      "root": {
+        "kind": "column",
+        "children": [
+          {
+            "kind": "canvas-preview",
+            "preview_ref": "selection",
+            "preview_size": "s"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -7,6 +7,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::capabilities::HostRequirements;
 use crate::manifest::Tier;
 
 /// A lockfile.
@@ -65,6 +66,9 @@ pub struct Package {
     pub interfaces: Vec<String>,
     /// Capabilities the plugin declares.
     pub capabilities: Vec<String>,
+    /// Host features the schema-2 manifest requires (`design/48 §4.9`).
+    #[serde(default, skip_serializing_if = "HostRequirements::is_empty")]
+    pub host_requirements: HostRequirements,
     /// Exact dependencies as `id@version`.
     pub dependencies: Vec<String>,
     /// Signature over `plugin.toml` plus `tree_hash`.
@@ -116,6 +120,7 @@ impl Lock {
                     size_bytes: 88_120,
                     interfaces: vec![String::from("fastform:geometry@1")],
                     capabilities: Vec::new(),
+                    host_requirements: HostRequirements::default(),
                     dependencies: Vec::new(),
                     signature: String::from("minisig:RWUfixture"),
                     yanked: false,
@@ -139,6 +144,7 @@ impl Lock {
                         String::from("document.write=own-layer"),
                         String::from("storage.own"),
                     ],
+                    host_requirements: HostRequirements::default(),
                     dependencies: vec![String::from("com.example.util.geometry@1.2.0")],
                     signature: String::from("minisig:RWTfixture"),
                     yanked: false,

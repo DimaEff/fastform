@@ -1,0 +1,128 @@
+{
+  "schema": "fastform.ui.panel-normalization/1",
+  "rules": {
+    "column": {"target": "stack", "axis": "vertical", "gap": "space.2"},
+    "row": {"target": "stack", "axis": "horizontal", "gap": "space.2"},
+    "slider": {"target": "leaf", "kind": "slider"},
+    "color-picker": {"target": "leaf", "kind": "color-swatch"},
+    "color-swatch": {"target": "leaf", "kind": "color-swatch"},
+    "button": {"target": "leaf", "kind": "button"},
+    "text": {"target": "leaf", "kind": "text"},
+    "canvas-preview": {"target": "leaf", "kind": "canvas-preview", "size_token": "preview.size"}
+  },
+  "cases": [
+    {
+      "name": "column-to-stack",
+      "input": {
+        "kind": "column",
+        "children": [
+          {"kind": "slider", "label_key": "panel.brush.size", "value_ref": "panel.brush.size", "min": 1, "max": 64, "step": 1},
+          {"kind": "color-picker", "label_key": "panel.brush.color", "value_ref": "panel.brush.color"}
+        ]
+      },
+      "expected": {
+        "type": "stack",
+        "axis": "vertical",
+        "gap": "space.2",
+        "children": [
+          {
+            "type": "leaf",
+            "leaf": {
+              "kind": "slider",
+              "fields": {
+                "label_key": "panel.brush.size",
+                "value_ref": "panel.brush.size",
+                "min": 1,
+                "max": 64,
+                "step": 1
+              },
+              "style": {}
+            }
+          },
+          {
+            "type": "leaf",
+            "leaf": {
+              "kind": "color-swatch",
+              "fields": {
+                "label_key": "panel.brush.color",
+                "value_ref": "panel.brush.color"
+              },
+              "style": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "row-to-stack",
+      "input": {
+        "kind": "row",
+        "children": [
+          {"kind": "button", "label_key": "panel.brush.reset", "role": "normal"},
+          {"kind": "text", "text_key": "panel.brush.title"}
+        ]
+      },
+      "expected": {
+        "type": "stack",
+        "axis": "horizontal",
+        "gap": "space.2",
+        "children": [
+          {
+            "type": "leaf",
+            "leaf": {
+              "kind": "button",
+              "fields": {"label_key": "panel.brush.reset", "role": "normal"},
+              "style": {}
+            }
+          },
+          {
+            "type": "leaf",
+            "leaf": {
+              "kind": "text",
+              "fields": {"text_key": "panel.brush.title"},
+              "style": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "color-picker-to-swatch",
+      "input": {
+        "kind": "color-picker",
+        "label_key": "panel.brush.color",
+        "value_ref": "panel.brush.color"
+      },
+      "expected": {
+        "type": "leaf",
+        "leaf": {
+          "kind": "color-swatch",
+          "fields": {
+            "label_key": "panel.brush.color",
+            "value_ref": "panel.brush.color"
+          },
+          "style": {}
+        }
+      }
+    },
+    {
+      "name": "canvas-preview-size-token",
+      "input": {
+        "kind": "canvas-preview",
+        "preview_ref": "selection",
+        "preview_size": "m"
+      },
+      "expected": {
+        "type": "leaf",
+        "leaf": {
+          "kind": "canvas-preview",
+          "fields": {
+            "preview_ref": "selection",
+            "preview_size": "m"
+          },
+          "style": {}
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+schema = 2
+
+[plugin]
+id = "com.example.viewer.pdf"
+name = "PDF Viewer"
+version = "1.0.0"
+api_level = 1
+min_host = "0.4.0"
+license = "MIT"
+authors = ["Jane Doe <jane@example.com>"]
+description = "Reads documents as embedded media."
+tier = "community"
+
+[entry]
+kind = "wasm-component"
+path = "plugin.wasm"
+component_hash = "blake3:9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c"
+wit_hash = "blake3:7a107a107a107a107a107a107a107a107a107a107a107a107a107a107a107a10"
+api_section = "fastform:api-level"
+
+[interfaces]
+provides = ["fastform:viewer@1"]
+requires = ["fastform:doc-read@1"]
+
+[services]
+provides = []
+requires = []
+
+[activation]
+on_tool = []
+on_selection_kind = []
+on_uri = []
+on_media_type = ["application/pdf"]
+
+[capabilities]
+document.read = "selection"
+document.write = "none"
+document.history = false
+document.resources = "read"
+storage.own = true
+ui.panel = "none"
+ai.invoke = false
+interop.other_plugin = []
+embedded = ["application/pdf"]
+
+[host_requirements]
+features = ["pencil", "metal"]
+
+[permissions]
+network = []
+filesystem = "data-dir"
+clipboard = "none"
+
+[limits]
+memory_mb = 64
+frame_budget_us = 1000
+cpu_ms_per_sec = 50
+wall_ms_per_op = 5000
+storage_mb = 16
+
+[dependencies]
+
+[optional_dependencies]
+
+[signature]
+scheme = "minisign"
+public_key = "RWQf1x3rB9k2mN7pQ4sT6vW8yZ0aC5dE1gH3jL6nR2uX4bV7cF9hK"
+file = "plugin.minisig"

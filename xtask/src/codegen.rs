@@ -73,6 +73,7 @@ pub fn run(args: &Args) -> Result<()> {
 pub fn check(root: &Path) -> Result<Vec<Violation>> {
     let mut violations = check_tasks(root);
     violations.extend(check_contracts(root));
+    violations.extend(check_ui_contracts(root));
     violations.extend(check_ffi_header(root));
     Ok(violations)
 }
@@ -209,6 +210,138 @@ fn check_contracts(root: &Path) -> Vec<Violation> {
             ))),
         }
     }
+    violations
+}
+
+/// Checks `contracts/ui/*`, the panel normalization table, the UI descriptor
+/// fixtures and the generated `UiTokens.swift` against `tokens.json`.
+///
+/// A throwaway fixture tree without `contracts/ui` and without `.git` has
+/// nothing to check. In a repository the directory is required, and every
+/// hand edit of `UiTokens.swift` fails the byte comparison.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the UI contract check walks four schema files, tokens and fixtures in one diagnostic pass"
+)]
+fn check_ui_contracts(root: &Path) -> Vec<Violation> {
+    let directory = root.join(fastform_compose::ui::UI_DIR);
+    if !directory.is_dir() {
+        return if root.join(".git").exists() {
+            vec![violation(directory)]
+        } else {
+            Vec::new()
+        };
+    }
+
+    let mut violations = Vec::new();
+    let schema_files = [
+        ("contracts/ui/ui-node.schema.json", true),
+        ("contracts/ui/panel.schema.json", true),
+        ("contracts/ui/tokens.json", false),
+        ("contracts/ui/panel-normalization.json", false),
+    ];
+    for (relative, is_schema) in schema_files {
+        let path = root.join(relative);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                violations.push(violation(path));
+                continue;
+            }
+            Err(error) => {
+                violations.push(violation(format!(
+                    "failed to read {}: {error}",
+                    path.display()
+                )));
+                continue;
+            }
+        };
+        let value: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(error) => {
+                violations.push(violation(format!(
+                    "failed to parse {}: {error}",
+                    path.display()
+                )));
+                continue;
+            }
+        };
+        if is_schema && let Err(error) = fastform_compose::schema::json_schema_validator(&value) {
+            violations.push(violation(format!(
+                "invalid JSON Schema {}: {error}",
+                path.display()
+            )));
+        }
+        if relative == fastform_compose::ui::TOKENS_PATH {
+            match fastform_compose::ui::render_ui_tokens(&text) {
+                Ok(rendered) => {
+                    let tokens_path = root.join(fastform_compose::ui::UI_TOKENS_PATH);
+                    match std::fs::read(&tokens_path) {
+                        Ok(actual) if actual == rendered.as_bytes() => {}
+                        Ok(_) => violations.push(violation(tokens_path)),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            violations.push(violation(tokens_path));
+                        }
+                        Err(error) => violations.push(violation(format!(
+                            "failed to read {}: {error}",
+                            tokens_path.display()
+                        ))),
+                    }
+                }
+                Err(error) => {
+                    violations.push(violation(format!("cannot render UiTokens.swift: {error}")));
+                }
+            }
+        }
+    }
+
+    if let Err(error) = fastform_compose::ui::validate_panel_normalization(root) {
+        violations.push(violation(format!(
+            "{}: {error}",
+            root.join(fastform_compose::ui::PANEL_NORMALIZATION_PATH)
+                .display()
+        )));
+    }
+
+    let fixtures = directory.join("fixtures");
+    if let Ok(entries) = std::fs::read_dir(&fixtures) {
+        let mut paths = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .collect::<Vec<_>>();
+        paths.sort();
+        for path in paths {
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) => {
+                    violations.push(violation(format!(
+                        "failed to read {}: {error}",
+                        path.display()
+                    )));
+                    continue;
+                }
+            };
+            let value: serde_json::Value = match serde_json::from_str(&text) {
+                Ok(value) => value,
+                Err(error) => {
+                    violations.push(violation(format!(
+                        "failed to parse {}: {error}",
+                        path.display()
+                    )));
+                    continue;
+                }
+            };
+            if let Err(error) = fastform_compose::ui::validate_ui_node(root, &value) {
+                violations.push(violation(format!("{}: {error}", path.display())));
+            }
+        }
+    }
+
     violations
 }
 

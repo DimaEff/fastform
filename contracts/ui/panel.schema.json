@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fastform.dev/contracts/ui/panel.schema.json",
+  "title": "PanelNode",
+  "description": "Normalized panel subset (design/48 §3.9, §4.2). Data, not code: no height, closures, HTML/CSS, pixel sizes, z-index or execution commands. Copy budget: <= 32768 bytes, <= 200 nodes, depth <= 8.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "zone", "root"],
+  "properties": {
+    "schema": {"const": "fastform.panel/1"},
+    "zone": {"$ref": "#/$defs/PanelZone"},
+    "title_key": {"$ref": "#/$defs/I18nKey"},
+    "title_text": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "root": {"$ref": "#/$defs/PanelNode"}
+  },
+  "$defs": {
+    "PanelZone": {
+      "type": "string",
+      "enum": ["tool-options", "inspector", "contextual", "status"]
+    },
+    "I18nKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.-]*$"
+    },
+    "ValueRef": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.-]*$"
+    },
+    "StableID": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "IconId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_.-]*$"
+    },
+    "PreviewSizeToken": {
+      "type": "string",
+      "enum": ["s", "m", "l"]
+    },
+    "PredicateId": {
+      "type": "string",
+      "enum": [
+        "selection.nonempty",
+        "selection.single",
+        "selection.multi",
+        "tool.brush",
+        "tool.eraser",
+        "tool.select",
+        "document.empty",
+        "document.saved",
+        "document.save_failed",
+        "history.can_undo",
+        "history.can_redo",
+        "library.empty",
+        "recovery.active"
+      ]
+    },
+    "PanelOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label_key", "value"],
+      "properties": {
+        "id": {"$ref": "#/$defs/StableID"},
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "icon_id": {"$ref": "#/$defs/IconId"},
+        "value": {"type": ["string", "integer", "number", "boolean"]}
+      }
+    },
+    "PanelMenuItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label_key"],
+      "properties": {
+        "id": {"$ref": "#/$defs/StableID"},
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "icon_id": {"$ref": "#/$defs/IconId"},
+        "destructive": {"type": "boolean"}
+      }
+    },
+    "PanelNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "column",
+            "row",
+            "slider",
+            "color-picker",
+            "color-swatch",
+            "button",
+            "text",
+            "toggle",
+            "segmented",
+            "menu",
+            "canvas-preview",
+            "placeholder"
+          ]
+        },
+        "id": {"$ref": "#/$defs/StableID"},
+        "label_key": {"$ref": "#/$defs/I18nKey"},
+        "label_text": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "text_key": {"$ref": "#/$defs/I18nKey"},
+        "value_ref": {"$ref": "#/$defs/ValueRef"},
+        "icon_id": {"$ref": "#/$defs/IconId"},
+        "role": {"type": "string", "enum": ["normal", "primary", "danger"]},
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "step": {"type": "number", "exclusiveMinimum": 0},
+        "gap": {"type": "string", "enum": ["space.1", "space.2", "space.3", "space.4", "space.5", "space.6"]},
+        "children": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PanelNode"}
+        },
+        "options": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PanelOption"}
+        },
+        "items": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PanelMenuItem"}
+        },
+        "preview_ref": {"type": "string", "minLength": 1, "maxLength": 128},
+        "preview_size": {"$ref": "#/$defs/PreviewSizeToken"},
+        "reason_key": {"$ref": "#/$defs/I18nKey"},
+        "detail_key": {"$ref": "#/$defs/I18nKey"},
+        "enabled_when": {"$ref": "#/$defs/PredicateId"}
+      }
+    }
+  }
+}

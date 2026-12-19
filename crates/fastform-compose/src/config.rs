@@ -21,6 +21,7 @@ use schemars::JsonSchema;
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
+use crate::capabilities::HostFeature;
 use crate::hex;
 
 /// Built-in presets defined by the host; they are not editable.
@@ -169,6 +170,12 @@ pub struct ResolvedPlugin {
     pub enabled: bool,
     /// Plugin settings.
     pub settings: BTreeMap<String, serde_json::Value>,
+    /// Host features required by the resolved plugin manifest (schema 2).
+    ///
+    /// Empty for schema-1 manifests and omitted from canonical CBOR, so the
+    /// historical `config_hash` vector is unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_requirements: Vec<HostFeature>,
 }
 
 /// A config that cannot be loaded.
@@ -258,6 +265,7 @@ impl Config {
                     version: plugin.version,
                     enabled: plugin.enabled,
                     settings: plugin.settings,
+                    host_requirements: Vec::new(),
                 })
                 .collect(),
             safety: self.safety,
