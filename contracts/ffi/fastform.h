@@ -272,6 +272,17 @@ typedef struct FfObjInfo {
     uint32_t schema;
 } FfObjInfo;
 
+// The replica identity and counters carried by `replica.json`, 24 bytes
+// (`design/49 §7`).
+typedef struct FfReplica {
+    // The local actor that issues this replica's change sets; never `0`.
+    uint64_t actor;
+    // The next local transaction sequence number; starts at `1`.
+    uint64_t next_seq;
+    // The next local operation counter; starts at `2`.
+    uint64_t next_op;
+} FfReplica;
+
 // A rendered vertex: 24 bytes, with opacity inside the color's alpha byte.
 typedef struct FfVertex {
     // Position in document space.
@@ -682,6 +693,53 @@ FfStatus ff_doc_selection_bounds(struct FfDoc *doc,
                                  size_t count,
                                  float *out_aabb);
 
+// Opens a `.fastform` container with an optional replica sidecar.
+//
+// `bytes` is copied before the function returns. With a non-null `replica`
+// the local actor and both counters come from the sidecar; with a null
+// sidecar the document receives a fresh actor, the `1/2` counters, and a
+// warning on stderr, because reopening without the sidecar cannot continue
+// the old `(seq, start_op)` sequence. On success `*out` holds the new handle;
+// on any failure it is null. The caller owns the handle and must release it
+// with [`crate::ff_doc_free`].
+//
+// An invalid sidecar (`actor == 0`, a zero counter, or a counter at
+// `u64::MAX`) returns [`ErrorCode::InvalidArgument`]; malformed container
+// bytes return [`ErrorCode::Malformed`] and never produce a handle.
+//
+// # Safety
+//
+// `bytes` must point to `len` readable bytes (or be null when `len` is
+// zero), `replica` must be null or point to a readable [`FfReplica`], and
+// `out` must be a valid writable pointer.
+FfStatus ff_doc_create_ex(const uint8_t *bytes,
+                          size_t len,
+                          const struct FfReplica *replica,
+                          struct FfDoc **out);
+
+// Writes the current replica identity and counters into `out`.
+//
+// The host writes these values to `replica.json`; they are not stored in
+// the `.fastform` container.
+//
+// # Safety
+//
+// `doc` must be a live handle and `out` must be writable.
+FfStatus ff_doc_replica(const struct FfDoc *doc, struct FfReplica *out);
+
+// Re-encodes the document under `new_document_id` and a fresh replica.
+//
+// Objects, tombstones and resource bytes are preserved; the local history
+// is empty; the fresh replica has a new actor and `1/2` counters. On success
+// `*out` holds the new handle; on any failure it is null. The source handle
+// is unchanged and remains owned by the caller.
+//
+// # Safety
+//
+// `doc` must be a live handle, `new_document_id` must point to 16 readable
+// bytes, and `out` must be a valid writable pointer.
+FfStatus ff_doc_clone(const struct FfDoc *doc, const uint8_t *new_document_id, struct FfDoc **out);
+
 // Builds or returns the cached frame for the viewport `view_xywh`.
 //
 // The frame is rebuilt only when the document generation or the viewport
@@ -811,3 +869,4 @@ _Static_assert(sizeof(FfVersion) == 8, "FfVersion must be 8 bytes");
 _Static_assert(sizeof(FfHistoryView) == 32, "FfHistoryView must be 32 bytes");
 _Static_assert(sizeof(FfObjInfo) == 744, "FfObjInfo must be 744 bytes");
 _Static_assert(sizeof(FfTransform) == 36, "FfTransform must be 36 bytes");
+_Static_assert(sizeof(FfReplica) == 24, "FfReplica must be 24 bytes");

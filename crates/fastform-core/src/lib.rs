@@ -21,6 +21,7 @@ mod edit;
 mod error;
 mod history;
 mod index;
+mod replica;
 
 pub use document::{
     Document, ObjectInfo, ObjectKind, StrokeCommit, object_flags, unavailable_reason,
@@ -28,3 +29,4 @@ pub use document::{
 pub use edit::{Arrange, Transform, TransformKind};
 pub use error::{ApplyError, InvariantError};
 pub use history::HistoryState;
+pub use replica::Replica;

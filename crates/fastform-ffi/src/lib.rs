@@ -65,6 +65,7 @@ use fastform_core::{ApplyError, Document};
 mod edit;
 mod query;
 mod read;
+mod replica;
 mod scene;
 mod stroke;
 
@@ -78,6 +79,7 @@ pub use read::{
     FfHistoryView, FfObjInfo, FfVersion, ff_doc_children, ff_doc_history, ff_doc_hit_test,
     ff_doc_object_info, ff_doc_object_infos, ff_doc_selection_bounds,
 };
+pub use replica::{FfReplica, ff_doc_clone, ff_doc_create_ex, ff_doc_replica};
 pub use scene::{FfDrawBatch, FfGeometryView, ff_scene_build, ff_scene_invalidate};
 pub use stroke::{
     FfBrushParams, FfStroke, ff_stroke_abort, ff_stroke_begin, ff_stroke_finish, ff_stroke_flush,
@@ -209,15 +211,8 @@ pub unsafe extern "C" fn ff_doc_create(
         let container = decode_container(input).map_err(container_code)?;
         let document = Document::from_decoded(container.document, container.resources)
             .map_err(ApplyError::code)?;
-        let handle = Box::new(DocHandle {
-            document,
-            scene: scene::SceneCache::new(),
-            poisoned: false,
-            owner: thread::current().id(),
-            retired_edits: Vec::new(),
-        });
         // SAFETY: `out` is a valid writable pointer checked above.
-        unsafe { *out = Box::into_raw(handle).cast::<FfDoc>() };
+        unsafe { *out = allocate_doc_handle(document) };
         Ok(())
     })
 }
@@ -402,6 +397,18 @@ pub unsafe extern "C" fn ff_doc_redo(doc: *mut FfDoc) -> FfStatus {
             .map(|_tx| ())
             .map_err(ApplyError::code)
     })
+}
+
+/// Allocates one FFI handle around `document`.
+pub(crate) fn allocate_doc_handle(document: Document) -> *mut FfDoc {
+    let handle = Box::new(DocHandle {
+        document,
+        scene: scene::SceneCache::new(),
+        poisoned: false,
+        owner: thread::current().id(),
+        retired_edits: Vec::new(),
+    });
+    Box::into_raw(handle).cast::<FfDoc>()
 }
 
 /// Runs a status-returning body and converts a caught panic into `Poisoned`.

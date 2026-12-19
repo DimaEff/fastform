@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use fastform_api::{
-    ActorId, ChangeSet, DecodedDocument, DocView, DocumentHeader, MAX_OPAQUE_BYTES,
+    ActorId, ChangeSet, DecodedDocument, DocView, DocumentHeader, DocumentId, MAX_OPAQUE_BYTES,
     MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
     Origin, Payload, PluginId, PluginRef, Precondition, PrefixVersion, ResourceBytes,
     ResourceError, ResourceId, ResourceMeta, ResourceView, Sample, StrokePayload, StrokeStyle,
@@ -22,6 +22,7 @@ use fastform_math::{Rect, Vec2, max, min};
 use crate::error::{ApplyError, InvariantError};
 use crate::history::History;
 use crate::index::{BoundsIndex, DocumentState, UNBUILT, rect_aabb};
+use crate::replica::{self, Replica};
 
 /// The maximum tree depth from `ROOT` (`design/45 §4.3`).
 pub(crate) const MAX_DEPTH: usize = 64;
@@ -114,10 +115,11 @@ impl Document {
     /// second DTO. Resource bytes are preserved verbatim; the logical document
     /// keeps resource metadata for the next [`Self::to_decoded`].
     ///
-    /// The local actor is the first actor record of the header (M1 is
-    /// monoactor). `next_seq` starts after the last frontier leaf of that
-    /// actor; `next_op` starts at `2`, because the operation counter is
-    /// sidecar state that the logical document does not persist.
+    /// This is the legacy reopen path: the local actor is the first actor
+    /// record of the header (M1 is monoactor), `next_seq` starts after the
+    /// last frontier leaf of that actor, and `next_op` starts at `2`, because
+    /// the operation counter is sidecar state that the logical document does
+    /// not persist. Use [`Self::create_ex`] when a replica sidecar exists.
     ///
     /// # Errors
     ///
@@ -129,72 +131,103 @@ impl Document {
         decoded: DecodedDocument,
         blobs: Vec<ResourceBytes>,
     ) -> Result<Self, ApplyError> {
-        let DecodedDocument {
-            header,
-            objects: records,
-            tombstones: stones,
-            resources: resources_meta,
-            unknown,
-        } = decoded;
-        validate_header(&header)?;
-
-        let mut objects = BTreeMap::new();
-        for record in records {
-            if objects.insert(record.id, record).is_some() {
-                return Err(ApplyError::Malformed);
-            }
-        }
-        let mut tombstones = BTreeMap::new();
-        for stone in stones {
-            if tombstones.insert(stone.id, stone.at).is_some() {
-                return Err(ApplyError::Malformed);
-            }
-        }
-        for id in tombstones.keys() {
-            if objects.contains_key(id) {
-                return Err(ApplyError::Malformed);
-            }
-        }
-        validate_tree(&objects, &tombstones)?;
-        let children = build_children(&objects)?;
-
-        let mut ext = BTreeMap::new();
-        for record in objects.values() {
-            for (namespace, bytes) in &record.ext {
-                ext.insert((record.id, namespace.clone()), bytes.clone());
-            }
-        }
-
-        let mut resources = resources_meta;
-        resources.sort_by_key(|meta| meta.id);
-        for pair in resources.windows(2) {
-            if pair[0].id == pair[1].id {
-                return Err(ApplyError::Malformed);
-            }
-        }
-        let mut resource_bytes = BTreeMap::new();
-        for resource in blobs {
-            if resource_bytes.insert(resource.id, resource.bytes).is_some() {
-                return Err(ApplyError::Malformed);
-            }
-        }
-
-        let local_actor = header
+        let parsed = ParsedDecoded::parse(decoded, blobs)?;
+        let local_actor = parsed
+            .header
             .actors
             .first()
             .map(|record| record.id)
             .ok_or(ApplyError::Conflict)?;
-        let next_seq = header
+        let next_seq = parsed
+            .header
             .frontier
             .iter()
             .filter(|leaf| leaf.tx.actor == local_actor)
             .map(|leaf| leaf.tx.seq)
             .max()
             .map_or(1, |seq| seq.saturating_add(1));
+        Ok(Self::finish(parsed, local_actor, next_seq, 2))
+    }
+
+    /// Attaches a decoded document with an optional replica sidecar.
+    ///
+    /// With `replica = Some(sidecar)`, the local actor and both counters come
+    /// from the sidecar and are not reset. With `None`, the document gets a
+    /// fresh actor and the default `1/2` counters; the fresh actor record is
+    /// appended to the header so local edits can allocate ids.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same document errors as [`Self::from_decoded`] and
+    /// [`ApplyError::InvalidArgument`] for a sidecar with an invalid counter.
+    pub fn create_ex(
+        decoded: DecodedDocument,
+        blobs: Vec<ResourceBytes>,
+        replica: Option<Replica>,
+    ) -> Result<Self, ApplyError> {
+        let mut parsed = ParsedDecoded::parse(decoded, blobs)?;
+        let replica = match replica {
+            Some(replica) => {
+                replica.validate()?;
+                replica
+            }
+            None => replica::fresh_replica(&parsed.header),
+        };
+        let max_existing = parsed.max_counter_for(replica.actor);
+        replica::ensure_actor(&mut parsed.header, replica.actor, max_existing);
+        Ok(Self::finish(
+            parsed,
+            replica.actor,
+            replica.next_seq,
+            replica.next_op,
+        ))
+    }
+
+    /// Returns the current replica identity and counters for the sidecar.
+    #[must_use]
+    pub const fn replica(&self) -> Replica {
+        Replica {
+            actor: self.local_actor,
+            next_seq: self.next_seq,
+            next_op: self.next_op,
+        }
+    }
+
+    /// Clone re-encodes the document under a new `DocumentId` and fresh
+    /// replica.
+    ///
+    /// Objects, tombstones and resource bytes are preserved; the local
+    /// history is empty and a fresh actor record is added so duplicate
+    /// documents cannot issue colliding object ids.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error of [`Self::create_ex`] for the re-encoded document.
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "`design/48 §1.10` names the clone operation; it takes a new document id"
+    )]
+    pub fn clone(&self, new_document_id: DocumentId) -> Result<Self, ApplyError> {
+        let (mut decoded, resources) = self.to_decoded();
+        decoded.header.document_id = new_document_id;
+        Self::create_ex(decoded, resources, None)
+    }
+
+    /// Builds a live document from the validated decoded parts.
+    fn finish(parsed: ParsedDecoded, local_actor: ActorId, next_seq: u64, next_op: u64) -> Self {
+        let ParsedDecoded {
+            header,
+            objects,
+            children,
+            tombstones,
+            ext,
+            resources,
+            resource_bytes,
+            unknown,
+        } = parsed;
         let applied = header.frontier.iter().map(|leaf| leaf.tx).collect();
         let lamport = header.lamport;
-
-        Ok(Self {
+        Self {
             header,
             objects,
             children,
@@ -203,7 +236,7 @@ impl Document {
             history: History::default(),
             local_actor,
             next_seq,
-            next_op: 2,
+            next_op,
             lamport,
             applied,
             index: BoundsIndex::new(),
@@ -211,7 +244,7 @@ impl Document {
             resource_bytes,
             unknown,
             poisoned: false,
-        })
+        }
     }
 
     /// Returns the decoded document and the resource bytes it references.
@@ -745,6 +778,99 @@ impl Document {
             generation: self.header.generation,
         };
         self.index.rebuild(&state);
+    }
+}
+
+/// The validated parts shared by the decoded-document constructors.
+struct ParsedDecoded {
+    header: DocumentHeader,
+    objects: BTreeMap<ObjId, ObjectRecord>,
+    children: BTreeMap<ObjId, Vec<ObjId>>,
+    tombstones: BTreeMap<ObjId, ObjStamp>,
+    ext: BTreeMap<(ObjId, PluginId), Vec<u8>>,
+    resources: Vec<ResourceMeta>,
+    resource_bytes: BTreeMap<ResourceId, Vec<u8>>,
+    unknown: Unknown,
+}
+
+impl ParsedDecoded {
+    /// Validates the decoded tree, resources and resource blobs.
+    fn parse(decoded: DecodedDocument, blobs: Vec<ResourceBytes>) -> Result<Self, ApplyError> {
+        let DecodedDocument {
+            header,
+            objects: records,
+            tombstones: stones,
+            resources: resources_meta,
+            unknown,
+        } = decoded;
+        validate_header(&header)?;
+
+        let mut objects = BTreeMap::new();
+        for record in records {
+            if objects.insert(record.id, record).is_some() {
+                return Err(ApplyError::Malformed);
+            }
+        }
+        let mut tombstones = BTreeMap::new();
+        for stone in stones {
+            if tombstones.insert(stone.id, stone.at).is_some() {
+                return Err(ApplyError::Malformed);
+            }
+        }
+        for id in tombstones.keys() {
+            if objects.contains_key(id) {
+                return Err(ApplyError::Malformed);
+            }
+        }
+        validate_tree(&objects, &tombstones)?;
+        let children = build_children(&objects)?;
+
+        let mut ext = BTreeMap::new();
+        for record in objects.values() {
+            for (namespace, bytes) in &record.ext {
+                ext.insert((record.id, namespace.clone()), bytes.clone());
+            }
+        }
+
+        let mut resources = resources_meta;
+        resources.sort_by_key(|meta| meta.id);
+        for pair in resources.windows(2) {
+            if pair[0].id == pair[1].id {
+                return Err(ApplyError::Malformed);
+            }
+        }
+        let mut resource_bytes = BTreeMap::new();
+        for resource in blobs {
+            if resource_bytes.insert(resource.id, resource.bytes).is_some() {
+                return Err(ApplyError::Malformed);
+            }
+        }
+
+        Ok(Self {
+            header,
+            objects,
+            children,
+            tombstones,
+            ext,
+            resources,
+            resource_bytes,
+            unknown,
+        })
+    }
+
+    /// Returns the highest id counter already issued by `actor`.
+    fn max_counter_for(&self, actor: ActorId) -> Option<u64> {
+        self.objects
+            .values()
+            .filter(|record| record.id.actor() == actor)
+            .map(|record| record.id.counter())
+            .chain(
+                self.tombstones
+                    .keys()
+                    .filter(|id| id.actor() == actor)
+                    .map(|id| id.counter()),
+            )
+            .max()
     }
 }
 

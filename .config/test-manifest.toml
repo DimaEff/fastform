@@ -199,6 +199,15 @@ red_status = "not-applicable"
 reason = "tooling: conformance harness"
 
 [[test]]
+path = "crates/fastform-conformance/tests/replica_two_process.rs"
+sha256 = "4ede1bd9ba6e4bd489634debd14db06bded974c279cd06bea32ff69dec115e00"
+kind = "integration"
+invariant = "replica_two_process"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 replica two-process conformance (Task 3)"
+
+[[test]]
 path = "crates/fastform-conformance/tests/z_order.rs"
 sha256 = "fdad1afaecfa509d9d22ebf7ba15f1ec8d6343c8ef44d0ac86d2a7418d387ada"
 kind = "integration"
@@ -299,7 +308,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-ffi/src/lib.rs"
-sha256 = "91d6847f81ce423e734e3bc7c5574ac7ecda5efa8c0463b08a60dc4307b0e958"
+sha256 = "b02f4ebddd6f5a86a4f07b02132768dfe01b87edc05eecec2a18037328786d4f"
 kind = "unit"
 invariant = "lib"
 red_commit = ""
@@ -359,6 +368,15 @@ invariant = "ffi_read"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M4 read ABI (Task 1)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_replica.rs"
+sha256 = "1db7ab0bed2ec49b0b80dcf9958ca55ed582e284882a4716772d6b7f6179aa68"
+kind = "integration"
+invariant = "ffi_replica"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 replica ABI (Task 3)"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_scene.rs"

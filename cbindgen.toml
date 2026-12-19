@@ -34,6 +34,7 @@ _Static_assert(sizeof(FfVersion) == 8, \"FfVersion must be 8 bytes\");
 _Static_assert(sizeof(FfHistoryView) == 32, \"FfHistoryView must be 32 bytes\");
 _Static_assert(sizeof(FfObjInfo) == 744, \"FfObjInfo must be 744 bytes\");
 _Static_assert(sizeof(FfTransform) == 36, \"FfTransform must be 36 bytes\");
+_Static_assert(sizeof(FfReplica) == 24, \"FfReplica must be 24 bytes\");
 """
 
 [export]
