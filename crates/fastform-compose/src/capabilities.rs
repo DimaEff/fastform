@@ -65,6 +65,36 @@ impl HostFeature {
     }
 }
 
+/// Existing capability/permission fields a closed host feature maps onto.
+///
+/// `surface:embedded` maps to `[capabilities].embedded` plus
+/// `document.resources = read`; it never introduces a second permission or a
+/// duplicate host-feature field. Other host features need no extra mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapabilityMapping {
+    /// Capability field the feature maps onto.
+    pub capability_field: &'static str,
+    /// Permission field the feature maps onto, when any.
+    pub permission_field: Option<&'static str>,
+    /// Required permission value, when any.
+    pub permission_value: Option<&'static str>,
+}
+
+impl HostFeature {
+    /// Returns the existing capability/permission mapping for a host feature.
+    #[must_use]
+    pub const fn capability_mapping(self) -> Option<CapabilityMapping> {
+        match self {
+            Self::SurfaceEmbedded => Some(CapabilityMapping {
+                capability_field: "capabilities.embedded",
+                permission_field: Some("document.resources"),
+                permission_value: Some("read"),
+            }),
+            Self::Pencil | Self::Metal => None,
+        }
+    }
+}
+
 /// A host requirement declaration (`[host_requirements]`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

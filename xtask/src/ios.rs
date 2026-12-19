@@ -483,19 +483,58 @@ fn target_forbidden(source: &Layer, target: &Layer, handler_or_plugin: bool) -> 
 /// T0 handlers, and a non-FFI handler has no document, applier, telemetry or
 /// runtime reference (`design/48 §3.10`, `§4.7`, `§6.3`). `EffectApplier` is
 /// the unique mutation path for slot effects and lives in `Shared/State`.
-const HANDLER_FORBIDDEN_IDENTIFIERS: [&str; 5] = [
+const HANDLER_FORBIDDEN_IDENTIFIERS: [&str; 17] = [
     "DocumentEditing",
     "EffectApplier",
     "SlotTelemetry",
     "SlotRuntime",
     "SlotUIEffectApplying",
+    "ChangeSet",
+    "FfEdit",
+    "FfTool",
+    "FfDoc",
+    "FfObjId",
+    "FfTransform",
+    "FfArrange",
+    "ff_doc_apply",
+    "ff_edit_commit",
+    "ff_tool_begin",
+    "ff_tool_update",
+    "ff_tool_end",
 ];
 
-/// True when a non-FFI handler/plugin line names a forbidden boundary
-/// identifier. Comments, strings and imports are already blanked from
-/// `source.code`.
-fn handler_boundary_violation(line: &str, is_ffi_layer: bool) -> bool {
+/// Identifiers that would add a global Fastify-style decorator instead of
+/// returning typed contributions through `PluginContext`.
+const GLOBAL_DECORATE_IDENTIFIERS: [&str; 5] = [
+    "decorate",
+    "globalDecorate",
+    "addDecorator",
+    "addGlobalDecorator",
+    "registerDecorator",
+];
+
+/// Selectors forbidden in the restricted `object-content` vocabulary. They
+/// are checked in handler/plugin files that build `ObjectViewOutput` or
+/// `ObjectContentNode`.
+const OBJECT_CONTENT_FORBIDDEN: [&str; 12] = [
+    "slot",
+    "canvasSurface",
+    "canvas_surface",
+    "button",
+    "menu",
+    "toggle",
+    "slider",
+    "colorSwatch",
+    "color_swatch",
+    "segmented",
+    "canvasPreview",
+    "canvas_preview",
+];
+
+/// Iterates the ASCII identifiers on one Swift code line.
+fn line_identifiers(line: &str) -> Vec<&str> {
     let bytes = line.as_bytes();
+    let mut words = Vec::new();
     let mut i = 0_usize;
     while i < bytes.len() {
         if is_ident_start(bytes[i]) {
@@ -504,17 +543,46 @@ fn handler_boundary_violation(line: &str, is_ffi_layer: bool) -> bool {
             while i < bytes.len() && is_ident_char(bytes[i]) {
                 i += 1;
             }
-            let word = &line[start..i];
-            if word == "fatalError"
-                || (!is_ffi_layer && HANDLER_FORBIDDEN_IDENTIFIERS.contains(&word))
-            {
-                return true;
-            }
-            continue;
+            words.push(&line[start..i]);
+        } else {
+            i += 1;
         }
-        i += 1;
     }
-    false
+    words
+}
+
+/// True when a non-FFI handler/plugin line names a forbidden boundary
+/// identifier. Comments, strings and imports are already blanked from
+/// `source.code`.
+fn handler_boundary_violation(line: &str, is_ffi_layer: bool) -> bool {
+    if is_ffi_layer {
+        return line_identifiers(line).contains(&"fatalError");
+    }
+    line_identifiers(line)
+        .iter()
+        .any(|word| *word == "fatalError" || HANDLER_FORBIDDEN_IDENTIFIERS.contains(word))
+}
+
+/// True when a non-FFI handler/plugin line builds restricted object content
+/// using a forbidden slot/chrome selector.
+fn object_content_violation(line: &str) -> bool {
+    let words = line_identifiers(line);
+    let touches_object_view = words
+        .iter()
+        .any(|word| word.starts_with("ObjectView") || word.starts_with("ObjectContent"));
+    if !touches_object_view {
+        return false;
+    }
+    words
+        .iter()
+        .any(|word| OBJECT_CONTENT_FORBIDDEN.contains(word))
+}
+
+/// True when source code names a global decorate-style API.
+fn global_decorate_violation(line: &str) -> bool {
+    line_identifiers(line)
+        .iter()
+        .any(|word| GLOBAL_DECORATE_IDENTIFIERS.contains(word))
 }
 
 /// Collects import and type-reference violations for one source file.
@@ -537,15 +605,28 @@ fn collect_arch_violations(
             }
         }
     }
-    if handler {
-        for (line_index, line) in source.code.lines().enumerate() {
-            if handler_boundary_violation(line, ffi_layer) {
-                violations.push(Violation {
-                    path: source.path.clone(),
-                    line: u32::try_from(line_index + 1).unwrap_or(u32::MAX),
-                    rule: ARCH_RULE,
-                });
-            }
+    for (line_index, line) in source.code.lines().enumerate() {
+        let line_no = u32::try_from(line_index + 1).unwrap_or(u32::MAX);
+        if global_decorate_violation(line) {
+            violations.push(Violation {
+                path: source.path.clone(),
+                line: line_no,
+                rule: ARCH_RULE,
+            });
+        }
+        if handler && handler_boundary_violation(line, ffi_layer) {
+            violations.push(Violation {
+                path: source.path.clone(),
+                line: line_no,
+                rule: ARCH_RULE,
+            });
+        }
+        if handler && !ffi_layer && object_content_violation(line) {
+            violations.push(Violation {
+                path: source.path.clone(),
+                line: line_no,
+                rule: ARCH_RULE,
+            });
         }
     }
 

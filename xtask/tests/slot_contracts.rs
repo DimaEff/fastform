@@ -342,13 +342,16 @@ fn assert_repository_mutation_boundary(repository: &Path) {
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
+            let without_proposal = text
+                .replace("ChangeSetProposal", "")
+                .replace("requestChangeSet", "")
+                .replace("allowsRequestChangeSet", "");
             for forbidden in [
                 "FfEdit",
                 "FfObjId",
                 "FfTransform",
                 "FfArrange",
                 "FfTool",
-                "ChangeSet",
                 "commitStroke",
                 "import Shared.FFI",
             ] {
@@ -357,6 +360,10 @@ fn assert_repository_mutation_boundary(repository: &Path) {
                     "{relative} must not reference {forbidden}"
                 );
             }
+            assert!(
+                !without_proposal.contains("ChangeSet"),
+                "{relative} must not reference a raw host ChangeSet"
+            );
             if text.contains("document.apply(") {
                 apply_callers.push(relative);
             }

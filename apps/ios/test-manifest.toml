@@ -233,3 +233,207 @@ target = "FastFormDemoUITests"
 file = "apps/ios/UITests/FastFormDemoUITests.swift"
 name = "testUITestTargetIsConfigured"
 sha256 = "2e9d65090dba2121e979ef012c9079223708853635280c3c9de0258b87bbd406"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testRegisterReturnsContributionsWithoutGlobalMutation"
+sha256 = "df717c10133f7f992d009093fb4ea0a4651306e648bf97c8652bbfb614bbbd53"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testNoGlobalDecorateApiExists"
+sha256 = "a4ba518544aaf47fcaed2a580d6f6fe71c7323c54cf2f61215ff22347b9f4d5b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testDependencyCycleRejectedAsSkippedNotGlobalFailure"
+sha256 = "b52724ba93f3ff025a7625b9aea3d76fe183f9dbfa662fe625dd98d59527b9f4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testDependencyVersionMismatchRejectedAsSkipped"
+sha256 = "9e5a73cdf87389bc3b87babe7115e0203826d955ce3c507795afdf66ffa4be31"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testHostApiMismatchRejected"
+sha256 = "4253ceabcc309baf1c2158e78c14c0c5e1e8790b5b50cf35bebbbe8a5815aaaa"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testPluginHasNoDirectMutationPath"
+sha256 = "79fe6d9f549af8e133c5c6b5e5648d4fc17db5a336b5872f6eccb62ca6ae2f4f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginIsolationTests.swift"
+name = "testSiblingPluginCannotRegisterInAnotherNamespace"
+sha256 = "f9733646786888d76110d9dce6e69d3c0b954dfc9b881b1275c1d94d5f20a168"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginIsolationTests.swift"
+name = "testSiblingPluginDoesNotSeeAnotherPluginsContributions"
+sha256 = "a524573dd198d7b42a71e7c527576d1fee652f77a854a31631c23be768f7f420"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginIsolationTests.swift"
+name = "testObjectViewOnlyForOwnTypeId"
+sha256 = "c468e8d420af3f485c6f60fbf74eecac2d1581f8e921ac5511a3a62c0f528ed0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT0RustToolIsWrappedByToolSlotHandler"
+sha256 = "d9a57bfd7e37058002596d4414aaf8239aa0f1ad89c4cc13b8a1896cff9a848d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT0RequestChangeSetGoesThroughHost"
+sha256 = "a351b04aed9c43721293049528abc79df9264faf8a809a993be195e4ce1d31ea"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT1RequestChangeSetAndEscapeHatchAreDenied"
+sha256 = "da012469505a6063afbe41ac97d47b7c84e305a67a73176585b82006197fec47"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT2DoesNotImplementPluginOrGetSlotHandlers"
+sha256 = "888e5226791326d77ac18dfec8ee7aabfc34187127a5adb0144a57abd017d041"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT3IsT1LikeWithoutSystemChrome"
+sha256 = "234643521bc7f38b151f17d13af06f7548d0b52c7f555aea7d433312ed7ec58d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testObjectTypeDescDrivesFfObjInfoFlags"
+sha256 = "d45d5a651f2c652dc1697bd5e3d43966d5276c54a968b1666713ef6f11c215d9"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testResizeDeniedWhenCanResizeFalse"
+sha256 = "1e2d34b3ac83e9a761967f851e65f6261ed717948eb1321440c3a83ac45eb40f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testObjectViewRestrictedVocabularyRejectsSlotAndChrome"
+sha256 = "0798fb8a72295cfccb68adff0e9302c91d758778aa7e7d8600343d68ef9893ee"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testUnknownPayloadRendersUnavailableAndSaveKeepsOriginalBytes"
+sha256 = "18b70eef0e1ce501d0e0125be995a6e13a1a168555521d990f9fd838d4abbb4f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testPluginFailureRendersPlaceholderAndFrameAlive"
+sha256 = "4f65e9c7638bdf66e637b7b5293f2e92cada8fb2f3992b7c9bbf902887a3d6dc"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LifecycleTests.swift"
+name = "testPluginDisposerUnwindsInReverseOrder"
+sha256 = "10d8d5029cbb56983003a065928be66d8e20565707e8a833eedfe1c1b589ef82"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LifecycleTests.swift"
+name = "testRegisterDeactivateLeavesNoCallbacksOrMountedUi"
+sha256 = "10b8852be8ac0bd05e36e1d52324ba28ccf86feb4a81f540a61c32ce741b898b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LifecycleTests.swift"
+name = "testPluginWithoutDisposerIsNotMounted"
+sha256 = "523058b13ab0fb41c0635f9906d23ad19c629288d9c27d2d43ffdf3e75b757a4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testUnsupportedCapabilityIsSkippedWithReason"
+sha256 = "bed233cad4eb641317f918f30566522c2a2fd0bbaf05e7ba948052b322936431"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testSimulatedCapabilitySetWithoutPencilSkipsPencilPlugin"
+sha256 = "70f2ff49904e959ad1ec2fb63ee8ac956c91503bb118074221acd566ff818c46"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testCapabilityManifestHasNoDeviceModelStrings"
+sha256 = "496300fb51aa1db25244a1feeb712bb347d090cf2fd7752aea914c5755395d77"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testNoPerDevicePluginBuildArtifact"
+sha256 = "22808aa3f65ae5278d81ad8fcd3d53f55a398466f8fc8c9d51712eaa40dc62e4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testCapabilityResolverUsesOnlyCapabilities"
+sha256 = "ffcce1908e188fb78af201713335f6c36ff621b72225fdd8a08769cbc66186cb"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testNativeCodeT1T2IsDenied"
+sha256 = "a7b731cf9d6e735c78c17e98616c60f96f5b79c9c2620cbd8b52b89ed4cff97a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testHostRequirementsSchema2RejectsUnknownOrDuplicateFeature"
+sha256 = "36820eba8a88638e9616fbe9afa4c636081bf057482d93b143a54887620dfffd"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testApiLevelIsExactEqualityNoRange"
+sha256 = "b6ea4f46858dfcf4f0e8e2d772268b3b509e0e042f946fb9d6b38bf5d89a4ef5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testFilesystemIsPermissionNotHostFeature"
+sha256 = "7885baa67c28460f770d04dc2dacdb8d9d9a021e606671a550584e0af82eaf3d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testArchIsArtifactConstraintNotCapability"
+sha256 = "b8d9315a48fc6f7803c319f2d13165bc57b0fe38f1cb137cc31ccb8a1df58cf5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testSurfaceEmbeddedMapsToCapabilityAndPermission"
+sha256 = "2248e517f04d98f9ac04dabadf427307569bd04d7ca0c3881293f5fa26db0c1e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testHostRequirementsBumpUpdatesLockAndConfigHash"
+sha256 = "d97936e1184813e271dd659f580172cb228cdbd931555d98212b85a292096e5a"

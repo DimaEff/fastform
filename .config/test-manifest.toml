@@ -208,6 +208,15 @@ red_status = "not-applicable"
 reason = "tooling: M4 replica two-process conformance (Task 3)"
 
 [[test]]
+path = "crates/fastform-conformance/tests/wasm_limits.rs"
+sha256 = "71810c1f1e297e2e329c9e8824496cacf13918be08eb579077016b2c65eb3800"
+kind = "integration"
+invariant = "wasm_limits"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 P11 malicious WASM fixture expectations"
+
+[[test]]
 path = "crates/fastform-conformance/tests/z_order.rs"
 sha256 = "fdad1afaecfa509d9d22ebf7ba15f1ec8d6343c8ef44d0ac86d2a7418d387ada"
 kind = "integration"
@@ -883,6 +892,15 @@ red_status = "not-applicable"
 reason = "tooling: gate check"
 
 [[test]]
+path = "xtask/tests/host_requirements.rs"
+sha256 = "8aad6c2bfd33b4ec1af3f9fe3b462bf286e49fc4e3ec5677b3e12003a8f66472"
+kind = "integration"
+invariant = "host_requirements"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 host requirements and capability filtering gate"
+
+[[test]]
 path = "xtask/tests/ios_arch.rs"
 sha256 = "7118b7c275a42065d88b37f8544158c6e1747a5433c80f1022603cc7262f220a"
 kind = "integration"
@@ -911,7 +929,7 @@ reason = "tooling: M3 milestone package gates"
 
 [[test]]
 path = "xtask/tests/slot_contracts.rs"
-sha256 = "97ba89c92a3ac9ae47fec9f098fcf80a9cf33ba0ca17401215a4f50ec91ba725"
+sha256 = "8e9f46396fb0c087846f98d64d80ca0bb559465dfd2febcf3eb386a3d4efb16b"
 kind = "integration"
 invariant = "slot_contracts"
 red_commit = ""
@@ -926,6 +944,15 @@ invariant = "store_gates"
 red_commit = ""
 red_status = "not-applicable"
 reason = "tooling: M3 store landing gates"
+
+[[test]]
+path = "xtask/tests/wasm_limits.rs"
+sha256 = "49f1e41fb61cbe5eb5edab55ca6d99f5356d2d949dec74666ba19b00b964a632"
+kind = "integration"
+invariant = "wasm_limits"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 P11 WASM contract and limits gate"
 
 [[test]]
 path = "xtask/tests/wit.rs"

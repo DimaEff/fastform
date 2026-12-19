@@ -1,0 +1,34 @@
+# Wasmtime limits and deadlines for T1/T3 plugins (design/48 §4.10, P11).
+#
+# M4 commits the contract and fixtures; the Wasmtime runtime that enforces
+# these values (fuel, epoch interruption, ResourceLimiter) is M6. T0 is
+# trusted/native and T2 is data-only (schema/size limits only).
+version = 1
+
+[wasm]
+memory_limit_mib = 64
+max_instances = 1
+max_memories = 1
+max_tables = 4
+max_stack_kib = 1024
+fuel_cpu_ms = 10
+epoch_interruption = true
+epoch_tick_ms = 1
+threads = false
+shared_memory = false
+capability_token_per_host_call = true
+
+[deadlines]
+render_ms = 16
+panel_query_ms = 50
+tool_ms = 2
+
+[io]
+diagnostics_max_bytes = 65536
+output_max_bytes = 1048576
+
+[imports]
+wasi_filesystem = false
+wasi_sockets = false
+wasi_cli_env = false
+wasi_cli_args = false

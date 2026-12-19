@@ -246,8 +246,8 @@ pub const fn selection() -> ToolId {
 }
 
 pub use capabilities::{
-    Arch, ArtifactMetadata, CapabilityPermissions, CapabilityRequirements, CapabilitySet,
-    HostFeature, HostRequirements, HostRequirementsError, validate_capabilities,
+    Arch, ArtifactMetadata, CapabilityMapping, CapabilityPermissions, CapabilityRequirements,
+    CapabilitySet, HostFeature, HostRequirements, HostRequirementsError, validate_capabilities,
     validate_capability_requirements,
 };
 pub use config::{

@@ -1,0 +1,179 @@
+package fastform:api@1.0.0;
+
+// Narrow typed T1/T2 host world (design/48 §4.10).
+//
+// Only the four host calls are imported: a scoped read-only scene snapshot,
+// plugin settings, a change-set proposal the host resolves, and bounded
+// diagnostics. There are no WASI imports and no ambient authority; no raw
+// pointers, FFI, scene mutation, UI, logger or host telemetry handles.
+interface host-api {
+  type plugin-id = string;
+
+  enum read-scope {
+    selection,
+    page,
+    all,
+  }
+
+  record rect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+  }
+
+  record object-ref {
+    actor: u64,
+    counter: u64,
+  }
+
+  enum object-kind {
+    stroke,
+    image,
+    group,
+    embedded,
+    plugin,
+    unavailable,
+  }
+
+  record snapshot-item {
+    object: object-ref,
+    kind: object-kind,
+    type-id: string,
+    bounds: rect,
+  }
+
+  record scene-snapshot {
+    generation: u64,
+    scope: read-scope,
+    items: list<snapshot-item>,
+  }
+
+  record settings-snapshot {
+    plugin: plugin-id,
+    own-storage: bool,
+    locale: string,
+    theme: string,
+  }
+
+  enum transform-kind {
+    translate,
+    scale,
+    rotate,
+    similarity,
+  }
+
+  record transform-op {
+    kind: transform-kind,
+    targets: list<object-ref>,
+    dx: f32,
+    dy: f32,
+    sx: f32,
+    sy: f32,
+    scale: f32,
+    angle: f32,
+  }
+
+  record reorder-op {
+    targets: list<object-ref>,
+    forward: bool,
+  }
+
+  variant edit-intent {
+    delete(list<object-ref>),
+    transform(transform-op),
+    reorder(reorder-op),
+    group(list<object-ref>),
+    ungroup(object-ref),
+  }
+
+  // T0 proposal only: the host assigns op-id, transaction and lamport when it
+  // resolves the proposal into its canonical change set and applies it.
+  record change-set-proposal {
+    operations: list<edit-intent>,
+  }
+
+  record proposal-receipt {
+    op-id: object-ref,
+    transaction: u64,
+    lamport: u64,
+    canonical: bool,
+  }
+
+  enum diagnostic-code {
+    invalid-argument,
+    limit,
+    denied,
+    conflict,
+    malformed,
+    unsupported,
+    internal,
+  }
+
+  enum severity {
+    info,
+    warning,
+    error,
+  }
+
+  record diagnostic-field {
+    key: string,
+    value: string,
+  }
+
+  record diagnostic {
+    code: diagnostic-code,
+    severity: severity,
+    message-key: option<string>,
+    fields: list<diagnostic-field>,
+  }
+
+  variant host-error {
+    denied,
+    limit,
+    unsupported,
+    malformed,
+    internal,
+  }
+
+  // Closed effect vocabulary; host commands (undo/save/export) are never
+  // effects and have no constructors here.
+  record selection-ref {
+    targets: list<object-ref>,
+  }
+
+  record camera-pose {
+    x: f32,
+    y: f32,
+    zoom: f32,
+  }
+
+  record preference-op {
+    key: string,
+    value: string,
+  }
+
+  variant effect {
+    apply-edit(edit-intent),
+    begin-tool(string),
+    commit-tool,
+    cancel-tool,
+    select(selection-ref),
+    set-camera(camera-pose),
+    open-dialog(string),
+    focus(string),
+    haptic(string),
+    announce(string),
+    persist-preference(preference-op),
+    request-render,
+  }
+
+  scene-read: func(scope: read-scope) -> result<scene-snapshot, host-error>;
+  settings: func() -> result<settings-snapshot, host-error>;
+  emit-change-set: func(proposal: change-set-proposal) -> result<proposal-receipt, host-error>;
+  diagnostics: func(diagnostic: diagnostic) -> result<_, host-error>;
+}
+
+world plugin-host {
+  import host-api;
+}
