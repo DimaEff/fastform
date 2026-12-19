@@ -1,0 +1,63 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "invocation",
+  "name": "query-ok",
+  "call": {
+    "slot": null,
+    "node": "presenter.state",
+    "kind": "query",
+    "input_contract": "queryInput",
+    "output_contract": "queryValue",
+    "input": {
+      "query": "selection.count",
+      "args": []
+    },
+    "allowed_effects": [],
+    "deadline_us": 50000,
+    "diagnostic": null,
+    "origin": {
+      "kind": "host"
+    }
+  },
+  "authority": {
+    "token_valid": true,
+    "grants": []
+  },
+  "handler": {
+    "result": "ok",
+    "error": null,
+    "output": {
+      "contract": "queryValue",
+      "byte_count": 16,
+      "value": {
+        "value": {
+          "kind": "count",
+          "value": 0
+        }
+      },
+      "effects": [],
+      "diagnostic": null
+    },
+    "delay_us": 0,
+    "watchdog_fires": false
+  },
+  "expectation": {
+    "result": "ok",
+    "applied_effects": 0,
+    "document_mutated": false
+  },
+  "telemetry": {
+    "spans": 1,
+    "outcome": "ok",
+    "slot": "none",
+    "kind": "query",
+    "origin": "host",
+    "plugin_id": null,
+    "version": null,
+    "cap_slot": null,
+    "cap_generation": null,
+    "error_code": null,
+    "sampled_debug": true,
+    "sampled_release": true
+  }
+}

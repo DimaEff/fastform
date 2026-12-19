@@ -1,0 +1,77 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "invocation",
+  "name": "invalid-input",
+  "call": {
+    "slot": "canvas",
+    "node": "canvas.panel",
+    "kind": "panel",
+    "input_contract": "panelInput",
+    "output_contract": "panelTree",
+    "input": {
+      "panel_instance": "p1",
+      "panel": {
+        "schema": "fastform.panel/1",
+        "zone": "tool-options",
+        "root": {
+          "kind": "column",
+          "children": []
+        }
+      },
+      "event": null
+    },
+    "allowed_effects": [],
+    "deadline_us": 50000,
+    "diagnostic": null,
+    "origin": {
+      "kind": "host"
+    }
+  },
+  "authority": {
+    "token_valid": true,
+    "grants": []
+  },
+  "handler": {
+    "result": "ok",
+    "error": null,
+    "output": {
+      "contract": "panelTree",
+      "byte_count": 64,
+      "value": {
+        "panel": {
+          "schema": "fastform.panel/1",
+          "zone": "tool-options",
+          "root": {
+            "kind": "column",
+            "children": []
+          }
+        },
+        "action": null,
+        "diagnostic": null
+      },
+      "effects": [],
+      "diagnostic": null
+    },
+    "delay_us": 0,
+    "watchdog_fires": false
+  },
+  "expectation": {
+    "result": "invalid_input",
+    "applied_effects": 0,
+    "document_mutated": false
+  },
+  "telemetry": {
+    "spans": 1,
+    "outcome": "invalid_input",
+    "slot": "canvas",
+    "kind": "panel",
+    "origin": "host",
+    "plugin_id": null,
+    "version": null,
+    "cap_slot": null,
+    "cap_generation": null,
+    "error_code": "invalid_input",
+    "sampled_debug": true,
+    "sampled_release": true
+  }
+}

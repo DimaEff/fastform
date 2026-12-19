@@ -1,0 +1,83 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "invocation",
+  "name": "contract-kind-mismatch",
+  "call": {
+    "slot": "canvas",
+    "node": "canvas.root",
+    "kind": "render",
+    "input_contract": "commandInput",
+    "output_contract": "renderTree",
+    "input": {
+      "document": "doc.1",
+      "camera": {
+        "center": {
+          "x": 0,
+          "y": 0
+        },
+        "zoom": 1
+      },
+      "viewport": {
+        "x": 0,
+        "y": 0,
+        "w": 1024,
+        "h": 768
+      },
+      "selection": {
+        "ids": [],
+        "bounds": null
+      },
+      "panels": []
+    },
+    "allowed_effects": [],
+    "deadline_us": 16000,
+    "diagnostic": null,
+    "origin": {
+      "kind": "host"
+    }
+  },
+  "authority": {
+    "token_valid": true,
+    "grants": []
+  },
+  "handler": {
+    "result": "ok",
+    "error": null,
+    "output": {
+      "contract": "renderTree",
+      "byte_count": 128,
+      "value": {
+        "tree": {
+          "id": "canvas.root",
+          "slot": "canvas",
+          "content": {
+            "type": "empty"
+          }
+        }
+      },
+      "effects": [],
+      "diagnostic": null
+    },
+    "delay_us": 0,
+    "watchdog_fires": false
+  },
+  "expectation": {
+    "result": "ok",
+    "applied_effects": 0,
+    "document_mutated": false
+  },
+  "telemetry": {
+    "spans": 1,
+    "outcome": "ok",
+    "slot": "canvas",
+    "kind": "render",
+    "origin": "host",
+    "plugin_id": null,
+    "version": null,
+    "cap_slot": null,
+    "cap_generation": null,
+    "error_code": null,
+    "sampled_debug": true,
+    "sampled_release": true
+  }
+}

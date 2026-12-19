@@ -479,6 +479,44 @@ fn target_forbidden(source: &Layer, target: &Layer, handler_or_plugin: bool) -> 
     !edge_allowed(source, target)
 }
 
+/// Identifiers a handler/plugin may never use: `fatalError` is forbidden in
+/// T0 handlers, and a non-FFI handler has no document, applier, telemetry or
+/// runtime reference (`design/48 §3.10`, `§4.7`, `§6.3`). `EffectApplier` is
+/// the unique mutation path for slot effects and lives in `Shared/State`.
+const HANDLER_FORBIDDEN_IDENTIFIERS: [&str; 5] = [
+    "DocumentEditing",
+    "EffectApplier",
+    "SlotTelemetry",
+    "SlotRuntime",
+    "SlotUIEffectApplying",
+];
+
+/// True when a non-FFI handler/plugin line names a forbidden boundary
+/// identifier. Comments, strings and imports are already blanked from
+/// `source.code`.
+fn handler_boundary_violation(line: &str, is_ffi_layer: bool) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        if is_ident_start(bytes[i]) {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_ident_char(bytes[i]) {
+                i += 1;
+            }
+            let word = &line[start..i];
+            if word == "fatalError"
+                || (!is_ffi_layer && HANDLER_FORBIDDEN_IDENTIFIERS.contains(&word))
+            {
+                return true;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Collects import and type-reference violations for one source file.
 fn collect_arch_violations(
     source: &SwiftSource,
@@ -486,6 +524,7 @@ fn collect_arch_violations(
     violations: &mut Vec<Violation>,
 ) {
     let handler = is_handler_or_plugin(&source.path);
+    let ffi_layer = source.layer == Layer::Shared(SharedLayer::Ffi);
     for (line_index, line) in source.masked.lines().enumerate() {
         let line_no = u32::try_from(line_index + 1).unwrap_or(u32::MAX);
         for target in imported_layers(line) {
@@ -493,6 +532,17 @@ fn collect_arch_violations(
                 violations.push(Violation {
                     path: source.path.clone(),
                     line: line_no,
+                    rule: ARCH_RULE,
+                });
+            }
+        }
+    }
+    if handler {
+        for (line_index, line) in source.code.lines().enumerate() {
+            if handler_boundary_violation(line, ffi_layer) {
+                violations.push(Violation {
+                    path: source.path.clone(),
+                    line: u32::try_from(line_index + 1).unwrap_or(u32::MAX),
                     rule: ARCH_RULE,
                 });
             }

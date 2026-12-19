@@ -1,0 +1,62 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "telemetry_matrix",
+  "name": "telemetry-matrix",
+  "outcomes": [
+    "ok",
+    "invalid_input",
+    "invalid_output",
+    "invalid_effect",
+    "denied",
+    "deadline_exceeded",
+    "unresponsive",
+    "trap",
+    "limit",
+    "internal"
+  ],
+  "fields": [
+    "trace_id",
+    "span_id",
+    "slot",
+    "node",
+    "kind",
+    "origin",
+    "plugin_id",
+    "version",
+    "cap_slot",
+    "cap_generation",
+    "deadline",
+    "outcome",
+    "duration_us",
+    "error_code",
+    "input_bytes",
+    "output_bytes",
+    "effect_count",
+    "sampled"
+  ],
+  "forbidden": [
+    "payload",
+    "pii",
+    "strings",
+    "obj_ids",
+    "paths",
+    "network"
+  ],
+  "sampling": {
+    "errors_percent": 100,
+    "ok_percent_release": 1,
+    "ok_percent_debug": 100
+  },
+  "ring": {
+    "max_spans": 1024,
+    "max_bytes": 262144,
+    "drop_policy": "oldest",
+    "network": false
+  },
+  "span_on_every_path": true,
+  "redaction": {
+    "host_authoritative": true,
+    "plugin_cannot_disable_or_spoof": true,
+    "fields_are_codes_counts_sizes_only": true
+  }
+}

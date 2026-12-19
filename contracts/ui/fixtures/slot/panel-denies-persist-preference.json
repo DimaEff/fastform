@@ -1,0 +1,104 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "invocation",
+  "name": "panel-denies-persist-preference",
+  "call": {
+    "slot": "plugin-panel.tool-options",
+    "node": "panel.tool_options",
+    "kind": "panel",
+    "input_contract": "panelInput",
+    "output_contract": "panelTree",
+    "input": {
+      "panel_instance": "p1",
+      "panel": {
+        "schema": "fastform.panel/1",
+        "zone": "tool-options",
+        "root": {
+          "kind": "column",
+          "children": []
+        }
+      },
+      "event": null
+    },
+    "allowed_effects": [
+      "requestRender"
+    ],
+    "deadline_us": 50000,
+    "diagnostic": null,
+    "origin": {
+      "kind": "plugin",
+      "plugin_id": "com.example.viewer",
+      "version": {
+        "major": 0,
+        "minor": 1,
+        "patch": 0
+      },
+      "cap": {
+        "slot": 1,
+        "generation": 1
+      }
+    }
+  },
+  "authority": {
+    "token_valid": true,
+    "grants": [
+      "ui.panel"
+    ]
+  },
+  "handler": {
+    "result": "ok",
+    "error": null,
+    "output": {
+      "contract": "panelTree",
+      "byte_count": 64,
+      "value": {
+        "panel": {
+          "schema": "fastform.panel/1",
+          "zone": "tool-options",
+          "root": {
+            "kind": "column",
+            "children": []
+          }
+        },
+        "action": null,
+        "diagnostic": null
+      },
+      "effects": [
+        {
+          "kind": "persistPreference",
+          "key": "draw_with_finger",
+          "value": {
+            "type": "flag",
+            "value": true
+          }
+        }
+      ],
+      "diagnostic": null
+    },
+    "delay_us": 0,
+    "watchdog_fires": false
+  },
+  "expectation": {
+    "result": "denied",
+    "applied_effects": 0,
+    "document_mutated": false
+  },
+  "telemetry": {
+    "spans": 1,
+    "outcome": "denied",
+    "slot": "plugin-panel.tool-options",
+    "kind": "panel",
+    "origin": "plugin",
+    "plugin_id": "com.example.viewer",
+    "version": {
+      "major": 0,
+      "minor": 1,
+      "patch": 0
+    },
+    "cap_slot": 1,
+    "cap_generation": 1,
+    "error_code": "denied",
+    "sampled_debug": true,
+    "sampled_release": true
+  }
+}

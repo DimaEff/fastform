@@ -1,0 +1,67 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "command_route_registry",
+  "name": "command-route-registry",
+  "host_commands": [
+    "document.new",
+    "document.open",
+    "document.save",
+    "document.export",
+    "edit.undo",
+    "edit.redo",
+    "edit.delete",
+    "edit.duplicate",
+    "edit.group",
+    "edit.ungroup",
+    "edit.arrange.forward",
+    "edit.arrange.backward",
+    "edit.arrange.front",
+    "edit.arrange.back",
+    "tool.brush",
+    "tool.eraser",
+    "tool.select",
+    "tool.insert",
+    "insert.note",
+    "insert.text",
+    "insert.shape",
+    "insert.image",
+    "insert.file",
+    "insert.drawing",
+    "selection.mode.tap",
+    "selection.mode.marquee",
+    "selection.mode.lasso",
+    "view.fit",
+    "view.zoom.reset",
+    "view.zoom.50",
+    "view.zoom.100",
+    "view.zoom.200",
+    "view.zoom.in",
+    "view.zoom.out",
+    "library.new",
+    "library.open",
+    "library.rename",
+    "library.duplicate",
+    "library.delete",
+    "export.confirm",
+    "export.cancel",
+    "confirm.accept",
+    "ui.library",
+    "ui.settings",
+    "ui.recovery",
+    "ui.collaborate"
+  ],
+  "plugin_commands": [
+    {
+      "command": "plugin.com.example.viewer.run",
+      "route": "slot.command"
+    }
+  ],
+  "unknown_commands": [
+    "plugin.com.example.viewer.missing",
+    "plugin.com.example.other.run"
+  ],
+  "expect": {
+    "unknown_rejected": true,
+    "duplicates_rejected": true
+  }
+}

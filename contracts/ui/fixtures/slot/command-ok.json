@@ -1,0 +1,84 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "invocation",
+  "name": "command-ok",
+  "call": {
+    "slot": null,
+    "node": "toolbar.copy",
+    "kind": "command",
+    "input_contract": "commandInput",
+    "output_contract": "commandResult",
+    "input": {
+      "command": "edit.undo",
+      "payload": null,
+      "selection": {
+        "ids": [],
+        "bounds": null
+      },
+      "context": {
+        "source": "toolbar",
+        "source_node": null
+      }
+    },
+    "allowed_effects": [
+      "select"
+    ],
+    "deadline_us": 50000,
+    "diagnostic": null,
+    "origin": {
+      "kind": "host"
+    }
+  },
+  "authority": {
+    "token_valid": true,
+    "grants": []
+  },
+  "handler": {
+    "result": "ok",
+    "error": null,
+    "output": {
+      "contract": "commandResult",
+      "byte_count": 32,
+      "value": {
+        "accepted": true,
+        "diagnostic": null
+      },
+      "effects": [
+        {
+          "kind": "select",
+          "selection": {
+            "ids": [
+              {
+                "actor": 1,
+                "counter": 1
+              }
+            ],
+            "bounds": null
+          }
+        }
+      ],
+      "diagnostic": null
+    },
+    "delay_us": 0,
+    "watchdog_fires": false
+  },
+  "expectation": {
+    "result": "ok",
+    "applied_effects": 1,
+    "document_mutated": false
+  },
+  "telemetry": {
+    "spans": 1,
+    "outcome": "ok",
+    "slot": "none",
+    "kind": "command",
+    "origin": "host",
+    "plugin_id": null,
+    "version": null,
+    "cap_slot": null,
+    "cap_generation": null,
+    "error_code": null,
+    "sampled_debug": true,
+    "sampled_release": true
+  }
+}

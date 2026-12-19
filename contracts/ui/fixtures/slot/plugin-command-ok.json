@@ -1,0 +1,100 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "invocation",
+  "name": "plugin-command-ok",
+  "call": {
+    "slot": "toolbar",
+    "node": "toolbar.plugin",
+    "kind": "command",
+    "input_contract": "commandInput",
+    "output_contract": "commandResult",
+    "input": {
+      "command": "edit.undo",
+      "payload": null,
+      "selection": {
+        "ids": [],
+        "bounds": null
+      },
+      "context": {
+        "source": "toolbar",
+        "source_node": null
+      }
+    },
+    "allowed_effects": [
+      "applyEdit"
+    ],
+    "deadline_us": 50000,
+    "diagnostic": null,
+    "origin": {
+      "kind": "plugin",
+      "plugin_id": "com.example.viewer",
+      "version": {
+        "major": 1,
+        "minor": 2,
+        "patch": 3
+      },
+      "cap": {
+        "slot": 2,
+        "generation": 3
+      }
+    }
+  },
+  "authority": {
+    "token_valid": true,
+    "grants": [
+      "document.write"
+    ]
+  },
+  "handler": {
+    "result": "ok",
+    "error": null,
+    "output": {
+      "contract": "commandResult",
+      "byte_count": 40,
+      "value": {
+        "accepted": true,
+        "diagnostic": null
+      },
+      "effects": [
+        {
+          "kind": "applyEdit",
+          "intent": {
+            "type": "group",
+            "ids": [
+              {
+                "actor": 1,
+                "counter": 1
+              }
+            ]
+          }
+        }
+      ],
+      "diagnostic": null
+    },
+    "delay_us": 0,
+    "watchdog_fires": false
+  },
+  "expectation": {
+    "result": "ok",
+    "applied_effects": 1,
+    "document_mutated": true
+  },
+  "telemetry": {
+    "spans": 1,
+    "outcome": "ok",
+    "slot": "toolbar",
+    "kind": "command",
+    "origin": "plugin",
+    "plugin_id": "com.example.viewer",
+    "version": {
+      "major": 1,
+      "minor": 2,
+      "patch": 3
+    },
+    "cap_slot": 2,
+    "cap_generation": 3,
+    "error_code": null,
+    "sampled_debug": true,
+    "sampled_release": true
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "invocation",
+  "name": "invalid-effect",
+  "call": {
+    "slot": "toolbar",
+    "node": "toolbar.fit",
+    "kind": "command",
+    "input_contract": "commandInput",
+    "output_contract": "commandResult",
+    "input": {
+      "command": "edit.undo",
+      "payload": null,
+      "selection": {
+        "ids": [],
+        "bounds": null
+      },
+      "context": {
+        "source": "toolbar",
+        "source_node": null
+      }
+    },
+    "allowed_effects": [
+      "requestRender"
+    ],
+    "deadline_us": 50000,
+    "diagnostic": null,
+    "origin": {
+      "kind": "host"
+    }
+  },
+  "authority": {
+    "token_valid": true,
+    "grants": []
+  },
+  "handler": {
+    "result": "ok",
+    "error": null,
+    "output": {
+      "contract": "commandResult",
+      "byte_count": 24,
+      "value": {
+        "accepted": true,
+        "diagnostic": null
+      },
+      "effects": [
+        {
+          "kind": "select",
+          "selection": {
+            "ids": [],
+            "bounds": null
+          }
+        },
+        {
+          "kind": "requestRender"
+        }
+      ],
+      "diagnostic": null
+    },
+    "delay_us": 0,
+    "watchdog_fires": false
+  },
+  "expectation": {
+    "result": "invalid_effect",
+    "applied_effects": 0,
+    "document_mutated": false
+  },
+  "telemetry": {
+    "spans": 1,
+    "outcome": "invalid_effect",
+    "slot": "toolbar",
+    "kind": "command",
+    "origin": "host",
+    "plugin_id": null,
+    "version": null,
+    "cap_slot": null,
+    "cap_generation": null,
+    "error_code": "invalid_effect",
+    "sampled_debug": true,
+    "sampled_release": true
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "schema": "fastform.slot-contract/1",
+  "kind": "invocation",
+  "name": "limit",
+  "call": {
+    "slot": "canvas",
+    "node": "canvas.tool",
+    "kind": "tool",
+    "input_contract": "toolInput",
+    "output_contract": "toolResult",
+    "input": {
+      "tool": "brush",
+      "phase": "update",
+      "samples": [
+        {
+          "x": 1.0,
+          "y": 2.0,
+          "pressure": 0.5,
+          "tilt_x": 0.0,
+          "tilt_y": 0.0,
+          "t_us": 10
+        }
+      ],
+      "selection": {
+        "ids": [],
+        "bounds": null
+      },
+      "hits": [],
+      "bounds": null
+    },
+    "allowed_effects": [
+      "beginTool"
+    ],
+    "deadline_us": 2000,
+    "diagnostic": null,
+    "origin": {
+      "kind": "host"
+    }
+  },
+  "authority": {
+    "token_valid": true,
+    "grants": []
+  },
+  "handler": {
+    "result": "failure",
+    "error": "limit",
+    "output": null,
+    "delay_us": 0,
+    "watchdog_fires": false
+  },
+  "expectation": {
+    "result": "limit",
+    "applied_effects": 0,
+    "document_mutated": false
+  },
+  "telemetry": {
+    "spans": 1,
+    "outcome": "limit",
+    "slot": "canvas",
+    "kind": "tool",
+    "origin": "host",
+    "plugin_id": null,
+    "version": null,
+    "cap_slot": null,
+    "cap_generation": null,
+    "error_code": "limit",
+    "sampled_debug": true,
+    "sampled_release": true
+  }
+}

@@ -73,6 +73,162 @@ name = "testUnknownLeafKindRendersPlaceholderFixture"
 sha256 = "564fadc944e44553dbeee598279c600d2254a81062e38bb404c1b794ca3c2330"
 
 [[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testInvokeEmitsSpanForEveryOutcome"
+sha256 = "e0225691e4fd40f15941b595b80f3e8619be5aa1866a258ef1429c9f73003bbd"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testInvalidInputRejectedBeforeHandler"
+sha256 = "e14c60bc18ab91fe5ef55285b76e41094d976e3354670c7510482ba90500a4d4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testInvalidOutputRejectedAndNoEffectsApplied"
+sha256 = "2a89d3cc29a830119a6e2c0b6016bbf12029a85ce7afc2ed8b9fad5c81d371d5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testInvalidEffectRejectedAndRemainingEffectsStopped"
+sha256 = "9b73224f75df11692fe3fdd33889d4b41dbdc5b675ab0de162ec350421ac20c5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testDeadlineExceededReturnsErrorAndAppliesNoEffects"
+sha256 = "6e84cb24fe43c0d742289af3336b8ca33c3d52118b7716c2bcaf1027f25b2935"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testUnresponsiveWatchdogReturnsErrorAndAppliesNoEffects"
+sha256 = "8aaec40c78a1b79a6dbdbd76dd1838bf76a91d6badbfd8dea627b6e6014e77ce"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testTrapMapsToSlotErrorAndAppliesNoEffects"
+sha256 = "bf8a9ddd5fc6489bc1abbcdc44123b84d25a1d8879591b5e14c3af1599d5304a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testDeniedCapabilityTokenOnEveryInvoke"
+sha256 = "87028d2bebcf0ced649763d3fb2767ae213ed3a5811d7fc0c40113bc6b4ab8fc"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testHandlerCannotMutateDocumentDirectly"
+sha256 = "272e8e8ceee9f384b24a251f1d07b2b91d894a1ae47a670e616f2368b13517c4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testRenderSlotInvokedOnStateChangeNotPerFrame"
+sha256 = "aba7591c160e36254b88e7f6b5bc9b4a2efd9b153e86d070908adcdecac89273"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetryCoversEveryOutcome"
+sha256 = "7c90a4374f3e2c61b9f2d4c6bd6f27214e37f1aba97d3289ace9490291d409bc"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetryIsHostAuthoritativeAndCannotBeSpoofed"
+sha256 = "deb3c0db5757b6609d9ee0a507b39d206cd09d7e8bdf1661dbfeebf464351750"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetryContainsNoPayloadPiiOrStrings"
+sha256 = "ff429028fb1c4805bf154e36b01bd182a3393bd2916bdb34b674a35be16756c0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetrySamplingAllErrorsAndOnePercentOk"
+sha256 = "80b33a768d048aba593b33b70b248990d3f57234dd20df3358b09e36acac68af"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetryRingDropsOldestAtCapacity"
+sha256 = "8e69ba33d801595de243a39433908faf412e986015c4c54dd963a07f2c069be9"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testWrapperP99Under0_3msAndToolUnder0_2ms"
+sha256 = "d3ae4989db3eb83a6b70c095c6b4805ad9d1d360389be553f3d00bb339feabbf"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotContractTests.swift"
+name = "testSlotContractFixturesValidate"
+sha256 = "2c556ef09a452970d2ffa36d2bf606d4d2af69f7a7052731f81844883c7ab537"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotContractTests.swift"
+name = "testSeedHandlerSpoofRejected"
+sha256 = "240f52f6b909efde8be79cca06ad4438a6c2896eb74ce5343bb98307000fdf1d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testCommandRouteRegistryAssignsExactlyOneRoute"
+sha256 = "1e60bf149267d6c3e7c9cace09b6524e8a448408a08203b35e47508eae47a930"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testHostCommandsBypassSlotRuntimeAndAreNotEffects"
+sha256 = "f5c0690a50d6a0fa1fd7fc4c6f7bdf335617070b1c9f3b5bb22e9ecfc8ddb1f2"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testUnknownCommandRouteIsRejected"
+sha256 = "d5b18094e1839d0b81c4de76ef7d8e1711e52b978f28bd212077ba8a55552e17"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testRequiredCapDeniesHostUiToPlugin"
+sha256 = "28841a901e2739b3b671eb5096b4ce221be5aab5b68eb24f0fbcc9c4fb9a1522"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testPanelWithOnlyUiPanelCannotApplyEditOrOpenDialog"
+sha256 = "0857736584c632f655eb1d81cd6202db8e83a79f068b18a9cf343687c8185404"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EffectAtomicityTests.swift"
+name = "testTwoApplyEditIsInvalidEffectBeforeMutation"
+sha256 = "df3f26f4969d24068af89c94d1beee477a62ddbf8cb282f36be714b5972c4aa3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EffectAtomicityTests.swift"
+name = "testEffectApplierCommitsDocumentLastAndRollsBackUi"
+sha256 = "a9b66203100740983dfd4b603c60924fa303b99acc12d9212d79328b40ebe5a6"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EffectAtomicityTests.swift"
+name = "testAtomicEffectsLeaveDocumentUnchangedOnFailure"
+sha256 = "995e36954f6a8b1516f97bcd880cf43ab2835e3ac65e5c3ee555273e5ab7c4c8"
+
+[[test]]
 target = "FastFormDemoUITests"
 file = "apps/ios/UITests/FastFormDemoUITests.swift"
 name = "testUITestTargetIsConfigured"
