@@ -267,6 +267,41 @@ impl Document {
         self.objects.len()
     }
 
+    /// Returns true when `ancestor` is a strict ancestor of `id`.
+    #[must_use]
+    pub(crate) fn is_ancestor_of(&self, ancestor: ObjId, id: ObjId) -> bool {
+        let mut current = id;
+        while current != ObjId::ROOT && current != ObjId::NONE {
+            let Some(record) = self.objects.get(&current) else {
+                return false;
+            };
+            if record.parent == ancestor {
+                return true;
+            }
+            current = record.parent;
+        }
+        false
+    }
+
+    /// Returns the chain from `ROOT` down to `id`, inclusive.
+    ///
+    /// `None` when `id` is not live or its parent chain is broken.
+    #[must_use]
+    pub(crate) fn ancestor_chain_inclusive(&self, id: ObjId) -> Option<Vec<ObjId>> {
+        let mut chain = Vec::new();
+        let mut current = id;
+        loop {
+            chain.push(current);
+            if current == ObjId::ROOT {
+                break;
+            }
+            let record = self.objects.get(&current)?;
+            current = record.parent;
+        }
+        chain.reverse();
+        Some(chain)
+    }
+
     /// Returns the local actor that issues this replica's change sets.
     #[must_use]
     pub const fn local_actor(&self) -> ActorId {

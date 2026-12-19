@@ -253,6 +253,15 @@ red_status = "not-applicable"
 reason = "greenfield: M2 core"
 
 [[test]]
+path = "crates/fastform-core/tests/edit_semantics.rs"
+sha256 = "462bdc9694bd599ffe1b5b4886d44891120378c9696e0f21cbee052d9b4fc3df"
+kind = "integration"
+invariant = "edit_semantics"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 edit ABI (Task 2)"
+
+[[test]]
 path = "crates/fastform-core/tests/history.rs"
 sha256 = "74cfd82c381447a739ea55185c33b81a71cb763148ab3f519b39e25f89cc2a50"
 kind = "integration"
@@ -290,7 +299,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-ffi/src/lib.rs"
-sha256 = "ae32447b6e6c5e0e997a5afe2c57ef202fa4573ed79b892d944ee82ce34aeeb4"
+sha256 = "91d6847f81ce423e734e3bc7c5574ac7ecda5efa8c0463b08a60dc4307b0e958"
 kind = "unit"
 invariant = "lib"
 red_commit = ""
@@ -299,7 +308,7 @@ reason = "greenfield: M1 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/src/query.rs"
-sha256 = "c440142d7d0438e8d9a09c8d420cb12addfbba9e3e3b8181ab3530ccdba92bc0"
+sha256 = "88344dbf5b69159994ef83e17b6524d725c9cafe4fa063702cbc12df10f42d4f"
 kind = "unit"
 invariant = "query"
 red_commit = ""
@@ -332,6 +341,15 @@ invariant = "ffi_abi_v2"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M4 ABI v2"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_edit.rs"
+sha256 = "3eba8ebd6dd55aaf7f1af7854bcd432a73f1dbac9bcf5534df367c46816ef7d3"
+kind = "integration"
+invariant = "ffi_edit"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 edit ABI (Task 2)"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_read.rs"

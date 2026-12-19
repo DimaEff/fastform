@@ -22,6 +22,10 @@
 #define FF_MALFORMED 10
 /* `ErrorCode::InvalidArgument`. */
 #define FF_INVALID_ARGUMENT 2
+/* `ErrorCode::Conflict`. */
+#define FF_CONFLICT 9
+/* `ErrorCode::Protocol`. */
+#define FF_PROTOCOL 13
 
 static int fail(const char *what, FfStatus status) {
     fprintf(stderr, "%s: status %d (%s)\n", what, status, ff_status_key(status));
@@ -174,6 +178,51 @@ int main(int argc, char **argv) {
     if (status != 0) {
         return fail("doc_redo", status);
     }
+
+    /*
+     * Edit ABI: diagnostic change_set bytes are not an apply path. Applying
+     * them directly bumps the generation, so the following commit is
+     * Conflict; a repeated commit is Protocol; cancel consumes the handle.
+     */
+    FfObjId edit_id = {1u, 2u};
+    FfTransform move = {0};
+    move.kind = 0u; /* translate */
+    move.dx = 5.0f;
+    move.dy = 0.0f;
+    FfEdit *edit = NULL;
+    status = ff_edit_transform(doc, &edit_id, 1, &move, &edit);
+    if (status != 0 || edit == NULL) {
+        return fail("edit_transform", status);
+    }
+    size_t edit_needed = 0;
+    status = ff_edit_change_set(edit, NULL, 0, &edit_needed);
+    if (status != FF_BUFFER_FULL || edit_needed == 0) {
+        return fail("edit_change_set(size query)", status);
+    }
+    uint8_t *edit_cs = malloc(edit_needed);
+    if (edit_cs == NULL) {
+        return 1;
+    }
+    size_t edit_written = 0;
+    status = ff_edit_change_set(edit, edit_cs, edit_needed, &edit_written);
+    if (status != 0 || edit_written != edit_needed) {
+        free(edit_cs);
+        return fail("edit_change_set", status);
+    }
+    status = ff_doc_apply(doc, edit_cs, edit_written);
+    free(edit_cs);
+    if (status != 0) {
+        return fail("doc_apply(edit diagnostics)", status);
+    }
+    status = ff_edit_commit(edit);
+    if (status != FF_CONFLICT) {
+        return fail("edit_commit(stale)", status);
+    }
+    status = ff_edit_commit(edit);
+    if (status != FF_PROTOCOL) {
+        return fail("edit_commit(double)", status);
+    }
+    ff_edit_cancel(edit);
 
     /* Invalid input is a code, never a crash. */
     const uint8_t junk[4] = {0x00u, 0x01u, 0x02u, 0x03u};

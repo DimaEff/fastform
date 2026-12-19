@@ -91,6 +91,7 @@ pub unsafe extern "C" fn ff_doc_new(
             scene: crate::scene::SceneCache::new(),
             poisoned: false,
             owner: thread::current().id(),
+            retired_edits: Vec::new(),
         });
         // SAFETY: `out` is a valid writable pointer checked above.
         unsafe { *out = Box::into_raw(handle).cast::<FfDoc>() };

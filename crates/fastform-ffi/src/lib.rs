@@ -62,11 +62,17 @@ use fastform_api::{
 };
 use fastform_core::{ApplyError, Document};
 
+mod edit;
 mod query;
 mod read;
 mod scene;
 mod stroke;
 
+use edit::EditHandle;
+pub use edit::{
+    FfArrange, FfEdit, FfTransform, ff_edit_cancel, ff_edit_change_set, ff_edit_commit,
+    ff_edit_delete, ff_edit_group, ff_edit_reorder, ff_edit_transform, ff_edit_ungroup,
+};
 pub use query::{FfObjId, ff_doc_new, ff_doc_query};
 pub use read::{
     FfHistoryView, FfObjInfo, FfVersion, ff_doc_children, ff_doc_history, ff_doc_hit_test,
@@ -115,6 +121,13 @@ struct DocHandle {
     poisoned: bool,
     /// The thread that created the handle.
     owner: ThreadId,
+    /// Consumed `FfEdit` handles kept alive until the document is freed so a
+    /// repeated commit or cancel can report `Protocol` safely.
+    #[allow(
+        clippy::vec_box,
+        reason = "the raw FfEdit pointer must stay at a stable address while the retired list grows"
+    )]
+    retired_edits: Vec<Box<EditHandle>>,
 }
 
 /// Returns the C ABI version; always `2` ([`FF_API_VERSION`]) in this build.
@@ -201,6 +214,7 @@ pub unsafe extern "C" fn ff_doc_create(
             scene: scene::SceneCache::new(),
             poisoned: false,
             owner: thread::current().id(),
+            retired_edits: Vec::new(),
         });
         // SAFETY: `out` is a valid writable pointer checked above.
         unsafe { *out = Box::into_raw(handle).cast::<FfDoc>() };

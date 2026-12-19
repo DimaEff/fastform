@@ -17,6 +17,18 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+// A sibling arrange operation (`design/49 §3`).
+typedef enum FfArrange {
+    // Move each selected sibling one step towards the top.
+    FF_ARRANGE_FORWARD = 0,
+    // Move each selected sibling one step towards the bottom.
+    FF_ARRANGE_BACKWARD = 1,
+    // Move the selected set to the top.
+    FF_ARRANGE_FRONT = 2,
+    // Move the selected set to the bottom.
+    FF_ARRANGE_BACK = 3,
+} FfArrange;
+
 // A right a plugin can hold.
 //
 // The discriminants are explicit so the set can grow without renumbering;
@@ -113,6 +125,12 @@ typedef int32_t ErrorCode;
 // declaration instead of a zero-sized C struct.
 typedef struct FfDoc FfDoc;
 
+// The opaque edit handle.
+//
+// Like [`crate::FfDoc`] it has no `#[repr(C)]`: it only crosses the ABI
+// behind a pointer, so cbindgen emits a forward declaration.
+typedef struct FfEdit FfEdit;
+
 // The opaque stroke handle.
 //
 // Like [`FfDoc`] it has no `#[repr(C)]`: it only crosses the ABI behind a
@@ -137,6 +155,33 @@ typedef struct FfObjId {
     // The per-actor counter.
     uint64_t counter;
 } FfObjId;
+
+// A semantic transform record, 36 bytes (`design/49 §3`).
+//
+// `kind`: `0` translate, `1` scale, `2` rotate, `3` similarity.
+// `pivot_x`/`pivot_y` are a world point, not a rectangle. The active kind
+// reads only its own fields; finite unused values are ignored, while any
+// non-finite field is [`ErrorCode::InvalidArgument`].
+typedef struct FfTransform {
+    // `0` translate | `1` scale | `2` rotate | `3` similarity.
+    uint32_t kind;
+    // Horizontal translation for translate and similarity.
+    float dx;
+    // Vertical translation for translate and similarity.
+    float dy;
+    // Horizontal scale for scale.
+    float sx;
+    // Vertical scale for scale.
+    float sy;
+    // Uniform scale for similarity.
+    float scale;
+    // Rotation angle in radians for rotate and similarity.
+    float angle_rad;
+    // World-space pivot x for scale, rotate and similarity.
+    float pivot_x;
+    // World-space pivot y for scale, rotate and similarity.
+    float pivot_y;
+} FfTransform;
 
 // A snapshot of the undo/redo stacks, 32 bytes.
 typedef struct FfHistoryView {
@@ -418,6 +463,103 @@ FfStatus ff_doc_undo(struct FfDoc *doc);
 // `doc` must be a live handle.
 FfStatus ff_doc_redo(struct FfDoc *doc);
 
+// Creates a cascading delete edit.
+//
+// On success `*out` holds the new handle; on any failure it is null.
+//
+// # Safety
+//
+// `doc` must be a live handle; `ids` must point to `count` readable ids;
+// `out` must be writable.
+FfStatus ff_edit_delete(struct FfDoc *doc,
+                        const struct FfObjId *ids,
+                        size_t count,
+                        struct FfEdit **out);
+
+// Creates one semantic transform edit.
+//
+// On success `*out` holds the new handle; on any failure it is null.
+//
+// # Safety
+//
+// `doc` must be a live handle; `ids` must point to `count` readable ids;
+// `transform` must be readable; `out` must be writable.
+FfStatus ff_edit_transform(struct FfDoc *doc,
+                           const struct FfObjId *ids,
+                           size_t count,
+                           const struct FfTransform *transform,
+                           struct FfEdit **out);
+
+// Creates one sibling reorder edit.
+//
+// On success `*out` holds the new handle; on any failure it is null.
+//
+// # Safety
+//
+// `doc` must be a live handle; `ids` must point to `count` readable ids;
+// `out` must be writable.
+FfStatus ff_edit_reorder(struct FfDoc *doc,
+                         const struct FfObjId *ids,
+                         size_t count,
+                         enum FfArrange op,
+                         struct FfEdit **out);
+
+// Creates a group edit; `out_group` is optional and receives the new id.
+//
+// On success `*out` holds the new handle; on any failure it is null and
+// `out_group` is untouched.
+//
+// # Safety
+//
+// `doc` must be a live handle; `ids` must point to `count` readable ids;
+// `out_group` must be null or writable; `out` must be writable.
+FfStatus ff_edit_group(struct FfDoc *doc,
+                       const struct FfObjId *ids,
+                       size_t count,
+                       struct FfObjId *out_group,
+                       struct FfEdit **out);
+
+// Creates an ungroup edit for `group`.
+//
+// On success `*out` holds the new handle; on any failure it is null.
+//
+// # Safety
+//
+// `doc` must be a live handle; `out` must be writable.
+FfStatus ff_edit_ungroup(struct FfDoc *doc, struct FfObjId group, struct FfEdit **out);
+
+// Writes the cached diagnostic bytes of `edit`.
+//
+// The size query is stable and never rebuilds the change set. The bytes are
+// diagnostic/logging only and must not be applied with `ff_doc_apply`; doing
+// so bumps the generation and makes the following commit `Conflict`.
+//
+// # Safety
+//
+// `edit` must be a live handle; `buf` must be null or point to `cap`
+// writable bytes; `written` must be writable.
+FfStatus ff_edit_change_set(const struct FfEdit *edit, uint8_t *buf, size_t cap, size_t *written);
+
+// Applies the cached change set once and consumes the handle.
+//
+// A generation change since the constructor returns [`ErrorCode::Conflict`]
+// and applies nothing; the handle remains valid only for diagnostics and
+// [`ff_edit_cancel`], and a repeated commit returns [`ErrorCode::Protocol`].
+//
+// # Safety
+//
+// `edit` must be a live handle.
+FfStatus ff_edit_commit(struct FfEdit *edit);
+
+// Discards the edit without applying anything and consumes the handle.
+//
+// Passing null is a no-op.
+//
+// # Safety
+//
+// `edit` must be null or a live handle.
+void ff_edit_cancel(struct FfEdit *edit);
+
 // Creates an empty document owned by `actor`.
 //
 // `document_id`, `actor`, `next_seq` and `next_op` come from the replica
@@ -668,3 +810,4 @@ _Static_assert(sizeof(FfDrawBatch) == 16, "FfDrawBatch must be 16 bytes");
 _Static_assert(sizeof(FfVersion) == 8, "FfVersion must be 8 bytes");
 _Static_assert(sizeof(FfHistoryView) == 32, "FfHistoryView must be 32 bytes");
 _Static_assert(sizeof(FfObjInfo) == 744, "FfObjInfo must be 744 bytes");
+_Static_assert(sizeof(FfTransform) == 36, "FfTransform must be 36 bytes");
