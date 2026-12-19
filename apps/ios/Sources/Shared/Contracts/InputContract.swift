@@ -202,24 +202,6 @@ struct QueryInput: SlotInput, Equatable, Sendable {
 
 // MARK: - Panel
 
-/// One declarative panel event: press or change with a typed scalar.
-struct PanelEvent: Equatable, Hashable, Sendable {
-    enum Kind: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
-        case press
-        case change
-    }
-
-    var nodeId: StableID
-    var kind: Kind
-    var value: SegmentedValue?
-
-    init(nodeId: StableID, kind: Kind, value: SegmentedValue? = nil) {
-        self.nodeId = nodeId
-        self.kind = kind
-        self.value = value
-    }
-}
-
 /// Input for a panel slot: the host-issued instance, the current panel and an
 /// optional declarative event.
 struct PanelInput: SlotInput, Equatable, Sendable {

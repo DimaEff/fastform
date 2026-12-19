@@ -252,3 +252,30 @@ extension PanelNode: Codable {
         try container.encode(root, forKey: .root)
     }
 }
+
+/// Panel presentation constants (`design/48 §4.2`): three visible control
+/// rows in the 320×220 tool-options popover and a host-owned 320×480 More
+/// sheet for the rest.
+extension PanelNode {
+    /// `max_visible = floor((220 − header 32 − padding 16) / row 44) = 3`.
+    static let maxVisibleControls = 3
+    /// Host-owned More sheet width in points.
+    static let moreSheetWidth = 320
+    /// Host-owned More sheet height in points.
+    static let moreSheetHeight = 480
+}
+
+/// Placeholder reason keys produced by the brush panel host
+/// (`design/48 §3.7`, `§4.1–§4.2`).
+enum PanelPlaceholderKey {
+    /// No brush with the selected id is registered.
+    static let unknownBrush: I18nKey = "panel.brush.not_found"
+    /// A stroke cannot begin because the selected brush is missing.
+    static let missingBrush: I18nKey = "panel.missing_brush"
+    /// An unknown or ambiguous schema control renders a placeholder.
+    static let unknownKind: I18nKey = "panel.unknown_kind"
+    /// Schema/panel validation failed.
+    static let error: I18nKey = "panel.error"
+    /// A revoked capability token unmounted the panel.
+    static let revoked: I18nKey = "panel.revoked"
+}

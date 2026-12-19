@@ -55,12 +55,6 @@ final class MetalCanvasView: UIView {
     private var nextTouchID = 1
 
     private var seed: UInt64 = 7
-    private let brushParams = FfBrushParams(
-        size: 4.0,
-        opacity: 1.0,
-        color: 0xFF1C1815,
-        reserved: 0
-    )
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -616,8 +610,21 @@ final class MetalCanvasView: UIView {
         if activeStroke != nil {
             cancelActiveStroke()
         }
+        // The active brush params come from the data-driven panel presenter;
+        // a missing/unknown brush yields a host placeholder, never a crash,
+        // and the committed frame stays alive.
+        let start = presenter?.brushStrokeStart
+            ?? .placeholder(reasonKey: PanelPlaceholderKey.missingBrush)
+        let common: BuiltBrushParams
+        switch start {
+        case .ready(let built):
+            common = built
+        case .placeholder(let reasonKey):
+            presenter?.noteStrokePlaceholder(reasonKey)
+            return
+        }
         do {
-            let stroke = try bridge.beginStroke(params: brushParams, seed: seed)
+            let stroke = try bridge.beginStroke(common: common, seed: seed)
             seed &+= 1
             activeStroke = stroke
             activeTouch = touch

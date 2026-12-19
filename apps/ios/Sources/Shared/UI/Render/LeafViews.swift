@@ -377,11 +377,14 @@ struct LeafPrimitiveView: View {
     }
 }
 
-/// Host renderer for a validated `plugin-panel.*` mount (`design/48 §3.7`).
+/// Host renderer for a validated `plugin-panel.*` mount (`design/48 §3.7`,
+/// `§3.9`, `§4.2`).
 ///
 /// The renderer only reaches this view after `DescriptorRenderer` verified
-/// the matching slot/zone and no forbidden ancestor. Task 17 expands full
-/// `PanelNode` consumption on top of this guarded surface.
+/// the matching slot/zone and no forbidden ancestor. Task 17 consumes the
+/// full `PanelNode` subset: every control kind renders natively from data,
+/// `canvas-preview` uses its `preview.size` token (never a pixel `height`),
+/// and unknown/ambiguous nodes render `PlaceholderView`.
 struct PluginPanelLeafView: View {
     let zone: PanelZone
     let pluginInstance: PluginInstanceId
@@ -393,13 +396,17 @@ struct PluginPanelLeafView: View {
             if let titleKey = panel.titleKey {
                 Text(Strings.text(titleKey, locale: environment.locale))
                     .font(UiTokens.Typography.title)
+            } else if let titleText = panel.titleText {
+                Text(titleText)
+                    .font(UiTokens.Typography.title)
             }
-            PanelElementSummaryView(
-                element: panel.root,
-                px: environment.metrics
-            )
+            PanelElementView(element: panel.root, environment: environment)
         }
         .padding(environment.metrics.space(for: .space2))
+        .frame(
+            width: zone == .toolOptions ? 320 : nil,
+            alignment: .leading
+        )
         .background(
             UiTokens.Color.surface,
             in: RoundedRectangle(cornerRadius: UiTokens.Radius.m)
@@ -408,32 +415,183 @@ struct PluginPanelLeafView: View {
     }
 }
 
-/// Minimal read-only panel element summary used until Task 17 normalizes
-/// full `PanelNode` controls.
-private struct PanelElementSummaryView: View {
+/// Recursive renderer for the normalized `PanelNode` subset.
+///
+/// Controls are data: no field names are hardcoded and the tree carries no
+/// pixel heights. Host-owned chrome (the More button and its 320×480 sheet)
+/// lives outside this view.
+struct PanelElementView: View {
     let element: PanelElement
-    let px: SlotMetrics
+    let environment: SlotEnvironment
+
+    private var isContainer: Bool {
+        element.kind == .column || element.kind == .row
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: px.space(for: .space1)) {
-            if let id = element.id {
-                Text(id)
-                    .font(.caption)
-                    .foregroundStyle(UiTokens.Color.plugin)
-            }
-            if let children = element.children {
-                ForEach(Array(children.enumerated()), id: \.offset) { _, child in
-                    PanelElementSummaryView(element: child, px: px)
+        Group {
+            switch element.kind {
+            case .column:
+                VStack(
+                    alignment: .leading,
+                    spacing: environment.metrics.space(for: element.gap ?? .space2)
+                ) {
+                    ForEach(Array((element.children ?? []).enumerated()), id: \.offset) { _, child in
+                        PanelElementView(element: child, environment: environment)
+                    }
                 }
-            }
-            if element.kind == .placeholder {
+            case .row:
+                HStack(
+                    alignment: .center,
+                    spacing: environment.metrics.space(for: element.gap ?? .space1)
+                ) {
+                    ForEach(Array((element.children ?? []).enumerated()), id: \.offset) { _, child in
+                        PanelElementView(element: child, environment: environment)
+                    }
+                }
+            case .slider:
+                sliderView
+            case .colorSwatch, .colorPicker:
+                colorSwatchView
+            case .button:
+                Button(Strings.text(element.labelKey ?? "panel.brush.reset", locale: environment.locale)) {}
+                    .buttonStyle(.bordered)
+                    .disabled(element.id == nil)
+            case .text:
+                TextView(element: element, environment: environment)
+            case .toggle:
+                Toggle(
+                    Strings.text(element.labelKey ?? "panel.brush.title", locale: environment.locale),
+                    isOn: .constant(false)
+                )
+            case .segmented:
+                segmentedView
+            case .menu:
+                menuView
+            case .canvasPreview:
+                canvasPreviewView
+            case .placeholder:
                 PlaceholderView(
                     reasonKey: element.reasonKey ?? RenderPlaceholderReason.unknownKind,
                     detailKey: element.detailKey,
-                    iconId: nil
+                    iconId: element.iconId
                 )
             }
         }
-        .frame(minHeight: element.kind == .column || element.kind == .row ? 0 : px.minHitTarget)
+        .frame(minHeight: isContainer ? 0 : environment.metrics.minHitTarget, alignment: .leading)
+        .accessibilityIdentifier(element.id ?? "panel.element")
+    }
+
+    private var labelText: String? {
+        if let labelKey = element.labelKey {
+            return Strings.text(labelKey, locale: environment.locale)
+        }
+        return element.labelText
+    }
+
+    private var sliderView: some View {
+        let lower = element.min ?? 0
+        let upper = max(element.max ?? max(lower + 0.01, 1), lower + 0.0001)
+        let step = element.step ?? 0.01
+        return HStack(spacing: environment.metrics.space(for: .space2)) {
+            if let labelText {
+                Text(labelText)
+                    .font(UiTokens.Typography.body)
+            }
+            Slider(
+                value: .constant(lower),
+                in: lower...upper,
+                step: step > 0 ? step : 0.01
+            )
+            Text(String(lower))
+                .font(UiTokens.Typography.caption)
+                .monospacedDigit()
+        }
+    }
+
+    private var colorSwatchView: some View {
+        HStack(spacing: environment.metrics.space(for: .space2)) {
+            if let labelText {
+                Text(labelText)
+                    .font(UiTokens.Typography.body)
+            }
+            RoundedRectangle(cornerRadius: UiTokens.Radius.s)
+                .fill(UiTokens.Color.accent)
+                .frame(width: 24, height: 24)
+                .overlay(
+                    RoundedRectangle(cornerRadius: UiTokens.Radius.s)
+                        .strokeBorder(UiTokens.Color.plugin, lineWidth: 1)
+                )
+        }
+    }
+
+    private var segmentedView: some View {
+        let options = element.options ?? []
+        return HStack(spacing: environment.metrics.space(for: .space2)) {
+            if let labelText {
+                Text(labelText)
+                    .font(UiTokens.Typography.body)
+            }
+            Picker(
+                labelText ?? "",
+                selection: .constant(0)
+            ) {
+                ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
+                    Text(Strings.text(option.labelKey, locale: environment.locale))
+                        .tag(index)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    private var menuView: some View {
+        let items = element.items ?? []
+        return HStack(spacing: environment.metrics.space(for: .space2)) {
+            if let labelText {
+                Text(labelText)
+                    .font(UiTokens.Typography.body)
+            }
+            Menu(labelText ?? "") {
+                ForEach(items, id: \.id) { item in
+                    Button(Strings.text(item.labelKey, locale: environment.locale)) {}
+                }
+            }
+        }
+    }
+
+    private var canvasPreviewView: some View {
+        let previewSize = environment.metrics.previewSize(for: element.previewSize ?? .s)
+        return RoundedRectangle(cornerRadius: UiTokens.Radius.s)
+            .strokeBorder(UiTokens.Color.plugin, lineWidth: 1)
+            .frame(
+                width: previewSize.width ?? 64,
+                height: previewSize.height ?? 64
+            )
+            .overlay(
+                Text(element.previewRef ?? "selection")
+                    .font(UiTokens.Typography.caption)
+                    .foregroundStyle(UiTokens.Color.plugin)
+            )
+            .accessibilityLabel(element.previewRef ?? "selection")
+    }
+}
+
+/// Localized text leaf for panel nodes; bundled T0 carries `text_key`, the
+/// M6 fallback carries already-sanitized `label_text`.
+private struct TextView: View {
+    let element: PanelElement
+    let environment: SlotEnvironment
+
+    var body: some View {
+        let value: String
+        if let textKey = element.textKey {
+            value = Strings.text(textKey, locale: environment.locale)
+        } else if let labelKey = element.labelKey {
+            value = Strings.text(labelKey, locale: environment.locale)
+        } else {
+            value = element.labelText ?? ""
+        }
+        return Text(value).font(UiTokens.Typography.body)
     }
 }

@@ -57,6 +57,8 @@ struct CanvasScreen: View {
     @StateObject private var surfaceCache = CanvasSurfaceBuilderCache()
     @StateObject private var stateStore = UiStateStore()
     @StateObject private var tools = ToolStateStore()
+    @StateObject private var brushPanel = BrushPanelPresenter()
+    @State private var showsBrushMoreSheet = false
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -190,12 +192,8 @@ struct CanvasScreen: View {
                 VStack(spacing: 0) {
                     Spacer()
                     if tools.state.isToolOptionsPresented {
-                        slotHost.render(
-                            ToolOptionsPresenter.present(
-                                uiState,
-                                toolState: tools.state,
-                                selectionMode: presenter.selectionMode
-                            ),
+                        toolOptionsContent(
+                            state: uiState,
                             environment: environment
                         )
                         .padding(.bottom, ToolOptionsPresenter.anchorGap)
@@ -214,6 +212,7 @@ struct CanvasScreen: View {
             .onAppear {
                 configureSelection()
                 configureEraser()
+                configureBrush()
                 presenter.setActiveTool(stateStore.state.tool)
                 syncStore()
             }
@@ -223,6 +222,73 @@ struct CanvasScreen: View {
                 syncStore()
             }
         }
+    }
+
+    /// Tool-options surface. The brush panel is mounted from `ff_brush_*`
+    /// data in `plugin-panel.tool-options`; the More button and its 320×480
+    /// sheet are host chrome, not `PanelNode` widgets (`design/48 §4.1–4.2`).
+    @ViewBuilder
+    private func toolOptionsContent(
+        state: UiState,
+        environment: SlotEnvironment
+    ) -> some View {
+        if state.tool == .brush {
+            VStack(spacing: 8) {
+                slotHost.render(
+                    brushPanel.rootNode(instance: "p1"),
+                    environment: environment
+                )
+                if brushPanel.moreSheet() != nil {
+                    Button(Strings.text("panel.brush.more", locale: locale)) {
+                        showsBrushMoreSheet = true
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if case .ready = brushPanel.state {
+                    Button(Strings.text("panel.brush.reset", locale: locale)) {
+                        _ = try? brushPanel.reset()
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .sheet(isPresented: $showsBrushMoreSheet) {
+                brushMoreSheet(environment: environment)
+            }
+        } else {
+            slotHost.render(
+                ToolOptionsPresenter.present(
+                    state,
+                    toolState: tools.state,
+                    selectionMode: presenter.selectionMode
+                ),
+                environment: environment
+            )
+        }
+    }
+
+    /// Host-owned More sheet: a scrollable 320×480 container rendering the
+    /// overflow controls through the same normalizer/renderer.
+    @ViewBuilder
+    private func brushMoreSheet(environment: SlotEnvironment) -> some View {
+        ScrollView {
+            if let sheet = brushPanel.moreSheet() {
+                let node = UiNode(
+                    id: "plugin-panel.tool-options.more",
+                    slot: .pluginPanelToolOptions,
+                    content: .pluginPanel(
+                        zone: .toolOptions,
+                        pluginInstance: "p1",
+                        panel: sheet.panel
+                    )
+                )
+                slotHost.render(node, environment: environment)
+            }
+        }
+        .frame(width: PanelMoreSheet.width, height: PanelMoreSheet.height)
+    }
+
+    private func configureBrush() {
+        presenter.configureBrush(brushPanel)
     }
 
     @ViewBuilder

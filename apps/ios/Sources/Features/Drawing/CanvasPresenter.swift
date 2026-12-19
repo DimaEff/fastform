@@ -34,12 +34,17 @@ final class CanvasPresenter: ObservableObject {
     @Published private(set) var pendingDialog: DialogId?
     @Published private(set) var lastDialogKey: String?
     @Published private(set) var activeTool: ToolId = .brush
+    /// Placeholder shown for a missing-brush stroke; the committed frame
+    /// stays alive (`plan/59` Task 17, `design/48 §4.1`).
+    @Published private(set) var strokePlaceholderKey: I18nKey?
 
     /// The screen-created selection presenter bridged through the Entities
     /// protocol so Features/Drawing never depends on Features/Tools.
     var selectionControl: SelectionControlling?
     /// The screen-created eraser presenter bridged the same way.
     var eraserControl: EraserControlling?
+    /// The screen-created brush presenter bridged the same way.
+    var brushControl: BrushControlling?
 
     @Published private(set) var strokeCount: Int = 0
     @Published private(set) var generation: UInt64 = 0
@@ -228,6 +233,30 @@ final class CanvasPresenter: ObservableObject {
         } catch {
             print("canvas: clear failed: \(error)")
         }
+    }
+
+    // MARK: - Brush
+
+    /// Wires the screen-owned brush presenter through the Entities protocol.
+    ///
+    /// The presenter owns the active `BrushParams` and the typed builder; the
+    /// canvas only asks whether a stroke may start and with which params.
+    func configureBrush(_ control: BrushControlling?) {
+        brushControl = control
+        strokePlaceholderKey = nil
+    }
+
+    /// The next stroke's start outcome: params for a mounted brush or a
+    /// placeholder when the brush is missing/revoked.
+    var brushStrokeStart: BrushStrokeStart {
+        brushControl?.strokeStart
+            ?? .placeholder(reasonKey: PanelPlaceholderKey.missingBrush)
+    }
+
+    /// Records the missing-brush placeholder without mutating the document;
+    /// the committed frame stays alive.
+    func noteStrokePlaceholder(_ key: I18nKey = PanelPlaceholderKey.missingBrush) {
+        strokePlaceholderKey = key
     }
 
     // MARK: - Selection

@@ -719,3 +719,75 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/EraserTests.swift"
 name = "testEraserRespectsToolSessionProtocol"
 sha256 = "7d6b57cca8bff4ca16f0d472d6f6eb0fefd08fa2f212e4eb2c0b5580cc41b374"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelIsBuiltFromBrushInfoNotHardcoded"
+sha256 = "cff07e246a29c7de7316b56d9255a629eb288dda5a0de17ca036f6ecf5c392ee"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelHidesUnsupportedCapabilities"
+sha256 = "4801b2285036c43e6f97a158732fe7feefc1229d1c98c2e89106348776b6215f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelShowsThreeCommonAndMovesExtrasToMore"
+sha256 = "ece7fdf92eb47ff28fd4232ed40535a7de09e3afa01c66bc6d8acf6190c5e98a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testMoreSheetIsHostChromeNotPanelNode"
+sha256 = "1ef8e6fd43ae75cefd44ed46ff607fce882d1514664047e1cc1313d71ded5692"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelRejectsPixelHeight"
+sha256 = "7afbdd799c6f99790b230ae01d7d5c19bd9fff336bd13e2ac6deca215b7fbf61"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelUnknownKindRendersPlaceholder"
+sha256 = "594b1b4155a5084e4ab56dddc2ca40b2ed752a9450d55f0124480b04248ebec3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelTextUsesLabelKeyForBundledT0"
+sha256 = "14bd4e5f76976947326da35ab05c0fdd51ad709ccb892f389445b2d1414c9917"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testChangeBuildsTypedParamsBuilder"
+sha256 = "9ab18a1939b6b481919161980011bfbe462157ae67488efca47f4c7f9241676d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testResetUsesBrushDefaults"
+sha256 = "7901df3292061dd296a0880b8646af4caef580ad366855bdec156cfbada9ebc7"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testUnknownBrushShowsPlaceholder"
+sha256 = "3d764ac2c1163a3c884cb6d256cf3611bb9969069894798c20372ac4998cae3f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testMissingBrushStrokeShowsPlaceholderAndFrameStaysAlive"
+sha256 = "5bc7af7091d7369894e9ebc7c498936b8b90e91651a94c0b779a4c4cd43c51ca"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testRevokedTokenUnmountsPanelToPlaceholder"
+sha256 = "fe1cea117f9a68b555263fda522fd294228eed57aef658f9e7b00ae6e1cc6462"
