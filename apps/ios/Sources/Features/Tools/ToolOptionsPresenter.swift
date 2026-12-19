@@ -48,7 +48,8 @@ enum ToolOptionsPresenter {
     /// Pure function `UiState -> UiNode` with default tool chrome.
     ///
     /// The active selection tool options carry the visible Tap/Marquee/Lasso
-    /// segmented control (`design/48 §2.4`).
+    /// segmented control (`design/48 §2.4`). The M4 eraser has no pixel
+    /// `Mask`/`Split` controls (`design/48 §4.3`); those are M5 only.
     static func present(
         _ state: UiState,
         toolState: ToolState = ToolState(),

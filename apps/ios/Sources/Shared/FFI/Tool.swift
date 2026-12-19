@@ -1,5 +1,132 @@
 import Foundation
 
+/// Eraser-tool session over `ff_tool_*` (`design/48 §1.5`, `§4.3`).
+///
+/// `begin` borrows the document for the whole gesture; `update` returns the
+/// copied hit ids of the borrowed `FfToolPreview` without mutating the
+/// document; `end` performs the `ff_tool_end` size query/retry, commits the
+/// returned canonical ChangeSet through the host apply path, and consumes the
+/// handle; `cancel` discards without change. M4 sends only `eraser_mode = 0`
+/// (object/stroke-level).
+protocol EraserToolSession: AnyObject {
+    var sessionActive: Bool { get }
+    func begin(eraserMode: UInt32, tolerance: Float) throws
+    func update(samples: [SlotSample]) throws -> [ObjIdRef]
+    func end() throws -> (applied: Bool, generation: UInt64)
+    func cancel()
+}
+
+/// Production `EraserToolSession` over the Rust T0 `ff_tool_*` C ABI.
+///
+/// The document stays borrowed until `ff_tool_end` consumes the handle or
+/// `ff_tool_cancel` discards it; the returned ChangeSet is applied only after
+/// the session ends, through `FastForm.apply` (the host path).
+final class CFFEraserSession: EraserToolSession {
+    private static let invalidArgument: Int32 = 2
+    private static let protocolViolation: Int32 = 13
+
+    private let bridge: FastForm
+    private var tool: OpaquePointer?
+    /// `ff_tool_update` keeps this output pointer until the next update, end
+    /// or cancel writes the invalidated preview back into it; the storage
+    /// therefore has to survive past the `update` call.
+    private var previewStorage = FfToolPreview()
+
+    init(bridge: FastForm) {
+        self.bridge = bridge
+    }
+
+    deinit {
+        if let tool {
+            ff_tool_cancel(tool)
+        }
+    }
+
+    var sessionActive: Bool { tool != nil }
+
+    func begin(eraserMode: UInt32, tolerance: Float) throws {
+        guard tool == nil else {
+            throw FastFormError(operation: "ff_tool_begin", status: Self.protocolViolation)
+        }
+        guard let doc = bridge.doc else {
+            throw FastFormError(operation: "ff_tool_begin", status: FfCode.poisoned)
+        }
+        var params = FfToolParams()
+        params.selection_mode = 0
+        params.eraser_mode = eraserMode
+        params.tolerance = tolerance
+        params.reserved = 0
+        var out: OpaquePointer?
+        let status = ff_tool_begin(doc, FF_TOOL_ERASER, &params, &out)
+        guard status == FfCode.ok, let out else {
+            throw FastFormError(operation: "ff_tool_begin", status: status)
+        }
+        tool = out
+    }
+
+    func update(samples: [SlotSample]) throws -> [ObjIdRef] {
+        guard let tool else {
+            throw FastFormError(operation: "ff_tool_update", status: Self.invalidArgument)
+        }
+        let raw = samples.map { sample -> FfSample in
+            var value = FfSample()
+            value.x = sample.x
+            value.y = sample.y
+            value.pressure = sample.pressure
+            value.tilt_x = sample.tiltX
+            value.tilt_y = sample.tiltY
+            value._reserved = 0
+            value.t_micros = sample.tMicros
+            return value
+        }
+        let status = raw.withUnsafeBufferPointer { buffer in
+            ff_tool_update(tool, buffer.baseAddress, buffer.count, &previewStorage)
+        }
+        guard status == FfCode.ok else {
+            throw FastFormError(operation: "ff_tool_update", status: status)
+        }
+        let preview = previewStorage
+        guard preview.valid == 1,
+              preview.hit_count > 0,
+              let pointer = preview.hit_ids else {
+            return []
+        }
+        return UnsafeBufferPointer(start: pointer, count: preview.hit_count).map { value in
+            ObjIdRef(actor: value.actor, counter: value.counter)
+        }
+    }
+
+    func end() throws -> (applied: Bool, generation: UInt64) {
+        guard let tool else {
+            throw FastFormError(operation: "ff_tool_end", status: Self.invalidArgument)
+        }
+        var needed = 0
+        var status = ff_tool_end(tool, nil, 0, &needed, nil)
+        guard status == FfCode.bufferFull else {
+            throw FastFormError(operation: "ff_tool_end", status: status)
+        }
+        var bytes = [UInt8](repeating: 0, count: needed)
+        var written = 0
+        status = bytes.withUnsafeMutableBufferPointer { buffer in
+            ff_tool_end(tool, buffer.baseAddress, buffer.count, &written, nil)
+        }
+        guard status == FfCode.ok else {
+            throw FastFormError(operation: "ff_tool_end", status: status)
+        }
+        self.tool = nil
+        let before = bridge.generation
+        try bridge.apply(Array(bytes.prefix(written)))
+        return (bridge.generation != before, bridge.generation)
+    }
+
+    func cancel() {
+        if let tool {
+            ff_tool_cancel(tool)
+            self.tool = nil
+        }
+    }
+}
+
 /// Selection-tool session over `ff_tool_*` (`design/48 §1.5`, `§4.4`).
 ///
 /// `begin` borrows the document for the whole session; `update` returns a

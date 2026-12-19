@@ -43,6 +43,10 @@ struct ToolState: Equatable, Sendable {
     static let dragDropImportAllowed = false
     static let imageImportAllowed = false
 
+    /// M4 eraser has no pixel `Mask`/`Split` controls (`design/48 §4.3`);
+    /// those belong to M5 and are never rendered.
+    static let eraserPixelControlsAvailable = false
+
     /// Insert menu entries in display order. Image and File are disabled
     /// with a visible "later" reason; nothing imports data in M4.
     static let insertMenuItems: [InsertMenuItem] = [
@@ -89,6 +93,8 @@ struct ToolState: Equatable, Sendable {
     ]
 
     var activeTool: ToolId
+    /// Active eraser mode; M4 offers only object/stroke-level erasing.
+    var eraserMode: EraserMode
     var isToolOptionsPresented: Bool
     var isPaletteVisible: Bool
     /// Remaining seconds the transient active-tool label stays visible.
@@ -96,14 +102,23 @@ struct ToolState: Equatable, Sendable {
 
     init(
         activeTool: ToolId = .brush,
+        eraserMode: EraserMode = .object,
         isToolOptionsPresented: Bool = false,
         isPaletteVisible: Bool = true,
         activeToolLabelRemaining: TimeInterval = 0
     ) {
         self.activeTool = activeTool
+        self.eraserMode = eraserMode
         self.isToolOptionsPresented = isToolOptionsPresented
         self.isPaletteVisible = isPaletteVisible
         self.activeToolLabelRemaining = max(0, activeToolLabelRemaining)
+    }
+
+    /// The eraser only has object/stroke-level mode in M4; pixel `Mask` and
+    /// `Split` are M5 and cannot be selected.
+    mutating func setEraserMode(_ mode: EraserMode) {
+        guard mode.isObjectLevel else { return }
+        eraserMode = mode
     }
 
     /// The label under the capsule is visible only during the 1.5 s window.

@@ -25,7 +25,12 @@ final class CanvasPresenter: ObservableObject {
     @Published private(set) var selectionModel: SelectionModel = .empty
     @Published private(set) var selectionPreview: SelectionPreview = .empty
     @Published private(set) var selectionMode: SelectionMode = .tap
-    /// Confirmation/error dialog requested by a selection command.
+    /// Eraser preview and session state mirrored from `EraserControlling`
+    /// (`plan/59` Task 16).
+    @Published private(set) var eraserPreview: EraserPreview = .empty
+    @Published private(set) var eraserHighlightBounds: [RectRef] = []
+    @Published private(set) var toolSessionActive = false
+    /// Confirmation/error dialog requested by a selection or eraser command.
     @Published private(set) var pendingDialog: DialogId?
     @Published private(set) var lastDialogKey: String?
     @Published private(set) var activeTool: ToolId = .brush
@@ -33,11 +38,18 @@ final class CanvasPresenter: ObservableObject {
     /// The screen-created selection presenter bridged through the Entities
     /// protocol so Features/Drawing never depends on Features/Tools.
     var selectionControl: SelectionControlling?
+    /// The screen-created eraser presenter bridged the same way.
+    var eraserControl: EraserControlling?
 
     @Published private(set) var strokeCount: Int = 0
     @Published private(set) var generation: UInt64 = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
+    /// Undo/redo are disabled while an active tool session borrows the
+    /// document (`design/48 §2.12`); `ff_doc_undo`/`redo` would return
+    /// `Protocol` until the session ends.
+    var undoEnabled: Bool { canUndo && !toolSessionActive }
+    var redoEnabled: Bool { canRedo && !toolSessionActive }
     @Published private(set) var zoomPercent: Int = 100
 
     private var didOpen = false
@@ -172,7 +184,7 @@ final class CanvasPresenter: ObservableObject {
     // MARK: - Document commands
 
     func undo() {
-        guard let bridge else { return }
+        guard !toolSessionActive, let bridge else { return }
         do {
             try bridge.undo()
             documentDidMutate()
@@ -182,7 +194,7 @@ final class CanvasPresenter: ObservableObject {
     }
 
     func redo() {
-        guard let bridge else { return }
+        guard !toolSessionActive, let bridge else { return }
         do {
             try bridge.redo()
             documentDidMutate()
@@ -197,6 +209,11 @@ final class CanvasPresenter: ObservableObject {
         selectionControl = nil
         selectionModel = .empty
         selectionPreview = .empty
+        eraserControl?.cancel()
+        eraserControl = nil
+        eraserPreview = .empty
+        eraserHighlightBounds = []
+        toolSessionActive = false
         pendingDialog = nil
         lastDialogKey = nil
         do {
@@ -345,6 +362,93 @@ final class CanvasPresenter: ObservableObject {
 
     private func handleSelectionError(_ error: Error) {
         let failure = SelectionFailure.from(error, operation: "selection")
+        pendingDialog = failure.dialog
+        lastDialogKey = failure.key
+    }
+
+    // MARK: - Eraser
+
+    /// Wires the screen-owned eraser presenter through the Entities protocol.
+    func configureEraser(_ control: EraserControlling?) {
+        eraserControl = control
+        syncEraserState()
+    }
+
+    func syncEraserState() {
+        guard let control = eraserControl else {
+            eraserPreview = .empty
+            eraserHighlightBounds = []
+            toolSessionActive = false
+            return
+        }
+        eraserPreview = control.preview
+        toolSessionActive = control.isSessionActive
+        eraserHighlightBounds = control.preview.hitIDs.compactMap { id in
+            guard let bridge, let info = try? bridge.objectInfo(id: id) else { return nil }
+            return info.boundsWorld
+        }
+    }
+
+    /// Begins one Pencil eraser gesture; preview errors map to the error
+    /// dialog and never mutate the document.
+    func beginEraser(at point: PointRef, inputKind: EraserInputKind = .pencil) {
+        do {
+            try eraserControl?.begin(at: point, inputKind: inputKind)
+        } catch {
+            handleEraserError(error)
+        }
+        syncEraserState()
+    }
+
+    @discardableResult
+    func updateEraser(samples: [SlotSample]) -> EraserPreview {
+        do {
+            _ = try eraserControl?.update(samples: samples)
+        } catch {
+            handleEraserError(error)
+        }
+        syncEraserState()
+        return eraserPreview
+    }
+
+    @discardableResult
+    func endEraser() -> EraserCommit? {
+        do {
+            let commit = try eraserControl?.end()
+            syncEraserState()
+            if let commit, commit.applied {
+                documentDidMutate()
+            }
+            requestRender()
+            return commit
+        } catch {
+            handleEraserError(error)
+            syncEraserState()
+            return nil
+        }
+    }
+
+    func cancelEraser() {
+        eraserControl?.cancel()
+        syncEraserState()
+        requestRender()
+    }
+
+    /// Finger long press opens the context menu without mutating the
+    /// document; no eraser session starts.
+    @discardableResult
+    func fingerLongPress(at point: PointRef) -> ContextMenuRequest? {
+        eraserControl?.fingerLongPress(at: point)
+    }
+
+    private func handleEraserError(_ error: Error) {
+        let failure = eraserControl?.failure(from: error, operation: "eraser")
+            ?? EraserFailure(
+                operation: "eraser",
+                status: nil,
+                key: "error.internal",
+                dialog: .error
+            )
         pendingDialog = failure.dialog
         lastDialogKey = failure.key
     }

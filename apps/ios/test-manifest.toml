@@ -671,3 +671,51 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/TransformTests.swift"
 name = "testDeleteSelectedAsksConfirmation"
 sha256 = "2bf2394ea40e074eb71fccb2b2f68e412401628fd64d9fe6a9b41e78fdbac37e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserPreviewHighlightsHits"
+sha256 = "53185b581f90adafd41266e7a7fdd8646856849b4c19e7537948f9d99b775e41"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserCommitDeletesOnEnd"
+sha256 = "00c5a3431575051fa5ff59538fd922da3de1e480879c80a0530c36ad9383bf31"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserCancelKeepsDocument"
+sha256 = "f3df0f537756aa6b8a54f22c3d282e223188b3b44a56c189563e1624508aa734"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserModeIsObjectOnly"
+sha256 = "5371e6d5ae591f002c65ff99167278dcd35f535f7782a2ced5b2625884bd6c90"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserHasNoPixelMaskUi"
+sha256 = "fdab766e10dd2ee2ad98791875abd3ceb0d7c62aefbd7cff6ee6a6bd6a0d9d1b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserUndoRestoresStroke"
+sha256 = "4c4aa50b2e36c8343ebb995a1d036d4cfaee5521de172393a81c07ccc9b9c3e8"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserIsReachableFromPalette"
+sha256 = "1a162034cf4d50931962618b553b16556f3c85536ca02d4896b824e1f037ca33"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserRespectsToolSessionProtocol"
+sha256 = "7d6b57cca8bff4ca16f0d472d6f6eb0fefd08fa2f212e4eb2c0b5580cc41b374"

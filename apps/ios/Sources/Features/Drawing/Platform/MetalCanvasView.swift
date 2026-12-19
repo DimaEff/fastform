@@ -45,6 +45,11 @@ final class MetalCanvasView: UIView {
     private var activePointerTouchID: Int?
     private var selectionSampleCursor: UInt64 = 0
 
+    /// Pencil eraser gesture (`plan/59` Task 16). Only a Pencil contact opens
+    /// an eraser session; direct touches navigate or open the context menu.
+    private var activeEraserTouchID: Int?
+    private var eraserSampleCursor: UInt64 = 0
+
     private var touchIDs: [ObjectIdentifier: Int] = [:]
     private var touchesByID: [Int: UITouch] = [:]
     private var nextTouchID = 1
@@ -287,6 +292,10 @@ final class MetalCanvasView: UIView {
                 guard let touch = touchesByID[touchID] else { continue }
                 if presenter?.activeTool == .select {
                     startPointerGesture(touch: touch, touchID: touchID, kind: kind, event: event)
+                } else if presenter?.activeTool == .eraser {
+                    if kind == .pencil {
+                        startEraserStroke(touch: touch, touchID: touchID, kind: kind)
+                    }
                 } else {
                     startStroke(touch: touch, touchID: touchID, kind: kind, event: event)
                 }
@@ -295,6 +304,11 @@ final class MetalCanvasView: UIView {
                 if activePointerTouchID == touchID {
                     guard let touch = touchesByID[touchID] else { continue }
                     updatePointerGesture(touch: touch, touchID: touchID, kind: kind, event: event)
+                    continue
+                }
+                if activeEraserTouchID == touchID {
+                    guard let touch = touchesByID[touchID] else { continue }
+                    appendEraserSamples(for: touch, event: event)
                     continue
                 }
                 guard activeTouchID == touchID, activeKind == kind,
@@ -307,6 +321,11 @@ final class MetalCanvasView: UIView {
                     finishPointerGesture(touch: touch, touchID: touchID, kind: kind, event: event)
                     continue
                 }
+                if activeEraserTouchID == touchID {
+                    guard let touch = touchesByID[touchID] else { continue }
+                    finishEraserStroke(touch: touch, event: event)
+                    continue
+                }
                 guard activeTouchID == touchID, activeKind == kind,
                       let touch = touchesByID[touchID] else { continue }
                 finishStroke(touch: touch, event: event)
@@ -314,6 +333,8 @@ final class MetalCanvasView: UIView {
             case .strokeCancelled(let touchID, _):
                 if activePointerTouchID == touchID {
                     cancelPointerGesture()
+                } else if activeEraserTouchID == touchID {
+                    cancelEraserStroke()
                 } else if activeTouchID == touchID {
                     cancelActiveStroke()
                     presenter?.documentDidMutate()
@@ -327,6 +348,15 @@ final class MetalCanvasView: UIView {
 
             case .palmRejected:
                 break
+
+            case .contextMenu(let location):
+                guard presenter?.activeTool == .eraser else { break }
+                let camera = presenter?.camera ?? Camera()
+                let world = camera.documentPoint(
+                    forScreen: Vec2(x: location.x, y: location.y),
+                    viewSize: viewSize()
+                )
+                _ = presenter?.fingerLongPress(at: PointRef(x: world.x, y: world.y))
             }
         }
     }
@@ -337,6 +367,14 @@ final class MetalCanvasView: UIView {
             presenter?.pan(by: Vec2(x: dx, y: dy))
         case .zoom(let factor, let anchor):
             presenter?.zoom(by: factor, anchor: anchor)
+        case .contextMenu(let location):
+            guard presenter?.activeTool == .eraser else { break }
+            let camera = presenter?.camera ?? Camera()
+            let point = camera.documentPoint(
+                forScreen: Vec2(x: location.x, y: location.y),
+                viewSize: viewSize()
+            )
+            _ = presenter?.fingerLongPress(at: PointRef(x: point.x, y: point.y))
         default:
             break
         }
@@ -507,6 +545,63 @@ final class MetalCanvasView: UIView {
     private func contains(_ rect: RectRef, _ point: PointRef) -> Bool {
         point.x >= rect.x && point.x <= rect.x + rect.w
             && point.y >= rect.y && point.y <= rect.y + rect.h
+    }
+
+    // MARK: - Eraser input (`plan/59` Task 16)
+
+    private func eraserSamples(for touch: UITouch, event: UIEvent?) -> [SlotSample] {
+        let camera = presenter?.camera ?? Camera()
+        let size = viewSize()
+        let touches = event?.coalescedTouches(for: touch) ?? [touch]
+        return touches.map { sampleTouch in
+            eraserSampleCursor &+= 1
+            let location = sampleTouch.location(in: self)
+            let point = camera.documentPoint(
+                forScreen: Vec2(x: Float(location.x), y: Float(location.y)),
+                viewSize: size
+            )
+            return SlotSample(
+                x: point.x,
+                y: point.y,
+                pressure: Float(sampleTouch.force),
+                tiltX: 0,
+                tiltY: 0,
+                tMicros: eraserSampleCursor
+            )
+        }
+    }
+
+    private func startEraserStroke(touch: UITouch, touchID: Int, kind: TouchKind) {
+        guard let presenter, kind == .pencil else { return }
+        activeEraserTouchID = touchID
+        eraserSampleCursor = 0
+        presenter.beginEraser(at: worldPoint(for: touch), inputKind: .pencil)
+    }
+
+    private func appendEraserSamples(for touch: UITouch, event: UIEvent?) {
+        guard activeEraserTouchID != nil, let presenter else { return }
+        let samples = eraserSamples(for: touch, event: event)
+        if !samples.isEmpty {
+            presenter.updateEraser(samples: samples)
+        }
+    }
+
+    private func finishEraserStroke(touch: UITouch, event: UIEvent?) {
+        guard activeEraserTouchID != nil, let presenter else { return }
+        let samples = eraserSamples(for: touch, event: event)
+        if !samples.isEmpty {
+            presenter.updateEraser(samples: samples)
+        }
+        presenter.endEraser()
+        activeEraserTouchID = nil
+        eraserSampleCursor = 0
+    }
+
+    private func cancelEraserStroke() {
+        guard activeEraserTouchID != nil else { return }
+        presenter?.cancelEraser()
+        activeEraserTouchID = nil
+        eraserSampleCursor = 0
     }
 
     // MARK: - Stroke helpers

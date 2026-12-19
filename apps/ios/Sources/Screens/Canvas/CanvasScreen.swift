@@ -126,15 +126,26 @@ struct CanvasScreen: View {
                     .ignoresSafeArea()
 
                 SlotView(slot: .overlayHandles, environment: environment) {
-                    SelectionOverlay(
-                        model: presenter.selectionModel,
-                        camera: presenter.camera,
-                        viewSize: CanvasSize(
-                            width: Float(proxy.size.width),
-                            height: Float(proxy.size.height)
-                        ),
-                        color: UiTokens.Color.selection
-                    )
+                    ZStack {
+                        SelectionOverlay(
+                            model: presenter.selectionModel,
+                            camera: presenter.camera,
+                            viewSize: CanvasSize(
+                                width: Float(proxy.size.width),
+                                height: Float(proxy.size.height)
+                            ),
+                            color: UiTokens.Color.selection
+                        )
+                        EraserPreviewOverlay(
+                            bounds: presenter.eraserHighlightBounds,
+                            camera: presenter.camera,
+                            viewSize: CanvasSize(
+                                width: Float(proxy.size.width),
+                                height: Float(proxy.size.height)
+                            ),
+                            color: UiTokens.Color.danger
+                        )
+                    }
                     .allowsHitTesting(false)
                 }
                 .allowsHitTesting(false)
@@ -148,11 +159,11 @@ struct CanvasScreen: View {
                         Button("Undo") {
                             dispatch(.editUndo)
                         }
-                        .disabled(!presenter.canUndo)
+                        .disabled(!presenter.undoEnabled)
                         Button("Redo") {
                             dispatch(.editRedo)
                         }
-                        .disabled(!presenter.canRedo)
+                        .disabled(!presenter.redoEnabled)
                         Button("Fit") {
                             dispatch(.viewFit)
                         }
@@ -202,11 +213,13 @@ struct CanvasScreen: View {
             }
             .onAppear {
                 configureSelection()
+                configureEraser()
                 presenter.setActiveTool(stateStore.state.tool)
                 syncStore()
             }
             .onChange(of: presenter.generation) { _, _ in
                 configureSelection()
+                configureEraser()
                 syncStore()
             }
         }
@@ -249,8 +262,8 @@ struct CanvasScreen: View {
     private func syncStore() {
         let cameraState = presenter.camera.cameraState
         let generation = presenter.generation
-        let canUndo = presenter.canUndo
-        let canRedo = presenter.canRedo
+        let canUndo = presenter.undoEnabled
+        let canRedo = presenter.redoEnabled
         stateStore.update { state in
             state.generation = generation
             state.camera = cameraState
@@ -281,6 +294,16 @@ struct CanvasScreen: View {
             }
         )
         presenter.configureSelection(controller)
+    }
+
+    private func configureEraser() {
+        guard presenter.eraserControl == nil,
+              let bridge = presenter.bridge,
+              bridge.doc != nil
+        else { return }
+        let session = CFFEraserSession(bridge: bridge)
+        let controller = EraserPresenter(tool: session)
+        presenter.configureEraser(controller)
     }
 
     @ViewBuilder
@@ -340,8 +363,8 @@ struct CanvasScreen: View {
         let sync: () -> Void = {
             let cameraState = presenter.camera.cameraState
             let generation = presenter.generation
-            let canUndo = presenter.canUndo
-            let canRedo = presenter.canRedo
+            let canUndo = presenter.undoEnabled
+            let canRedo = presenter.redoEnabled
             stateStore.update { state in
                 state.generation = generation
                 state.camera = cameraState

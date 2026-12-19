@@ -137,6 +137,9 @@ enum GestureEvent: Equatable, Sendable {
     case pan(dx: Float, dy: Float)
     case zoom(factor: Float, anchor: Vec2)
     case palmRejected(touchID: Int)
+    /// Finger long press (screen point): opens a context menu, never a
+    /// hidden mutation (`design/48 §2.10`).
+    case contextMenu(at: Vec2)
 }
 
 /// Recognizers owned by a router (`design/48 §3.5`).
@@ -285,10 +288,13 @@ final class GestureRouter: NSObject {
                 lastPanCentroid = nil
                 if palm {
                     events.append(.palmRejected(touchID: touch.id))
-                } else if activeTool == .select || policy.effectiveDrawWithFinger {
+                } else if activeTool == .select
+                    || (activeTool == .brush && policy.effectiveDrawWithFinger) {
                     activeDirectStrokeID = touch.id
                     events.append(.strokeBegan(touchID: touch.id, kind: .direct, location: touch.location))
                 } else {
+                    // In the eraser (and other non-drawing tools) a finger
+                    // never erases; it pans or opens the context menu.
                     singlePanTouchID = touch.id
                     lastSinglePanLocation = touch.location
                 }
@@ -449,7 +455,9 @@ final class GestureRouter: NSObject {
     }
 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        // Context menus are routed by Task 15; the recognizer stays owned.
+        guard recognizer.state == .began, let view = recognizer.view else { return }
+        let location = recognizer.location(in: view)
+        onAsyncEvent?(.contextMenu(at: Vec2(x: Float(location.x), y: Float(location.y))))
     }
     #endif
 }

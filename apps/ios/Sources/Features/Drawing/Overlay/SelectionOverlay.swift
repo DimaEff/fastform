@@ -77,3 +77,42 @@ struct SelectionOverlay: View {
         )
     }
 }
+
+/// Draws the eraser preview highlight over the hit objects (`design/48
+/// §4.3`). Purely visual and never hit-testable; the document is untouched
+/// until `ff_tool_end`.
+struct EraserPreviewOverlay: View {
+    static let allowsHitTesting = false
+
+    let bounds: [RectRef]
+    let camera: Camera
+    let viewSize: CanvasSize
+    let color: Color
+
+    var body: some View {
+        Canvas { context, _ in
+            guard viewSize.width > 0, viewSize.height > 0 else { return }
+            for rect in bounds {
+                let topLeft = screenPoint(PointRef(x: rect.x, y: rect.y))
+                let bottomRight = screenPoint(PointRef(x: rect.x + rect.w, y: rect.y + rect.h))
+                let drawRect = CGRect(
+                    x: CGFloat(min(topLeft.x, bottomRight.x)),
+                    y: CGFloat(min(topLeft.y, bottomRight.y)),
+                    width: CGFloat(abs(bottomRight.x - topLeft.x)),
+                    height: CGFloat(abs(bottomRight.y - topLeft.y))
+                )
+                let path = Path(drawRect)
+                context.fill(path, with: .color(color.opacity(0.18)))
+                context.stroke(path, with: .color(color), lineWidth: 1.5)
+            }
+        }
+        .allowsHitTesting(Self.allowsHitTesting)
+    }
+
+    private func screenPoint(_ point: PointRef) -> Vec2 {
+        camera.screenPoint(
+            forDocument: Vec2(x: point.x, y: point.y),
+            viewSize: viewSize
+        )
+    }
+}
