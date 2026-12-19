@@ -12,13 +12,14 @@ publish = false
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
+cbor2 = { version = "1.2", default-features = false, features = ["std"] }
 fastform-api = { version = "0.1.0", path = "../fastform-api" }
 fastform-compose = { version = "0.1.0", path = "../fastform-compose" }
 fastform-core = { version = "0.1.0", path = "../fastform-core" }
 fastform-render = { version = "0.1.0", path = "../fastform-render" }
+serde_json = { version = "1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-serde_json = { version = "1", default-features = false, features = ["std"] }
 tempfile = { version = "3", default-features = false, features = ["getrandom"] }
 
 [lints]

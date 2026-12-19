@@ -26,6 +26,8 @@
 #define FF_CONFLICT 9
 /* `ErrorCode::Protocol`. */
 #define FF_PROTOCOL 13
+/* `ErrorCode::NotFound`. */
+#define FF_NOT_FOUND 8
 
 static int fail(const char *what, FfStatus status) {
     fprintf(stderr, "%s: status %d (%s)\n", what, status, ff_status_key(status));
@@ -402,6 +404,176 @@ int main(int argc, char **argv) {
     if (status != 0 || ff_doc_object_count(fresh) != 1) {
         return fail("doc_redo(after tool)", status);
     }
+
+    /*
+     * Brush ABI: list, metadata, name/schema/defaults size queries, unknown
+     * brush NotFound and the typed builder (schema-validated keys, canonical
+     * CBOR extra, BufferFull without writing out_common, defaults reset).
+     */
+    size_t brush_count = 0;
+    status = ff_brush_list(NULL, 0, &brush_count);
+    if (status != FF_BUFFER_FULL || brush_count == 0 || brush_count > 4) {
+        return fail("brush_list(size query)", status);
+    }
+    FfBrushId brushes[4];
+    memset(brushes, 0, sizeof brushes);
+    size_t brush_filled = 0;
+    status = ff_brush_list(brushes, brush_count, &brush_filled);
+    if (status != 0 || brush_filled != brush_count) {
+        return fail("brush_list", status);
+    }
+    FfBrushId pencil = brushes[0];
+    FfBrushInfo brush_info;
+    memset(&brush_info, 0, sizeof brush_info);
+    status = ff_brush_info(&pencil, &brush_info);
+    if (status != 0 || brush_info.name_len == 0 || brush_info.schema_len == 0 ||
+        brush_info.defaults_len == 0 || brush_info.api_level != 1 ||
+        (brush_info.capabilities &
+         (FF_BRUSH_SIZE | FF_BRUSH_OPACITY | FF_BRUSH_COLOR)) !=
+            (FF_BRUSH_SIZE | FF_BRUSH_OPACITY | FF_BRUSH_COLOR) ||
+        !(brush_info.default_size > 0.0f) || !(brush_info.default_opacity > 0.0f) ||
+        brush_info.default_color == 0) {
+        return fail("brush_info", status);
+    }
+    size_t brush_name_needed = 0;
+    status = ff_brush_name(&pencil, NULL, 0, &brush_name_needed);
+    if (status != FF_BUFFER_FULL || brush_name_needed != brush_info.name_len) {
+        return fail("brush_name(size query)", status);
+    }
+    uint8_t *brush_name = malloc(brush_name_needed);
+    if (brush_name == NULL) {
+        return 1;
+    }
+    size_t brush_name_written = 0;
+    status = ff_brush_name(&pencil, brush_name, brush_name_needed, &brush_name_written);
+    if (status != 0 || brush_name_written != brush_name_needed) {
+        free(brush_name);
+        return fail("brush_name", status);
+    }
+    free(brush_name);
+    size_t schema_needed = 0;
+    status = ff_brush_params_schema(&pencil, NULL, 0, &schema_needed);
+    if (status != FF_BUFFER_FULL || schema_needed != brush_info.schema_len) {
+        return fail("brush_params_schema(size query)", status);
+    }
+    size_t defaults_needed = 0;
+    status = ff_brush_defaults(&pencil, NULL, 0, &defaults_needed);
+    if (status != FF_BUFFER_FULL || defaults_needed != brush_info.defaults_len) {
+        return fail("brush_defaults(size query)", status);
+    }
+    uint8_t *defaults_bytes = malloc(defaults_needed);
+    if (defaults_bytes == NULL) {
+        return 1;
+    }
+    size_t defaults_written = 0;
+    status = ff_brush_defaults(&pencil, defaults_bytes, defaults_needed, &defaults_written);
+    if (status != 0 || defaults_written != defaults_needed) {
+        free(defaults_bytes);
+        return fail("brush_defaults", status);
+    }
+    FfBrushId unknown = {0};
+    const char *unknown_name = "com.fastform.brush.unknown";
+    size_t unknown_len = strlen(unknown_name);
+    memcpy(unknown.id, unknown_name, unknown_len);
+    unknown.id_len = (uint32_t)unknown_len;
+    unknown.version = brush_info.id.version;
+    FfBrushInfo unknown_info;
+    memset(&unknown_info, 0, sizeof unknown_info);
+    status = ff_brush_info(&unknown, &unknown_info);
+    if (status != FF_NOT_FOUND || unknown_info.name_len != 0) {
+        return fail("brush_info(unknown)", status);
+    }
+    FfBrushParamsBuilder *builder = NULL;
+    status = ff_brush_params_new(&pencil, &builder);
+    if (status != 0 || builder == NULL) {
+        return fail("brush_params_new", status);
+    }
+    if (ff_brush_params_set_size(builder, 6.0f) != 0 ||
+        ff_brush_params_set_opacity(builder, 0.5f) != 0 ||
+        ff_brush_params_set_color(builder, 0xFF1C1815u) != 0) {
+        return fail("brush_params_set_common", 0);
+    }
+    status = ff_brush_params_set_f32(builder, (const uint8_t *)"unknown_key", 11, 1.0f);
+    if (status != FF_INVALID_ARGUMENT) {
+        return fail("brush_params_set_f32(unknown key)", status);
+    }
+    status = ff_brush_params_set_f32(builder, (const uint8_t *)"w_min_ratio", 11, 0.25f);
+    if (status != 0) {
+        return fail("brush_params_set_f32", status);
+    }
+    FfBrushParams brush_common;
+    memset(&brush_common, 0xA5, sizeof brush_common);
+    FfBrushParams brush_sentinel = brush_common;
+    size_t extra_needed = 0;
+    status = ff_brush_params_finish(builder, &brush_common, NULL, 0, &extra_needed);
+    if (status != FF_BUFFER_FULL || extra_needed == 0 ||
+        memcmp(&brush_common, &brush_sentinel, sizeof brush_common) != 0) {
+        return fail("brush_params_finish(size query)", status);
+    }
+    uint8_t small_extra[2] = {0xAAu, 0xAAu};
+    status = ff_brush_params_finish(builder, &brush_common, small_extra, sizeof small_extra,
+                                    &extra_needed);
+    if (status != FF_BUFFER_FULL || small_extra[0] != 0xAAu || small_extra[1] != 0xAAu ||
+        memcmp(&brush_common, &brush_sentinel, sizeof brush_common) != 0) {
+        return fail("brush_params_finish(small buffer)", status);
+    }
+    uint8_t *extra = malloc(extra_needed);
+    if (extra == NULL) {
+        return 1;
+    }
+    size_t extra_written = 0;
+    status = ff_brush_params_finish(builder, &brush_common, extra, extra_needed, &extra_written);
+    if (status != 0 || extra_written != extra_needed || brush_common.size != 6.0f ||
+        brush_common.opacity != 0.5f || brush_common.color != 0xFF1C1815u ||
+        brush_common.reserved != 0) {
+        free(extra);
+        return fail("brush_params_finish", status);
+    }
+    free(extra);
+    status = ff_brush_params_defaults(builder);
+    if (status != 0) {
+        return fail("brush_params_defaults", status);
+    }
+    size_t reset_needed = 0;
+    status = ff_brush_params_finish(builder, &brush_common, NULL, 0, &reset_needed);
+    if (status != FF_BUFFER_FULL || reset_needed != defaults_needed) {
+        return fail("brush_params_defaults(finish size query)", status);
+    }
+    uint8_t *reset_extra = malloc(reset_needed);
+    if (reset_extra == NULL) {
+        free(defaults_bytes);
+        return 1;
+    }
+    size_t reset_written = 0;
+    status = ff_brush_params_finish(builder, &brush_common, reset_extra, reset_needed,
+                                    &reset_written);
+    if (status != 0 || reset_written != defaults_needed ||
+        memcmp(reset_extra, defaults_bytes, defaults_needed) != 0) {
+        free(reset_extra);
+        free(defaults_bytes);
+        return fail("brush_params_defaults(finish)", status);
+    }
+    free(reset_extra);
+    free(defaults_bytes);
+    status = ff_brush_params_finish(builder, NULL, small_extra, sizeof small_extra, &extra_needed);
+    if (status != FF_INVALID_ARGUMENT) {
+        return fail("brush_params_finish(null common)", status);
+    }
+    ff_brush_params_free(builder);
+    ff_brush_params_free(NULL);
+    FfBrushParamsBuilder *empty_builder = NULL;
+    status = ff_brush_params_new(&pencil, &empty_builder);
+    if (status != 0 || empty_builder == NULL) {
+        return fail("brush_params_new(empty)", status);
+    }
+    size_t empty_written = 1;
+    status = ff_brush_params_finish(empty_builder, &brush_common, NULL, 0, &empty_written);
+    if (status != 0 || empty_written != 0 || brush_common.size != brush_info.default_size ||
+        brush_common.opacity != brush_info.default_opacity ||
+        brush_common.color != brush_info.default_color || brush_common.reserved != 0) {
+        return fail("brush_params_finish(empty extra)", status);
+    }
+    ff_brush_params_free(empty_builder);
 
     free(active_vertices);
     free(active_indices);

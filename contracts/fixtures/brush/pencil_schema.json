@@ -1,0 +1,20 @@
+{
+
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pencil parameters",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "w_min_ratio": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.15 },
+    "spacing_ratio": { "type": "number", "exclusiveMinimum": 0, "default": 0.1 },
+    "min_spacing": { "type": "number", "exclusiveMinimum": 0, "default": 0.75 },
+    "smooth_min": { "type": "number", "exclusiveMinimum": 0, "maximum": 1, "default": 0.35 },
+    "smooth_max": { "type": "number", "exclusiveMinimum": 0, "maximum": 1, "default": 0.9 },
+    "smooth_speed": { "type": "number", "exclusiveMinimum": 0, "default": 4000 },
+    "taper_in": { "type": "number", "minimum": 0, "default": 2 },
+    "taper_out": { "type": "number", "minimum": 0, "default": 2 },
+    "max_width": { "type": "number", "minimum": 0.25, "default": 4096 },
+    "tilt_gain": { "type": "number", "default": 0 },
+    "cap_segments": { "type": "integer", "minimum": 2, "maximum": 8, "default": 8 }
+  }
+}

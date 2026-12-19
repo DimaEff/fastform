@@ -62,6 +62,7 @@ use fastform_api::{
 };
 use fastform_core::{ApplyError, Document};
 
+mod brush;
 mod edit;
 mod query;
 mod read;
@@ -70,6 +71,14 @@ mod scene;
 mod stroke;
 mod tool;
 
+pub use brush::{
+    FF_BRUSH_COLOR, FF_BRUSH_OPACITY, FF_BRUSH_SIZE, FfBrushId, FfBrushInfo, FfBrushParamsBuilder,
+    ff_brush_defaults, ff_brush_icon_png, ff_brush_info, ff_brush_list, ff_brush_name,
+    ff_brush_params_defaults, ff_brush_params_finish, ff_brush_params_free, ff_brush_params_new,
+    ff_brush_params_schema, ff_brush_params_set_bool, ff_brush_params_set_color,
+    ff_brush_params_set_enum, ff_brush_params_set_f32, ff_brush_params_set_opacity,
+    ff_brush_params_set_size,
+};
 use edit::EditHandle;
 pub use edit::{
     FfArrange, FfEdit, FfTransform, ff_edit_cancel, ff_edit_change_set, ff_edit_commit,

@@ -17,6 +17,15 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+// Capability bit: the brush exposes the common `size` control.
+#define FF_BRUSH_SIZE 1
+
+// Capability bit: the brush exposes the common `opacity` control.
+#define FF_BRUSH_OPACITY 2
+
+// Capability bit: the brush exposes the common `color` control.
+#define FF_BRUSH_COLOR 4
+
 // A sibling arrange operation (`design/49 §3`).
 typedef enum FfArrange {
     // Move each selected sibling one step towards the top.
@@ -154,6 +163,12 @@ typedef enum FfHandleKind {
     FF_HANDLE_NW = 7,
 } FfHandleKind;
 
+// The opaque parameter-builder handle.
+//
+// Like `FfDoc` it has no `#[repr(C)]`: it only crosses the ABI behind a
+// pointer, so cbindgen emits a forward declaration.
+typedef struct FfBrushParamsBuilder FfBrushParamsBuilder;
+
 // The opaque document handle.
 //
 // The pointed-to value is a Rust [`Document`] plus FFI bookkeeping; the C
@@ -187,6 +202,70 @@ typedef struct FfTool FfTool;
 // `0` is success; positive values are the frozen [`ErrorCode`] numbers;
 // negative values are reserved for future system errors.
 typedef int32_t FfStatus;
+
+// A major/minor/patch version with an explicit pad, 8 bytes
+// (`design/49 §2`).
+typedef struct FfVersion {
+    // Major version.
+    uint16_t major;
+    // Minor version.
+    uint16_t minor;
+    // Patch version.
+    uint16_t patch;
+    // Reserved, always zero.
+    uint16_t _pad;
+} FfVersion;
+
+// A brush identifier in the C ABI: UTF-8 plugin id plus version, 108 bytes
+// (`design/49 §5`).
+typedef struct FfBrushId {
+    // UTF-8 bytes of the plugin id; valid up to `id_len`.
+    uint8_t id[96];
+    // Authoritative length of `id`, at most 96.
+    uint32_t id_len;
+    // The exact plugin version.
+    struct FfVersion version;
+} FfBrushId;
+
+// Static metadata of one brush, 144 bytes (`design/49 §5`).
+//
+// The byte lengths describe the separate size-query functions
+// [`ff_brush_name`], [`ff_brush_icon_png`], [`ff_brush_params_schema`] and
+// [`ff_brush_defaults`].
+typedef struct FfBrushInfo {
+    // The brush id and version.
+    struct FfBrushId id;
+    // UTF-8 byte length of the display name.
+    uint32_t name_len;
+    // Byte length of the `PNG` icon.
+    uint32_t icon_len;
+    // Byte length of the `JSON Schema`.
+    uint32_t schema_len;
+    // Byte length of the canonical-CBOR defaults.
+    uint32_t defaults_len;
+    // Bit flags: `FF_BRUSH_SIZE=1`, `FF_BRUSH_OPACITY=2`, `FF_BRUSH_COLOR=4`.
+    uint32_t capabilities;
+    // Default stroke width.
+    float default_size;
+    // Default opacity in `0.0..=1.0`.
+    float default_opacity;
+    // Default opaque colour as `RGBA8`.
+    uint32_t default_color;
+    // The exact plugin API level.
+    uint32_t api_level;
+} FfBrushInfo;
+
+// The common stroke parameters in the C ABI (`design/46 §7.3`).
+typedef struct FfBrushParams {
+    // Stroke width in document units.
+    float size;
+    // Opacity in `0.0..=1.0`.
+    float opacity;
+    // `RGBA8` color.
+    uint32_t color;
+    // Reserved; must be zero.
+    uint32_t reserved;
+} FfBrushParams;
 
 // A document object id in the C ABI: `(actor, counter)`, 16 bytes.
 //
@@ -241,19 +320,6 @@ typedef struct FfHistoryView {
     // The current document generation.
     uint64_t generation;
 } FfHistoryView;
-
-// A major/minor/patch version with an explicit pad, 8 bytes
-// (`design/49 §2`).
-typedef struct FfVersion {
-    // Major version.
-    uint16_t major;
-    // Minor version.
-    uint16_t minor;
-    // Patch version.
-    uint16_t patch;
-    // Reserved, always zero.
-    uint16_t _pad;
-} FfVersion;
 
 // One object's read model, 744 bytes (`design/48 §1.3`, `design/49 §2`).
 //
@@ -373,18 +439,6 @@ typedef struct FfGeometryView {
     // The axis-aligned bounds as `[x, y, w, h]`.
     float bounds_xywh[4];
 } FfGeometryView;
-
-// The common stroke parameters in the C ABI (`design/46 §7.3`).
-typedef struct FfBrushParams {
-    // Stroke width in document units.
-    float size;
-    // Opacity in `0.0..=1.0`.
-    float opacity;
-    // `RGBA8` color.
-    uint32_t color;
-    // Reserved; must be zero.
-    uint32_t reserved;
-} FfBrushParams;
 
 // One pen sample in its raw, pre-geometry form.
 //
@@ -583,6 +637,170 @@ FfStatus ff_doc_undo(struct FfDoc *doc);
 //
 // `doc` must be a live handle.
 FfStatus ff_doc_redo(struct FfDoc *doc);
+
+// Writes the full brush list into `out`.
+//
+// `*count` always receives the full brush count, including on
+// [`ErrorCode::BufferFull`]; when `out` is null or `cap` is too small
+// nothing is written and the host can retry with the reported count.
+//
+// # Safety
+//
+// `out` must be null or point to `cap` writable [`FfBrushId`]s; `count`
+// must be writable.
+FfStatus ff_brush_list(struct FfBrushId *out, size_t cap, size_t *count);
+
+// Writes the fixed metadata block of the brush into `out`.
+//
+// Unknown or missing brushes return [`ErrorCode::NotFound`] and leave `out`
+// unchanged.
+//
+// # Safety
+//
+// `id` must point to a readable [`FfBrushId`] and `out` must be writable.
+FfStatus ff_brush_info(const struct FfBrushId *id, struct FfBrushInfo *out);
+
+// Copies the UTF-8 display name of the brush into `buf`.
+//
+// `*written` receives the required byte length, including on
+// [`ErrorCode::BufferFull`]. Unknown brushes return
+// [`ErrorCode::NotFound`].
+//
+// # Safety
+//
+// `id` must point to a readable [`FfBrushId`]; `buf` must be null or point
+// to `cap` writable bytes; `written` must be writable.
+FfStatus ff_brush_name(const struct FfBrushId *id, uint8_t *buf, size_t cap, size_t *written);
+
+// Copies the `PNG` icon bytes of the brush into `buf`.
+//
+// # Safety
+//
+// `id` must point to a readable [`FfBrushId`]; `buf` must be null or point
+// to `cap` writable bytes; `written` must be writable.
+FfStatus ff_brush_icon_png(const struct FfBrushId *id, uint8_t *buf, size_t cap, size_t *written);
+
+// Copies the `JSON Schema` of the brush's `extra` parameters into `buf`.
+//
+// # Safety
+//
+// `id` must point to a readable [`FfBrushId`]; `buf` must be null or point
+// to `cap` writable bytes; `written` must be writable.
+FfStatus ff_brush_params_schema(const struct FfBrushId *id,
+                                uint8_t *buf,
+                                size_t cap,
+                                size_t *written);
+
+// Copies the canonical-CBOR schema defaults of `extra` into `buf`.
+//
+// # Safety
+//
+// `id` must point to a readable [`FfBrushId`]; `buf` must be null or point
+// to `cap` writable bytes; `written` must be writable.
+FfStatus ff_brush_defaults(const struct FfBrushId *id, uint8_t *buf, size_t cap, size_t *written);
+
+// Starts a parameter builder for the brush.
+//
+// `*out` is set to null on any failure. The caller owns the handle and must
+// release it with [`ff_brush_params_free`].
+//
+// # Safety
+//
+// `id` must point to a readable [`FfBrushId`] and `out` must be writable.
+FfStatus ff_brush_params_new(const struct FfBrushId *id, struct FfBrushParamsBuilder **out);
+
+// Sets the common stroke width; the value must be finite and positive.
+//
+// # Safety
+//
+// `builder` must be a live handle from [`ff_brush_params_new`].
+FfStatus ff_brush_params_set_size(struct FfBrushParamsBuilder *builder, float size);
+
+// Sets the common opacity; the value must be finite in `0.0..=1.0`.
+//
+// # Safety
+//
+// `builder` must be a live handle from [`ff_brush_params_new`].
+FfStatus ff_brush_params_set_opacity(struct FfBrushParamsBuilder *builder, float opacity);
+
+// Sets the common `RGBA8` colour.
+//
+// # Safety
+//
+// `builder` must be a live handle from [`ff_brush_params_new`].
+FfStatus ff_brush_params_set_color(struct FfBrushParamsBuilder *builder, uint32_t rgba);
+
+// Sets one schema number or integer key from the typed `f32` value.
+//
+// Keys absent from the brush's `params_schema`, values outside its bounds
+// and non-finite or non-integral values for an integer key return
+// [`ErrorCode::InvalidArgument`].
+//
+// # Safety
+//
+// `builder` must be a live handle; `key` must point to `key_len` readable
+// bytes.
+FfStatus ff_brush_params_set_f32(struct FfBrushParamsBuilder *builder,
+                                 const uint8_t *key,
+                                 size_t key_len,
+                                 float value);
+
+// Sets one schema `boolean` key; `value` must be `0` or `1`.
+//
+// # Safety
+//
+// `builder` must be a live handle; `key` must point to `key_len` readable
+// bytes.
+FfStatus ff_brush_params_set_bool(struct FfBrushParamsBuilder *builder,
+                                  const uint8_t *key,
+                                  size_t key_len,
+                                  uint32_t value);
+
+// Sets one schema `enum` key from its UTF-8 variant text.
+//
+// # Safety
+//
+// `builder` must be a live handle; `key` and `value` must point to their
+// declared readable lengths.
+FfStatus ff_brush_params_set_enum(struct FfBrushParamsBuilder *builder,
+                                  const uint8_t *key,
+                                  size_t key_len,
+                                  const uint8_t *value,
+                                  size_t value_len);
+
+// Resets the builder to the schema defaults and default common parameters.
+//
+// # Safety
+//
+// `builder` must be a live handle from [`ff_brush_params_new`].
+FfStatus ff_brush_params_defaults(struct FfBrushParamsBuilder *builder);
+
+// Finishes the parameter build with size-query/retry semantics.
+//
+// A small `extra` buffer (or a null one) returns [`ErrorCode::BufferFull`],
+// reports the required size in `*written` and writes neither `out_common`
+// nor `extra`. An empty `extra` map returns `Ok` with `written = 0` and
+// writes `out_common`. On `Ok` both `out_common` and the canonical-CBOR
+// `extra` bytes are written. `out_common = null` is
+// [`ErrorCode::InvalidArgument`].
+//
+// # Safety
+//
+// `builder` must be live; `written` must be writable; `extra` must be null
+// or point to `cap` writable bytes; `out_common` must be writable.
+FfStatus ff_brush_params_finish(struct FfBrushParamsBuilder *builder,
+                                struct FfBrushParams *out_common,
+                                uint8_t *extra,
+                                size_t cap,
+                                size_t *written);
+
+// Frees a parameter builder; passing null is a no-op.
+//
+// # Safety
+//
+// `builder` must be null or a handle from [`ff_brush_params_new`] that has
+// not been freed yet.
+void ff_brush_params_free(struct FfBrushParamsBuilder *builder);
 
 // Creates a cascading delete edit.
 //
@@ -1053,3 +1271,5 @@ _Static_assert(sizeof(FfToolParams) == 16, "FfToolParams must be 16 bytes");
 _Static_assert(sizeof(FfToolPreview) == 40, "FfToolPreview must be 40 bytes");
 _Static_assert(sizeof(FfSelectionHandle) == 16, "FfSelectionHandle must be 16 bytes");
 _Static_assert(sizeof(FfSelection) == 4280, "FfSelection must be 4280 bytes");
+_Static_assert(sizeof(FfBrushId) == 108, "FfBrushId must be 108 bytes");
+_Static_assert(sizeof(FfBrushInfo) == 144, "FfBrushInfo must be 144 bytes");

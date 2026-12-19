@@ -39,6 +39,8 @@ _Static_assert(sizeof(FfToolParams) == 16, \"FfToolParams must be 16 bytes\");
 _Static_assert(sizeof(FfToolPreview) == 40, \"FfToolPreview must be 40 bytes\");
 _Static_assert(sizeof(FfSelectionHandle) == 16, \"FfSelectionHandle must be 16 bytes\");
 _Static_assert(sizeof(FfSelection) == 4280, \"FfSelection must be 4280 bytes\");
+_Static_assert(sizeof(FfBrushId) == 108, \"FfBrushId must be 108 bytes\");
+_Static_assert(sizeof(FfBrushInfo) == 144, \"FfBrushInfo must be 144 bytes\");
 """
 
 [export]

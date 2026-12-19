@@ -45,7 +45,7 @@ pub mod ui;
 
 use std::path::Path;
 
-use fastform_api::{BrushEngine, Eraser, PluginIdRef, ToolId};
+use fastform_api::{BrushEngine, BrushInfo, Eraser, PluginIdRef, PrefixVersion, ToolId};
 use fastform_plugin_brush_eraser::Eraser as EraserTool;
 use fastform_plugin_brush_pencil::Pencil;
 
@@ -58,6 +58,29 @@ static ERASER: EraserTool = EraserTool;
 /// The tool id of the built-in host T0 selection tool (`design/48 §4.4`).
 pub const SELECTION_TOOL_ID: ToolId = ToolId("com.fastform.selection");
 
+/// Capability bit: the brush exposes the common `size` control
+/// (`design/49 §5`).
+pub const BRUSH_CAPABILITY_SIZE: u32 = 1;
+
+/// Capability bit: the brush exposes the common `opacity` control
+/// (`design/49 §5`).
+pub const BRUSH_CAPABILITY_OPACITY: u32 = 2;
+
+/// Capability bit: the brush exposes the common `color` control
+/// (`design/49 §5`).
+pub const BRUSH_CAPABILITY_COLOR: u32 = 4;
+
+/// The common-parameter defaults of a registered brush (`design/48 §2.5`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrushDefaults {
+    /// Default stroke width.
+    pub size: f32,
+    /// Default opacity in `0.0..=1.0`.
+    pub opacity: f32,
+    /// Default opaque colour as `RGBA8`.
+    pub color: u32,
+}
+
 /// Returns the brush registered under `id`.
 ///
 /// The registry lives in `compose` so `ffi` never depends on a plugin crate
@@ -69,6 +92,135 @@ pub fn brush_engine(id: PluginIdRef<'_>) -> Option<&'static dyn BrushEngine> {
     } else {
         None
     }
+}
+
+/// Returns every registered brush in stable registration order.
+#[must_use]
+pub fn brush_list() -> Vec<&'static dyn BrushEngine> {
+    vec![&PENCIL]
+}
+
+/// Returns the static brush information from [`BrushEngine::info`].
+///
+/// `None` means the brush id is not registered.
+#[must_use]
+pub fn brush_info(id: PluginIdRef<'_>) -> Option<BrushInfo<'static>> {
+    let engine = brush_engine(id)?;
+    let info = engine.info();
+    Some(BrushInfo {
+        name: info.name,
+        icon: info.icon,
+        params_schema: info.params_schema,
+    })
+}
+
+/// Returns the display name of the brush registered under `id`.
+#[must_use]
+pub fn brush_name(id: PluginIdRef<'_>) -> Option<&'static str> {
+    Some(brush_info(id)?.name)
+}
+
+/// Returns the `PNG` icon bytes of the brush registered under `id`.
+#[must_use]
+pub fn brush_icon(id: PluginIdRef<'_>) -> Option<&'static [u8]> {
+    Some(brush_info(id)?.icon)
+}
+
+/// Returns the `JSON Schema` of the brush's `extra` parameters.
+#[must_use]
+pub fn brush_schema(id: PluginIdRef<'_>) -> Option<&'static str> {
+    Some(brush_info(id)?.params_schema)
+}
+
+/// Returns the canonical-CBOR defaults of the brush's `extra` map.
+///
+/// The values are taken from the `default` annotations of `params_schema`:
+/// `number` defaults are narrowed to `f32` and encoded in their shortest
+/// exact CBOR width, `integer` defaults as integers and strings/booleans as
+/// themselves. The map is RFC 8949 §4.2.1 canonical.
+#[must_use]
+pub fn brush_defaults(id: PluginIdRef<'_>) -> Option<Vec<u8>> {
+    let schema = brush_schema(id)?;
+    schema_defaults_cbor(schema)
+}
+
+/// Returns the exact plugin version recorded in a brush id.
+#[must_use]
+pub fn brush_version(id: PluginIdRef<'_>) -> Option<PrefixVersion> {
+    (id == PENCIL.id()).then_some(Pencil::VERSION)
+}
+
+/// Returns the exact plugin `api_level` of the brush.
+#[must_use]
+pub fn brush_api_level(id: PluginIdRef<'_>) -> Option<u32> {
+    (id == PENCIL.id()).then_some(Pencil::API_LEVEL)
+}
+
+/// Returns the common-control capability bits the brush supports.
+#[must_use]
+pub fn brush_capabilities(id: PluginIdRef<'_>) -> Option<u32> {
+    (id == PENCIL.id())
+        .then_some(BRUSH_CAPABILITY_SIZE | BRUSH_CAPABILITY_OPACITY | BRUSH_CAPABILITY_COLOR)
+}
+
+/// Returns the brush's default common parameters.
+#[must_use]
+pub fn brush_default_common(id: PluginIdRef<'_>) -> Option<BrushDefaults> {
+    (id == PENCIL.id()).then_some(BrushDefaults {
+        size: Pencil::DEFAULT_SIZE,
+        opacity: Pencil::DEFAULT_OPACITY,
+        color: Pencil::DEFAULT_COLOR,
+    })
+}
+
+/// Extracts `params_schema` defaults into canonical-CBOR bytes.
+fn schema_defaults_cbor(schema: &str) -> Option<Vec<u8>> {
+    let value: serde_json::Value = serde_json::from_str(schema).ok()?;
+    let properties = value.get("properties")?.as_object()?;
+    let mut entries = Vec::new();
+    for (key, property) in properties {
+        let object = property.as_object()?;
+        let Some(default) = object.get("default") else {
+            continue;
+        };
+        let kind = object.get("type")?.as_str()?;
+        entries.push((
+            cbor2::Value::from(key.as_str()),
+            default_value(kind, default)?,
+        ));
+    }
+    cbor2::to_canonical_vec(&cbor2::Value::Map(entries)).ok()
+}
+
+/// Encodes one JSON Schema default according to its declared type.
+fn default_value(kind: &str, value: &serde_json::Value) -> Option<cbor2::Value> {
+    match kind {
+        "number" => {
+            let narrowed = narrow_f32(value.as_f64()?)?;
+            Some(cbor2::Value::from(narrowed))
+        }
+        "integer" => {
+            if let Some(signed) = value.as_i64() {
+                Some(cbor2::Value::from(signed))
+            } else {
+                value.as_u64().map(cbor2::Value::from)
+            }
+        }
+        "boolean" => Some(cbor2::Value::Bool(value.as_bool()?)),
+        "string" => Some(cbor2::Value::from(value.as_str()?)),
+        _ => None,
+    }
+}
+
+/// Narrows a finite JSON number to the `f32` parameter domain.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "schema defaults are brush `f32` parameters; the cast is the documented narrowing"
+)]
+fn narrow_f32(number: f64) -> Option<f32> {
+    let value = number as f32;
+    value.is_finite().then_some(value)
 }
 
 /// Returns the T0 eraser registered under `id`.

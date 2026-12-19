@@ -6,7 +6,7 @@ use alloc::boxed::Box;
 
 use fastform_api::{
     BrushEngine, BrushError, BrushInfo, BrushParams, BrushResult, BrushStroke, CostHint,
-    FrameStats, GeometryBuf, PluginIdRef, Sample,
+    FrameStats, GeometryBuf, PluginIdRef, PrefixVersion, Sample,
 };
 
 use crate::domain::params::Params;
@@ -40,6 +40,23 @@ const PARAMS_SCHEMA: &str = r#"{
 /// The T0 pencil brush.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pencil;
+
+impl Pencil {
+    /// The plugin version recorded in `FfBrushId` (`design/49 §5`).
+    pub const VERSION: PrefixVersion = PrefixVersion::new(0, 1, 0);
+
+    /// The exact plugin API level (`plugin.toml`).
+    pub const API_LEVEL: u32 = 1;
+
+    /// The panel's default stroke width (`design/48 §2.5`).
+    pub const DEFAULT_SIZE: f32 = 4.0;
+
+    /// The panel's default opacity (`design/48 §2.5`).
+    pub const DEFAULT_OPACITY: f32 = 1.0;
+
+    /// The panel's default opaque colour `#1C1815` as `RGBA8`.
+    pub const DEFAULT_COLOR: u32 = 0xFF1C_1815;
+}
 
 impl BrushEngine for Pencil {
     fn id(&self) -> PluginIdRef<'_> {

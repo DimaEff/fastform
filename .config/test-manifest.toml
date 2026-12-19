@@ -308,7 +308,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-ffi/src/lib.rs"
-sha256 = "f150f298a1e69de164549a54515cd0cc424239bb6190abf964531397c0449990"
+sha256 = "6894a0980d75d2a4a4c701e4eafc764688ac403c344158d304d2d4cd6f3b507a"
 kind = "unit"
 invariant = "lib"
 red_commit = ""
@@ -350,6 +350,15 @@ invariant = "ffi_abi_v2"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M4 ABI v2"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_brush.rs"
+sha256 = "849e4ddb16b573e0459fe51c705a85d44d4a196b11852a878b5c44d1199e5c77"
+kind = "integration"
+invariant = "ffi_brush"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 brush ABI (Task 5)"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_edit.rs"
