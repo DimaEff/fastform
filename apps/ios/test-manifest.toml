@@ -593,3 +593,81 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/RendererTests.swift"
 name = "testCanvasPreviewScopeIsSelectionOrViewportOnly"
 sha256 = "6b195aa70f002c60666247ed138935f33e68ad2ca315f70bbaa65b37886003aa"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testTapSelectsTopmostObject"
+sha256 = "9629d24ca3a6bf9c82747cb5cce560164a50392341053a56c704544053b8877a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testMarqueeSelectsIntersectingObjects"
+sha256 = "2511ba90ac32173fe3eba44af8d1c3c86b4227cfc05d7381e197a73fd8c5a79c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testLassoSelectsPolygon"
+sha256 = "c12e9cd1d077e7516b90e454af32fcd00cb77497a0ea1ea6377f52a448e62aac"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testNestedSelectionDedupesParentAndChild"
+sha256 = "bd9501c7b57dccecd72637bfd819822a5d0774ddc92136697994e3c857774e9d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testSelectionOverlayIsNotHitTestable"
+sha256 = "e4492dc5ebf35cb461d8f1dc82e11107a1c5b44af27310fc79f41f5a42f4812b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HandlesTests.swift"
+name = "testSingleSelectionUsesObbHandles"
+sha256 = "03fa105f1200a5425566d63ad91093caad1abac3fac515f5d9453a09f3a39b36"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HandlesTests.swift"
+name = "testMultiSelectionUsesAabbHandles"
+sha256 = "e3922b2f4a3a0793f0c334c73dcd4d10d86d90d9c95034eaeab9a24025f40d9a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HandlesTests.swift"
+name = "testHandlesMeetMinHitTarget"
+sha256 = "aeb53c7e6501f925cbd1307d76d97fea137e0ef491e130282db46be32103484a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HandlesTests.swift"
+name = "testRotationSnapsToFifteenDegrees"
+sha256 = "bee0c8c41ac40e8879f1f05be447cd386b48dd378474204d2773ae0f3758fd10"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/TransformTests.swift"
+name = "testMoveScaleRotateIsOneUndo"
+sha256 = "eb7fd5ad09093743238bf51e1858c98cd287b0b4367ffad76986c4ba8738a829"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/TransformTests.swift"
+name = "testGroupAndUngroupPreserveWorldGeometry"
+sha256 = "1f341c1c85d61ca586e07461061fb45f557b22524a802bbdad6f8ca2a0e5a63b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/TransformTests.swift"
+name = "testArrangeForwardBackwardFrontBack"
+sha256 = "b6a486ad30bb57c63387c64033df6ab1428da607482909419438f85315e19f67"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/TransformTests.swift"
+name = "testDeleteSelectedAsksConfirmation"
+sha256 = "2bf2394ea40e074eb71fccb2b2f68e412401628fd64d9fe6a9b41e78fdbac37e"

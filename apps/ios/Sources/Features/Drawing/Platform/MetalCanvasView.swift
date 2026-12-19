@@ -33,6 +33,18 @@ final class MetalCanvasView: UIView {
     private var activeKind: TouchKind?
     private var strokeInput: StrokeInput?
 
+    /// One single-touch selection gesture (`plan/59` Task 15): either a tool
+    /// session (Tap/Marquee/Lasso), a handle transform or a move drag.
+    private enum PointerGesture {
+        case selection(touchID: Int)
+        case handleDrag(handle: Handle, start: PointRef, current: PointRef)
+        case moveSelection(start: PointRef, current: PointRef)
+    }
+
+    private var pointerGesture: PointerGesture?
+    private var activePointerTouchID: Int?
+    private var selectionSampleCursor: UInt64 = 0
+
     private var touchIDs: [ObjectIdentifier: Int] = [:]
     private var touchesByID: [Int: UITouch] = [:]
     private var nextTouchID = 1
@@ -192,6 +204,7 @@ final class MetalCanvasView: UIView {
     // MARK: - Touch input
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        gestureRouter.activeTool = presenter?.activeTool ?? .brush
         for touch in ordered(touches) {
             let id = id(for: touch)
             let events = gestureRouter.process(gesture(for: touch, id: id, phase: .began))
@@ -200,6 +213,7 @@ final class MetalCanvasView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        gestureRouter.activeTool = presenter?.activeTool ?? .brush
         for touch in touches {
             guard let id = touchIDs[ObjectIdentifier(touch)] else { continue }
             let events = gestureRouter.process(gesture(for: touch, id: id, phase: .moved))
@@ -208,6 +222,7 @@ final class MetalCanvasView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        gestureRouter.activeTool = presenter?.activeTool ?? .brush
         for touch in touches {
             guard let id = touchIDs[ObjectIdentifier(touch)] else { continue }
             let events = gestureRouter.process(gesture(for: touch, id: id, phase: .ended))
@@ -217,6 +232,7 @@ final class MetalCanvasView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        gestureRouter.activeTool = presenter?.activeTool ?? .brush
         for touch in touches {
             guard let id = touchIDs[ObjectIdentifier(touch)] else { continue }
             let events = gestureRouter.process(gesture(for: touch, id: id, phase: .cancelled))
@@ -269,20 +285,36 @@ final class MetalCanvasView: UIView {
             switch gestureEvent {
             case .strokeBegan(let touchID, let kind, _):
                 guard let touch = touchesByID[touchID] else { continue }
-                startStroke(touch: touch, touchID: touchID, kind: kind, event: event)
+                if presenter?.activeTool == .select {
+                    startPointerGesture(touch: touch, touchID: touchID, kind: kind, event: event)
+                } else {
+                    startStroke(touch: touch, touchID: touchID, kind: kind, event: event)
+                }
 
             case .strokeMoved(let touchID, let kind, _):
+                if activePointerTouchID == touchID {
+                    guard let touch = touchesByID[touchID] else { continue }
+                    updatePointerGesture(touch: touch, touchID: touchID, kind: kind, event: event)
+                    continue
+                }
                 guard activeTouchID == touchID, activeKind == kind,
                       let touch = touchesByID[touchID] else { continue }
                 appendSamples(for: touch, event: event)
 
             case .strokeEnded(let touchID, let kind):
+                if activePointerTouchID == touchID {
+                    guard let touch = touchesByID[touchID] else { continue }
+                    finishPointerGesture(touch: touch, touchID: touchID, kind: kind, event: event)
+                    continue
+                }
                 guard activeTouchID == touchID, activeKind == kind,
                       let touch = touchesByID[touchID] else { continue }
                 finishStroke(touch: touch, event: event)
 
             case .strokeCancelled(let touchID, _):
-                if activeTouchID == touchID {
+                if activePointerTouchID == touchID {
+                    cancelPointerGesture()
+                } else if activeTouchID == touchID {
                     cancelActiveStroke()
                     presenter?.documentDidMutate()
                 }
@@ -308,6 +340,173 @@ final class MetalCanvasView: UIView {
         default:
             break
         }
+    }
+
+
+    // MARK: - Selection input (`plan/59` Task 15)
+
+    private func viewSize() -> CanvasSize {
+        CanvasSize(width: Float(bounds.width), height: Float(bounds.height))
+    }
+
+    private func worldPoint(for touch: UITouch) -> PointRef {
+        let location = touch.location(in: self)
+        let camera = presenter?.camera ?? Camera()
+        let point = camera.documentPoint(
+            forScreen: Vec2(x: Float(location.x), y: Float(location.y)),
+            viewSize: viewSize()
+        )
+        return PointRef(x: point.x, y: point.y)
+    }
+
+    private func selectionSamples(for touch: UITouch, event: UIEvent?) -> [SlotSample] {
+        let camera = presenter?.camera ?? Camera()
+        let size = viewSize()
+        let touches = event?.coalescedTouches(for: touch) ?? [touch]
+        return touches.map { sampleTouch in
+            selectionSampleCursor &+= 1
+            let location = sampleTouch.location(in: self)
+            let point = camera.documentPoint(
+                forScreen: Vec2(x: Float(location.x), y: Float(location.y)),
+                viewSize: size
+            )
+            return SlotSample(
+                x: point.x,
+                y: point.y,
+                pressure: Float(sampleTouch.force),
+                tiltX: 0,
+                tiltY: 0,
+                tMicros: selectionSampleCursor
+            )
+        }
+    }
+
+    private func startPointerGesture(
+        touch: UITouch,
+        touchID: Int,
+        kind: TouchKind,
+        event: UIEvent?
+    ) {
+        guard let presenter else { return }
+        selectionSampleCursor = 0
+        activePointerTouchID = touchID
+        let point = worldPoint(for: touch)
+        let inputKind: SelectionInputKind = kind == .pencil ? .pencil : .finger
+        presenter.updateSelectionInput(inputKind)
+        if let handle = presenter.selectionHandle(at: point) {
+            pointerGesture = .handleDrag(handle: handle, start: point, current: point)
+            return
+        }
+        if let bounds = presenter.selectionModel.bounds, self.contains(bounds, point) {
+            pointerGesture = .moveSelection(start: point, current: point)
+            return
+        }
+        presenter.beginSelection(at: point, inputKind: inputKind)
+        pointerGesture = .selection(touchID: touchID)
+    }
+
+    private func updatePointerGesture(
+        touch: UITouch,
+        touchID: Int,
+        kind: TouchKind,
+        event: UIEvent?
+    ) {
+        guard let presenter else { return }
+        switch pointerGesture {
+        case .selection:
+            let samples = selectionSamples(for: touch, event: event)
+            if !samples.isEmpty {
+                presenter.updateSelection(samples: samples)
+            }
+        case .handleDrag(let handle, let start, _):
+            pointerGesture = .handleDrag(
+                handle: handle,
+                start: start,
+                current: worldPoint(for: touch)
+            )
+        case .moveSelection(let start, _):
+            pointerGesture = .moveSelection(
+                start: start,
+                current: worldPoint(for: touch)
+            )
+        case .none:
+            break
+        }
+    }
+
+    private func finishPointerGesture(
+        touch: UITouch,
+        touchID: Int,
+        kind: TouchKind,
+        event: UIEvent?
+    ) {
+        guard let presenter else {
+            clearPointerGesture()
+            return
+        }
+        switch pointerGesture {
+        case .selection:
+            let samples = selectionSamples(for: touch, event: event)
+            if !samples.isEmpty {
+                presenter.updateSelection(samples: samples)
+            }
+            presenter.endSelection()
+        case .handleDrag(_, let start, _):
+            let end = worldPoint(for: touch)
+            let selection = presenter.selectionModel
+            let pivotPoint = selection.bounds.map {
+                PointRef(x: $0.x + $0.w / 2, y: $0.y + $0.h / 2)
+            } ?? start
+            let drag = PointRef(x: end.x - start.x, y: end.y - start.y)
+            let size = (
+                width: selection.bounds?.w ?? 1,
+                height: selection.bounds?.h ?? 1
+            )
+            let factors = TransformDelta.scaleFactors(
+                drag: drag,
+                selectionSize: size,
+                axes: selection.scaleAxes
+            )
+            let delta = TransformDelta.scale(
+                sx: factors.sx,
+                sy: factors.sy,
+                pivot: pivotPoint
+            )
+            if !delta.isIdentity {
+                presenter.commitTransform(delta, for: selection)
+            }
+        case .moveSelection(let start, _):
+            let end = worldPoint(for: touch)
+            let delta = TransformDelta.translation(
+                dx: end.x - start.x,
+                dy: end.y - start.y,
+                pivot: start
+            )
+            if !delta.isIdentity {
+                presenter.commitTransform(delta, for: presenter.selectionModel)
+            }
+        case .none:
+            break
+        }
+        clearPointerGesture()
+    }
+
+    private func cancelPointerGesture() {
+        if case .selection = pointerGesture {
+            presenter?.cancelSelection()
+        }
+        clearPointerGesture()
+    }
+
+    private func clearPointerGesture() {
+        pointerGesture = nil
+        activePointerTouchID = nil
+        selectionSampleCursor = 0
+    }
+
+    private func contains(_ rect: RectRef, _ point: PointRef) -> Bool {
+        point.x >= rect.x && point.x <= rect.x + rect.w
+            && point.y >= rect.y && point.y <= rect.y + rect.h
     }
 
     // MARK: - Stroke helpers

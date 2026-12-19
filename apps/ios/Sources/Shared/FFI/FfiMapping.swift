@@ -198,4 +198,50 @@ enum FfiMapping {
             return FF_ARRANGE_BACK
         }
     }
+
+    // MARK: - Selection
+
+    /// Copies one `FfSelection` into the neutral Contracts snapshot: ids,
+    /// world AABB, handles and the single-selection `Mat2x3`.
+    ///
+    /// The C struct is read through its frozen field offsets in place; the
+    /// fixed-size arrays are never loaded as Swift tuples.
+    static func selectionSummary(_ selection: UnsafePointer<FfSelection>) -> SelectionSummary {
+        let base = UnsafeRawPointer(selection)
+        let idCount = min(Int(selection.pointee.id_count), 256)
+        let idsOffset = MemoryLayout<FfSelection>.offset(of: \.ids) ?? 8
+        let idsBase = base.advanced(by: idsOffset).assumingMemoryBound(to: FfObjId.self)
+        let ids = UnsafeBufferPointer(start: idsBase, count: idCount).map(objIdRef)
+
+        let handleCount = min(Int(selection.pointee.handle_count), 8)
+        let handlesOffset = MemoryLayout<FfSelection>.offset(of: \.handles) ?? 4112
+        let handlesBase = base.advanced(by: handlesOffset)
+            .assumingMemoryBound(to: FfSelectionHandle.self)
+        let handles = UnsafeBufferPointer(start: handlesBase, count: handleCount).map { handle in
+            SelectionHandleSummary(
+                kind: handle.kind,
+                position: PointRef(x: handle.x, y: handle.y)
+            )
+        }
+
+        let boundsOffset = MemoryLayout<FfSelection>.offset(of: \.bounds_world) ?? 4240
+        let boundsBase = base.advanced(by: boundsOffset).assumingMemoryBound(to: Float.self)
+        let bounds = RectRef(
+            x: boundsBase[0],
+            y: boundsBase[1],
+            w: boundsBase[2],
+            h: boundsBase[3]
+        )
+
+        let transformOffset = MemoryLayout<FfSelection>.offset(of: \.transform) ?? 4256
+        let transformBase = base.advanced(by: transformOffset).assumingMemoryBound(to: Float.self)
+        let transform = Array(UnsafeBufferPointer(start: transformBase, count: 6))
+
+        return SelectionSummary(
+            ids: ids,
+            bounds: bounds,
+            handles: handles,
+            transform: transform
+        )
+    }
 }

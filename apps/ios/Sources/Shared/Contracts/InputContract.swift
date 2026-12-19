@@ -26,7 +26,11 @@ enum SlotPayloadSizing {
     static func text(_ value: String) -> Int { 8 + value.utf8.count }
 
     static func selection(_ selection: SelectionSummary) -> Int {
-        16 + selection.ids.count * 16 + (selection.bounds == nil ? 0 : 16)
+        16
+            + selection.ids.count * 16
+            + (selection.bounds == nil ? 0 : 16)
+            + selection.handles.count * 24
+            + selection.transform.count * 4
     }
 
     static func diagnostic(_ diagnostic: SlotDiagnostic?) -> Int {

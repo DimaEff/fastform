@@ -46,7 +46,14 @@ enum ToolOptionsPresenter {
     }
 
     /// Pure function `UiState -> UiNode` with default tool chrome.
-    static func present(_ state: UiState, toolState: ToolState = ToolState()) -> UiNode {
+    ///
+    /// The active selection tool options carry the visible Tap/Marquee/Lasso
+    /// segmented control (`design/48 §2.4`).
+    static func present(
+        _ state: UiState,
+        toolState: ToolState = ToolState(),
+        selectionMode: SelectionMode = .tap
+    ) -> UiNode {
         let title = UiNode(
             id: "tool-options.title",
             slot: .overlay,
@@ -57,6 +64,9 @@ enum ToolOptionsPresenter {
             ))
         )
         var children = [title]
+        if state.tool == .select {
+            children.append(SelectionPresenter.modeNode(mode: selectionMode))
+        }
         if state.tool == .insert {
             children.append(contentsOf: ToolState.insertMenuItems.map(insertRow))
         }

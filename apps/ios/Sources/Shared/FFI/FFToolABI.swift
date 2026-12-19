@@ -6,6 +6,9 @@ import Foundation
 final class CFFToolABI: ToolABI {
     private let doc: OpaquePointer
     private var tool: OpaquePointer?
+    /// The Rust session keeps the last `FfToolPreview` pointer until the next
+    /// update/end/cancel, so the storage must outlive `update`.
+    private var previewStorage = FfToolPreview()
 
     init(doc: OpaquePointer) {
         self.doc = doc
@@ -51,8 +54,9 @@ final class CFFToolABI: ToolABI {
         }
         var preview = FfToolPreview()
         let status = ffSamples.withUnsafeBufferPointer { buffer in
-            ff_tool_update(tool, buffer.baseAddress, buffer.count, &preview)
+            ff_tool_update(tool, buffer.baseAddress, buffer.count, &previewStorage)
         }
+        preview = previewStorage
         guard status == FfCode.ok else { throw Self.mapStatus(status) }
         guard preview.valid == 1 else { return nil }
         if preview.path_count > 0, let path = preview.path {

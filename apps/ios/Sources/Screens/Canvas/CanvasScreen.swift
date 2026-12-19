@@ -125,6 +125,20 @@ struct CanvasScreen: View {
                 slotHost.render(canvasNode, environment: environment)
                     .ignoresSafeArea()
 
+                SlotView(slot: .overlayHandles, environment: environment) {
+                    SelectionOverlay(
+                        model: presenter.selectionModel,
+                        camera: presenter.camera,
+                        viewSize: CanvasSize(
+                            width: Float(proxy.size.width),
+                            height: Float(proxy.size.height)
+                        ),
+                        color: UiTokens.Color.selection
+                    )
+                    .allowsHitTesting(false)
+                }
+                .allowsHitTesting(false)
+
                 SlotView(slot: .toolbar, environment: environment) {
                     HStack(spacing: 12) {
                         Text("\(presenter.strokeCount) strokes")
@@ -158,11 +172,19 @@ struct CanvasScreen: View {
                     environment: environment
                 )
 
+                if presenter.pendingDialog != nil {
+                    dialogOverlay(environment: environment)
+                }
+
                 VStack(spacing: 0) {
                     Spacer()
                     if tools.state.isToolOptionsPresented {
                         slotHost.render(
-                            ToolOptionsPresenter.present(uiState, toolState: tools.state),
+                            ToolOptionsPresenter.present(
+                                uiState,
+                                toolState: tools.state,
+                                selectionMode: presenter.selectionMode
+                            ),
                             environment: environment
                         )
                         .padding(.bottom, ToolOptionsPresenter.anchorGap)
@@ -179,9 +201,12 @@ struct CanvasScreen: View {
                 }
             }
             .onAppear {
+                configureSelection()
+                presenter.setActiveTool(stateStore.state.tool)
                 syncStore()
             }
             .onChange(of: presenter.generation) { _, _ in
+                configureSelection()
                 syncStore()
             }
         }
@@ -229,6 +254,7 @@ struct CanvasScreen: View {
         stateStore.update { state in
             state.generation = generation
             state.camera = cameraState
+            state.selection = presenter.selectionModel.summary
             state.history = HistoryState(
                 canUndo: canUndo,
                 canRedo: canRedo,
@@ -236,6 +262,72 @@ struct CanvasScreen: View {
                 redoDepth: state.history.redoDepth,
                 generation: generation
             )
+        }
+    }
+
+    private func configureSelection() {
+        guard presenter.selectionControl == nil,
+              let bridge = presenter.bridge,
+              let doc = bridge.doc,
+              let editing = presenter.editing
+        else { return }
+        let session = CFFSelectionSession(doc: doc)
+        let controller = SelectionPresenter(
+            tool: session,
+            editing: editing,
+            inputKind: .finger,
+            parentLookup: { id in
+                (try? bridge.objectInfo(id: id))?.parent
+            }
+        )
+        presenter.configureSelection(controller)
+    }
+
+    @ViewBuilder
+    private func dialogOverlay(environment: SlotEnvironment) -> some View {
+        switch presenter.pendingDialog {
+        case .some(.confirm):
+            SlotView(slot: .dialogsConfirm, environment: environment) {
+                VStack(spacing: 12) {
+                    Text(Strings.text("edit.delete.confirm", locale: locale))
+                    HStack(spacing: 12) {
+                        Button(Strings.text("confirm.cancel", locale: locale)) {
+                            presenter.cancelDeleteSelection()
+                            syncStore()
+                        }
+                        Button(Strings.text("confirm.accept", locale: locale)) {
+                            presenter.confirmDeleteSelection()
+                            syncStore()
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 280)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.black.opacity(0.15))
+            }
+        case .some(.error):
+            if let key = presenter.lastDialogKey {
+                SlotView(slot: .dialogsError, environment: environment) {
+                    VStack(spacing: 12) {
+                        Text(Strings.text(key, locale: locale))
+                        Button(Strings.text("confirm.accept", locale: locale)) {
+                            presenter.dismissDialog()
+                            syncStore()
+                        }
+                    }
+                    .padding(20)
+                    .frame(maxWidth: 280)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black.opacity(0.15))
+                }
+            } else {
+                EmptyView()
+            }
+        default:
+            EmptyView()
         }
     }
 
@@ -253,6 +345,7 @@ struct CanvasScreen: View {
             stateStore.update { state in
                 state.generation = generation
                 state.camera = cameraState
+                state.selection = presenter.selectionModel.summary
                 state.history = HistoryState(
                     canUndo: canUndo,
                     canRedo: canRedo,
@@ -271,10 +364,41 @@ struct CanvasScreen: View {
                     stateStore.update { $0.tool = tool }
                     tools.select(tool)
                     tools.setToolOptionsPresented(false)
+                    presenter.setActiveTool(tool)
                 }
+                sync()
+                return nil
+            }
+            if let mode = SelectionMode(command: command) {
+                presenter.setSelectionMode(mode)
+                sync()
                 return nil
             }
             switch command {
+            case .editGroup:
+                presenter.groupSelection()
+                sync()
+            case .editUngroup:
+                presenter.ungroupSelection()
+                sync()
+            case .editArrangeForward:
+                presenter.arrangeSelection(.forward)
+                sync()
+            case .editArrangeBackward:
+                presenter.arrangeSelection(.backward)
+                sync()
+            case .editArrangeFront:
+                presenter.arrangeSelection(.front)
+                sync()
+            case .editArrangeBack:
+                presenter.arrangeSelection(.back)
+                sync()
+            case .editDelete:
+                presenter.requestDeleteSelection()
+                sync()
+            case .confirmAccept:
+                presenter.confirmDeleteSelection()
+                sync()
             case .editUndo:
                 presenter.undo()
                 sync()

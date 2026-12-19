@@ -173,6 +173,9 @@ final class GestureRouter: NSObject {
     var slotHitRegions: [SlotHitRegion] = []
 
     var policy: InputPolicy
+    /// The active tool; the selection tool routes single-finger touches to
+    /// the selection session instead of navigation/drawing (`design/48 §2.10`).
+    var activeTool: ToolId = .brush
     var onPolicyChange: ((InputPolicyState) -> Void)?
 
     /// Events delivered asynchronously from UIKit recognizers.
@@ -282,7 +285,7 @@ final class GestureRouter: NSObject {
                 lastPanCentroid = nil
                 if palm {
                     events.append(.palmRejected(touchID: touch.id))
-                } else if policy.effectiveDrawWithFinger {
+                } else if activeTool == .select || policy.effectiveDrawWithFinger {
                     activeDirectStrokeID = touch.id
                     events.append(.strokeBegan(touchID: touch.id, kind: .direct, location: touch.location))
                 } else {

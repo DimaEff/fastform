@@ -10,15 +10,29 @@ import Foundation
 /// happens in the SwiftUI view layer.
 final class CanvasPresenter: ObservableObject {
     let bridge: FastForm?
-    private let editing: DocumentEditingAdapter?
+    let editing: DocumentEditingAdapter?
     private let sceneSync: SceneSync?
     private let cameraStore: UserDefaults
 
     private(set) var documentRef: String
-    private(set) var camera: Camera = Camera()
+    @Published private(set) var camera: Camera = Camera()
     private(set) var inputPolicy: InputPolicy
     private(set) var viewSize: CanvasSize = .zero
     private(set) var contentInsets: CanvasInsets = .zero
+
+    /// Selection state mirrored from the `SelectionControlling` presenter
+    /// composed by the screen (`plan/59` Task 15).
+    @Published private(set) var selectionModel: SelectionModel = .empty
+    @Published private(set) var selectionPreview: SelectionPreview = .empty
+    @Published private(set) var selectionMode: SelectionMode = .tap
+    /// Confirmation/error dialog requested by a selection command.
+    @Published private(set) var pendingDialog: DialogId?
+    @Published private(set) var lastDialogKey: String?
+    @Published private(set) var activeTool: ToolId = .brush
+
+    /// The screen-created selection presenter bridged through the Entities
+    /// protocol so Features/Drawing never depends on Features/Tools.
+    var selectionControl: SelectionControlling?
 
     @Published private(set) var strokeCount: Int = 0
     @Published private(set) var generation: UInt64 = 0
@@ -179,6 +193,12 @@ final class CanvasPresenter: ObservableObject {
 
     func clear() {
         guard let bridge else { return }
+        selectionControl?.cancel()
+        selectionControl = nil
+        selectionModel = .empty
+        selectionPreview = .empty
+        pendingDialog = nil
+        lastDialogKey = nil
         do {
             try bridge.reset()
             sceneSync?.reset()
@@ -191,6 +211,142 @@ final class CanvasPresenter: ObservableObject {
         } catch {
             print("canvas: clear failed: \(error)")
         }
+    }
+
+    // MARK: - Selection
+
+    /// Wires the screen-owned selection presenter through the Entities
+    /// protocol.
+    func configureSelection(_ control: SelectionControlling?) {
+        selectionControl = control
+        syncSelectionState()
+    }
+
+    func syncSelectionState() {
+        guard let control = selectionControl else { return }
+        selectionModel = control.selection
+        selectionPreview = control.preview
+        selectionMode = control.mode
+    }
+
+    func setActiveTool(_ tool: ToolId) {
+        activeTool = tool
+    }
+
+    func setSelectionMode(_ mode: SelectionMode) {
+        selectionControl?.selectMode(mode)
+        syncSelectionState()
+    }
+
+    func updateSelectionInput(_ kind: SelectionInputKind) {
+        selectionControl?.updateInputKind(kind)
+        syncSelectionState()
+    }
+
+    /// Begins a selection gesture; preview errors map to the error dialog
+    /// and never mutate the document.
+    func beginSelection(at point: PointRef, inputKind: SelectionInputKind? = nil) {
+        do {
+            try selectionControl?.begin(at: point, inputKind: inputKind)
+        } catch {
+            handleSelectionError(error)
+        }
+        syncSelectionState()
+    }
+
+    @discardableResult
+    func updateSelection(samples: [SlotSample]) -> SelectionPreview {
+        do {
+            _ = try selectionControl?.update(samples: samples)
+        } catch {
+            handleSelectionError(error)
+        }
+        syncSelectionState()
+        return selectionPreview
+    }
+
+    @discardableResult
+    func endSelection() -> SelectionModel? {
+        do {
+            let model = try selectionControl?.end()
+            syncSelectionState()
+            requestRender()
+            return model ?? selectionModel
+        } catch {
+            handleSelectionError(error)
+            syncSelectionState()
+            return nil
+        }
+    }
+
+    func cancelSelection() {
+        selectionControl?.cancel()
+        syncSelectionState()
+    }
+
+    /// The handle hit only inside its 44×44 pt target; outside handles the
+    /// overlay never intercepts canvas input.
+    func selectionHandle(at point: PointRef) -> Handle? {
+        SelectionOverlayPolicy.hitHandle(at: point, in: selectionModel)
+    }
+
+    func commitTransform(_ delta: TransformDelta, for model: SelectionModel? = nil) {
+        applySelectionOutcome(
+            selectionControl?.commitTransform(delta, for: model) ?? .ignored
+        )
+    }
+
+    func groupSelection() {
+        applySelectionOutcome(selectionControl?.group(nil) ?? .ignored)
+    }
+
+    func ungroupSelection() {
+        applySelectionOutcome(selectionControl?.ungroup(nil) ?? .ignored)
+    }
+
+    func arrangeSelection(_ arrange: ArrangeIntent) {
+        applySelectionOutcome(selectionControl?.arrange(arrange, ids: nil) ?? .ignored)
+    }
+
+    func requestDeleteSelection() {
+        applySelectionOutcome(selectionControl?.requestDelete(ids: nil) ?? .ignored)
+    }
+
+    func confirmDeleteSelection() {
+        applySelectionOutcome(selectionControl?.confirmDelete() ?? .ignored)
+    }
+
+    func cancelDeleteSelection() {
+        selectionControl?.cancelDelete()
+        pendingDialog = nil
+    }
+
+    func dismissDialog() {
+        pendingDialog = nil
+    }
+
+    private func applySelectionOutcome(_ outcome: SelectionEditOutcome) {
+        switch outcome {
+        case .applied:
+            pendingDialog = nil
+            lastDialogKey = nil
+            refreshDocumentState()
+            requestRender()
+        case .confirmationRequired(let dialog):
+            pendingDialog = dialog
+        case .failed(let failure):
+            pendingDialog = failure.dialog
+            lastDialogKey = failure.key
+        case .ignored:
+            break
+        }
+        syncSelectionState()
+    }
+
+    private func handleSelectionError(_ error: Error) {
+        let failure = SelectionFailure.from(error, operation: "selection")
+        pendingDialog = failure.dialog
+        lastDialogKey = failure.key
     }
 
     /// Applies one semantic edit through `DocumentEditingAdapter`.
