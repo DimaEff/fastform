@@ -47,6 +47,9 @@ final class CanvasPresenter: ObservableObject {
     var eraserControl: EraserControlling?
     /// The screen-created brush presenter bridged the same way.
     var brushControl: BrushControlling?
+    /// Presence camera-follow hook (`design/48 §5`); any local input stops
+    /// following and returns to the local viewport.
+    let cameraFollower = CameraFollower()
 
     @Published private(set) var strokeCount: Int = 0
     @Published private(set) var generation: UInt64 = 0
@@ -111,6 +114,7 @@ final class CanvasPresenter: ObservableObject {
     /// undo actions so the previous document's undo cannot fire
     /// (`design/48 §2.12`).
     func openDocument(_ newBridge: FastForm) {
+        noteLocalInput()
         selectionControl?.cancel()
         selectionControl = nil
         selectionModel = .empty
@@ -156,6 +160,7 @@ final class CanvasPresenter: ObservableObject {
 
     /// Saves immediately (host `document.save` command).
     func saveDocument() {
+        noteLocalInput()
         documentSession?.saveNow()
     }
 
@@ -227,12 +232,14 @@ final class CanvasPresenter: ObservableObject {
     // MARK: - Camera
 
     func pan(by delta: Vec2) {
+        noteLocalInput()
         camera.pan(byViewDelta: delta)
         persistCamera()
         requestRender()
     }
 
     func zoom(by factor: Float, anchor: Vec2) {
+        noteLocalInput()
         camera.zoom(by: factor, around: anchor, viewSize: viewSize)
         updateZoomPercent()
         persistCamera()
@@ -241,6 +248,7 @@ final class CanvasPresenter: ObservableObject {
 
     /// Runs Fit on demand (toolbar/menu).
     func fit() {
+        noteLocalInput()
         guard viewSize.width > 0, viewSize.height > 0 else { return }
         var bounds: RectRef?
         if let bridge, let value = try? bridge.bounds() {
@@ -260,6 +268,7 @@ final class CanvasPresenter: ObservableObject {
     // MARK: - Document commands
 
     func undo() {
+        noteLocalInput()
         guard !toolSessionActive, let bridge else { return }
         do {
             try bridge.undo()
@@ -270,6 +279,7 @@ final class CanvasPresenter: ObservableObject {
     }
 
     func redo() {
+        noteLocalInput()
         guard !toolSessionActive, let bridge else { return }
         do {
             try bridge.redo()
@@ -312,6 +322,7 @@ final class CanvasPresenter: ObservableObject {
     }
 
     func clear() {
+        noteLocalInput()
         guard let bridge else { return }
         selectionControl?.cancel()
         selectionControl = nil
@@ -384,15 +395,18 @@ final class CanvasPresenter: ObservableObject {
     }
 
     func setActiveTool(_ tool: ToolId) {
+        noteLocalInput()
         activeTool = tool
     }
 
     func setSelectionMode(_ mode: SelectionMode) {
+        noteLocalInput()
         selectionControl?.selectMode(mode)
         syncSelectionState()
     }
 
     func updateSelectionInput(_ kind: SelectionInputKind) {
+        noteLocalInput()
         selectionControl?.updateInputKind(kind)
         syncSelectionState()
     }
@@ -400,6 +414,7 @@ final class CanvasPresenter: ObservableObject {
     /// Begins a selection gesture; preview errors map to the error dialog
     /// and never mutate the document.
     func beginSelection(at point: PointRef, inputKind: SelectionInputKind? = nil) {
+        noteLocalInput()
         do {
             try selectionControl?.begin(at: point, inputKind: inputKind)
         } catch {
@@ -410,6 +425,7 @@ final class CanvasPresenter: ObservableObject {
 
     @discardableResult
     func updateSelection(samples: [SlotSample]) -> SelectionPreview {
+        noteLocalInput()
         do {
             _ = try selectionControl?.update(samples: samples)
         } catch {
@@ -421,6 +437,7 @@ final class CanvasPresenter: ObservableObject {
 
     @discardableResult
     func endSelection() -> SelectionModel? {
+        noteLocalInput()
         do {
             let model = try selectionControl?.end()
             syncSelectionState()
@@ -434,6 +451,7 @@ final class CanvasPresenter: ObservableObject {
     }
 
     func cancelSelection() {
+        noteLocalInput()
         selectionControl?.cancel()
         syncSelectionState()
     }
@@ -445,37 +463,45 @@ final class CanvasPresenter: ObservableObject {
     }
 
     func commitTransform(_ delta: TransformDelta, for model: SelectionModel? = nil) {
+        noteLocalInput()
         applySelectionOutcome(
             selectionControl?.commitTransform(delta, for: model) ?? .ignored
         )
     }
 
     func groupSelection() {
+        noteLocalInput()
         applySelectionOutcome(selectionControl?.group(nil) ?? .ignored)
     }
 
     func ungroupSelection() {
+        noteLocalInput()
         applySelectionOutcome(selectionControl?.ungroup(nil) ?? .ignored)
     }
 
     func arrangeSelection(_ arrange: ArrangeIntent) {
+        noteLocalInput()
         applySelectionOutcome(selectionControl?.arrange(arrange, ids: nil) ?? .ignored)
     }
 
     func requestDeleteSelection() {
+        noteLocalInput()
         applySelectionOutcome(selectionControl?.requestDelete(ids: nil) ?? .ignored)
     }
 
     func confirmDeleteSelection() {
+        noteLocalInput()
         applySelectionOutcome(selectionControl?.confirmDelete() ?? .ignored)
     }
 
     func cancelDeleteSelection() {
+        noteLocalInput()
         selectionControl?.cancelDelete()
         pendingDialog = nil
     }
 
     func dismissDialog() {
+        noteLocalInput()
         pendingDialog = nil
     }
 
@@ -529,6 +555,7 @@ final class CanvasPresenter: ObservableObject {
     /// Begins one Pencil eraser gesture; preview errors map to the error
     /// dialog and never mutate the document.
     func beginEraser(at point: PointRef, inputKind: EraserInputKind = .pencil) {
+        noteLocalInput()
         do {
             try eraserControl?.begin(at: point, inputKind: inputKind)
         } catch {
@@ -539,6 +566,7 @@ final class CanvasPresenter: ObservableObject {
 
     @discardableResult
     func updateEraser(samples: [SlotSample]) -> EraserPreview {
+        noteLocalInput()
         do {
             _ = try eraserControl?.update(samples: samples)
         } catch {
@@ -550,6 +578,7 @@ final class CanvasPresenter: ObservableObject {
 
     @discardableResult
     func endEraser() -> EraserCommit? {
+        noteLocalInput()
         do {
             let commit = try eraserControl?.end()
             syncEraserState()
@@ -566,6 +595,7 @@ final class CanvasPresenter: ObservableObject {
     }
 
     func cancelEraser() {
+        noteLocalInput()
         eraserControl?.cancel()
         syncEraserState()
         requestRender()
@@ -575,7 +605,8 @@ final class CanvasPresenter: ObservableObject {
     /// document; no eraser session starts.
     @discardableResult
     func fingerLongPress(at point: PointRef) -> ContextMenuRequest? {
-        eraserControl?.fingerLongPress(at: point)
+        noteLocalInput()
+        return eraserControl?.fingerLongPress(at: point)
     }
 
     private func handleEraserError(_ error: Error) {
@@ -593,6 +624,7 @@ final class CanvasPresenter: ObservableObject {
     /// Applies one semantic edit through `DocumentEditingAdapter`.
     @discardableResult
     func applyEdit(_ intent: EditIntent) -> EditReceipt? {
+        noteLocalInput()
         guard let editing else { return nil }
         do {
             let receipt = try editing.apply(intent)
@@ -605,6 +637,7 @@ final class CanvasPresenter: ObservableObject {
     }
 
     func documentDidMutate(registerUndo: Bool = true) {
+        noteLocalInput()
         documentSession?.markMutated()
         refreshDocumentState()
         if registerUndo, !toolSessionActive, history.canUndo {
@@ -684,6 +717,11 @@ final class CanvasPresenter: ObservableObject {
         cameraStore.set(Double(camera.center.x), forKey: cameraKey("cx"))
         cameraStore.set(Double(camera.center.y), forKey: cameraKey("cy"))
         cameraStore.set(Double(camera.zoom), forKey: cameraKey("zoom"))
+    }
+
+    /// Local canvas input stops presence camera follow (`design/48 §5`).
+    private func noteLocalInput() {
+        cameraFollower.noteLocalInput()
     }
 
     private func requestRender() {

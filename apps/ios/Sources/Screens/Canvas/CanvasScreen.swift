@@ -64,6 +64,9 @@ struct CanvasScreen: View {
     @State private var exportedURL: URL?
     @State private var onboardingHints: [OnboardingHint] = OnboardingStore().visibleHints
     @StateObject private var exporter = ExportPresenter()
+    /// Local presence stub for the overlay/avatar hooks (no network,
+    /// `design/48 §5`); ephemeral and outside the document/undo/export.
+    @StateObject private var presence = PresenceStore.localStub()
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -145,6 +148,20 @@ struct CanvasScreen: View {
                 slotHost.render(canvasNode, environment: environment)
                     .ignoresSafeArea()
 
+                SlotView(slot: .overlayPresence, environment: environment) {
+                    PresenceOverlay(
+                        presences: presence.presences,
+                        camera: presenter.camera,
+                        viewSize: CanvasSize(
+                            width: Float(proxy.size.width),
+                            height: Float(proxy.size.height)
+                        ),
+                        locale: locale,
+                        palette: UiTokens.Presence.actors
+                    )
+                }
+                .allowsHitTesting(false)
+
                 SlotView(slot: .overlayHandles, environment: environment) {
                     ZStack {
                         SelectionOverlay(
@@ -184,6 +201,16 @@ struct CanvasScreen: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
+                        SlotView(slot: .toolbarTrailing, environment: environment) {
+                            HStack(spacing: 8) {
+                                AvatarStack(
+                                    presences: presence.presences,
+                                    locale: locale,
+                                    palette: UiTokens.Presence.actors
+                                )
+                                CollaborateControl(locale: locale)
+                            }
+                        }
                         Button("Undo") {
                             dispatch(.editUndo)
                         }
@@ -261,6 +288,9 @@ struct CanvasScreen: View {
                 configureSelection()
                 configureEraser()
                 exporter.refresh()
+                syncStore()
+            }
+            .onChange(of: presence.presences) { _, _ in
                 syncStore()
             }
             .onChange(of: presenter.documentRef) { _, _ in
@@ -517,6 +547,7 @@ struct CanvasScreen: View {
             state.selection = presenter.selectionModel.summary
             state.history = history
             state.saveState = saveState
+            state.presence = presence.presenceView
         }
     }
 
@@ -602,6 +633,7 @@ struct CanvasScreen: View {
         let presenter = presenter
         let stateStore = stateStore
         let tools = tools
+        let presence = presence
         let sync: () -> Void = {
             let cameraState = presenter.camera.cameraState
             let generation = presenter.generation
@@ -613,6 +645,7 @@ struct CanvasScreen: View {
                 state.selection = presenter.selectionModel.summary
                 state.history = history
                 state.saveState = saveState
+                state.presence = presence.presenceView
             }
         }
         sink.performHandler = { command in

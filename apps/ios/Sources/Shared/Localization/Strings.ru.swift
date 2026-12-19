@@ -2,6 +2,8 @@ extension Strings {
     /// Russian catalog (`design/43 P6`: en + ru from the first screen).
     static let ru: [I18nKey: String] = [
         "canvas.title": "Холст",
+        "collaborate.title": "Совместная работа",
+        "collaborate.later": "Появится в следующем обновлении",
         "confirm.accept": "Принять",
         "confirm.cancel": "Отмена",
         "confirm.discard.title": "Отменить изменения?",

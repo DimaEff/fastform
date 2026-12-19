@@ -929,3 +929,51 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/EmptyStateTests.swift"
 name = "testStringsCatalogsAreSymmetric"
 sha256 = "1ec61862a7d51a6b72f304b75d4b0bc3762da4543821e8251fcc7c23dfc59fd3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testPresenceOrderIsByActorId"
+sha256 = "1a1c1162780a6807cfb8bb8bcc658e53fbd8ae8d1199a0708a6e6a667eb26e1e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testActorColorIsDeterministic"
+sha256 = "a82a133cea94153b3294bfa8ccb557718d86361a3a0acefe5ac7ed8593995e78"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testPresenceOverlayIsNotHitTestable"
+sha256 = "29e5f6bc946aff4a79ab4f639f46806c5666a3ff1bcc7a167f43fa2bf36a6e73"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testCameraFollowStopsOnLocalInput"
+sha256 = "977df87b8eec17d12d074b6c6167a2bdc64719c301897b05857f7041880a81b5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testRemoteSelectionIsNotSelectable"
+sha256 = "6de3dea310ad18aa52d6118e5e9c3a1bc792c4763706051813c1666db60dc020"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testCollaborateIsDisabled"
+sha256 = "5c27fdf6a6445049d96099093b16cb6e01cbe948e3c12803bc05764dc0ab2680"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testPresenceIsNotInUndoOrExport"
+sha256 = "8cb63d02d72aaea41f4ebcae185adc92f7de659e1527e9bfd06ecfb4d76a97a2"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testStubWithTwoActorsRendersAvatarsAndCursors"
+sha256 = "fed86c36c0c45d99695efa968b0f0f896b2f6b3cc4326c5a807f85b2918b42dd"

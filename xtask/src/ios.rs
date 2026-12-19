@@ -641,6 +641,9 @@ fn collect_arch_violations(
                 i += 1;
             }
             let word = &source.code[start..i];
+            if is_declaration_name(&source.code, start) {
+                continue;
+            }
             if let Some(layers) = index.get(word) {
                 for target in layers {
                     if target != &source.layer && target_forbidden(&source.layer, target, handler) {
@@ -842,6 +845,27 @@ fn is_swift_keyword(word: &str) -> bool {
             | "convenience"
             | "required"
             | "indirect"
+    )
+}
+
+/// True when the identifier starting at `start` is a type declaration name
+/// (`struct`/`class`/`enum`/`protocol`/`typealias`/`actor`), including
+/// nested declarations. A declaration name in one layer is not a reference to
+/// a same-named type in another layer (for example `UiTokens.Presence` vs an
+/// Entities `Presence`).
+fn is_declaration_name(code: &str, start: usize) -> bool {
+    let trimmed = code[..start].trim_end();
+    let bytes = trimmed.as_bytes();
+    let mut word_start = bytes.len();
+    while word_start > 0 && is_ident_char(bytes[word_start - 1]) {
+        word_start -= 1;
+    }
+    if word_start == bytes.len() {
+        return false;
+    }
+    matches!(
+        &trimmed[word_start..],
+        "struct" | "class" | "enum" | "protocol" | "typealias" | "actor"
     )
 }
 

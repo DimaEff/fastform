@@ -31,6 +31,8 @@ extension Strings {
     /// English catalog (`design/43 P6`: English is the primary language).
     static let en: [I18nKey: String] = [
         "canvas.title": "Canvas",
+        "collaborate.title": "Collaborate",
+        "collaborate.later": "Available in a later update",
         "confirm.accept": "Accept",
         "confirm.cancel": "Cancel",
         "confirm.discard.title": "Discard changes?",
