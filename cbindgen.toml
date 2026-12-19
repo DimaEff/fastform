@@ -41,6 +41,10 @@ _Static_assert(sizeof(FfSelectionHandle) == 16, \"FfSelectionHandle must be 16 b
 _Static_assert(sizeof(FfSelection) == 4280, \"FfSelection must be 4280 bytes\");
 _Static_assert(sizeof(FfBrushId) == 108, \"FfBrushId must be 108 bytes\");
 _Static_assert(sizeof(FfBrushInfo) == 144, \"FfBrushInfo must be 144 bytes\");
+_Static_assert(sizeof(FfSceneItem) == 64, \"FfSceneItem must be 64 bytes\");
+_Static_assert(sizeof(FfResourceRef) == 108, \"FfResourceRef must be 108 bytes\");
+_Static_assert(sizeof(FfSceneView) == 112, \"FfSceneView must be 112 bytes\");
+_Static_assert(sizeof(FfResourceMeta) == 120, \"FfResourceMeta must be 120 bytes\");
 """
 
 [export]

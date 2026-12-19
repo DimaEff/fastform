@@ -67,6 +67,7 @@ mod edit;
 mod query;
 mod read;
 mod replica;
+mod resource;
 mod scene;
 mod stroke;
 mod tool;
@@ -90,7 +91,11 @@ pub use read::{
     ff_doc_object_info, ff_doc_object_infos, ff_doc_selection_bounds,
 };
 pub use replica::{FfReplica, ff_doc_clone, ff_doc_create_ex, ff_doc_replica};
-pub use scene::{FfDrawBatch, FfGeometryView, ff_scene_build, ff_scene_invalidate};
+pub use resource::{FfResourceMeta, ff_resource_meta, ff_resource_read};
+pub use scene::{
+    FfDrawBatch, FfGeometryView, FfResourceRef, FfSceneItem, FfSceneView, ff_scene_build,
+    ff_scene_build_selection, ff_scene_build_v2, ff_scene_dirty, ff_scene_invalidate,
+};
 pub use stroke::{
     FfBrushParams, FfStroke, ff_stroke_abort, ff_stroke_begin, ff_stroke_finish, ff_stroke_flush,
     ff_stroke_free, ff_stroke_geometry, ff_stroke_last_push_ns, ff_stroke_push,

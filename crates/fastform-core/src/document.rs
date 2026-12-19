@@ -45,6 +45,32 @@ pub struct StrokeCommit<'a> {
     pub bounds: Rect,
 }
 
+/// How many generations the dirty journal keeps.
+pub(crate) const DIRTY_JOURNAL_LIMIT: usize = 64;
+
+/// Above this many changed ids a dirty report asks for a full rebuild.
+pub(crate) const DIRTY_REBUILD_THRESHOLD: usize = 1024;
+
+/// One generation's dirty record (`design/48 §1.8`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DirtyEntry {
+    /// The generation the change set produced.
+    pub(crate) generation: u64,
+    /// True when a structural operation forces a full scene rebuild.
+    pub(crate) full_rebuild: bool,
+    /// The changed object ids, sorted and deduplicated.
+    pub(crate) changed: Vec<ObjId>,
+}
+
+/// The answer of [`Document::dirty_since`] (`design/48 §1.8`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirtyReport {
+    /// The ids changed since the requested generation, sorted.
+    pub changed: Vec<ObjId>,
+    /// True when the host must rebuild the whole frame instead of ranges.
+    pub full_rebuild: bool,
+}
+
 /// The single owner of the document state.
 #[derive(Debug)]
 pub struct Document {
@@ -63,6 +89,7 @@ pub struct Document {
     pub(crate) resources: Vec<ResourceMeta>,
     pub(crate) resource_bytes: BTreeMap<ResourceId, Vec<u8>>,
     pub(crate) unknown: Unknown,
+    pub(crate) dirty_journal: Vec<DirtyEntry>,
     pub(crate) poisoned: bool,
 }
 
@@ -105,6 +132,7 @@ impl Document {
             resources: Vec::new(),
             resource_bytes: BTreeMap::new(),
             unknown: Vec::new(),
+            dirty_journal: Vec::new(),
             poisoned: false,
         })
     }
@@ -243,6 +271,7 @@ impl Document {
             resources,
             resource_bytes,
             unknown,
+            dirty_journal: Vec::new(),
             poisoned: false,
         }
     }
@@ -409,6 +438,98 @@ impl Document {
             .and_then(|id| self.objects.get(id))
             .map(|record| &record.pos);
         OrderKey::append_after(last).map_err(|_| ApplyError::LimitExceeded { limit: "order_key" })
+    }
+
+    /// Returns the metadata of one stored resource, if present.
+    ///
+    /// The metadata is `id/media_type/size`; the core never decodes the
+    /// bytes, so no dimensions appear here (`design/48 §1.9`).
+    #[must_use]
+    pub fn resource_meta(&self, id: ResourceId) -> Option<&ResourceMeta> {
+        self.resources.iter().find(|meta| meta.id == id)
+    }
+
+    /// Records the dirty set of one committed generation.
+    ///
+    /// Structural operations (`Add`, `Remove`, `Move`) force a full rebuild;
+    /// `Modify` and `Ext` only change the object itself. The journal keeps
+    /// the newest [`DIRTY_JOURNAL_LIMIT`] generations so a host that missed
+    /// more falls back to a full rebuild instead of guessing.
+    pub(crate) fn record_dirty_for_ops(&mut self, generation: u64, ops: &[Op]) {
+        let mut changed = BTreeSet::new();
+        let mut full_rebuild = false;
+        for op in ops {
+            match op {
+                Op::Add { object } => {
+                    changed.insert(object.id);
+                    full_rebuild = true;
+                }
+                Op::Remove { id } | Op::Move { id, .. } => {
+                    changed.insert(*id);
+                    full_rebuild = true;
+                }
+                Op::Modify { id, .. } | Op::Ext { id, .. } => {
+                    changed.insert(*id);
+                }
+            }
+        }
+        self.dirty_journal.push(DirtyEntry {
+            generation,
+            full_rebuild,
+            changed: changed.into_iter().collect(),
+        });
+        while self.dirty_journal.len() > DIRTY_JOURNAL_LIMIT {
+            self.dirty_journal.remove(0);
+        }
+    }
+
+    /// Returns the ids changed since `since_generation` and whether the host
+    /// must rebuild the whole frame (`design/48 §1.8`).
+    ///
+    /// `since_generation == generation` is an empty report. A generation in
+    /// the future, a journal hole (after reopen or truncation), a structural
+    /// generation or too many changed ids sets `full_rebuild`.
+    #[must_use]
+    pub fn dirty_since(&self, since_generation: u64) -> DirtyReport {
+        let current = self.header.generation;
+        if since_generation == current {
+            return DirtyReport {
+                changed: Vec::new(),
+                full_rebuild: false,
+            };
+        }
+        if since_generation > current {
+            return DirtyReport {
+                changed: Vec::new(),
+                full_rebuild: true,
+            };
+        }
+        let mut changed = BTreeSet::new();
+        let mut full_rebuild = false;
+        let mut expected = since_generation.saturating_add(1);
+        let mut covered = since_generation;
+        for entry in &self.dirty_journal {
+            if entry.generation <= since_generation {
+                continue;
+            }
+            if entry.generation != expected {
+                break;
+            }
+            full_rebuild |= entry.full_rebuild;
+            changed.extend(entry.changed.iter().copied());
+            covered = entry.generation;
+            expected = entry.generation.saturating_add(1);
+        }
+        if covered != current {
+            full_rebuild = true;
+        }
+        if changed.len() > DIRTY_REBUILD_THRESHOLD {
+            full_rebuild = true;
+        }
+        DirtyReport {
+            changed: changed.into_iter().collect(),
+            full_rebuild,
+        }
     }
 
     /// Appends the objects whose world AABB intersects `rect`, sorted by id.

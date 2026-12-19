@@ -160,6 +160,7 @@ impl Document {
         let op_count =
             u64::try_from(cs.ops.len()).map_err(|_| ApplyError::LimitExceeded { limit: "ops" })?;
         self.header.generation = self.header.generation.saturating_add(1);
+        self.record_dirty_for_ops(self.header.generation, &cs.ops);
         self.lamport = self.lamport.max(cs.lamport);
         self.header.lamport = self.lamport;
         self.header.frontier = alloc::vec![ChangeRef {

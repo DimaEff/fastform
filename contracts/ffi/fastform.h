@@ -394,6 +394,27 @@ typedef struct FfReplica {
     uint64_t next_op;
 } FfReplica;
 
+// Metadata of one stored resource (`design/48 §1.9`, `design/49 §6`),
+// 120 bytes.
+//
+// `media_type` and `size` come from the core; `width` and `height` are zero
+// because the core does not decode images. The host fills them in its own
+// copy after `ImageIO` decoding.
+typedef struct FfResourceMeta {
+    // The content address of the resource.
+    uint8_t id[32];
+    // The UTF-8 media type; `media_type_len` is authoritative.
+    uint8_t media_type[64];
+    // The valid byte length of `media_type`.
+    uint32_t media_type_len;
+    // The byte length of the resource.
+    uint64_t size;
+    // Image width; always `0` from the core.
+    uint32_t width;
+    // Image height; always `0` from the core.
+    uint32_t height;
+} FfResourceMeta;
+
 // A rendered vertex: 24 bytes, with opacity inside the color's alpha byte.
 typedef struct FfVertex {
     // Position in document space.
@@ -439,6 +460,84 @@ typedef struct FfGeometryView {
     // The axis-aligned bounds as `[x, y, w, h]`.
     float bounds_xywh[4];
 } FfGeometryView;
+
+// One per-object item of a v2 scene (`design/48 §1.8`, `design/49 §6`), 64
+// bytes.
+typedef struct FfSceneItem {
+    // The object the item belongs to.
+    struct FfObjId object_id;
+    // `0 drawn | 1 skipped_missing_brush | 2 placeholder | 3 unavailable`.
+    uint32_t kind;
+    // The shader pipeline discriminator; `0` is `Solid`.
+    uint32_t pipeline;
+    // Index into the view's textures, or `UINT32_MAX` when untextured.
+    uint32_t texture_index;
+    // The item's draw order within the frame.
+    uint32_t z;
+    // The first vertex of the item's mesh in the frame.
+    uint32_t vertex_start;
+    // The number of vertices the item contributed.
+    uint32_t vertex_count;
+    // The first index of the item's mesh in the frame.
+    uint32_t index_start;
+    // The number of indices the item contributed.
+    uint32_t index_count;
+    // The item's world-space bounds as `[x, y, w, h]`.
+    float bounds_world[4];
+} FfSceneItem;
+
+// One texture reference of a v2 scene (`design/48 §1.8`, `design/49 §6`),
+// 108 bytes.
+//
+// `width` and `height` are zero from the core: the core never decodes image
+// bytes; the host fills them in its own copy after `ImageIO` decoding.
+typedef struct FfResourceRef {
+    // The content address of the resource.
+    uint8_t id[32];
+    // The UTF-8 media type; `media_type_len` is authoritative.
+    uint8_t media_type[64];
+    // The valid byte length of `media_type`.
+    uint32_t media_type_len;
+    // Image width; always `0` from the core.
+    uint32_t width;
+    // Image height; always `0` from the core.
+    uint32_t height;
+} FfResourceRef;
+
+// A borrowed v2 scene view (`design/48 §1.8`, `design/49 §6`), 112 bytes.
+//
+// Every pointer borrows memory owned by the document handle. The view is
+// valid until the next mutation of that handle or the next
+// `ff_scene_build_v2`/`ff_scene_build_selection`; the caller copies what it
+// needs and never frees the arrays.
+typedef struct FfSceneView {
+    // The vertex array.
+    const struct FfVertex *vertices;
+    // The number of vertices.
+    size_t vertex_count;
+    // The index array.
+    const uint32_t *indices;
+    // The number of indices.
+    size_t index_count;
+    // The draw batches.
+    const struct FfDrawBatch *batches;
+    // The number of draw batches.
+    size_t batch_count;
+    // The per-object items.
+    const struct FfSceneItem *items;
+    // The number of per-object items.
+    size_t item_count;
+    // The texture references.
+    const struct FfResourceRef *textures;
+    // The number of texture references.
+    size_t texture_count;
+    // The axis-aligned bounds as `[x, y, w, h]`.
+    float bounds_xywh[4];
+    // The document generation the frame was built for.
+    uint64_t generation;
+    // `1` when the host must upload all items, else `0`.
+    uint32_t full_rebuild;
+} FfSceneView;
 
 // One pen sample in its raw, pre-geometry form.
 //
@@ -1068,6 +1167,37 @@ FfStatus ff_doc_replica(const struct FfDoc *doc, struct FfReplica *out);
 // bytes, and `out` must be a valid writable pointer.
 FfStatus ff_doc_clone(const struct FfDoc *doc, const uint8_t *new_document_id, struct FfDoc **out);
 
+// Writes the metadata of the resource `id` into `out`.
+//
+// A missing resource returns [`ErrorCode::NotFound`] and leaves `out`
+// unchanged.
+//
+// # Safety
+//
+// `doc` must be a live handle, `id` must point to 32 readable bytes, and
+// `out` must be writable.
+FfStatus ff_resource_meta(const struct FfDoc *doc, const uint8_t *id, struct FfResourceMeta *out);
+
+// Reads one chunk of the resource `id` starting at `offset` into `buf`.
+//
+// One call returns at most 64 KiB; the required chunk is
+// `min(64 KiB, size - offset)` and is reported in `*written`. When `buf` is
+// null or `cap` is smaller than the required chunk, nothing is written and
+// [`ErrorCode::BufferFull`] is returned so the host can retry. A missing
+// resource or an `offset >= size` returns [`ErrorCode::NotFound`].
+//
+// # Safety
+//
+// `doc` must be a live handle, `id` must point to 32 readable bytes,
+// `buf` must be null or point to `cap` writable bytes, and `written` must be
+// writable.
+FfStatus ff_resource_read(const struct FfDoc *doc,
+                          const uint8_t *id,
+                          uint64_t offset,
+                          uint8_t *buf,
+                          size_t cap,
+                          size_t *written);
+
 // Builds or returns the cached frame for the viewport `view_xywh`.
 //
 // The frame is rebuilt only when the document generation or the viewport
@@ -1089,6 +1219,55 @@ FfStatus ff_scene_build(struct FfDoc *doc, const float *view_xywh, struct FfGeom
 //
 // `doc` must be a live handle or null.
 void ff_scene_invalidate(struct FfDoc *doc);
+
+// Builds or returns the cached v2 scene frame for the viewport `view_xywh`.
+//
+// The committed frame, its per-object items and its texture references are
+// rebuilt only when the document generation or the viewport changed since
+// the last call (or after [`ff_scene_invalidate`]). The returned view borrows
+// the document handle and is valid until the next mutation,
+// `ff_scene_build_v2` or [`ff_scene_build_selection`].
+//
+// # Safety
+//
+// `doc` must be a live handle, `view_xywh` must point to four readable
+// `float`s, and `out` must be writable.
+FfStatus ff_scene_build_v2(struct FfDoc *doc, const float *view_xywh, struct FfSceneView *out);
+
+// Writes the object ids changed since `since_generation` into `out`.
+//
+// `*full_rebuild` is `1` when the host must rebuild the whole frame (a
+// structural change, a journal gap or too many changed ids), else `0`.
+// `*count` receives the full changed count, including on `BufferFull`; when
+// `out` is null or `cap` is too small nothing is written.
+//
+// # Safety
+//
+// `doc` must be a live handle; `out` must be null or point to `cap`
+// writable ids; `count` and `full_rebuild` must be writable.
+FfStatus ff_scene_dirty(struct FfDoc *doc,
+                        uint64_t since_generation,
+                        struct FfObjId *out,
+                        size_t cap,
+                        size_t *count,
+                        uint32_t *full_rebuild);
+
+// Builds the selection sub-frame for `ids` with their current world
+// transforms (`design/48 §1.8`).
+//
+// Only selected live objects and the descendants of selected groups are
+// included; missing ids are skipped, never `NotFound`. The document is not
+// mutated: its generation and saved bytes stay identical. The returned view
+// is borrowed like [`ff_scene_build_v2`].
+//
+// # Safety
+//
+// `doc` must be a live handle; `ids` must point to `count` readable ids (or
+// be null when `count` is zero); `out` must be writable.
+FfStatus ff_scene_build_selection(struct FfDoc *doc,
+                                  const struct FfObjId *ids,
+                                  size_t count,
+                                  struct FfSceneView *out);
 
 // Starts one stroke.
 //
@@ -1273,3 +1452,7 @@ _Static_assert(sizeof(FfSelectionHandle) == 16, "FfSelectionHandle must be 16 by
 _Static_assert(sizeof(FfSelection) == 4280, "FfSelection must be 4280 bytes");
 _Static_assert(sizeof(FfBrushId) == 108, "FfBrushId must be 108 bytes");
 _Static_assert(sizeof(FfBrushInfo) == 144, "FfBrushInfo must be 144 bytes");
+_Static_assert(sizeof(FfSceneItem) == 64, "FfSceneItem must be 64 bytes");
+_Static_assert(sizeof(FfResourceRef) == 108, "FfResourceRef must be 108 bytes");
+_Static_assert(sizeof(FfSceneView) == 112, "FfSceneView must be 112 bytes");
+_Static_assert(sizeof(FfResourceMeta) == 120, "FfResourceMeta must be 120 bytes");

@@ -20,6 +20,7 @@ fastform-render = { version = "0.1.0", path = "../fastform-render" }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+blake3 = { version = "1.8", default-features = false }
 tempfile = { version = "3", default-features = false, features = ["getrandom"] }
 
 [lints]

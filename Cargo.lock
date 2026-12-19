@@ -398,6 +398,7 @@ dependencies = [
 name = "fastform-ffi"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "cbor2",
  "fastform-api",
  "fastform-compose",

@@ -350,6 +350,56 @@ int main(int argc, char **argv) {
         return fail("doc_query", status);
     }
 
+    /*
+     * Scene v2, dirty ranges and the selection sub-frame: one drawn item,
+     * a structural dirty report, a borrowed selection view, and a missing
+     * resource is NotFound rather than an error.
+     */
+    FfSceneView scene_v2;
+    memset(&scene_v2, 0, sizeof scene_v2);
+    status = ff_scene_build_v2(fresh, viewport, &scene_v2);
+    if (status != 0 || scene_v2.item_count != 1 || scene_v2.items[0].kind != 0 ||
+        scene_v2.items[0].texture_index != UINT32_MAX ||
+        scene_v2.items[0].vertex_count != active.vertex_count ||
+        scene_v2.full_rebuild != 1) {
+        return fail("scene_build_v2", status);
+    }
+    size_t dirty_count = 0;
+    uint32_t full_rebuild = 0;
+    status = ff_scene_dirty(fresh, 0, NULL, 0, &dirty_count, &full_rebuild);
+    if (status != FF_BUFFER_FULL || dirty_count == 0 || full_rebuild != 1) {
+        return fail("scene_dirty(size query)", status);
+    }
+    FfObjId dirty_ids[2];
+    dirty_count = 0;
+    full_rebuild = 0;
+    status = ff_scene_dirty(fresh, 0, dirty_ids, 2, &dirty_count, &full_rebuild);
+    if (status != 0 || dirty_count == 0 || dirty_count > 2 || full_rebuild != 1 ||
+        dirty_ids[dirty_count - 1].actor != 1 || dirty_ids[dirty_count - 1].counter < 2) {
+        return fail("scene_dirty", status);
+    }
+    FfSceneView selection;
+    memset(&selection, 0, sizeof selection);
+    status = ff_scene_build_selection(fresh, ids, 1, &selection);
+    if (status != 0 || selection.item_count != 1 || selection.vertex_count != active.vertex_count ||
+        selection.items[0].object_id.actor != 1 || selection.items[0].object_id.counter < 2) {
+        return fail("scene_build_selection", status);
+    }
+    const uint8_t missing_resource[32] = {0};
+    FfResourceMeta resource_meta;
+    memset(&resource_meta, 0, sizeof resource_meta);
+    status = ff_resource_meta(fresh, missing_resource, &resource_meta);
+    if (status != FF_NOT_FOUND) {
+        return fail("resource_meta(missing)", status);
+    }
+    uint8_t resource_bytes[8];
+    size_t resource_written = 0;
+    status = ff_resource_read(fresh, missing_resource, 0, resource_bytes,
+                              sizeof resource_bytes, &resource_written);
+    if (status != FF_NOT_FOUND || resource_written != 0) {
+        return fail("resource_read(missing)", status);
+    }
+
     status = ff_doc_undo(fresh);
     if (status != 0 || ff_doc_object_count(fresh) != 0) {
         return fail("doc_undo(stroke)", status);

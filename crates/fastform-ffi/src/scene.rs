@@ -7,21 +7,25 @@
 //! caller must not free it and must treat it as valid only until the next
 //! mutation or `ff_scene_build`.
 
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::slice;
 
 use fastform_api::{
-    BrushParams, CommonBrushParams, DocView, ErrorCode, GeometryBuf, Mat2x3, ObjId, Payload,
-    PluginIdRef, Rect, StrokePayload, Vec2, Vertex,
+    ActorId, BrushParams, CommonBrushParams, DocView, ErrorCode, GeometryBuf, Mat2x3, ObjId,
+    ObjectRecord, Payload, PluginIdRef, Rect, ResourceId, StrokePayload, Vec2, Vertex,
 };
 use fastform_compose::brush_engine;
+use fastform_core::Document;
 use fastform_render::{
-    FRAME_BATCHES, FRAME_INDICES, FRAME_VERTICES, Frame, Mesh, MeshBuilder, MeshCache, MeshKey,
-    MeshSource, StyleKey,
+    FRAME_BATCHES, FRAME_INDICES, FRAME_ITEMS, FRAME_VERTICES, Frame, ItemInfo, ItemKind,
+    ItemSource, Mesh, MeshBuilder, MeshCache, MeshKey, MeshSource, SceneFrame, StyleKey,
+    build_scene,
 };
 
 use crate::stroke::{MAX_INDICES, MAX_VERTICES};
-use crate::{DocHandle, FfDoc, FfStatus, with_doc};
+use crate::{DocHandle, FfDoc, FfObjId, FfStatus, with_doc};
 
 /// One contiguous draw call in the C ABI (`design/46 §7.3`).
 #[repr(C)]
@@ -61,7 +65,131 @@ pub struct FfGeometryView {
     pub bounds_xywh: [f32; 4],
 }
 
-/// The per-document cache behind `ff_scene_build`.
+/// One per-object item of a v2 scene (`design/48 §1.8`, `design/49 §6`), 64
+/// bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FfSceneItem {
+    /// The object the item belongs to.
+    pub object_id: FfObjId,
+    /// `0 drawn | 1 skipped_missing_brush | 2 placeholder | 3 unavailable`.
+    pub kind: u32,
+    /// The shader pipeline discriminator; `0` is `Solid`.
+    pub pipeline: u32,
+    /// Index into the view's textures, or `UINT32_MAX` when untextured.
+    pub texture_index: u32,
+    /// The item's draw order within the frame.
+    pub z: u32,
+    /// The first vertex of the item's mesh in the frame.
+    pub vertex_start: u32,
+    /// The number of vertices the item contributed.
+    pub vertex_count: u32,
+    /// The first index of the item's mesh in the frame.
+    pub index_start: u32,
+    /// The number of indices the item contributed.
+    pub index_count: u32,
+    /// The item's world-space bounds as `[x, y, w, h]`.
+    pub bounds_world: [f32; 4],
+}
+
+/// One texture reference of a v2 scene (`design/48 §1.8`, `design/49 §6`),
+/// 108 bytes.
+///
+/// `width` and `height` are zero from the core: the core never decodes image
+/// bytes; the host fills them in its own copy after `ImageIO` decoding.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FfResourceRef {
+    /// The content address of the resource.
+    pub id: [u8; 32],
+    /// The UTF-8 media type; `media_type_len` is authoritative.
+    pub media_type: [u8; 64],
+    /// The valid byte length of `media_type`.
+    pub media_type_len: u32,
+    /// Image width; always `0` from the core.
+    pub width: u32,
+    /// Image height; always `0` from the core.
+    pub height: u32,
+}
+
+/// A borrowed v2 scene view (`design/48 §1.8`, `design/49 §6`), 112 bytes.
+///
+/// Every pointer borrows memory owned by the document handle. The view is
+/// valid until the next mutation of that handle or the next
+/// `ff_scene_build_v2`/`ff_scene_build_selection`; the caller copies what it
+/// needs and never frees the arrays.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FfSceneView {
+    /// The vertex array.
+    pub vertices: *const Vertex,
+    /// The number of vertices.
+    pub vertex_count: usize,
+    /// The index array.
+    pub indices: *const u32,
+    /// The number of indices.
+    pub index_count: usize,
+    /// The draw batches.
+    pub batches: *const FfDrawBatch,
+    /// The number of draw batches.
+    pub batch_count: usize,
+    /// The per-object items.
+    pub items: *const FfSceneItem,
+    /// The number of per-object items.
+    pub item_count: usize,
+    /// The texture references.
+    pub textures: *const FfResourceRef,
+    /// The number of texture references.
+    pub texture_count: usize,
+    /// The axis-aligned bounds as `[x, y, w, h]`.
+    pub bounds_xywh: [f32; 4],
+    /// The document generation the frame was built for.
+    pub generation: u64,
+    /// `1` when the host must upload all items, else `0`.
+    pub full_rebuild: u32,
+}
+
+/// One converted item frame plus its scratch metadata.
+struct ItemFrame {
+    /// The geometry, items and textures from [`build_scene`].
+    scene: SceneFrame,
+    /// The C-ABI batches of the current frame.
+    batches: Vec<FfDrawBatch>,
+    /// The C-ABI items of the current frame.
+    items: Vec<FfSceneItem>,
+    /// The C-ABI texture references of the current frame.
+    textures: Vec<FfResourceRef>,
+}
+
+impl ItemFrame {
+    /// Creates an empty frame with room for a default scene.
+    fn new() -> Self {
+        Self {
+            scene: SceneFrame::with_capacity(
+                FRAME_VERTICES,
+                FRAME_INDICES,
+                FRAME_BATCHES,
+                FRAME_ITEMS,
+                1_024,
+            ),
+            batches: Vec::with_capacity(FRAME_BATCHES),
+            items: Vec::with_capacity(FRAME_ITEMS),
+            textures: Vec::with_capacity(1_024),
+        }
+    }
+}
+
+/// The committed v2 frame cache.
+struct CommittedV2 {
+    /// The cached frame and its converted arrays.
+    output: ItemFrame,
+    /// The generation the frame was built for, or `None` after invalidation.
+    generation: Option<u64>,
+    /// The viewport the frame was built for, as raw bits.
+    view: [u32; 4],
+}
+
+/// The per-document cache behind `ff_scene_build` and `ff_scene_build_v2`.
 pub(crate) struct SceneCache {
     /// The reused frame the view borrows.
     frame: Frame,
@@ -73,6 +201,10 @@ pub(crate) struct SceneCache {
     generation: Option<u64>,
     /// The viewport the frame was built for, as raw bits.
     view: [u32; 4],
+    /// The committed v2 frame cache.
+    committed: CommittedV2,
+    /// The selection sub-frame cache.
+    selection: ItemFrame,
 }
 
 impl SceneCache {
@@ -84,6 +216,12 @@ impl SceneCache {
             batches: Vec::with_capacity(FRAME_BATCHES),
             generation: None,
             view: [0; 4],
+            committed: CommittedV2 {
+                output: ItemFrame::new(),
+                generation: None,
+                view: [0; 4],
+            },
+            selection: ItemFrame::new(),
         }
     }
 }
@@ -182,6 +320,7 @@ pub unsafe extern "C" fn ff_scene_build(
             batches,
             generation: cached_generation,
             view: cached_view,
+            ..
         } = scene;
         fastform_render::build(frame, &*document, &SceneMeshes(&*cache), &visible)
             .map_err(|_| ErrorCode::BufferFull)?;
@@ -217,7 +356,494 @@ pub unsafe extern "C" fn ff_scene_invalidate(doc: *mut FfDoc) {
             return;
         };
         handle.scene.generation = None;
+        handle.scene.committed.generation = None;
     }));
+}
+
+/// Builds or returns the cached v2 scene frame for the viewport `view_xywh`.
+///
+/// The committed frame, its per-object items and its texture references are
+/// rebuilt only when the document generation or the viewport changed since
+/// the last call (or after [`ff_scene_invalidate`]). The returned view borrows
+/// the document handle and is valid until the next mutation,
+/// `ff_scene_build_v2` or [`ff_scene_build_selection`].
+///
+/// # Safety
+///
+/// `doc` must be a live handle, `view_xywh` must point to four readable
+/// `float`s, and `out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_scene_build_v2(
+    doc: *mut FfDoc,
+    view_xywh: *const f32,
+    out: *mut FfSceneView,
+) -> FfStatus {
+    with_doc(doc, true, |handle| {
+        if view_xywh.is_null() || out.is_null() {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        // SAFETY: the caller guarantees four readable floats.
+        let values = unsafe { slice::from_raw_parts(view_xywh, 4) };
+        let view = Rect::new(values[0], values[1], values[2], values[3]);
+        if !view.x.is_finite()
+            || !view.y.is_finite()
+            || !view.w.is_finite()
+            || !view.h.is_finite()
+            || view.w < 0.0
+            || view.h < 0.0
+        {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        let bits = [
+            view.x.to_bits(),
+            view.y.to_bits(),
+            view.w.to_bits(),
+            view.h.to_bits(),
+        ];
+
+        let DocHandle {
+            document, scene, ..
+        } = handle;
+        let generation = document.generation();
+        if scene.committed.generation == Some(generation) && scene.committed.view == bits {
+            let output = &scene.committed.output;
+            // SAFETY: `out` is writable by the contract above.
+            unsafe { write_scene(output, generation, 0, out) };
+            return Ok(());
+        }
+
+        let visible = document.query(view);
+        let full_rebuild = u32::from(!visible.is_empty());
+        let SceneCache {
+            cache, committed, ..
+        } = scene;
+        rebuild_item_frame(&mut committed.output, document, cache, &visible)?;
+        committed.generation = Some(generation);
+        committed.view = bits;
+
+        // SAFETY: `out` is writable by the contract above.
+        unsafe { write_scene(&committed.output, generation, full_rebuild, out) };
+        Ok(())
+    })
+}
+
+/// Writes the object ids changed since `since_generation` into `out`.
+///
+/// `*full_rebuild` is `1` when the host must rebuild the whole frame (a
+/// structural change, a journal gap or too many changed ids), else `0`.
+/// `*count` receives the full changed count, including on `BufferFull`; when
+/// `out` is null or `cap` is too small nothing is written.
+///
+/// # Safety
+///
+/// `doc` must be a live handle; `out` must be null or point to `cap`
+/// writable ids; `count` and `full_rebuild` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_scene_dirty(
+    doc: *mut FfDoc,
+    since_generation: u64,
+    out: *mut FfObjId,
+    cap: usize,
+    count: *mut usize,
+    full_rebuild: *mut u32,
+) -> FfStatus {
+    with_doc(doc, true, |handle| {
+        if count.is_null() || full_rebuild.is_null() {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        // SAFETY: both pointers are writable by the contract above.
+        unsafe {
+            *count = 0;
+            *full_rebuild = 0;
+        }
+        let report = handle.document.dirty_since(since_generation);
+        let needed = report.changed.len();
+        // SAFETY: both pointers are writable by the contract above.
+        unsafe {
+            *count = needed;
+            *full_rebuild = u32::from(report.full_rebuild);
+        }
+        if needed == 0 {
+            return Ok(());
+        }
+        if out.is_null() || cap < needed {
+            return Err(ErrorCode::BufferFull);
+        }
+        for (index, id) in report.changed.iter().enumerate() {
+            // SAFETY: `out` has `cap >= needed` writable slots and `index` is
+            // below that count.
+            unsafe { out.add(index).write(FfObjId::from(*id)) };
+        }
+        Ok(())
+    })
+}
+
+/// Builds the selection sub-frame for `ids` with their current world
+/// transforms (`design/48 §1.8`).
+///
+/// Only selected live objects and the descendants of selected groups are
+/// included; missing ids are skipped, never `NotFound`. The document is not
+/// mutated: its generation and saved bytes stay identical. The returned view
+/// is borrowed like [`ff_scene_build_v2`].
+///
+/// # Safety
+///
+/// `doc` must be a live handle; `ids` must point to `count` readable ids (or
+/// be null when `count` is zero); `out` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_scene_build_selection(
+    doc: *mut FfDoc,
+    ids: *const FfObjId,
+    count: usize,
+    out: *mut FfSceneView,
+) -> FfStatus {
+    with_doc(doc, true, |handle| {
+        if out.is_null() || (count > 0 && ids.is_null()) {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        let mut selected = BTreeSet::new();
+        if count > 0 {
+            // SAFETY: the caller guarantees `count` readable ids.
+            let input = unsafe { slice::from_raw_parts(ids, count) };
+            for &raw in input {
+                if let Some(id) = object_id(raw) {
+                    selected.insert(id);
+                }
+            }
+        }
+        let DocHandle {
+            document, scene, ..
+        } = handle;
+        let generation = document.generation();
+        let visible = selected_visible(document, &selected);
+        let full_rebuild = u32::from(!visible.is_empty());
+        let SceneCache {
+            cache, selection, ..
+        } = scene;
+        rebuild_item_frame(selection, document, cache, &visible)?;
+        // SAFETY: `out` is writable by the contract above.
+        unsafe { write_scene(&*selection, generation, full_rebuild, out) };
+        Ok(())
+    })
+}
+
+/// Presentation class of one object for the v2 assembler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ItemClass {
+    /// The item is drawn; the payload may carry a texture resource.
+    Drawn,
+    /// A stroke whose brush is not registered.
+    SkippedMissingBrush,
+    /// The host draws a generic placeholder.
+    Placeholder,
+    /// The payload is unavailable.
+    Unavailable,
+    /// A group has no item of its own.
+    Group,
+}
+
+/// Classifies one record against the installed brushes and stored resources.
+fn classify(document: &Document, record: &ObjectRecord) -> ItemClass {
+    match &record.payload {
+        Payload::Stroke(stroke) => {
+            if brush_engine(PluginIdRef(stroke.brush.id.as_str())).is_some() {
+                ItemClass::Drawn
+            } else {
+                ItemClass::SkippedMissingBrush
+            }
+        }
+        Payload::Image(image) => {
+            if document.resource_meta(image.resource).is_some() {
+                ItemClass::Drawn
+            } else {
+                ItemClass::Placeholder
+            }
+        }
+        Payload::Embedded(embedded) => {
+            let has_poster = embedded
+                .poster
+                .is_some_and(|poster| document.resource_meta(poster).is_some());
+            let has_resource = document.resource_meta(embedded.resource).is_some();
+            if has_poster || has_resource {
+                ItemClass::Drawn
+            } else {
+                ItemClass::Placeholder
+            }
+        }
+        Payload::Plugin(_) => ItemClass::Placeholder,
+        Payload::Unavailable(_) => ItemClass::Unavailable,
+        Payload::Group(_) => ItemClass::Group,
+    }
+}
+
+/// Returns the texture resource a drawn payload references, if any.
+///
+/// An embedded object prefers its persisted poster; without one it falls back
+/// to its main resource.
+fn item_texture(document: &Document, payload: &Payload) -> Option<ResourceId> {
+    match payload {
+        Payload::Image(image) if document.resource_meta(image.resource).is_some() => {
+            Some(image.resource)
+        }
+        Payload::Embedded(embedded) => {
+            if let Some(poster) = embedded.poster
+                && document.resource_meta(poster).is_some()
+            {
+                Some(poster)
+            } else if document.resource_meta(embedded.resource).is_some() {
+                Some(embedded.resource)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The source of item descriptions for [`build_scene`].
+struct SceneItems<'a> {
+    /// The document being assembled.
+    document: &'a Document,
+}
+
+impl ItemSource for SceneItems<'_> {
+    fn item(&self, id: ObjId) -> Option<ItemInfo> {
+        let record = self.document.object(id)?;
+        let kind = match classify(self.document, record) {
+            ItemClass::Group => return None,
+            ItemClass::Drawn => ItemKind::Drawn,
+            ItemClass::SkippedMissingBrush => ItemKind::SkippedMissingBrush,
+            ItemClass::Placeholder => ItemKind::Placeholder,
+            ItemClass::Unavailable => ItemKind::Unavailable,
+        };
+        let texture = if kind == ItemKind::Drawn {
+            item_texture(self.document, &record.payload)
+        } else {
+            None
+        };
+        let transform = world_transform(self.document, id);
+        let bounds_world = transform_rect(transform, record.bounds);
+        Some(ItemInfo {
+            kind,
+            texture,
+            bounds_world,
+        })
+    }
+}
+
+/// Builds the meshes a v2 frame needs and fills `output`.
+fn rebuild_item_frame(
+    output: &mut ItemFrame,
+    document: &Document,
+    cache: &mut MeshCache,
+    visible: &[ObjId],
+) -> Result<(), ErrorCode> {
+    let mut vertices = vec![EMPTY_VERTEX; MAX_VERTICES];
+    let mut indices = vec![0_u32; MAX_INDICES];
+    for id in visible {
+        let Some(record) = document.object(*id) else {
+            continue;
+        };
+        if classify(document, record) != ItemClass::Drawn {
+            continue;
+        }
+        let Payload::Stroke(stroke) = &record.payload else {
+            continue;
+        };
+        let transform = world_transform(document, *id);
+        let key = mesh_key(transform, stroke);
+        let _ = cache.get_or_build(*id, key, |builder| {
+            build_stroke_mesh(stroke, transform, builder, &mut vertices, &mut indices);
+        });
+    }
+
+    let source = SceneItems { document };
+    let meshes = SceneMeshes(cache);
+    build_scene(&mut output.scene, document, &meshes, &source, visible)
+        .map_err(|_| ErrorCode::BufferFull)?;
+
+    let ItemFrame {
+        scene,
+        batches,
+        items,
+        textures,
+        ..
+    } = output;
+    batches.clear();
+    batches.extend(scene.frame.batches.iter().map(|batch| FfDrawBatch {
+        index_start: batch.index_start,
+        index_count: batch.index_count,
+        z: batch.z,
+        pipeline: pipeline_code(batch.pipeline),
+    }));
+    items.clear();
+    items.extend(scene.items.iter().map(|item| FfSceneItem {
+        object_id: FfObjId::from(item.object_id),
+        kind: item_kind_code(item.kind),
+        pipeline: pipeline_code(item.pipeline),
+        texture_index: item.texture_index.unwrap_or(u32::MAX),
+        z: item.z,
+        vertex_start: item.vertex_start,
+        vertex_count: item.vertex_count,
+        index_start: item.index_start,
+        index_count: item.index_count,
+        bounds_world: [
+            item.bounds_world.x,
+            item.bounds_world.y,
+            item.bounds_world.w,
+            item.bounds_world.h,
+        ],
+    }));
+    textures.clear();
+    for resource in &scene.textures {
+        let mut texture = FfResourceRef {
+            id: *resource.as_bytes(),
+            media_type: [0; 64],
+            media_type_len: 0,
+            width: 0,
+            height: 0,
+        };
+        if let Some(meta) = document.resource_meta(*resource) {
+            copy_fixed_string(
+                meta.media_type.as_str(),
+                &mut texture.media_type,
+                &mut texture.media_type_len,
+            );
+        }
+        textures.push(texture);
+    }
+    Ok(())
+}
+
+/// Writes the v2 arrays of `output` into the caller's view, using null
+/// pointers for empty arrays.
+///
+/// # Safety
+///
+/// `out` must be a valid writable pointer.
+unsafe fn write_scene(
+    output: &ItemFrame,
+    generation: u64,
+    full_rebuild: u32,
+    out: *mut FfSceneView,
+) {
+    let frame = &output.scene.frame;
+    let view = FfSceneView {
+        vertices: slice_pointer(&frame.vertices),
+        vertex_count: frame.vertices.len(),
+        indices: slice_pointer(&frame.indices),
+        index_count: frame.indices.len(),
+        batches: slice_pointer(&output.batches),
+        batch_count: output.batches.len(),
+        items: slice_pointer(&output.items),
+        item_count: output.items.len(),
+        textures: slice_pointer(&output.textures),
+        texture_count: output.textures.len(),
+        bounds_xywh: [
+            frame.bounds.x,
+            frame.bounds.y,
+            frame.bounds.w,
+            frame.bounds.h,
+        ],
+        generation,
+        full_rebuild,
+    };
+    // SAFETY: the caller guarantees `out` is writable.
+    unsafe { ptr::write(out, view) };
+}
+
+/// Returns `slice`'s pointer, or null when it is empty.
+fn slice_pointer<T>(values: &[T]) -> *const T {
+    if values.is_empty() {
+        ptr::null()
+    } else {
+        values.as_ptr()
+    }
+}
+
+/// Maps a render item kind onto its C discriminator.
+fn item_kind_code(kind: ItemKind) -> u32 {
+    match kind {
+        ItemKind::Drawn => 0,
+        ItemKind::SkippedMissingBrush => 1,
+        ItemKind::Placeholder => 2,
+        ItemKind::Unavailable => 3,
+    }
+}
+
+/// Copies at most `buffer.len()` bytes of `source` on a UTF-8 boundary.
+///
+/// The buffer is expected to be zeroed by the caller so trailing bytes stay
+/// zero.
+pub(crate) fn copy_fixed_string(source: &str, buffer: &mut [u8], length: &mut u32) {
+    let mut end = source.len().min(buffer.len());
+    while end > 0 && !source.is_char_boundary(end) {
+        end -= 1;
+    }
+    buffer[..end].copy_from_slice(&source.as_bytes()[..end]);
+    *length = u32::try_from(end).unwrap_or(u32::MAX);
+}
+
+/// Converts a C object id; `None` covers non-canonical sentinel forms.
+fn object_id(value: FfObjId) -> Option<ObjId> {
+    if value.actor == 0 {
+        match value.counter {
+            0 => Some(ObjId::ROOT),
+            1 => Some(ObjId::NONE),
+            _ => None,
+        }
+    } else {
+        let actor = ActorId::new(value.actor)?;
+        ObjId::new(actor, value.counter)
+    }
+}
+
+/// Returns the sorted ids of selected live objects and the descendants of
+/// selected groups.
+fn selected_visible(document: &Document, selected: &BTreeSet<ObjId>) -> Vec<ObjId> {
+    fn walk(
+        document: &dyn DocView,
+        id: ObjId,
+        inherited: bool,
+        selected: &BTreeSet<ObjId>,
+        out: &mut Vec<ObjId>,
+    ) {
+        let active = inherited || selected.contains(&id);
+        if id != document.root() && active && document.object(id).is_some() {
+            out.push(id);
+        }
+        for &child in document.children(id) {
+            walk(document, child, active, selected, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(document, document.root(), false, selected, &mut out);
+    out.sort_unstable();
+    out
+}
+
+/// Maps a parent-space rectangle through `matrix` into its world-space AABB.
+fn transform_rect(matrix: Mat2x3, rect: Rect) -> Rect {
+    let corners = [
+        Vec2::new(rect.x, rect.y),
+        Vec2::new(rect.x + rect.w, rect.y),
+        Vec2::new(rect.x, rect.y + rect.h),
+        Vec2::new(rect.x + rect.w, rect.y + rect.h),
+    ];
+    let mut aabb = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for corner in corners {
+        let point = matrix.transform_point(corner);
+        aabb[0] = aabb[0].min(point.x);
+        aabb[1] = aabb[1].min(point.y);
+        aabb[2] = aabb[2].max(point.x);
+        aabb[3] = aabb[3].max(point.y);
+    }
+    Rect::new(aabb[0], aabb[1], aabb[2] - aabb[0], aabb[3] - aabb[1])
 }
 
 /// Writes `vertices`, `indices` and `batches` into the caller's view.

@@ -308,7 +308,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-ffi/src/lib.rs"
-sha256 = "6894a0980d75d2a4a4c701e4eafc764688ac403c344158d304d2d4cd6f3b507a"
+sha256 = "75a7696dc3dcf857560cef7b00b7703619cc598593d0d236143d3a06f60cce3b"
 kind = "unit"
 invariant = "lib"
 red_commit = ""
@@ -326,7 +326,7 @@ reason = "greenfield: M2 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/src/scene.rs"
-sha256 = "e04928ac43160718127a6856df9a8d5b475a8ab84c31776049cf0341cda63571"
+sha256 = "2eed62b3aa214a5a20d8580764d5a11ae3804e4cdd33b6f780b8c67c074b2d23"
 kind = "unit"
 invariant = "scene"
 red_commit = ""
@@ -388,6 +388,15 @@ red_status = "not-applicable"
 reason = "greenfield: M4 replica ABI (Task 3)"
 
 [[test]]
+path = "crates/fastform-ffi/tests/ffi_resource.rs"
+sha256 = "6830ed97a4bbeee6193e029c3f4c19876eb87c8ba78be59b2bc44646b809988c"
+kind = "integration"
+invariant = "ffi_resource"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 resource read ABI (Task 6)"
+
+[[test]]
 path = "crates/fastform-ffi/tests/ffi_scene.rs"
 sha256 = "0295586572b4259b39565ea67e2465cfa4b4f490dd57b07cedabe50065099503"
 kind = "integration"
@@ -395,6 +404,15 @@ invariant = "ffi_scene"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_scene_v2.rs"
+sha256 = "93a8e667a4260a16366c1380b2d0abbaafee40294e2f48cb418c4bd69d6fdd1e"
+kind = "integration"
+invariant = "ffi_scene_v2"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 scene v2 ABI (Task 6)"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_smoke.rs"

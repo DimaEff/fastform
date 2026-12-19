@@ -23,6 +23,7 @@ mod scene;
 pub use cache::{CacheEntry, MeshCache, MeshKey, StyleKey};
 pub use mesh::{Mesh, MeshBuilder, MeshFull};
 pub use scene::{
-    DrawBatch, FRAME_BATCHES, FRAME_INDICES, FRAME_VERTICES, Frame, FrameFull, MeshSource,
-    PipelineKind, build,
+    DrawBatch, FRAME_BATCHES, FRAME_INDICES, FRAME_ITEMS, FRAME_VERTICES, Frame, FrameFull,
+    ItemInfo, ItemKind, ItemSource, MeshSource, PipelineKind, SceneFrame, SceneItem, build,
+    build_scene,
 };
