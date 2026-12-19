@@ -9,6 +9,8 @@ struct UiState: Equatable, Sendable {
     var saveState: SaveState
     var history: HistoryState
     var presence: PresenceView
+    /// Summary of the selected stroke for the read-only inspector section.
+    var stroke: StrokeSummary?
 
     init(
         generation: UInt64 = 0,
@@ -17,7 +19,8 @@ struct UiState: Equatable, Sendable {
         camera: CameraState = CameraState(),
         saveState: SaveState = .clean,
         history: HistoryState = .empty,
-        presence: PresenceView = .empty
+        presence: PresenceView = .empty,
+        stroke: StrokeSummary? = nil
     ) {
         self.generation = generation
         self.tool = tool
@@ -26,6 +29,7 @@ struct UiState: Equatable, Sendable {
         self.saveState = saveState
         self.history = history
         self.presence = presence
+        self.stroke = stroke
     }
 
     var canUndo: Bool { history.canUndo }

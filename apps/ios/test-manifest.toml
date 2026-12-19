@@ -509,3 +509,87 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/SceneSyncTests.swift"
 name = "testCanvasSurfaceBuilderIsCalledOnce"
 sha256 = "b3d2c106ee0082f166ceeacb232fb7fd18abe58ad433483e0713c72152e04b81"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PaletteTests.swift"
+name = "testPaletteHasFourToolsAtMinHitTarget"
+sha256 = "1592aa761a1be57e1d16591cebd2d81847d1abb741a4c120f12a943c0c16966c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PaletteTests.swift"
+name = "testActiveToolUsesAccentAndLabel"
+sha256 = "6e0f70747079adca31a4280650f25c9a24f35a182d5ca65682adda14d6753d68"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ToolOptionsTests.swift"
+name = "testToolOptionsPopoverIs320By220"
+sha256 = "7e0a632637866e8bddf24e24d1dbae9c94ab28446c61022c371695e6e1230208"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InspectorTests.swift"
+name = "testInspectorIs320RegularAndSheetCompact"
+sha256 = "4ff31ba43a46bf8ee156a97015b1592c82f826bc89eb957c41fc42e3e96f31d0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InspectorTests.swift"
+name = "testInspectorStrokeParametersAreReadOnly"
+sha256 = "b815f8e95e8523267aa72a0a108701bd8810575dce4798a9a522832c8721c9c5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testUnknownLeafKindRendersPlaceholder"
+sha256 = "35311eba867030974f728e2acc3644fa9ab3c6504c754142e85cc6fa436b47bf"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testPluginPanelNeverRendersUnderCanvas"
+sha256 = "52193a5ad898c03c13b906214a82c0d5d2e72469da9020905abdd979be4c13d1"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testPluginPanelOutsidePluginSlotIsRejected"
+sha256 = "8510da342022cee0a720d5890ec3ad0f423208389a627ae1d48b9a0b76413a54"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testCommandRegistryRejectsUnknownCommand"
+sha256 = "5de13b20dc9c213af178a68f7333abd53f1f4f4038d9a569f11cd69cb0791f7f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testPredicateRegistryRejectsExpressions"
+sha256 = "84dbe01129d4ce91cc4a7a3e6ef16c32d9ed8420b0dd009373a6f0cd3a801f29"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testDescriptorRendererIsPure"
+sha256 = "a4136b9340ac67adcc063b52fd2ca4662359a02bedc493f4bd787f2dd1cd0eaa"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testRenderedNodeUsesUiNodeId"
+sha256 = "edcba7acdd4b296c60200e772f037529442791369434f447d084aab2f5122623"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testIntrinsicSizesAndMinHitPerKind"
+sha256 = "b3d82c7def249105a4e32feb66c5205b4cd9d749b8963f43e60c8b68ced2c067"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testCanvasPreviewScopeIsSelectionOrViewportOnly"
+sha256 = "6b195aa70f002c60666247ed138935f33e68ad2ca315f70bbaa65b37886003aa"

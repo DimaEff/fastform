@@ -12,6 +12,6 @@ struct RootView: View {
     }
 
     var body: some View {
-        CanvasScreen()
+        CanvasScreen(locale: environment.locale)
     }
 }

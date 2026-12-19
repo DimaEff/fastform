@@ -1,12 +1,14 @@
 import Foundation
+import SwiftUI
 
-/// Minimal host-owned mounting seam for namespaced slot contributions
-/// (`design/48 §4.8`).
+/// Host-owned mounting seam for namespaced slot contributions and the
+/// `UiNode` composition root (`design/48 §3.5`, `§4.8`).
 ///
 /// It never creates chrome or a global decorator: contributions stay keyed by
 /// their host-issued `PluginInstanceId`, are validated against the plugin's
-/// namespace, and disappear on deactivate/unmount. Task 14 builds the actual
-/// renderer on top of this seam.
+/// namespace, and disappear on deactivate/unmount. `render(_:)` builds the
+/// pure `RenderNode` plan and wraps the tree in `SlotView` with the renderer
+/// environment.
 final class SlotHost {
     private struct Mounted {
         var pluginId: PluginId
@@ -51,5 +53,37 @@ final class SlotHost {
 
     func unmountAll() {
         mounted.removeAll()
+    }
+
+    // MARK: - UiNode composition
+
+    /// Collects the pure render plan for a root `UiNode`; invalid plugin panel
+    /// placements and out-of-scope previews become placeholders.
+    func compose(_ root: UiNode) -> RenderNode {
+        DescriptorRenderer.plan(root)
+    }
+
+    /// Renders one `UiNode` tree through `SlotView` with the host environment.
+    func render(
+        _ root: UiNode,
+        environment: SlotEnvironment = SlotEnvironment()
+    ) -> SlotHostRenderView {
+        SlotHostRenderView(root: root, environment: environment)
+    }
+}
+
+/// SwiftUI shell for one `UiNode` tree; every node inside is pinned by
+/// `.id(UiNode.id)` in `RenderedNodeView`.
+struct SlotHostRenderView: View {
+    let root: UiNode
+    let environment: SlotEnvironment
+
+    var body: some View {
+        SlotView(slot: root.slot, environment: environment) {
+            RenderedNodeView(
+                plan: DescriptorRenderer.plan(root),
+                environment: environment
+            )
+        }
     }
 }
