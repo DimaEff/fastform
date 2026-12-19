@@ -1,0 +1,89 @@
+/// The UI language supported from the first screen (`design/43 P6`,
+/// `design/48 §2.14`).
+enum UiLocale: String, CaseIterable, Sendable {
+    case en
+    case ru
+}
+
+/// Host-owned UI strings keyed by the closed `I18nKey` vocabulary.
+///
+/// `Strings.en` and `Strings.ru` are the two catalogs; every key must exist in
+/// both so switching the locale never leaves a hole in the system chrome.
+enum Strings {
+    /// Returns the full catalog for `locale`.
+    static func catalog(_ locale: UiLocale) -> [I18nKey: String] {
+        switch locale {
+        case .en:
+            en
+        case .ru:
+            ru
+        }
+    }
+
+    /// Resolves `key` in `locale`, falling back to the key itself so chrome
+    /// never renders an empty label.
+    static func text(_ key: I18nKey, locale: UiLocale) -> String {
+        catalog(locale)[key] ?? key
+    }
+}
+
+extension Strings {
+    /// English catalog (`design/43 P6`: English is the primary language).
+    static let en: [I18nKey: String] = [
+        "canvas.title": "Canvas",
+        "confirm.accept": "Accept",
+        "confirm.cancel": "Cancel",
+        "confirm.discard.title": "Discard changes?",
+        "dialog.save_error.retry": "Retry",
+        "dialog.save_error.title": "Couldn't save",
+        "edit.delete": "Delete",
+        "empty.start_drawing": "Start drawing",
+        "empty.title": "Nothing here yet",
+        "export.confirm": "Export",
+        "export.format.pdf": "PDF",
+        "export.format.png": "PNG",
+        "export.title": "Export",
+        "library.empty": "No documents",
+        "library.moodboard": "Moodboard",
+        "library.sketch": "Sketch",
+        "object.provider_missing": "Provider missing",
+        "object.provider_missing_detail":
+            "This object needs a provider that isn't installed.",
+        "object.unavailable": "Unavailable",
+        "object.unavailable_detail": "This object cannot be shown right now.",
+        "panel.brush.color": "Color",
+        "panel.brush.reset": "Reset",
+        "panel.brush.size": "Size",
+        "panel.brush.title": "Brush",
+        "panel.brush.toggle_a": "Option A",
+        "panel.brush.toggle_b": "Option B",
+        "panel.brush.undo": "Undo",
+        "panel.error": "Panel error",
+        "panel.plugin.error": "Plugin error",
+        "panel.plugin.error_detail": "The plugin panel could not be displayed.",
+        "panel.unknown_kind": "Unknown panel element",
+        "presence.actor.one": "Alex",
+        "presence.actor.two": "Sam",
+        "recovery.message": "The last session ended unexpectedly.",
+        "recovery.title": "Recovery",
+        "selection.color": "Selection color",
+        "selection.embedded.alt": "Embedded object",
+        "status.saving": "Saving...",
+        "tool.brush": "Brush",
+        "tool.eraser": "Eraser",
+        "error.denied": "Permission denied",
+        "error.invalid_argument": "Invalid argument",
+        "error.unsupported": "Unsupported operation",
+        "error.limit": "Limit exceeded",
+        "error.internal": "Internal error",
+        "error.cancelled": "Cancelled",
+        "error.poisoned": "Internal state unavailable",
+        "error.not_found": "Not found",
+        "error.conflict": "Conflict",
+        "error.malformed": "Malformed data",
+        "error.buffer_full": "Buffer too small",
+        "error.format_too_new": "File was created by a newer version",
+        "error.protocol": "Protocol error",
+        "error.already_applied": "Already applied",
+    ]
+}

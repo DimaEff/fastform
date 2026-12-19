@@ -5,11 +5,17 @@
 //! Task 10 extends this module with `arch-check` and `test-guard`; Task 22
 //! adds `fixture`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
+use serde::{Deserialize, Serialize};
+use walkdir::WalkDir;
+
+use crate::checks::Violation;
+use crate::manifest::sha256_bytes;
 
 /// The simulator chosen for Task 9/10 test runs.
 const SIMULATOR_NAME: &str = "iPad Air 11-inch (M3)";
@@ -29,6 +35,10 @@ enum IosCommand {
     /// Run the unit and UI test bundles on the iPad Air 11-inch (M3)
     /// simulator.
     Test(TestArgs),
+    /// Scan Swift sources for forbidden FSD-lite layer edges.
+    ArchCheck(ArchCheckArgs),
+    /// Verify the declared Swift tests are present, pinned, and assert.
+    TestGuard(TestGuardArgs),
 }
 
 /// Arguments of `xtask ios build`.
@@ -48,6 +58,25 @@ pub struct TestArgs {
     /// Repository root.
     #[arg(long, value_name = "PATH", default_value = ".")]
     root: PathBuf,
+}
+
+/// Arguments of `xtask ios arch-check`.
+#[derive(Debug, ClapArgs)]
+pub struct ArchCheckArgs {
+    /// Repository root.
+    #[arg(long, value_name = "PATH", default_value = ".")]
+    root: PathBuf,
+}
+
+/// Arguments of `xtask ios test-guard`.
+#[derive(Debug, ClapArgs)]
+pub struct TestGuardArgs {
+    /// Repository root.
+    #[arg(long, value_name = "PATH", default_value = ".")]
+    root: PathBuf,
+    /// Rewrite the pinned `sha256` fields for the declared tests.
+    #[arg(long)]
+    record: bool,
 }
 
 /// The two target SDK slices supported by `xtask ios build`.
@@ -87,6 +116,8 @@ pub fn run(args: &Args) -> Result<()> {
     match &args.command {
         IosCommand::Build(args) => build(&args.root, args.sdk),
         IosCommand::Test(args) => test(&args.root),
+        IosCommand::ArchCheck(args) => run_arch_check(&args.root),
+        IosCommand::TestGuard(args) => run_test_guard(&args.root, args.record),
     }
 }
 
@@ -189,4 +220,1013 @@ fn run_command(command: &mut Command, description: &str) -> Result<()> {
         bail!("{description} failed with {status}");
     }
     Ok(())
+}
+
+// MARK: - FSD-lite arch-check
+
+/// Rule name reported by every FSD-lite source-scan violation.
+const ARCH_RULE: &str = "ios-arch";
+
+/// Shared sub-layers from `design/48 §6.1–§6.2`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum SharedLayer {
+    Contracts,
+    State,
+    Ui,
+    Ffi,
+    Commands,
+    Localization,
+    Diagnostics,
+    Platform,
+    Other(String),
+}
+
+/// FSD-lite layer of a Swift source file (`design/48 §6.1`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Layer {
+    App,
+    Screen(String),
+    Feature(String),
+    Entities,
+    Shared(SharedLayer),
+    Unknown(String),
+}
+
+/// One parsed Swift source for the arch-check pass.
+struct SwiftSource {
+    path: PathBuf,
+    layer: Layer,
+    masked: String,
+    code: String,
+    line_starts: Vec<usize>,
+}
+
+/// Scans `apps/ios/Sources` for forbidden FSD-lite references
+/// (`design/48 §6.2–§6.3`).
+#[must_use]
+pub fn arch_check(root: &Path) -> Vec<Violation> {
+    let sources = arch_sources_root(root);
+    if !sources.is_dir() {
+        return Vec::new();
+    }
+    let files = match swift_files(&sources) {
+        Ok(files) => files,
+        Err(error) => {
+            return vec![Violation {
+                path: PathBuf::from(error),
+                line: 0,
+                rule: ARCH_RULE,
+            }];
+        }
+    };
+
+    let mut parsed = Vec::with_capacity(files.len());
+    let mut index: BTreeMap<String, BTreeSet<Layer>> = BTreeMap::new();
+    for path in files {
+        let Some(layer) = layer_for_file(&sources, &path) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            parsed.push(SwiftSource {
+                path,
+                layer,
+                masked: String::new(),
+                code: String::new(),
+                line_starts: vec![0],
+            });
+            continue;
+        };
+        let masked = mask_swift(&text);
+        let code = blank_import_lines(&masked);
+        for name in top_level_declarations(&code) {
+            index.entry(name).or_default().insert(layer.clone());
+        }
+        let line_starts = line_starts(&text);
+        parsed.push(SwiftSource {
+            path,
+            layer,
+            masked,
+            code,
+            line_starts,
+        });
+    }
+
+    let mut violations = Vec::new();
+    for source in &parsed {
+        collect_arch_violations(source, &index, &mut violations);
+    }
+    violations
+}
+
+/// Resolves the source root from a repository root or a bare Sources tree.
+fn arch_sources_root(root: &Path) -> PathBuf {
+    let nested = root.join("apps/ios/Sources");
+    if nested.is_dir() {
+        nested
+    } else {
+        root.join("Sources")
+    }
+}
+
+/// Every `.swift` file under `sources`, sorted for stable output.
+fn swift_files(sources: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for entry in WalkDir::new(sources) {
+        let entry =
+            entry.map_err(|error| format!("failed to walk {}: {error}", sources.display()))?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.into_path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "swift")
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Maps a source file path to its FSD-lite layer.
+fn layer_for_file(sources: &Path, file: &Path) -> Option<Layer> {
+    let relative = file.strip_prefix(sources).ok()?;
+    let parts: Vec<&str> = relative
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect();
+    let first = *parts.first()?;
+    match first {
+        "App" => Some(Layer::App),
+        "Screens" => Some(Layer::Screen(
+            parts.get(1).copied().unwrap_or("").to_owned(),
+        )),
+        "Features" => Some(Layer::Feature(
+            parts.get(1).copied().unwrap_or("").to_owned(),
+        )),
+        "Entities" => Some(Layer::Entities),
+        "Shared" => Some(Layer::Shared(shared_layer(
+            parts.get(1).copied().unwrap_or(""),
+        ))),
+        other => Some(Layer::Unknown(other.to_owned())),
+    }
+}
+
+/// Maps a `Shared/<name>` directory to its sub-layer.
+fn shared_layer(name: &str) -> SharedLayer {
+    match name {
+        "Contracts" => SharedLayer::Contracts,
+        "State" => SharedLayer::State,
+        "UI" => SharedLayer::Ui,
+        "FFI" => SharedLayer::Ffi,
+        "Commands" => SharedLayer::Commands,
+        "Localization" => SharedLayer::Localization,
+        "Diagnostics" => SharedLayer::Diagnostics,
+        "Platform" => SharedLayer::Platform,
+        other => SharedLayer::Other(other.to_owned()),
+    }
+}
+
+/// Whether `from` may reference or import `to` (`design/48 §6.2`).
+///
+/// The plan's Task 10 enforcement is `Shared/** -> Entities|Features|Screens|
+/// App`, `Entities/** -> Features|Screens|App`, `Features/X -> Features/Y`,
+/// `Shared/Contracts -> Shared/FFI`, and the handler/plugin FFI ban. The
+/// additional Shared sub-layer edges below mirror the "cannot" column of
+/// `design/48 §6.2`; `Shared/Contracts` deliberately does not forbid
+/// `Shared/UI` because the frozen Task 9 `UiNode` carries `A11yNode` from
+/// `Shared/UI/A11y`.
+fn edge_allowed(from: &Layer, to: &Layer) -> bool {
+    if from == to {
+        return true;
+    }
+    match from {
+        Layer::App | Layer::Unknown(_) => true,
+        Layer::Screen(_) => matches!(to, Layer::Feature(_) | Layer::Entities | Layer::Shared(_)),
+        Layer::Feature(_) => matches!(to, Layer::Entities | Layer::Shared(_)),
+        Layer::Entities => matches!(to, Layer::Shared(SharedLayer::Contracts)),
+        Layer::Shared(shared) => match shared {
+            SharedLayer::Contracts => !matches!(
+                to,
+                Layer::Shared(SharedLayer::Ffi)
+                    | Layer::Entities
+                    | Layer::Feature(_)
+                    | Layer::Screen(_)
+                    | Layer::App
+            ),
+            SharedLayer::State => !matches!(
+                to,
+                Layer::Shared(SharedLayer::Ui)
+                    | Layer::Entities
+                    | Layer::Feature(_)
+                    | Layer::Screen(_)
+                    | Layer::App
+            ),
+            SharedLayer::Ui => !matches!(
+                to,
+                Layer::Entities | Layer::Feature(_) | Layer::Screen(_) | Layer::App
+            ),
+            SharedLayer::Ffi => !matches!(
+                to,
+                Layer::Shared(SharedLayer::Ui)
+                    | Layer::Entities
+                    | Layer::Feature(_)
+                    | Layer::Screen(_)
+                    | Layer::App
+            ),
+            SharedLayer::Diagnostics => !matches!(
+                to,
+                Layer::Shared(SharedLayer::State | SharedLayer::Ui)
+                    | Layer::Entities
+                    | Layer::Feature(_)
+                    | Layer::Screen(_)
+                    | Layer::App
+            ),
+            SharedLayer::Commands
+            | SharedLayer::Localization
+            | SharedLayer::Platform
+            | SharedLayer::Other(_) => !matches!(
+                to,
+                Layer::Entities | Layer::Feature(_) | Layer::Screen(_) | Layer::App
+            ),
+        },
+    }
+}
+
+/// True when `file` is a `*Handler.swift` or `*Plugin.swift` file.
+fn is_handler_or_plugin(file: &Path) -> bool {
+    file.file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|name| name.ends_with("Handler.swift") || name.ends_with("Plugin.swift"))
+}
+
+/// True when `source` may not target `target`; handlers/plugins never touch
+/// `Shared/FFI` (`design/48 §6.3`).
+fn target_forbidden(source: &Layer, target: &Layer, handler_or_plugin: bool) -> bool {
+    if source == target {
+        return false;
+    }
+    if handler_or_plugin
+        && target == &Layer::Shared(SharedLayer::Ffi)
+        && source != &Layer::Shared(SharedLayer::Ffi)
+    {
+        return true;
+    }
+    !edge_allowed(source, target)
+}
+
+/// Collects import and type-reference violations for one source file.
+fn collect_arch_violations(
+    source: &SwiftSource,
+    index: &BTreeMap<String, BTreeSet<Layer>>,
+    violations: &mut Vec<Violation>,
+) {
+    let handler = is_handler_or_plugin(&source.path);
+    for (line_index, line) in source.masked.lines().enumerate() {
+        let line_no = u32::try_from(line_index + 1).unwrap_or(u32::MAX);
+        for target in imported_layers(line) {
+            if target_forbidden(&source.layer, &target, handler) {
+                violations.push(Violation {
+                    path: source.path.clone(),
+                    line: line_no,
+                    rule: ARCH_RULE,
+                });
+            }
+        }
+    }
+
+    let bytes = source.code.as_bytes();
+    let mut flagged_lines = BTreeSet::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if is_ident_start(bytes[i]) {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_ident_char(bytes[i]) {
+                i += 1;
+            }
+            let word = &source.code[start..i];
+            if let Some(layers) = index.get(word) {
+                for target in layers {
+                    if target != &source.layer && target_forbidden(&source.layer, target, handler) {
+                        let line = line_at(&source.line_starts, start);
+                        if flagged_lines.insert(line) {
+                            violations.push(Violation {
+                                path: source.path.clone(),
+                                line,
+                                rule: ARCH_RULE,
+                            });
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// Layers named by an `import` statement on `line`.
+fn imported_layers(line: &str) -> Vec<Layer> {
+    let trimmed = line.trim_start();
+    let rest = trimmed
+        .strip_prefix("@testable")
+        .map_or(trimmed, str::trim_start);
+    let Some(rest) = rest.strip_prefix("import") else {
+        return Vec::new();
+    };
+    if !rest.chars().next().is_some_and(char::is_whitespace) {
+        return Vec::new();
+    }
+    let mut tokens = rest.split_whitespace();
+    let Some(first) = tokens.next() else {
+        return Vec::new();
+    };
+    let path = match first {
+        "struct" | "class" | "enum" | "protocol" | "func" | "var" | "let" | "typealias" => {
+            match tokens.next() {
+                Some(path) => path,
+                None => return Vec::new(),
+            }
+        }
+        _ => first,
+    };
+    layer_for_import(path.trim_end_matches(';'))
+        .into_iter()
+        .collect()
+}
+
+/// Maps an imported module path to its layer, if it names an FSD layer.
+fn layer_for_import(path: &str) -> Option<Layer> {
+    let parts: Vec<&str> = path.split('.').filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
+        return None;
+    }
+    if let Some(index) = parts.iter().position(|part| *part == "Shared") {
+        let Some(next) = parts.get(index + 1) else {
+            return Some(Layer::Shared(SharedLayer::Other(String::new())));
+        };
+        return Some(Layer::Shared(match *next {
+            "Contracts" => SharedLayer::Contracts,
+            "State" => SharedLayer::State,
+            "UI" => SharedLayer::Ui,
+            "FFI" => SharedLayer::Ffi,
+            "Commands" => SharedLayer::Commands,
+            "Localization" => SharedLayer::Localization,
+            "Diagnostics" => SharedLayer::Diagnostics,
+            "Platform" => SharedLayer::Platform,
+            other => SharedLayer::Other(other.to_owned()),
+        }));
+    }
+    for (index, part) in parts.iter().enumerate() {
+        let layer = match *part {
+            "App" => Some(Layer::App),
+            "Screens" => Some(Layer::Screen(
+                parts.get(index + 1).copied().unwrap_or("").to_owned(),
+            )),
+            "Features" => Some(Layer::Feature(
+                parts.get(index + 1).copied().unwrap_or("").to_owned(),
+            )),
+            "Entities" => Some(Layer::Entities),
+            "FFI" | "Ffi" | "SharedFFI" | "FastFormFFI" | "FastForm" => {
+                Some(Layer::Shared(SharedLayer::Ffi))
+            }
+            "Contracts" | "SharedContracts" => Some(Layer::Shared(SharedLayer::Contracts)),
+            "State" | "SharedState" => Some(Layer::Shared(SharedLayer::State)),
+            "UI" | "SharedUI" => Some(Layer::Shared(SharedLayer::Ui)),
+            "Commands" => Some(Layer::Shared(SharedLayer::Commands)),
+            "Localization" => Some(Layer::Shared(SharedLayer::Localization)),
+            "Diagnostics" => Some(Layer::Shared(SharedLayer::Diagnostics)),
+            "Platform" => Some(Layer::Shared(SharedLayer::Platform)),
+            _ => None,
+        };
+        if let Some(layer) = layer {
+            return Some(layer);
+        }
+    }
+    None
+}
+
+/// Top-level type declarations (`struct|class|enum|protocol|typealias|actor`)
+/// in already-masked Swift code.
+fn top_level_declarations(code: &str) -> Vec<String> {
+    let bytes = code.as_bytes();
+    let mut names = Vec::new();
+    let mut depth = 0_usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            byte if is_ident_start(byte) => {
+                let start = i;
+                i += 1;
+                while i < bytes.len() && is_ident_char(bytes[i]) {
+                    i += 1;
+                }
+                let word = &code[start..i];
+                if depth == 0 && is_decl_keyword(word) {
+                    let mut j = i;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if j < bytes.len() && is_ident_start(bytes[j]) {
+                        let name_start = j;
+                        j += 1;
+                        while j < bytes.len() && is_ident_char(bytes[j]) {
+                            j += 1;
+                        }
+                        let name = &code[name_start..j];
+                        if !is_swift_keyword(name) {
+                            names.push(name.to_owned());
+                        }
+                        i = j;
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    names
+}
+
+/// True for the declaration keywords in the arch-check index.
+fn is_decl_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "struct" | "class" | "enum" | "protocol" | "typealias" | "actor"
+    )
+}
+
+/// Swift keywords that may follow `class`/`struct` without naming a type.
+fn is_swift_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "var"
+            | "func"
+            | "let"
+            | "subscript"
+            | "init"
+            | "deinit"
+            | "override"
+            | "static"
+            | "final"
+            | "private"
+            | "fileprivate"
+            | "internal"
+            | "public"
+            | "open"
+            | "class"
+            | "struct"
+            | "enum"
+            | "protocol"
+            | "actor"
+            | "typealias"
+            | "extension"
+            | "import"
+            | "where"
+            | "case"
+            | "in"
+            | "return"
+            | "throw"
+            | "throws"
+            | "async"
+            | "await"
+            | "nonisolated"
+            | "mutating"
+            | "weak"
+            | "unowned"
+            | "lazy"
+            | "dynamic"
+            | "convenience"
+            | "required"
+            | "indirect"
+    )
+}
+
+/// Identifier start for the ASCII Swift tokens the scanner indexes.
+fn is_ident_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_'
+}
+
+/// Identifier continuation for the ASCII Swift tokens the scanner indexes.
+fn is_ident_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Replaces comments and string literals with spaces, preserving byte offsets
+/// and newlines so line numbers match the source.
+fn mask_swift(text: &str) -> String {
+    let source = text.as_bytes();
+    let mut out = source.to_vec();
+    let mut i = 0;
+    while i < source.len() {
+        if source[i] == b'/' && i + 1 < source.len() && source[i + 1] == b'/' {
+            i = blank_line_comment(&mut out, source, i);
+        } else if source[i] == b'/' && i + 1 < source.len() && source[i + 1] == b'*' {
+            i = blank_block_comment(&mut out, source, i);
+        } else if source[i] == b'"' {
+            i = blank_string(&mut out, source, i);
+        } else {
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Blanks a `//` comment up to the newline, returning the next index.
+fn blank_line_comment(out: &mut [u8], source: &[u8], start: usize) -> usize {
+    let mut j = start;
+    while j < source.len() && source[j] != b'\n' {
+        out[j] = b' ';
+        j += 1;
+    }
+    j
+}
+
+/// Blanks a (possibly nested) `/* ... */` comment, returning the next index.
+fn blank_block_comment(out: &mut [u8], source: &[u8], start: usize) -> usize {
+    let mut depth = 0_usize;
+    let mut j = start;
+    while j < source.len() {
+        if source[j] == b'/' && j + 1 < source.len() && source[j + 1] == b'*' {
+            depth += 1;
+            out[j] = b' ';
+            out[j + 1] = b' ';
+            j += 2;
+        } else if source[j] == b'*' && j + 1 < source.len() && source[j + 1] == b'/' {
+            depth = depth.saturating_sub(1);
+            out[j] = b' ';
+            out[j + 1] = b' ';
+            j += 2;
+            if depth == 0 {
+                break;
+            }
+        } else {
+            if source[j] != b'\n' {
+                out[j] = b' ';
+            }
+            j += 1;
+        }
+    }
+    j
+}
+
+/// Blanks a normal or multiline string literal, returning the next index.
+fn blank_string(out: &mut [u8], source: &[u8], start: usize) -> usize {
+    if start + 2 < source.len() && source[start + 1] == b'"' && source[start + 2] == b'"' {
+        let mut j = start + 3;
+        for byte in &mut out[start..j] {
+            *byte = b' ';
+        }
+        while j < source.len() {
+            if source[j] == b'"'
+                && j + 2 < source.len()
+                && source[j + 1] == b'"'
+                && source[j + 2] == b'"'
+            {
+                out[j] = b' ';
+                out[j + 1] = b' ';
+                out[j + 2] = b' ';
+                return j + 3;
+            }
+            if source[j] != b'\n' {
+                out[j] = b' ';
+            }
+            j += 1;
+        }
+        return j;
+    }
+
+    out[start] = b' ';
+    let mut j = start + 1;
+    while j < source.len() {
+        if source[j] == b'\\' {
+            out[j] = b' ';
+            j += 1;
+            if j < source.len() {
+                if source[j] != b'\n' {
+                    out[j] = b' ';
+                }
+                j += 1;
+            }
+            continue;
+        }
+        if source[j] == b'"' {
+            out[j] = b' ';
+            return j + 1;
+        }
+        if source[j] != b'\n' {
+            out[j] = b' ';
+        }
+        j += 1;
+    }
+    j
+}
+
+/// Blanks `import` and `@testable import` statements in already-masked code
+/// so declaration/reference scanning does not treat the import as code.
+fn blank_import_lines(masked: &str) -> String {
+    let mut bytes = masked.as_bytes().to_vec();
+    let mut offset = 0_usize;
+    for line in masked.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let rest = trimmed
+            .strip_prefix("@testable")
+            .map_or(trimmed, str::trim_start);
+        if rest
+            .strip_prefix("import")
+            .is_some_and(|after| after.chars().next().is_some_and(char::is_whitespace))
+        {
+            for byte in &mut bytes[offset..offset + line.len()] {
+                if *byte != b'\n' {
+                    *byte = b' ';
+                }
+            }
+        }
+        offset += line.len();
+    }
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+/// Byte offsets where each source line starts.
+fn line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(index + 1);
+        }
+    }
+    starts
+}
+
+/// One-based line number for a byte offset.
+fn line_at(starts: &[usize], offset: usize) -> u32 {
+    u32::try_from(starts.partition_point(|&start| start <= offset)).unwrap_or(u32::MAX)
+}
+
+/// Runs `xtask ios arch-check`, printing violations and failing on any.
+fn run_arch_check(root: &Path) -> Result<()> {
+    let violations = arch_check(root);
+    if violations.is_empty() {
+        println!("ios arch-check: ok");
+        return Ok(());
+    }
+    report_violations(&violations);
+    bail!("ios arch-check: {} violation(s)", violations.len())
+}
+
+// MARK: - Swift test guard
+
+/// Repository-relative path of the Swift test list.
+pub const TEST_MANIFEST_PATH: &str = "apps/ios/test-manifest.toml";
+
+/// Manifest schema version understood by the guard.
+const TEST_MANIFEST_VERSION: u32 = 1;
+
+/// Header written above the serialized manifest.
+const TEST_MANIFEST_HEADER: &str = "# Swift test list for the iOS targets (plan/59 Tasks 9-10).\n#\n# `xtask ios test-guard` pins each listed test body's `sha256` and rejects a\n# removed test, a missing assertion, or a body that differs from the manifest.\n# Refresh the hashes with `xtask ios test-guard --record`.\n\n";
+
+/// The `apps/ios/test-manifest.toml` file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwiftTestManifest {
+    version: u32,
+    #[serde(default, rename = "test", skip_serializing_if = "Vec::is_empty")]
+    tests: Vec<SwiftTestEntry>,
+}
+
+/// One declared Swift test.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwiftTestEntry {
+    target: String,
+    file: String,
+    name: String,
+    #[serde(default)]
+    sha256: String,
+}
+
+impl SwiftTestManifest {
+    /// Writes the manifest with its explanatory header.
+    fn save(&self, root: &Path) -> Result<()> {
+        let body = toml::to_string_pretty(self).context("failed to serialize iOS test manifest")?;
+        let mut text = TEST_MANIFEST_HEADER.to_owned();
+        text.push_str(&body);
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let path = root.join(TEST_MANIFEST_PATH);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create {}", parent.display()))?;
+        }
+        std::fs::write(&path, text).with_context(|| format!("failed to write {}", path.display()))
+    }
+}
+
+/// Reads and parses `apps/ios/test-manifest.toml`.
+fn load_test_manifest(root: &Path) -> Result<SwiftTestManifest> {
+    let path = root.join(TEST_MANIFEST_PATH);
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    toml::from_str(&text).with_context(|| format!("failed to parse {}", path.display()))
+}
+
+/// Rewrites the pinned `sha256` of every declared Swift test body.
+///
+/// # Errors
+///
+/// Returns an error when the manifest is missing or invalid, or when a declared
+/// test cannot be found in its file.
+pub fn record_test_manifest(root: &Path) -> Result<usize> {
+    let mut manifest = load_test_manifest(root)?;
+    ensure!(
+        manifest.version == TEST_MANIFEST_VERSION,
+        "unsupported iOS test manifest version {}; expected {TEST_MANIFEST_VERSION}",
+        manifest.version
+    );
+    let mut recorded = 0_usize;
+    for entry in &mut manifest.tests {
+        let path = root.join(&entry.file);
+        let source = std::fs::read_to_string(&path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        let body = find_test_body(&source, &entry.name)
+            .with_context(|| format!("test `{}` not found in {}", entry.name, entry.file))?;
+        entry.sha256 = sha256_bytes(body.body.trim().as_bytes());
+        recorded += 1;
+    }
+    manifest.save(root)?;
+    Ok(recorded)
+}
+
+/// Validates the Swift test list, pinned bodies, assertions, and coverage of
+/// every `func test...` method in `apps/ios/Tests` and `apps/ios/UITests`.
+#[must_use]
+pub fn test_guard(root: &Path) -> Vec<Violation> {
+    let manifest_path = root.join(TEST_MANIFEST_PATH);
+    let Ok(manifest) = load_test_manifest(root) else {
+        return vec![guard_violation(&manifest_path, 0, "ios-test-manifest")];
+    };
+    let mut violations = Vec::new();
+    if manifest.version != TEST_MANIFEST_VERSION {
+        violations.push(guard_violation(&manifest_path, 0, "ios-test-manifest"));
+    }
+
+    let mut declared = BTreeSet::new();
+    for entry in &manifest.tests {
+        let file_path = root.join(&entry.file);
+        let Ok(source) = std::fs::read_to_string(&file_path) else {
+            violations.push(guard_violation(&file_path, 0, "ios-test-removed"));
+            continue;
+        };
+        let Some(body) = find_test_body(&source, &entry.name) else {
+            violations.push(guard_violation(&file_path, 0, "ios-test-removed"));
+            continue;
+        };
+        declared.insert((entry.file.clone(), entry.name.clone()));
+        let pinned =
+            entry.sha256.len() == 64 && entry.sha256 == sha256_bytes(body.body.trim().as_bytes());
+        if !pinned || !has_assertion(body.body) {
+            violations.push(guard_violation(&file_path, body.line, "ios-test-weakened"));
+        }
+    }
+
+    for (file_path, relative) in swift_test_files(root) {
+        let Ok(source) = std::fs::read_to_string(&file_path) else {
+            continue;
+        };
+        for (name, line) in test_functions(&source) {
+            if !declared.contains(&(relative.clone(), name)) {
+                violations.push(guard_violation(&file_path, line, "ios-test-unlisted"));
+            }
+        }
+    }
+    violations
+}
+
+/// One located test method body and the line of its `func` declaration.
+struct TestBody<'a> {
+    body: &'a str,
+    line: u32,
+}
+
+/// Finds `func <name>` and returns the substring inside its braces.
+fn find_test_body<'a>(source: &'a str, name: &str) -> Option<TestBody<'a>> {
+    let masked = mask_swift(source);
+    let bytes = masked.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if is_ident_start(bytes[i]) {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_ident_char(bytes[i]) {
+                i += 1;
+            }
+            if &masked[start..i] == "func" {
+                let mut j = i;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && is_ident_start(bytes[j]) {
+                    let name_start = j;
+                    j += 1;
+                    while j < bytes.len() && is_ident_char(bytes[j]) {
+                        j += 1;
+                    }
+                    if &masked[name_start..j] == name {
+                        let open = find_open_brace(bytes, j)?;
+                        let close = matching_brace(bytes, open)?;
+                        return Some(TestBody {
+                            body: &source[open + 1..close],
+                            line: line_of(source, start),
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Finds the opening brace of a method signature, not crossing a new `func`.
+fn find_open_brace(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut j = from;
+    while j < bytes.len() {
+        if bytes[j] == b'{' {
+            return Some(j);
+        }
+        if bytes[j] == b'f' && bytes[j..].starts_with(b"func") {
+            return None;
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Finds the matching closing brace for `open`, using masked bytes.
+fn matching_brace(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    let mut k = open;
+    while k < bytes.len() {
+        match bytes[k] {
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// True when a test body contains at least one `XCTest` assertion call.
+fn has_assertion(body: &str) -> bool {
+    let masked = mask_swift(body);
+    ["XCTAssert", "XCTFail", "XCTUnwrap"]
+        .iter()
+        .any(|marker| masked.contains(marker))
+}
+
+/// Every `func test...` method in a Swift test file with its one-based line.
+fn test_functions(source: &str) -> Vec<(String, u32)> {
+    let masked = mask_swift(source);
+    let bytes = masked.as_bytes();
+    let mut functions = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if is_ident_start(bytes[i]) {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_ident_char(bytes[i]) {
+                i += 1;
+            }
+            if &masked[start..i] == "func" {
+                let mut j = i;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && is_ident_start(bytes[j]) {
+                    let name_start = j;
+                    j += 1;
+                    while j < bytes.len() && is_ident_char(bytes[j]) {
+                        j += 1;
+                    }
+                    let name = &masked[name_start..j];
+                    if name.starts_with("test") && next_non_whitespace(bytes, j) == Some(b'(') {
+                        functions.push((name.to_owned(), line_of(source, start)));
+                    }
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    functions
+}
+
+/// Next non-whitespace byte at or after `from`.
+fn next_non_whitespace(bytes: &[u8], from: usize) -> Option<u8> {
+    bytes
+        .get(from..)?
+        .iter()
+        .copied()
+        .find(|byte| !byte.is_ascii_whitespace())
+}
+
+/// One-based line number for a byte offset.
+fn line_of(source: &str, offset: usize) -> u32 {
+    let newlines = source
+        .as_bytes()
+        .iter()
+        .take(offset.min(source.len()))
+        .filter(|&&byte| byte == b'\n')
+        .count();
+    u32::try_from(newlines + 1).unwrap_or(u32::MAX)
+}
+
+/// Swift test files under `apps/ios/Tests` and `apps/ios/UITests`.
+fn swift_test_files(root: &Path) -> Vec<(PathBuf, String)> {
+    let mut files = Vec::new();
+    for directory in ["apps/ios/Tests", "apps/ios/UITests"] {
+        let base = root.join(directory);
+        if !base.is_dir() {
+            continue;
+        }
+        for entry in WalkDir::new(&base) {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.into_path();
+            if path
+                .extension()
+                .is_none_or(|extension| extension != "swift")
+            {
+                continue;
+            }
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            files.push((path, relative));
+        }
+    }
+    files.sort();
+    files
+}
+
+/// A test-guard violation.
+fn guard_violation(path: &Path, line: u32, rule: &'static str) -> Violation {
+    Violation {
+        path: path.to_path_buf(),
+        line,
+        rule,
+    }
+}
+
+/// Runs `xtask ios test-guard`, optionally recording hashes first.
+fn run_test_guard(root: &Path, record: bool) -> Result<()> {
+    if record {
+        let count = record_test_manifest(root)?;
+        println!("ios test-guard: recorded {count} test hashes");
+    }
+    let violations = test_guard(root);
+    if violations.is_empty() {
+        println!("ios test-guard: ok");
+        return Ok(());
+    }
+    report_violations(&violations);
+    bail!("ios test-guard: {} violation(s)", violations.len())
+}
+
+/// Prints violations in the same `rule: path (line N)` shape as `verify`.
+fn report_violations(violations: &[Violation]) {
+    for violation in violations {
+        eprintln!(
+            "{}: {} (line {})",
+            violation.rule,
+            violation.path.display(),
+            violation.line
+        );
+    }
 }

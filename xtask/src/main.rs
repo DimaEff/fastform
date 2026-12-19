@@ -35,7 +35,7 @@ enum Command {
     Tasks(xtask::tasks::Args),
     /// Compare generated files with the working tree.
     Codegen(xtask::codegen::Args),
-    /// Build and test the iOS app on a simulator or device slice.
+    /// Build/test the iOS app, scan FSD boundaries, and guard Swift tests.
     Ios(xtask::ios::Args),
     /// Install the checked-in git hooks.
     Hooks(xtask::hooks::Args),

@@ -2,15 +2,16 @@
 run = "cargo run -q -p xtask -- verify --level l1"
 
 [tasks.verify-l2]
-run = "cargo run -q -p xtask -- verify --level l2"
+run = "cargo run -q -p xtask -- verify --level l2 && cargo run -q -p xtask -- ios arch-check && cargo run -q -p xtask -- ios test-guard"
 
-# The whole documented L2 set: static checks plus the test suite. CI and the
-# pre-push hook run exactly this task, so a failing test cannot be pushed past
-# the hook and then pass locally. The xtask fixtures invoke `verify` against
+# The whole documented L2 set: static checks, the iOS source/guard gates, plus
+# the test suite. CI and the pre-push hook run exactly this task, so a failing
+# test (including a missing or weakened Swift test) cannot be pushed past the
+# hook and then pass locally. The xtask fixtures invoke `verify` against
 # throwaway roots, so running nextest here does not recurse into the real L2
 # run. Budget: about 4 s warm for nextest, well under the 3 min L2 limit.
 [tasks.ci]
-run = "cargo run -q -p xtask -- verify --level l2 && cargo nextest run --workspace --profile ci && cargo test --workspace --doc"
+run = "cargo run -q -p xtask -- verify --level l2 && cargo run -q -p xtask -- ios arch-check && cargo run -q -p xtask -- ios test-guard && cargo nextest run --workspace --profile ci && cargo test --workspace --doc"
 
 # Builds the binary the git hooks run. `xtask hooks install` copies it to
 # target/xtask-path and never builds.
@@ -108,6 +109,12 @@ run = "cargo run -q -p xtask -- ios build"
 [tasks.ios-test]
 description = "Run the iOS unit and UI tests on the iPad Air 11-inch (M3) simulator"
 run = "cargo run -q -p xtask -- ios test"
+
+# M4 FSD-lite boundary gate (`plan/59` Task 10, `design/48 §6.3`): a pure
+# source scan over `apps/ios/Sources`, so it also runs on Linux CI.
+[tasks.ios-arch-check]
+description = "Check the iOS Swift sources against FSD-lite layer boundaries"
+run = "cargo run -q -p xtask -- ios arch-check"
 
 # C ABI smoke (`plan/59` Task 0): the static library is linked into
 # `tests/c_smoke.c` with the strict C11 flags and run on fresh fixtures. The

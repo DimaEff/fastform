@@ -883,6 +883,24 @@ red_status = "not-applicable"
 reason = "tooling: gate check"
 
 [[test]]
+path = "xtask/tests/ios_arch.rs"
+sha256 = "7118b7c275a42065d88b37f8544158c6e1747a5433c80f1022603cc7262f220a"
+kind = "integration"
+invariant = "ios_arch"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 iOS arch-check gate"
+
+[[test]]
+path = "xtask/tests/ios_test_guard.rs"
+sha256 = "dcf7854c5c0065e400e5eed4bd1af73e53dfab7a926493b42589f9cb88ca9004"
+kind = "integration"
+invariant = "ios_test_guard"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 iOS test-guard gate"
+
+[[test]]
 path = "xtask/tests/milestone_m3.rs"
 sha256 = "1646cdee9ce8c3b4469b47ef391b7758b73eecbb6a4dd7ed6d21049bb4a7252f"
 kind = "integration"

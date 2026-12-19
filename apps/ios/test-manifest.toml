@@ -1,67 +1,79 @@
-# Swift test list for the iOS targets (plan/59 Task 9).
+# Swift test list for the iOS targets (plan/59 Tasks 9-10).
 #
-# Task 10 extends this manifest with arch-check/test-guard entries and
-# Task 21 owns the full unit/XCUITest matrix. Every Swift `test...` method in
-# `FastFormDemoTests` and `FastFormDemoUITests` is listed here so the guard can
-# reject removed or weakened tests.
+# `xtask ios test-guard` pins each listed test body's `sha256` and rejects a
+# removed test, a missing assertion, or a body that differs from the manifest.
+# Refresh the hashes with `xtask ios test-guard --record`.
+
 version = 1
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/UiNodeTests.swift"
 name = "testUiNodeHasSingleIdentity"
+sha256 = "72af620c8a4f96aaadab07fa4bb13a2564164159351df840edceae7c49f15af3"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/UiNodeTests.swift"
 name = "testLeafFieldsAreClosedPerKind"
+sha256 = "eb7730dae2b335bc21c09442f2558fcb7bf1bcde3dac209e34a301096fba769b"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/UiNodeTests.swift"
 name = "testCommandAndPredicateRegistriesRejectUnknown"
+sha256 = "3bccc49714855e94856a4255210424d3eb8f72dd968d1fa1bbb6c0780f32643c"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/UiNodeTests.swift"
 name = "testLayoutAndThemeAreNotPredicates"
+sha256 = "ecca815b375f9648d680eed665568904c692685d12327c82d703d2a945c74774"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/DescriptorFixturesTests.swift"
 name = "testEveryUiFixtureDecodesAgainstSchema"
+sha256 = "5cd5274a70ae9016c60035cfc83d4157e891a5c376503aa11e7690f192b51ac6"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/DescriptorFixturesTests.swift"
 name = "testDescriptorMatrixHasAllStates"
+sha256 = "1597f7f65650657d434ad9fd7ddd4d1f136707cf00ac4899bf00ad345068b7a7"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/DescriptorFixturesTests.swift"
 name = "testDarkModeProducesIdenticalDescriptorJson"
+sha256 = "4b933567ca2bfab5fb087576e58729c1613d92c366b0952962334b3e82ccf0e1"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/DescriptorFixturesTests.swift"
 name = "testSlotSpoofingFixtureIsRejected"
+sha256 = "9f6f073de328f205fb04d48b28197acd0ee962df016ee888765291405b474421"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/DescriptorFixturesTests.swift"
 name = "testDuplicateA11yIdFixtureIsRejected"
+sha256 = "31ad728b7d0192c5e8e4705246c80321ae41f226393395defaf1e929a8459a2c"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/DescriptorFixturesTests.swift"
 name = "testHostValueRefFromPanelFixtureIsRejected"
+sha256 = "c1155a29e01bc14aee7c9b8aee3c82f9dea87a6aa7a53918096b280d979507e3"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/DescriptorFixturesTests.swift"
 name = "testUnknownLeafKindRendersPlaceholderFixture"
+sha256 = "564fadc944e44553dbeee598279c600d2254a81062e38bb404c1b794ca3c2330"
 
 [[test]]
 target = "FastFormDemoUITests"
 file = "apps/ios/UITests/FastFormDemoUITests.swift"
 name = "testUITestTargetIsConfigured"
+sha256 = "2e9d65090dba2121e979ef012c9079223708853635280c3c9de0258b87bbd406"
