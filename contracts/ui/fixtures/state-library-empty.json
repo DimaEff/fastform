@@ -1,0 +1,12 @@
+{
+  "id": "library.empty.root",
+  "slot": "empty-state.recent",
+  "content": {
+    "type": "leaf",
+    "leaf": {
+      "kind": "text",
+      "fields": {"text_key": "library.empty"},
+      "style": {"type": "type.body"}
+    }
+  }
+}

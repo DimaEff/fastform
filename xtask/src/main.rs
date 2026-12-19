@@ -35,6 +35,8 @@ enum Command {
     Tasks(xtask::tasks::Args),
     /// Compare generated files with the working tree.
     Codegen(xtask::codegen::Args),
+    /// Build and test the iOS app on a simulator or device slice.
+    Ios(xtask::ios::Args),
     /// Install the checked-in git hooks.
     Hooks(xtask::hooks::Args),
     /// Check agent documents.
@@ -54,6 +56,7 @@ fn main() -> anyhow::Result<()> {
         Command::MutantsGate(args) => xtask::mutants::run(&args),
         Command::Tasks(args) => xtask::tasks::run(&args),
         Command::Codegen(args) => xtask::codegen::run(&args),
+        Command::Ios(args) => xtask::ios::run(&args),
         Command::Hooks(args) => xtask::hooks::run(&args),
         Command::Agents(args) => xtask::agents::run(&args),
     }

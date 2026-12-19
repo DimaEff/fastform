@@ -1,0 +1,48 @@
+{
+  "id": "plugin-panel.tool-options.root",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "tool-options",
+    "pluginInstance": "com.example.brush",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "tool-options",
+      "title_key": "panel.brush.title",
+      "root": {
+        "kind": "column",
+        "id": "panel.root",
+        "gap": "space.2",
+        "children": [
+          {
+            "kind": "slider",
+            "id": "panel.size",
+            "label_key": "panel.brush.size",
+            "value_ref": "panel.brush.size",
+            "min": 1,
+            "max": 64,
+            "step": 1
+          },
+          {
+            "kind": "color-swatch",
+            "id": "panel.color",
+            "label_key": "panel.brush.color",
+            "value_ref": "panel.brush.color"
+          },
+          {
+            "kind": "button",
+            "id": "panel.reset",
+            "label_key": "panel.brush.reset",
+            "role": "normal"
+          },
+          {
+            "kind": "canvas-preview",
+            "id": "panel.preview",
+            "preview_ref": "selection",
+            "preview_size": "s"
+          }
+        ]
+      }
+    }
+  }
+}

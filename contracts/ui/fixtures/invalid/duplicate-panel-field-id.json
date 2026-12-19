@@ -1,0 +1,32 @@
+{
+  "id": "duplicate-field.root",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "tool-options",
+    "pluginInstance": "com.example.brush",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "tool-options",
+      "root": {
+        "kind": "column",
+        "id": "panel.root",
+        "gap": "space.2",
+        "children": [
+          {
+            "kind": "toggle",
+            "id": "panel.duplicate",
+            "label_key": "panel.brush.toggle_a",
+            "value_ref": "panel.brush.toggle_a"
+          },
+          {
+            "kind": "toggle",
+            "id": "panel.duplicate",
+            "label_key": "panel.brush.toggle_b",
+            "value_ref": "panel.brush.toggle_b"
+          }
+        ]
+      }
+    }
+  }
+}

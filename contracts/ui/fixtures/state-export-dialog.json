@@ -1,0 +1,55 @@
+{
+  "id": "export.root",
+  "slot": "dialogs.export",
+  "content": {
+    "type": "stack",
+    "axis": "vertical",
+    "gap": "space.3",
+    "children": [
+      {
+        "id": "export.title",
+        "slot": "dialogs.export",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "export.title"},
+            "style": {"type": "type.title"}
+          }
+        }
+      },
+      {
+        "id": "export.format",
+        "slot": "dialogs.export",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "segmented",
+            "fields": {
+              "options": [
+                {"id": "png", "label_key": "export.format.png", "value": "png"},
+                {"id": "pdf", "label_key": "export.format.pdf", "value": "pdf"}
+              ],
+              "value_ref": "export.format"
+            },
+            "style": {},
+            "command": "document.export"
+          }
+        }
+      },
+      {
+        "id": "export.confirm",
+        "slot": "dialogs.export",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "button",
+            "fields": {"label_key": "export.confirm", "role": "primary"},
+            "style": {"role": "primary"},
+            "command": "export.confirm"
+          }
+        }
+      }
+    ]
+  }
+}

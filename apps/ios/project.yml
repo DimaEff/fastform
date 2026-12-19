@@ -1,8 +1,8 @@
-# xcodegen 2.46 project for the M2 iPad demo (plan/57 Task 7).
+# xcodegen 2.46 project for the M4 iPad app (plan/59 Task 9).
 #
 # `apps/ios` is outside the Cargo workspace. The Rust static library is built
-# by `mise run ios-ffi` into `Vendor/`, never by an Xcode script phase
-# (AGENTS.md forbids a direct `cargo` invocation from Xcode).
+# by `xtask ios build` (or `mise run ios-build`) into `Vendor/`, never by an
+# Xcode script phase (AGENTS.md forbids a direct `cargo` invocation from Xcode).
 name: FastFormDemo
 
 options:
@@ -45,5 +45,41 @@ targets:
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         GENERATE_INFOPLIST_FILE: NO
+        ENABLE_TESTABILITY: YES
     scheme:
-      testTargets: []
+      testTargets:
+        - FastFormDemoTests
+        - FastFormDemoUITests
+  FastFormDemoTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "27.2"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: FastFormDemo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.fastform.spike.tests
+        PRODUCT_NAME: FastFormDemoTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/FastFormDemo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/FastFormDemo
+        BUNDLE_LOADER: $(TEST_HOST)
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../../contracts/ffi
+  FastFormDemoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "27.2"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: FastFormDemo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.fastform.spike.uitests
+        PRODUCT_NAME: FastFormDemoUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: FastFormDemo
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../../contracts/ffi

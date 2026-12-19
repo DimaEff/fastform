@@ -342,6 +342,48 @@ fn check_ui_contracts(root: &Path) -> Vec<Violation> {
         }
     }
 
+    let invalid = fixtures.join("invalid");
+    if let Ok(entries) = std::fs::read_dir(&invalid) {
+        let mut paths = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .collect::<Vec<_>>();
+        paths.sort();
+        for path in paths {
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) => {
+                    violations.push(violation(format!(
+                        "failed to read {}: {error}",
+                        path.display()
+                    )));
+                    continue;
+                }
+            };
+            let value: serde_json::Value = match serde_json::from_str(&text) {
+                Ok(value) => value,
+                Err(error) => {
+                    violations.push(violation(format!(
+                        "failed to parse {}: {error}",
+                        path.display()
+                    )));
+                    continue;
+                }
+            };
+            if fastform_compose::ui::validate_ui_node(root, &value).is_ok() {
+                violations.push(violation(format!(
+                    "{}: seeded invalid fixture passed validation",
+                    path.display()
+                )));
+            }
+        }
+    }
+
     violations
 }
 

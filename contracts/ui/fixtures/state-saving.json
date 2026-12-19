@@ -1,0 +1,35 @@
+{
+  "id": "saving.root",
+  "slot": "status.left",
+  "content": {
+    "type": "stack",
+    "axis": "horizontal",
+    "gap": "space.2",
+    "children": [
+      {
+        "id": "saving.icon",
+        "slot": "status.left",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "icon",
+            "fields": {"icon_id": "icon.saving", "label_key": "status.saving"},
+            "style": {}
+          }
+        }
+      },
+      {
+        "id": "saving.label",
+        "slot": "status.left",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "status.saving"},
+            "style": {"type": "type.caption"}
+          }
+        }
+      }
+    ]
+  }
+}

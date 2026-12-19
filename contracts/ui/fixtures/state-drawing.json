@@ -1,0 +1,16 @@
+{
+  "id": "canvas.root",
+  "slot": "canvas.surface",
+  "content": {
+    "type": "leaf",
+    "leaf": {
+      "kind": "canvas-surface",
+      "fields": {
+        "document_ref": "document.current",
+        "surface_id": "surface.main",
+        "camera_ref": "camera.viewport"
+      },
+      "style": {}
+    }
+  }
+}

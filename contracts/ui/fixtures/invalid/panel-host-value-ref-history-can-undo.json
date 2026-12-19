@@ -1,0 +1,19 @@
+{
+  "id": "host-ref.history",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "tool-options",
+    "pluginInstance": "com.example.brush",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "tool-options",
+      "root": {
+        "kind": "toggle",
+        "id": "panel.undo",
+        "label_key": "panel.brush.undo",
+        "value_ref": "history.can_undo"
+      }
+    }
+  }
+}

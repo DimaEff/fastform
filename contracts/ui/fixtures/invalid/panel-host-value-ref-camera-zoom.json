@@ -1,0 +1,22 @@
+{
+  "id": "host-ref.camera",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "tool-options",
+    "pluginInstance": "com.example.brush",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "tool-options",
+      "root": {
+        "kind": "slider",
+        "id": "panel.size",
+        "label_key": "panel.brush.size",
+        "value_ref": "camera.zoom",
+        "min": 1,
+        "max": 64,
+        "step": 1
+      }
+    }
+  }
+}

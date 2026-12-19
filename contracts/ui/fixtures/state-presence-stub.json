@@ -1,0 +1,45 @@
+{
+  "id": "presence.root",
+  "slot": "overlay.presence",
+  "content": {
+    "type": "stack",
+    "axis": "horizontal",
+    "gap": "space.2",
+    "children": [
+      {
+        "id": "presence.actor.one",
+        "slot": "overlay.presence",
+        "a11y": {
+          "a11y_id": "presence.actor.one",
+          "label_key": "presence.actor.one",
+          "role": "staticText"
+        },
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "presence.actor.one"},
+            "style": {"color": "color.plugin"}
+          }
+        }
+      },
+      {
+        "id": "presence.actor.two",
+        "slot": "overlay.presence",
+        "a11y": {
+          "a11y_id": "presence.actor.two",
+          "label_key": "presence.actor.two",
+          "role": "staticText"
+        },
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "presence.actor.two"},
+            "style": {"color": "color.selection"}
+          }
+        }
+      }
+    ]
+  }
+}

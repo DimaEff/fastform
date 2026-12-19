@@ -1,0 +1,17 @@
+{
+  "id": "unknown-panel-kind.root",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "tool-options",
+    "pluginInstance": "com.example.x",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "tool-options",
+      "root": {
+        "kind": "chart",
+        "reason_key": "panel.unknown_kind"
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@
 //! the token renderer byte-for-byte. `xtask codegen --check` calls these
 //! helpers so drift is a gate failure, not a renderer crash.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -49,14 +49,17 @@ pub const MAX_PANEL_DEPTH: usize = 8;
 /// Returns schema, matrix or panel validation errors as text.
 pub fn validate_ui_node(root: &Path, value: &Value) -> Result<(), String> {
     validate_instance(root, UI_NODE_SCHEMA_PATH, value)?;
-    validate_ui_matrix(root, value)
+    let mut node_ids = BTreeSet::new();
+    let mut a11y_ids = BTreeSet::new();
+    validate_ui_matrix(root, value, &mut node_ids, &mut a11y_ids)
 }
 
-/// Validates one panel value: copy budgets first, then `panel.schema.json`.
+/// Validates one panel value: copy budgets first, schema, then the panel
+/// namespace and field-id invariants (`design/48 §3.7`, `§4.2`).
 ///
 /// # Errors
 ///
-/// Returns a budget error or the schema validation error as text.
+/// Returns a budget, schema or panel invariant error as text.
 pub fn validate_panel(root: &Path, value: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(value)
         .map_err(|error| error.to_string())?
@@ -69,7 +72,56 @@ pub fn validate_panel(root: &Path, value: &Value) -> Result<(), String> {
     let mut nodes = 0_usize;
     let panel_root = value.get("root").unwrap_or(value);
     count_panel_nodes(panel_root, 1, &mut nodes)?;
-    validate_instance(root, PANEL_SCHEMA_PATH, value)
+    validate_instance(root, PANEL_SCHEMA_PATH, value)?;
+    let mut field_ids = BTreeSet::new();
+    validate_panel_invariants(panel_root, &mut field_ids)
+}
+
+/// Enforces the panel namespace (`value_ref` starts with `panel.`) and unique
+/// field ids across panel nodes, options and menu items.
+fn validate_panel_invariants(
+    value: &Value,
+    field_ids: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let Some(object) = value.as_object() else {
+        return Ok(());
+    };
+    if let Some(id) = object.get("id").and_then(Value::as_str)
+        && !field_ids.insert(id.to_owned())
+    {
+        return Err(format!("duplicate panel field id `{id}`"));
+    }
+    if let Some(reference) = object.get("value_ref").and_then(Value::as_str)
+        && !is_panel_value_ref(reference)
+    {
+        return Err(format!(
+            "panel value_ref `{reference}` must be panel.<plugin_instance>.<field>"
+        ));
+    }
+    for key in ["options", "items"] {
+        if let Some(entries) = object.get(key).and_then(Value::as_array) {
+            for entry in entries {
+                if let Some(id) = entry.get("id").and_then(Value::as_str)
+                    && !field_ids.insert(id.to_owned())
+                {
+                    return Err(format!("duplicate panel field id `{id}`"));
+                }
+            }
+        }
+    }
+    if let Some(children) = object.get("children").and_then(Value::as_array) {
+        for child in children {
+            validate_panel_invariants(child, field_ids)?;
+        }
+    }
+    Ok(())
+}
+
+/// Returns true for a panel-scoped value reference with a field segment.
+fn is_panel_value_ref(reference: &str) -> bool {
+    reference
+        .strip_prefix("panel.")
+        .is_some_and(|rest| rest.contains('.') && !rest.starts_with('.') && !rest.ends_with('.'))
 }
 
 /// Walks panel nodes, enforcing the node count and depth limits.
@@ -96,11 +148,31 @@ fn count_panel_nodes(value: &Value, depth: usize, nodes: &mut usize) -> Result<(
     Ok(())
 }
 
-/// Enforces the `(SlotId, SlotContent)` matrix while walking a node tree.
-fn validate_ui_matrix(root: &Path, value: &Value) -> Result<(), String> {
+/// Enforces the `(SlotId, SlotContent)` matrix, unique node/a11y identities
+/// and the panel zone/namespace while walking a node tree.
+fn validate_ui_matrix(
+    root: &Path,
+    value: &Value,
+    node_ids: &mut BTreeSet<String>,
+    a11y_ids: &mut BTreeSet<String>,
+) -> Result<(), String> {
     let Some(node) = value.as_object() else {
         return Err(String::from("UiNode must be an object"));
     };
+    if let Some(id) = node.get("id").and_then(Value::as_str)
+        && !node_ids.insert(id.to_owned())
+    {
+        return Err(format!("duplicate UiNode id `{id}`"));
+    }
+    if let Some(a11y_id) = node
+        .get("a11y")
+        .and_then(Value::as_object)
+        .and_then(|a11y| a11y.get("a11y_id"))
+        .and_then(Value::as_str)
+        && !a11y_ids.insert(a11y_id.to_owned())
+    {
+        return Err(format!("duplicate a11y id `{a11y_id}`"));
+    }
     let slot = node
         .get("slot")
         .and_then(Value::as_str)
@@ -115,12 +187,22 @@ fn validate_ui_matrix(root: &Path, value: &Value) -> Result<(), String> {
         .ok_or_else(|| String::from("SlotContent is missing `type`"))?;
     match kind {
         "pluginPanel" => {
-            if !slot.starts_with("plugin-panel.") {
+            let zone = content
+                .get("zone")
+                .and_then(Value::as_str)
+                .ok_or_else(|| String::from("pluginPanel is missing `zone`"))?;
+            let mount = format!("plugin-panel.{zone}");
+            if slot != mount {
                 return Err(format!(
-                    "pluginPanel is only mountable under plugin-panel.*, not `{slot}`"
+                    "pluginPanel zone `{zone}` is only mountable under `{mount}`, not `{slot}`"
                 ));
             }
             if let Some(panel) = content.get("panel") {
+                if panel.get("zone").and_then(Value::as_str) != Some(zone) {
+                    return Err(format!(
+                        "pluginPanel zone `{zone}` does not match panel zone"
+                    ));
+                }
                 validate_panel(root, panel)?;
             }
         }
@@ -129,25 +211,25 @@ fn validate_ui_matrix(root: &Path, value: &Value) -> Result<(), String> {
         }
         "stack" => {
             for child in array(content, "children") {
-                validate_ui_matrix(root, child)?;
+                validate_ui_matrix(root, child, node_ids, a11y_ids)?;
             }
         }
         "keyed" | "slot" => {
             if let Some(child) = content.get("child") {
-                validate_ui_matrix(root, child)?;
+                validate_ui_matrix(root, child, node_ids, a11y_ids)?;
             }
         }
         "list" => {
             for child in array(content, "items") {
-                validate_ui_matrix(root, child)?;
+                validate_ui_matrix(root, child, node_ids, a11y_ids)?;
             }
         }
         "when" => {
             if let Some(then) = content.get("then") {
-                validate_ui_matrix(root, then)?;
+                validate_ui_matrix(root, then, node_ids, a11y_ids)?;
             }
             if let Some(otherwise) = content.get("else").filter(|value| value.is_object()) {
-                validate_ui_matrix(root, otherwise)?;
+                validate_ui_matrix(root, otherwise, node_ids, a11y_ids)?;
             }
         }
         _ => {}

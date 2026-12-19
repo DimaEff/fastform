@@ -1,0 +1,67 @@
+# Swift test list for the iOS targets (plan/59 Task 9).
+#
+# Task 10 extends this manifest with arch-check/test-guard entries and
+# Task 21 owns the full unit/XCUITest matrix. Every Swift `test...` method in
+# `FastFormDemoTests` and `FastFormDemoUITests` is listed here so the guard can
+# reject removed or weakened tests.
+version = 1
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/UiNodeTests.swift"
+name = "testUiNodeHasSingleIdentity"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/UiNodeTests.swift"
+name = "testLeafFieldsAreClosedPerKind"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/UiNodeTests.swift"
+name = "testCommandAndPredicateRegistriesRejectUnknown"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/UiNodeTests.swift"
+name = "testLayoutAndThemeAreNotPredicates"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testEveryUiFixtureDecodesAgainstSchema"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testDescriptorMatrixHasAllStates"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testDarkModeProducesIdenticalDescriptorJson"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testSlotSpoofingFixtureIsRejected"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testDuplicateA11yIdFixtureIsRejected"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testHostValueRefFromPanelFixtureIsRejected"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testUnknownLeafKindRendersPlaceholderFixture"
+
+[[test]]
+target = "FastFormDemoUITests"
+file = "apps/ios/UITests/FastFormDemoUITests.swift"
+name = "testUITestTargetIsConfigured"

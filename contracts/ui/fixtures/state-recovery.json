@@ -1,0 +1,35 @@
+{
+  "id": "recovery.root",
+  "slot": "dialogs.recovery",
+  "content": {
+    "type": "stack",
+    "axis": "vertical",
+    "gap": "space.3",
+    "children": [
+      {
+        "id": "recovery.title",
+        "slot": "dialogs.recovery",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "recovery.title"},
+            "style": {"type": "type.title"}
+          }
+        }
+      },
+      {
+        "id": "recovery.body",
+        "slot": "dialogs.recovery",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "recovery.message"},
+            "style": {"type": "type.body"}
+          }
+        }
+      }
+    ]
+  }
+}

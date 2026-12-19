@@ -1,0 +1,19 @@
+{
+  "id": "plugin-panel.inspector.error",
+  "slot": "plugin-panel.inspector",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "inspector",
+    "pluginInstance": "com.example.viewer",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "inspector",
+      "root": {
+        "kind": "placeholder",
+        "id": "panel.error",
+        "reason_key": "panel.plugin.error",
+        "detail_key": "panel.plugin.error_detail"
+      }
+    }
+  }
+}

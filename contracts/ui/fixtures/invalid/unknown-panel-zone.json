@@ -1,0 +1,17 @@
+{
+  "id": "unknown-zone.root",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "bogus",
+    "pluginInstance": "com.example.x",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "tool-options",
+      "root": {
+        "kind": "placeholder",
+        "reason_key": "panel.error"
+      }
+    }
+  }
+}

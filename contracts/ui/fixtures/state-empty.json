@@ -1,0 +1,36 @@
+{
+  "id": "empty.root",
+  "slot": "empty-state.primary",
+  "content": {
+    "type": "stack",
+    "axis": "vertical",
+    "gap": "space.3",
+    "children": [
+      {
+        "id": "empty.title",
+        "slot": "empty-state.primary",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "empty.title"},
+            "style": {"type": "type.title"}
+          }
+        }
+      },
+      {
+        "id": "empty.start",
+        "slot": "empty-state.primary",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "button",
+            "fields": {"label_key": "empty.start_drawing", "role": "primary"},
+            "style": {"role": "primary"},
+            "command": "tool.brush"
+          }
+        }
+      }
+    ]
+  }
+}

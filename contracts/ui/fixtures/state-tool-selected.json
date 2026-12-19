@@ -1,0 +1,38 @@
+{
+  "id": "toolbar.trailing.root",
+  "slot": "toolbar.trailing",
+  "content": {
+    "type": "stack",
+    "axis": "horizontal",
+    "gap": "space.2",
+    "children": [
+      {
+        "id": "toolbar.brush",
+        "slot": "toolbar.trailing",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "button",
+            "fields": {"label_key": "tool.brush", "icon_id": "icon.brush", "role": "normal"},
+            "style": {"color": "color.accent"},
+            "command": "tool.brush",
+            "selected": "tool.active"
+          }
+        }
+      },
+      {
+        "id": "toolbar.eraser",
+        "slot": "toolbar.trailing",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "button",
+            "fields": {"label_key": "tool.eraser", "icon_id": "icon.eraser", "role": "normal"},
+            "style": {},
+            "command": "tool.eraser"
+          }
+        }
+      }
+    ]
+  }
+}

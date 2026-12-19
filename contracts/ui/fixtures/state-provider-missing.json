@@ -1,0 +1,15 @@
+{
+  "id": "provider-missing.root",
+  "slot": "inspector.properties",
+  "content": {
+    "type": "leaf",
+    "leaf": {
+      "kind": "placeholder",
+      "fields": {
+        "reason_key": "object.provider_missing",
+        "detail_key": "object.provider_missing_detail"
+      },
+      "style": {}
+    }
+  }
+}

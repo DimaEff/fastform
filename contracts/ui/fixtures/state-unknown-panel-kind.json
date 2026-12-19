@@ -1,0 +1,18 @@
+{
+  "id": "plugin-panel.tool-options.unknown",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "tool-options",
+    "pluginInstance": "com.example.unknown",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "tool-options",
+      "root": {
+        "kind": "placeholder",
+        "id": "panel.unknown",
+        "reason_key": "panel.unknown_kind"
+      }
+    }
+  }
+}

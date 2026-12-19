@@ -13,6 +13,7 @@ mod git;
 pub mod golden;
 pub mod golden_cross;
 pub mod hooks;
+pub mod ios;
 pub mod manifest;
 pub mod mutants;
 pub mod red_check;

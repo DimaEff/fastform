@@ -1,0 +1,45 @@
+{
+  "id": "plugin-panel.duplicate.root",
+  "slot": "plugin-panel.tool-options",
+  "content": {
+    "type": "stack",
+    "axis": "horizontal",
+    "gap": "space.2",
+    "children": [
+      {
+        "id": "panel.dup.one",
+        "slot": "plugin-panel.tool-options",
+        "a11y": {
+          "a11y_id": "plugin.p1.dup",
+          "label_key": "panel.brush.size",
+          "role": "staticText"
+        },
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "panel.brush.size"},
+            "style": {}
+          }
+        }
+      },
+      {
+        "id": "panel.dup.two",
+        "slot": "plugin-panel.tool-options",
+        "a11y": {
+          "a11y_id": "plugin.p1.dup",
+          "label_key": "panel.brush.color",
+          "role": "staticText"
+        },
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "panel.brush.color"},
+            "style": {}
+          }
+        }
+      }
+    ]
+  }
+}

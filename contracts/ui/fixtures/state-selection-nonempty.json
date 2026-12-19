@@ -1,0 +1,48 @@
+{
+  "id": "selection.root",
+  "slot": "inspector.properties",
+  "content": {
+    "type": "stack",
+    "axis": "vertical",
+    "gap": "space.2",
+    "children": [
+      {
+        "id": "selection.count",
+        "slot": "inspector.properties",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"value_ref": "selection.count"},
+            "style": {"type": "type.caption"}
+          }
+        }
+      },
+      {
+        "id": "selection.delete",
+        "slot": "inspector.properties",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "button",
+            "fields": {"label_key": "edit.delete", "role": "danger"},
+            "style": {"color": "color.danger"},
+            "command": "edit.delete"
+          }
+        }
+      },
+      {
+        "id": "selection.color",
+        "slot": "inspector.properties",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "color-swatch",
+            "fields": {"label_key": "selection.color", "value_ref": "panel.brush.color"},
+            "style": {"color": "color.selection"}
+          }
+        }
+      }
+    ]
+  }
+}

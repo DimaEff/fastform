@@ -1,0 +1,39 @@
+{
+  "id": "embedded.root",
+  "slot": "inspector.properties",
+  "content": {
+    "type": "stack",
+    "axis": "vertical",
+    "gap": "space.2",
+    "children": [
+      {
+        "id": "embedded.name",
+        "slot": "inspector.properties",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"value_ref": "selection.embedded.name"},
+            "style": {"type": "type.body"}
+          }
+        }
+      },
+      {
+        "id": "embedded.poster",
+        "slot": "inspector.properties",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "poster",
+            "fields": {
+              "resource_ref": "resource.embedded.poster",
+              "media_type": "image/png",
+              "alt_key": "selection.embedded.alt"
+            },
+            "style": {}
+          }
+        }
+      }
+    ]
+  }
+}

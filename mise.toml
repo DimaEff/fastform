@@ -98,6 +98,17 @@ mkdir -p apps/ios/Vendor
 cp target/aarch64-apple-ios/release/libfastform_ffi.a apps/ios/Vendor/libfastform_ffi.a
 """
 
+# M4 iOS harness (`plan/59` Task 9): build the Rust static library for the
+# selected SDK slice, regenerate the Xcode project, then run xcodebuild.
+# Extra arguments (`--sdk simulator|device`) are appended to the run command.
+[tasks.ios-build]
+description = "Build the FastFormDemo app for the simulator or device"
+run = "cargo run -q -p xtask -- ios build"
+
+[tasks.ios-test]
+description = "Run the iOS unit and UI tests on the iPad Air 11-inch (M3) simulator"
+run = "cargo run -q -p xtask -- ios test"
+
 # C ABI smoke (`plan/59` Task 0): the static library is linked into
 # `tests/c_smoke.c` with the strict C11 flags and run on fresh fixtures. The
 # Rust integration test compiles the same source, so this task is the shell

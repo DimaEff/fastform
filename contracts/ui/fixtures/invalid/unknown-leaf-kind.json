@@ -1,0 +1,12 @@
+{
+  "id": "unknown.root",
+  "slot": "canvas.surface",
+  "content": {
+    "type": "leaf",
+    "leaf": {
+      "kind": "chart",
+      "fields": {},
+      "style": {}
+    }
+  }
+}

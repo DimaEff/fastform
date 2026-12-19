@@ -1,0 +1,36 @@
+{
+  "id": "save-error.root",
+  "slot": "dialogs.error",
+  "content": {
+    "type": "stack",
+    "axis": "vertical",
+    "gap": "space.3",
+    "children": [
+      {
+        "id": "save-error.title",
+        "slot": "dialogs.error",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {"text_key": "dialog.save_error.title"},
+            "style": {"type": "type.title"}
+          }
+        }
+      },
+      {
+        "id": "save-error.retry",
+        "slot": "dialogs.error",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "button",
+            "fields": {"label_key": "dialog.save_error.retry", "role": "primary"},
+            "style": {"role": "primary"},
+            "command": "document.save"
+          }
+        }
+      }
+    ]
+  }
+}

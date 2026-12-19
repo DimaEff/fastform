@@ -1,0 +1,17 @@
+{
+  "id": "spoof.root",
+  "slot": "canvas",
+  "content": {
+    "type": "pluginPanel",
+    "zone": "tool-options",
+    "pluginInstance": "com.example.x",
+    "panel": {
+      "schema": "fastform.panel/1",
+      "zone": "tool-options",
+      "root": {
+        "kind": "placeholder",
+        "reason_key": "panel.error"
+      }
+    }
+  }
+}

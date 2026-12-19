@@ -1,0 +1,16 @@
+{
+  "id": "unavailable.root",
+  "slot": "inspector.properties",
+  "content": {
+    "type": "leaf",
+    "leaf": {
+      "kind": "placeholder",
+      "fields": {
+        "reason_key": "object.unavailable",
+        "detail_key": "object.unavailable_detail",
+        "icon_id": "icon.unavailable"
+      },
+      "style": {}
+    }
+  }
+}
