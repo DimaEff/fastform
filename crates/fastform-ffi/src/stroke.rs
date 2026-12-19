@@ -454,6 +454,9 @@ pub unsafe extern "C" fn ff_stroke_finish(
         if doc_handle.poisoned || handle.poisoned {
             return Err(ErrorCode::Poisoned);
         }
+        if doc_handle.tool_active {
+            return Err(ErrorCode::Protocol);
+        }
         if let Some(code) = handle.spoiled {
             return Err(code);
         }

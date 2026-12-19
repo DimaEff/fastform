@@ -22,6 +22,7 @@ mod error;
 mod history;
 mod index;
 mod replica;
+pub mod tools;
 
 pub use document::{
     Document, ObjectInfo, ObjectKind, StrokeCommit, object_flags, unavailable_reason,

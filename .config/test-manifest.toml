@@ -308,7 +308,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-ffi/src/lib.rs"
-sha256 = "b02f4ebddd6f5a86a4f07b02132768dfe01b87edc05eecec2a18037328786d4f"
+sha256 = "f150f298a1e69de164549a54515cd0cc424239bb6190abf964531397c0449990"
 kind = "unit"
 invariant = "lib"
 red_commit = ""
@@ -317,7 +317,7 @@ reason = "greenfield: M1 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/src/query.rs"
-sha256 = "88344dbf5b69159994ef83e17b6524d725c9cafe4fa063702cbc12df10f42d4f"
+sha256 = "f915f8de1fd745e66c59756d26f8740de303145aef90fa0aa173c884026b4c00"
 kind = "unit"
 invariant = "query"
 red_commit = ""
@@ -335,7 +335,7 @@ reason = "greenfield: M2 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/src/stroke.rs"
-sha256 = "52c13221b1e58fd7dda88034c8ae89a3781bfe5d924b2f7661088c70392b7127"
+sha256 = "98a6df9abe095463c34de4987eb28c047e453ff732c1a1139179a586955e5991"
 kind = "unit"
 invariant = "stroke"
 red_commit = ""
@@ -404,6 +404,15 @@ invariant = "ffi_stroke"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_tool.rs"
+sha256 = "3fa5791fb4b5def1396764c9c3067480135a120b17f45a0b0210d982ae14ae7e"
+kind = "integration"
+invariant = "ffi_tool"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 tool ABI (Task 4)"
 
 [[test]]
 path = "crates/fastform-math/src/lib.rs"
@@ -764,6 +773,15 @@ invariant = "support"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 integration test helpers"
+
+[[test]]
+path = "plugins/brush-eraser/tests/contract.rs"
+sha256 = "f337816e4d1272f195e82c338714ed300aeba23994953cc9376765f3c4c2813f"
+kind = "integration"
+invariant = "contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 tool ABI (Task 4)"
 
 [[test]]
 path = "plugins/brush-pencil/src/domain/mod.rs"

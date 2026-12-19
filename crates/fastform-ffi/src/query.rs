@@ -20,7 +20,7 @@ use crate::{DocHandle, FfDoc, FfStatus, catch_status, with_doc};
 /// for the Rust type. The size equality is asserted by the C header and by
 /// [`ff_doc_query`]'s tests.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FfObjId {
     /// The actor that issued the id.
     pub actor: u64,
@@ -92,6 +92,8 @@ pub unsafe extern "C" fn ff_doc_new(
             poisoned: false,
             owner: thread::current().id(),
             retired_edits: Vec::new(),
+            tool_active: false,
+            retired_tools: Vec::new(),
         });
         // SAFETY: `out` is a valid writable pointer checked above.
         unsafe { *out = Box::into_raw(handle).cast::<FfDoc>() };

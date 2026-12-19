@@ -29,6 +29,14 @@ typedef enum FfArrange {
     FF_ARRANGE_BACK = 3,
 } FfArrange;
 
+// Which tool the session drives (`design/49 §4`).
+typedef enum FfToolKind {
+    // The T0 object-level eraser.
+    FF_TOOL_ERASER = 0,
+    // The T0 selection tool.
+    FF_TOOL_SELECTION = 1,
+} FfToolKind;
+
 // A right a plugin can hold.
 //
 // The discriminants are explicit so the set can grow without renumbering;
@@ -116,6 +124,36 @@ typedef enum ErrorCode ErrorCode;
 typedef int32_t ErrorCode;
 #endif // __STDC_VERSION__ >= 202311L
 
+// Selection gesture modes (`design/49 §4`).
+typedef enum FfSelectMode {
+    // Tap: hit-test the topmost object.
+    FF_SELECT_TAP = 0,
+    // Marquee: rectangular selection.
+    FF_SELECT_MARQUEE = 1,
+    // Lasso: polygon selection.
+    FF_SELECT_LASSO = 2,
+} FfSelectMode;
+
+// The eight directional handle kinds (`design/49 §4`).
+typedef enum FfHandleKind {
+    // North midpoint.
+    FF_HANDLE_N = 0,
+    // North-east corner.
+    FF_HANDLE_NE = 1,
+    // East midpoint.
+    FF_HANDLE_E = 2,
+    // South-east corner.
+    FF_HANDLE_SE = 3,
+    // South midpoint.
+    FF_HANDLE_S = 4,
+    // South-west corner.
+    FF_HANDLE_SW = 5,
+    // West midpoint.
+    FF_HANDLE_W = 6,
+    // North-west corner.
+    FF_HANDLE_NW = 7,
+} FfHandleKind;
+
 // The opaque document handle.
 //
 // The pointed-to value is a Rust [`Document`] plus FFI bookkeeping; the C
@@ -136,6 +174,13 @@ typedef struct FfEdit FfEdit;
 // Like [`FfDoc`] it has no `#[repr(C)]`: it only crosses the ABI behind a
 // pointer, so cbindgen emits a forward declaration.
 typedef struct FfStroke FfStroke;
+
+// The opaque tool handle.
+//
+// Like [`crate::FfDoc`] and [`crate::FfEdit`] it has no `#[repr(C)]`: it
+// only crosses the ABI behind a pointer, so cbindgen emits a forward
+// declaration.
+typedef struct FfTool FfTool;
 
 // A stable status code (`design/45 §11.2`).
 //
@@ -361,6 +406,71 @@ typedef struct FfSample {
     // Timestamp in microseconds.
     uint64_t t_micros;
 } FfSample;
+
+// The tool session parameters, 16 bytes (`design/49 §4`).
+typedef struct FfToolParams {
+    // `FfSelectMode`; must be `0` for the eraser.
+    uint32_t selection_mode;
+    // `0` = object (M4 only); other values are `InvalidArgument`.
+    uint32_t eraser_mode;
+    // Hit tolerance in points; `0` selects the default `8.0`.
+    float tolerance;
+    // Reserved; must be `0`.
+    uint32_t reserved;
+} FfToolParams;
+
+// A borrowed per-frame tool preview, 40 bytes (`design/49 §4`).
+//
+// The pointers borrow the tool handle's storage and are valid until the next
+// `ff_tool_update`, `ff_tool_end` or `ff_tool_cancel`. The caller never frees
+// them; after `end`/`cancel` the `valid` field of the last written struct is
+// cleared to `0`.
+typedef struct FfToolPreview {
+    // Borrowed preview path; null/0 for the eraser.
+    const struct FfSample *path;
+    // Number of path samples (`<= 512`).
+    size_t path_count;
+    // Borrowed hit-test ids (`<= 256`).
+    const struct FfObjId *hit_ids;
+    // Number of hit ids.
+    size_t hit_count;
+    // `1` while the preview is current, else `0`.
+    uint32_t valid;
+    // Must be `0`.
+    uint32_t reserved;
+} FfToolPreview;
+
+// One selection handle, 16 bytes (`design/49 §4`).
+typedef struct FfSelectionHandle {
+    // `FfHandleKind`.
+    uint32_t kind;
+    // Must be `0`.
+    uint32_t reserved;
+    // World-space handle x.
+    float x;
+    // World-space handle y.
+    float y;
+} FfSelectionHandle;
+
+// The selection result, 4280 bytes (`design/49 §4`).
+typedef struct FfSelection {
+    // Structure version; `1`.
+    uint32_t struct_version;
+    // Number of selected ids (`<= 256`).
+    uint32_t id_count;
+    // The selected ids.
+    struct FfObjId ids[256];
+    // Number of handles (`<= 8`).
+    uint32_t handle_count;
+    // Must be `0`.
+    uint32_t reserved;
+    // The handles.
+    struct FfSelectionHandle handles[8];
+    // World-space AABB as `[x, y, w, h]`.
+    float bounds_world[4];
+    // `Mat2x3` as `[a, b, tx, c, d, ty]`.
+    float transform[6];
+} FfSelection;
 
 // Every right, in numeric order.
 #define Cap_ALL { DocumentReadSelection, DocumentReadPage, DocumentReadAll, DocumentWriteOwnLayer, DocumentWriteScene, DocumentResourcesRead, StorageOwn, Network, ClipboardRead, AiInvoke, InteropOtherPlugin, EmbeddedMedia, }
@@ -855,6 +965,75 @@ void ff_stroke_abort(struct FfStroke *stroke);
 // freed yet.
 void ff_stroke_free(struct FfStroke *stroke);
 
+// Starts one tool session on `doc`.
+//
+// The session borrows `doc` until `ff_tool_end` succeeds or `ff_tool_cancel`
+// consumes it. Only one session may be active per document. On success `*out`
+// holds the new handle; on failure it is null.
+//
+// # Safety
+//
+// `doc` must be a live handle, `params` must point to a readable
+// [`FfToolParams`], and `out` must be writable.
+FfStatus ff_tool_begin(struct FfDoc *doc,
+                       enum FfToolKind kind,
+                       const struct FfToolParams *params,
+                       struct FfTool **out);
+
+// Feeds one batch of samples to the session and writes a borrowed preview.
+//
+// On success `*out` describes the current preview, whose arrays are borrowed
+// from the tool until the next update/end/cancel. On failure the previous
+// preview is invalidated.
+//
+// # Safety
+//
+// `tool` must be a live handle, `samples` must point to `count` readable
+// samples (or be null when `count` is zero), and `out` must be writable.
+FfStatus ff_tool_update(struct FfTool *tool,
+                        const struct FfSample *samples,
+                        size_t count,
+                        struct FfToolPreview *out);
+
+// Finishes the gesture.
+//
+// For the eraser the call is a size query while `cs` is null or `cap` is too
+// small: it returns [`ErrorCode::BufferFull`], writes the required size and
+// keeps the handle. A retry with enough room writes the canonical `ChangeSet`
+// and consumes the handle. For selection there is no change set: the call
+// fills `out_selection`, writes `written = 0` and consumes the handle at
+// once.
+//
+// # Safety
+//
+// `tool` must be a live handle, `cs` must be null or point to `cap` writable
+// bytes, `written` must be writable, and `out_selection` must be null or
+// writable.
+FfStatus ff_tool_end(struct FfTool *tool,
+                     uint8_t *cs,
+                     size_t cap,
+                     size_t *written,
+                     struct FfSelection *out_selection);
+
+// Discards the session and consumes the handle without producing a change.
+//
+// Passing null is a no-op.
+//
+// # Safety
+//
+// `tool` must be null or a live handle.
+void ff_tool_cancel(struct FfTool *tool);
+
+// Returns the borrowed preview geometry of the tool session.
+//
+// The view is valid until the next `update`, `end` or `cancel`; the caller
+// never frees it.
+//
+// # Safety
+//
+// `tool` must be a live handle and `out` must be writable.
+FfStatus ff_tool_geometry(const struct FfTool *tool, struct FfGeometryView *out);
+
 #endif  /* FASTFORM_FFI_H */
 
 /*
@@ -870,3 +1049,7 @@ _Static_assert(sizeof(FfHistoryView) == 32, "FfHistoryView must be 32 bytes");
 _Static_assert(sizeof(FfObjInfo) == 744, "FfObjInfo must be 744 bytes");
 _Static_assert(sizeof(FfTransform) == 36, "FfTransform must be 36 bytes");
 _Static_assert(sizeof(FfReplica) == 24, "FfReplica must be 24 bytes");
+_Static_assert(sizeof(FfToolParams) == 16, "FfToolParams must be 16 bytes");
+_Static_assert(sizeof(FfToolPreview) == 40, "FfToolPreview must be 40 bytes");
+_Static_assert(sizeof(FfSelectionHandle) == 16, "FfSelectionHandle must be 16 bytes");
+_Static_assert(sizeof(FfSelection) == 4280, "FfSelection must be 4280 bytes");

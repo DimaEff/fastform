@@ -395,6 +395,9 @@ pub unsafe extern "C" fn ff_edit_commit(edit: *mut FfEdit) -> FfStatus {
             handle.commit_failed = true;
             return Err(ErrorCode::Poisoned);
         }
+        if doc_handle.tool_active {
+            return Err(ErrorCode::Protocol);
+        }
         let generation = doc_handle.document.generation();
         if generation != handle.base_generation {
             handle.commit_failed = true;

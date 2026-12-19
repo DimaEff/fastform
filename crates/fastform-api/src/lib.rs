@@ -72,6 +72,11 @@ mod patch;
 mod resource;
 #[allow(
     clippy::module_name_repetitions,
+    reason = "the module owns the `Eraser`/`SelectionTool` contracts; the names are the contract names"
+)]
+mod tools;
+#[allow(
+    clippy::module_name_repetitions,
     reason = "the module owns versioned references; `PrefixVersion` names the version axis"
 )]
 mod version;
@@ -107,6 +112,11 @@ pub use patch::{
     PayloadPatch, SampleMode, unknown_encoded_cost,
 };
 pub use resource::{ResourceError, ResourceId, ResourceMeta, ResourceView};
+pub use tools::{
+    Cut, EditPlan, EraseMode, EraseOp, Eraser, EraserId, Handle, HandleKind, Hit, Probe, Range,
+    SelectMode, Selection, SelectionPreview, SelectionSession, SelectionTool, ToolCtx, ToolError,
+    ToolId,
+};
 pub use version::{
     InterfaceName, InterfaceRef, MediaType, PluginId, PluginIdRef, PluginRef, PrefixVersion,
 };

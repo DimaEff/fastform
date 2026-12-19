@@ -13,6 +13,7 @@ cbor2 = { version = "1.2", default-features = false, features = [
   "derive",
 ] }
 fastform-api = { version = "0.1.0", path = "../fastform-api" }
+fastform-plugin-brush-eraser = { version = "0.1.0", path = "../../plugins/brush-eraser" }
 fastform-plugin-brush-pencil = { version = "0.1.0", path = "../../plugins/brush-pencil" }
 jsonschema = { version = "0.66", default-features = false }
 schemars = { version = "=1.2.3", default-features = false, features = [

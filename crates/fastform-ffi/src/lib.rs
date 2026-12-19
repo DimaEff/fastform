@@ -68,6 +68,7 @@ mod read;
 mod replica;
 mod scene;
 mod stroke;
+mod tool;
 
 use edit::EditHandle;
 pub use edit::{
@@ -84,6 +85,10 @@ pub use scene::{FfDrawBatch, FfGeometryView, ff_scene_build, ff_scene_invalidate
 pub use stroke::{
     FfBrushParams, FfStroke, ff_stroke_abort, ff_stroke_begin, ff_stroke_finish, ff_stroke_flush,
     ff_stroke_free, ff_stroke_geometry, ff_stroke_last_push_ns, ff_stroke_push,
+};
+pub use tool::{
+    FfHandleKind, FfSelectMode, FfSelection, FfSelectionHandle, FfTool, FfToolKind, FfToolParams,
+    FfToolPreview, ff_tool_begin, ff_tool_cancel, ff_tool_end, ff_tool_geometry, ff_tool_update,
 };
 
 /// The ABI version returned by [`ff_api_version`].
@@ -130,6 +135,15 @@ struct DocHandle {
         reason = "the raw FfEdit pointer must stay at a stable address while the retired list grows"
     )]
     retired_edits: Vec<Box<EditHandle>>,
+    /// True while a borrowed tool session owns the document.
+    tool_active: bool,
+    /// Consumed tool handles kept alive while the session borrow held the
+    /// document, so repeated calls report `Protocol` safely.
+    #[allow(
+        clippy::vec_box,
+        reason = "the raw FfTool pointer must stay at a stable address while the retired list grows"
+    )]
+    retired_tools: Vec<Box<tool::ToolHandle>>,
 }
 
 /// Returns the C ABI version; always `2` ([`FF_API_VERSION`]) in this build.
@@ -399,6 +413,45 @@ pub unsafe extern "C" fn ff_doc_redo(doc: *mut FfDoc) -> FfStatus {
     })
 }
 
+/// Applies a real delete directly to the document, bypassing the tool
+/// borrow guard, for the generation-conflict test (`design/48 §1.5`).
+///
+/// # Safety
+///
+/// `doc` must be a live handle.
+#[doc(hidden)]
+pub unsafe fn fixture_apply_external_delete(doc: *mut FfDoc, id: FfObjId) -> FfStatus {
+    catch_status(|| {
+        // SAFETY: `doc` is null or a live handle by the contract above.
+        let Some(handle) = (unsafe { handle_mut(doc) }) else {
+            return Err(ErrorCode::InvalidArgument);
+        };
+        handle.ensure_thread();
+        if handle.poisoned {
+            return Err(ErrorCode::Poisoned);
+        }
+        let object = if id.actor == 0 {
+            match id.counter {
+                0 => ObjId::ROOT,
+                1 => ObjId::NONE,
+                _ => return Err(ErrorCode::NotFound),
+            }
+        } else {
+            let actor = ActorId::new(id.actor).ok_or(ErrorCode::NotFound)?;
+            ObjId::new(actor, id.counter).ok_or(ErrorCode::NotFound)?
+        };
+        let change = handle
+            .document
+            .edit_delete(&[object])
+            .map_err(ApplyError::code)?;
+        handle
+            .document
+            .apply(&change)
+            .map(|_inverse| ())
+            .map_err(ApplyError::code)
+    })
+}
+
 /// Allocates one FFI handle around `document`.
 pub(crate) fn allocate_doc_handle(document: Document) -> *mut FfDoc {
     let handle = Box::new(DocHandle {
@@ -407,6 +460,8 @@ pub(crate) fn allocate_doc_handle(document: Document) -> *mut FfDoc {
         poisoned: false,
         owner: thread::current().id(),
         retired_edits: Vec::new(),
+        tool_active: false,
+        retired_tools: Vec::new(),
     });
     Box::into_raw(handle).cast::<FfDoc>()
 }
@@ -436,6 +491,9 @@ fn with_doc(
             return Err(ErrorCode::InvalidArgument);
         };
         handle.ensure_thread();
+        if handle.tool_active && !allow_poisoned {
+            return Err(ErrorCode::Protocol);
+        }
         if handle.poisoned && !allow_poisoned {
             return Err(ErrorCode::Poisoned);
         }

@@ -71,8 +71,8 @@ const NEW_CRATES: [&str; 5] = [
     "fastform-store",
 ];
 
-/// Plugin directories created by M2; only these may use the plugin branch.
-const NEW_PLUGINS: [&str; 1] = ["plugins/brush-pencil"];
+/// Plugin directories created by M2/M4; only these may use the plugin branch.
+const NEW_PLUGINS: [&str; 2] = ["plugins/brush-pencil", "plugins/brush-eraser"];
 
 /// One protected test.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -358,6 +358,51 @@ int main(int argc, char **argv) {
     }
     ff_scene_invalidate(fresh);
 
+    /*
+     * Tool ABI: one borrowed-document session per doc. While a session is
+     * active every mutation path answers Protocol, the eraser end size query
+     * keeps the handle and is stable, and cancel consumes the handle.
+     */
+    FfToolParams tool_params = {0u, 0u, 0.0f, 0u};
+    FfTool *tool = NULL;
+    status = ff_tool_begin(fresh, FF_TOOL_ERASER, &tool_params, &tool);
+    if (status != 0 || tool == NULL) {
+        return fail("tool_begin", status);
+    }
+    FfTool *second_tool = NULL;
+    status = ff_tool_begin(fresh, FF_TOOL_SELECTION, &tool_params, &second_tool);
+    if (status != FF_PROTOCOL || second_tool != NULL) {
+        return fail("tool_begin(second)", status);
+    }
+    status = ff_doc_apply(fresh, changeset, changeset_len);
+    if (status != FF_PROTOCOL) {
+        return fail("doc_apply(during tool)", status);
+    }
+    size_t tool_needed = 0;
+    status = ff_tool_end(tool, NULL, 0, &tool_needed, NULL);
+    if (status != FF_BUFFER_FULL || tool_needed == 0) {
+        return fail("tool_end(size query)", status);
+    }
+    size_t tool_needed2 = 0;
+    status = ff_tool_end(tool, NULL, 0, &tool_needed2, NULL);
+    if (status != FF_BUFFER_FULL || tool_needed2 != tool_needed) {
+        return fail("tool_end(size query repeat)", status);
+    }
+    if (ff_tool_geometry(NULL, NULL) != FF_INVALID_ARGUMENT) {
+        return fail("tool_geometry(null)", FF_INVALID_ARGUMENT);
+    }
+    ff_tool_cancel(tool);
+    ff_tool_cancel(tool);
+    ff_tool_cancel(NULL);
+    status = ff_doc_undo(fresh);
+    if (status != 0 || ff_doc_object_count(fresh) != 0) {
+        return fail("doc_undo(after tool)", status);
+    }
+    status = ff_doc_redo(fresh);
+    if (status != 0 || ff_doc_object_count(fresh) != 1) {
+        return fail("doc_redo(after tool)", status);
+    }
+
     free(active_vertices);
     free(active_indices);
     ff_stroke_abort(stroke);

@@ -35,6 +35,10 @@ _Static_assert(sizeof(FfHistoryView) == 32, \"FfHistoryView must be 32 bytes\");
 _Static_assert(sizeof(FfObjInfo) == 744, \"FfObjInfo must be 744 bytes\");
 _Static_assert(sizeof(FfTransform) == 36, \"FfTransform must be 36 bytes\");
 _Static_assert(sizeof(FfReplica) == 24, \"FfReplica must be 24 bytes\");
+_Static_assert(sizeof(FfToolParams) == 16, \"FfToolParams must be 16 bytes\");
+_Static_assert(sizeof(FfToolPreview) == 40, \"FfToolPreview must be 40 bytes\");
+_Static_assert(sizeof(FfSelectionHandle) == 16, \"FfSelectionHandle must be 16 bytes\");
+_Static_assert(sizeof(FfSelection) == 4280, \"FfSelection must be 4280 bytes\");
 """
 
 [export]
@@ -42,6 +46,7 @@ _Static_assert(sizeof(FfReplica) == 24, \"FfReplica must be 24 bytes\");
 # with the `Ff` prefix instead of duplicating the structs in `ffi`. `ObjId` is
 # replaced by the explicit 16-byte `FfObjId` POD, because exporting the Rust
 # type also emits sentinel macros cbindgen renders as invalid C.
+include = ["FfSelectMode", "FfHandleKind"]
 exclude = ["FixtureDoc", "FF_API_VERSION", "ObjId", "ActorId", "ALL"]
 rename = { "Sample" = "FfSample", "Vertex" = "FfVertex" }
 

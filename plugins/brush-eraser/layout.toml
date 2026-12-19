@@ -1,0 +1,3 @@
+# T0 eraser: one pure domain layer that reads a `DocView` and proposes plans.
+[layers]
+domain = "lib"

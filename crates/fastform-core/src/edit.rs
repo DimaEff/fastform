@@ -492,6 +492,20 @@ impl Document {
         Ok(())
     }
 
+    /// Builds the canonical empty change set bound to the current generation.
+    ///
+    /// An eraser gesture that hit nothing still ends with a stable size query:
+    /// this set has no operations, so applying it is a no-op that stays inside
+    /// the local counter protocol.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError::LimitExceeded`] when the envelope cannot be
+    /// encoded.
+    pub fn noop_change_set(&self) -> Result<ChangeSet, ApplyError> {
+        self.finish_edit(Vec::new())
+    }
+
     /// Wraps `ops` into the single local change set of this edit.
     fn finish_edit(&self, ops: Vec<Op>) -> Result<ChangeSet, ApplyError> {
         let change = self.local_change_set(

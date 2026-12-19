@@ -45,11 +45,18 @@ pub mod ui;
 
 use std::path::Path;
 
-use fastform_api::{BrushEngine, PluginIdRef};
+use fastform_api::{BrushEngine, Eraser, PluginIdRef, ToolId};
+use fastform_plugin_brush_eraser::Eraser as EraserTool;
 use fastform_plugin_brush_pencil::Pencil;
 
 /// The single static brush registry (`design/46 §7.1`).
 static PENCIL: Pencil = Pencil;
+
+/// The single static T0 eraser registry (`design/48 §4.3`).
+static ERASER: EraserTool = EraserTool;
+
+/// The tool id of the built-in host T0 selection tool (`design/48 §4.4`).
+pub const SELECTION_TOOL_ID: ToolId = ToolId("com.fastform.selection");
 
 /// Returns the brush registered under `id`.
 ///
@@ -62,6 +69,28 @@ pub fn brush_engine(id: PluginIdRef<'_>) -> Option<&'static dyn BrushEngine> {
     } else {
         None
     }
+}
+
+/// Returns the T0 eraser registered under `id`.
+///
+/// The registry lives in `compose` so `ffi` never depends on a plugin crate
+/// directly; `id` and the returned trait object are the whole surface.
+#[must_use]
+pub fn eraser(id: PluginIdRef<'_>) -> Option<&'static dyn Eraser> {
+    if id.as_str() == ERASER.id().as_str() {
+        Some(&ERASER)
+    } else {
+        None
+    }
+}
+
+/// Returns the tool id of the built-in host T0 selection tool.
+///
+/// The selection tool itself is implemented in `fastform-core`
+/// (`core::tools::selection`); the registry entry records its stable id.
+#[must_use]
+pub const fn selection() -> ToolId {
+    SELECTION_TOOL_ID
 }
 
 pub use capabilities::{
