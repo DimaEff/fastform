@@ -63,10 +63,15 @@ use fastform_api::{
 use fastform_core::{ApplyError, Document};
 
 mod query;
+mod read;
 mod scene;
 mod stroke;
 
 pub use query::{FfObjId, ff_doc_new, ff_doc_query};
+pub use read::{
+    FfHistoryView, FfObjInfo, FfVersion, ff_doc_children, ff_doc_history, ff_doc_hit_test,
+    ff_doc_object_info, ff_doc_object_infos, ff_doc_selection_bounds,
+};
 pub use scene::{FfDrawBatch, FfGeometryView, ff_scene_build, ff_scene_invalidate};
 pub use stroke::{
     FfBrushParams, FfStroke, ff_stroke_abort, ff_stroke_begin, ff_stroke_finish, ff_stroke_flush,

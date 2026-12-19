@@ -21,5 +21,8 @@ mod error;
 mod history;
 mod index;
 
-pub use document::{Document, StrokeCommit};
+pub use document::{
+    Document, ObjectInfo, ObjectKind, StrokeCommit, object_flags, unavailable_reason,
+};
 pub use error::{ApplyError, InvariantError};
+pub use history::HistoryState;

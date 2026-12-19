@@ -138,6 +138,95 @@ typedef struct FfObjId {
     uint64_t counter;
 } FfObjId;
 
+// A snapshot of the undo/redo stacks, 32 bytes.
+typedef struct FfHistoryView {
+    // `1` when there is a gesture to undo, else `0`.
+    uint32_t can_undo;
+    // `1` when there is a gesture to redo, else `0`.
+    uint32_t can_redo;
+    // The number of undo entries.
+    uint64_t undo_depth;
+    // The number of redo entries.
+    uint64_t redo_depth;
+    // The current document generation.
+    uint64_t generation;
+} FfHistoryView;
+
+// A major/minor/patch version with an explicit pad, 8 bytes
+// (`design/49 §2`).
+typedef struct FfVersion {
+    // Major version.
+    uint16_t major;
+    // Minor version.
+    uint16_t minor;
+    // Patch version.
+    uint16_t patch;
+    // Reserved, always zero.
+    uint16_t _pad;
+} FfVersion;
+
+// One object's read model, 744 bytes (`design/48 §1.3`, `design/49 §2`).
+//
+// `struct_version` is `1`. Strings are fixed UTF-8 buffers whose lengths are
+// authoritative; no NUL terminator is required and trailing bytes stay zero.
+typedef struct FfObjInfo {
+    // The structure version; `1`.
+    uint32_t struct_version;
+    // The object id.
+    struct FfObjId id;
+    // The parent id; `ROOT` for top-level objects.
+    struct FfObjId parent;
+    // `0 stroke | 1 image | 2 group | 3 embedded | 4 plugin | 5 unavailable`.
+    uint32_t kind;
+    // Bit flags: `can_edit`, `can_resize`, `can_bind`, `available`,
+    // `missing_brush`, `truncated`.
+    uint32_t flags;
+    // Bounds in parent coordinates as `[x, y, w, h]`.
+    float bounds_parent[4];
+    // Bounds in world coordinates as `[x, y, w, h]`.
+    float bounds_world[4];
+    // `Mat2x3` in parent coordinates as `[a, b, tx, c, d, ty]`.
+    float transform_parent[6];
+    // The stroke brush id.
+    uint8_t brush_id[96];
+    // The valid byte length of `brush_id`.
+    uint32_t brush_id_len;
+    // The stroke brush version.
+    struct FfVersion brush_version;
+    // The embedded/plugin provider id.
+    uint8_t provider_id[96];
+    // The valid byte length of `provider_id`.
+    uint32_t provider_id_len;
+    // The embedded/plugin provider version.
+    struct FfVersion provider_version;
+    // The embedded media type.
+    uint8_t media_type[64];
+    // The valid byte length of `media_type`.
+    uint32_t media_type_len;
+    // The plugin type id as `<plugin>:<name>`.
+    uint8_t type_id[128];
+    // The valid byte length of `type_id`.
+    uint32_t type_id_len;
+    // The unavailable payload's original type.
+    uint8_t original_type[128];
+    // The valid byte length of `original_type`.
+    uint32_t original_type_len;
+    // `0 unknown-type | 1 provider-missing | 2 schema-mismatch`.
+    uint32_t unavailable_reason;
+    // Natural width and height for image/embedded payloads.
+    uint32_t natural_wh[2];
+    // The payload resource id, valid when `has_resource` is `1`.
+    uint8_t resource_id[32];
+    // `1` when `resource_id` is valid, else `0`.
+    uint32_t has_resource;
+    // The embedded poster id, valid when `has_poster` is `1`.
+    uint8_t poster_id[32];
+    // `1` when `poster_id` is valid, else `0`.
+    uint32_t has_poster;
+    // The plugin payload's data schema.
+    uint32_t schema;
+} FfObjInfo;
+
 // A rendered vertex: 24 bytes, with opacity inside the color's alpha byte.
 typedef struct FfVertex {
     // Position in document space.
@@ -363,6 +452,94 @@ FfStatus ff_doc_query(struct FfDoc *doc,
                       size_t cap,
                       size_t *count);
 
+// Writes the undo/redo stack state and generation into `out`.
+//
+// # Safety
+//
+// `doc` must be a live handle and `out` must be writable.
+FfStatus ff_doc_history(const struct FfDoc *doc, struct FfHistoryView *out);
+
+// Writes the read model of `id` into `out`.
+//
+// A missing, invalid or tombstoned id returns [`ErrorCode::NotFound`] and
+// leaves `out` unchanged.
+//
+// # Safety
+//
+// `doc` must be a live handle and `out` must be writable.
+FfStatus ff_doc_object_info(struct FfDoc *doc, struct FfObjId id, struct FfObjInfo *out);
+
+// Writes read models for every present id in `ids[0..count]` into `out`.
+//
+// Missing ids are skipped; `*written` receives the number of present entries
+// and `*missing` the number of skipped ids. When `out` is null or `cap` is
+// smaller than the present count, nothing is written and
+// [`ErrorCode::BufferFull`] is returned with the full counts reported.
+//
+// # Safety
+//
+// `doc` must be a live handle; `ids` must point to `count` readable ids (or
+// be null when `count` is zero); `out` must be null or point to `cap`
+// writable slots; `written` and `missing` must be writable.
+FfStatus ff_doc_object_infos(struct FfDoc *doc,
+                             const struct FfObjId *ids,
+                             size_t count,
+                             struct FfObjInfo *out,
+                             size_t cap,
+                             size_t *written,
+                             size_t *missing);
+
+// Writes the children of `parent` into `out`, sorted by `(pos, actor,
+// counter)`.
+//
+// `*count` receives the full child count, including on `BufferFull`; when
+// `out` is null or `cap` is too small nothing is written.
+//
+// # Safety
+//
+// `doc` must be a live handle; `out` must be null or point to `cap`
+// writable ids; `count` must be writable.
+FfStatus ff_doc_children(struct FfDoc *doc,
+                         struct FfObjId parent,
+                         struct FfObjId *out,
+                         size_t cap,
+                         size_t *count);
+
+// Writes the live ids within `tolerance` of `(x, y)` into `out`, topmost
+// first.
+//
+// `doc` is mutable because the lazy R-tree may need to rebuild before the
+// query. `*count` receives the full hit count, including on `BufferFull`;
+// when `out` is null or `cap` is too small nothing is written.
+//
+// # Safety
+//
+// `doc` must be a live handle; `out` must be null or point to `cap` writable
+// ids; `count` must be writable.
+FfStatus ff_doc_hit_test(struct FfDoc *doc,
+                         float x,
+                         float y,
+                         float tolerance,
+                         struct FfObjId *out,
+                         size_t cap,
+                         size_t *count);
+
+// Writes the world-space AABB union of `ids` as `[x, y, w, h]`.
+//
+// All-or-nothing: any missing, invalid or tombstoned id returns
+// [`ErrorCode::NotFound`] and leaves `out_aabb` unchanged. An empty selection
+// writes four zeros.
+//
+// # Safety
+//
+// `doc` must be a live handle; `ids` must point to `count` readable ids (or
+// be null when `count` is zero); `out_aabb` must point to four writable
+// `float`s.
+FfStatus ff_doc_selection_bounds(struct FfDoc *doc,
+                                 const struct FfObjId *ids,
+                                 size_t count,
+                                 float *out_aabb);
+
 // Builds or returns the cached frame for the viewport `view_xywh`.
 //
 // The frame is rebuilt only when the document generation or the viewport
@@ -481,10 +658,13 @@ void ff_stroke_free(struct FfStroke *stroke);
 #endif  /* FASTFORM_FFI_H */
 
 /*
- * Layout contract (`design/45 §3`, `design/46 §7.3`).
+ * Layout contract (`design/45 §3`, `design/46 §7.3`, `design/49 §2`).
  */
 _Static_assert(sizeof(FfSample) == 32, "FfSample must be 32 bytes");
 _Static_assert(sizeof(FfVertex) == 24, "FfVertex must be 24 bytes");
 _Static_assert(sizeof(FfObjId) == 16, "FfObjId must be 16 bytes");
 _Static_assert(sizeof(FfBrushParams) == 16, "FfBrushParams must be 16 bytes");
 _Static_assert(sizeof(FfDrawBatch) == 16, "FfDrawBatch must be 16 bytes");
+_Static_assert(sizeof(FfVersion) == 8, "FfVersion must be 8 bytes");
+_Static_assert(sizeof(FfHistoryView) == 32, "FfHistoryView must be 32 bytes");
+_Static_assert(sizeof(FfObjInfo) == 744, "FfObjInfo must be 744 bytes");

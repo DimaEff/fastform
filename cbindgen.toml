@@ -23,13 +23,16 @@ header = """/*
 # Layout contract (`design/45 §3`, `design/46 §7.3`). cbindgen writes the
 # trailer after the include guard, so every type below is already defined.
 trailer = """/*
- * Layout contract (`design/45 §3`, `design/46 §7.3`).
+ * Layout contract (`design/45 §3`, `design/46 §7.3`, `design/49 §2`).
  */
 _Static_assert(sizeof(FfSample) == 32, \"FfSample must be 32 bytes\");
 _Static_assert(sizeof(FfVertex) == 24, \"FfVertex must be 24 bytes\");
 _Static_assert(sizeof(FfObjId) == 16, \"FfObjId must be 16 bytes\");
 _Static_assert(sizeof(FfBrushParams) == 16, \"FfBrushParams must be 16 bytes\");
 _Static_assert(sizeof(FfDrawBatch) == 16, \"FfDrawBatch must be 16 bytes\");
+_Static_assert(sizeof(FfVersion) == 8, \"FfVersion must be 8 bytes\");
+_Static_assert(sizeof(FfHistoryView) == 32, \"FfHistoryView must be 32 bytes\");
+_Static_assert(sizeof(FfObjInfo) == 744, \"FfObjInfo must be 744 bytes\");
 """
 
 [export]

@@ -27,11 +27,14 @@ pub(crate) struct DocumentState<'a> {
     pub(crate) generation: u64,
 }
 
-/// One leaf entry: a live object and its world-space AABB.
+/// One leaf entry: a live object, its world-space AABB and its draw order.
 #[derive(Debug)]
 pub(crate) struct Entry {
     pub(crate) id: ObjId,
     aabb: [f32; 4],
+    /// The depth-first preorder rank from `ROOT`: parents before children,
+    /// children in `(pos, actor, counter)` order. Larger values are on top.
+    z: u32,
 }
 
 /// One tree node: a leaf over `entries` or an internal node over `nodes`.
@@ -79,19 +82,31 @@ impl BoundsIndex {
         self.root = None;
 
         let mut stack: Vec<(ObjId, Mat2x3)> = alloc::vec![(ObjId::ROOT, Mat2x3::IDENTITY)];
-        while let Some((parent, world)) = stack.pop() {
-            let Some(children) = state.children.get(&parent) else {
-                continue;
-            };
-            for child in children {
-                let Some(record) = state.objects.get(child) else {
+        let mut next_z = 0_u32;
+        while let Some((id, world_bounds)) = stack.pop() {
+            let world_object = if id == ObjId::ROOT {
+                Mat2x3::IDENTITY
+            } else {
+                let Some(record) = state.objects.get(&id) else {
                     continue;
                 };
                 self.entries.push(Entry {
-                    id: *child,
-                    aabb: rect_aabb(world, record.bounds),
+                    id,
+                    aabb: rect_aabb(world_bounds, record.bounds),
+                    z: next_z,
                 });
-                stack.push((*child, world.compose(record.transform)));
+                next_z = next_z.saturating_add(1);
+                world_bounds.compose(record.transform)
+            };
+            let Some(children) = state.children.get(&id) else {
+                continue;
+            };
+            // Push in reverse so the stack pops the first child first: the
+            // resulting order is the renderer's depth-first preorder.
+            for child in children.iter().rev() {
+                if state.objects.contains_key(child) {
+                    stack.push((*child, world_object));
+                }
             }
         }
 
@@ -195,6 +210,53 @@ impl BoundsIndex {
         out[first..].sort_unstable();
     }
 
+    /// Appends the ids within `tolerance` of `point`, topmost first.
+    ///
+    /// The traversal mirrors [`Self::query_into`] over the tree, then orders
+    /// candidates by descending draw rank (`z`), so the last object the
+    /// renderer would draw comes first. Equal tolerance borders are inclusive.
+    pub(crate) fn query_hit(&self, point: Vec2, tolerance: f32, out: &mut Vec<ObjId>) {
+        let Some(root) = self.root else {
+            return;
+        };
+        let tolerance = if tolerance.is_finite() && tolerance > 0.0 {
+            tolerance
+        } else {
+            0.0
+        };
+        let query = Rect::new(
+            point.x - tolerance,
+            point.y - tolerance,
+            tolerance + tolerance,
+            tolerance + tolerance,
+        );
+        let mut hits: Vec<(u32, ObjId)> = Vec::new();
+        let mut stack = alloc::vec![root];
+        while let Some(index) = stack.pop() {
+            let Some(node) = self.nodes.get(index) else {
+                continue;
+            };
+            if !aabb_intersects(node.aabb, query) {
+                continue;
+            }
+            let start = usize_from_u32(node.range.start);
+            let end = usize_from_u32(node.range.end);
+            if node.leaf {
+                for entry in &self.entries[start..end] {
+                    if aabb_within_tolerance(entry.aabb, point, tolerance) {
+                        hits.push((entry.z, entry.id));
+                    }
+                }
+            } else {
+                for child in start..end {
+                    stack.push(child);
+                }
+            }
+        }
+        hits.sort_unstable_by_key(|entry| core::cmp::Reverse(entry.0));
+        out.extend(hits.into_iter().map(|(_, id)| id));
+    }
+
     /// Returns the number of indexed live objects.
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
@@ -203,7 +265,7 @@ impl BoundsIndex {
 
 /// Maps a parent-space rectangle through `matrix` and returns
 /// `[min_x, min_y, max_x, max_y]`.
-fn rect_aabb(matrix: Mat2x3, rect: Rect) -> [f32; 4] {
+pub(crate) fn rect_aabb(matrix: Mat2x3, rect: Rect) -> [f32; 4] {
     let corners = [
         Vec2::new(rect.x, rect.y),
         Vec2::new(rect.x + rect.w, rect.y),
@@ -287,6 +349,14 @@ fn aabb_intersects(aabb: [f32; 4], rect: Rect) -> bool {
         && aabb[2] >= rect.x
         && aabb[1] <= rect.y + rect.h
         && aabb[3] >= rect.y
+}
+
+/// True when `point` lies inside `aabb` expanded by `tolerance` on every side.
+fn aabb_within_tolerance(aabb: [f32; 4], point: Vec2, tolerance: f32) -> bool {
+    point.x >= aabb[0] - tolerance
+        && point.x <= aabb[2] + tolerance
+        && point.y >= aabb[1] - tolerance
+        && point.y <= aabb[3] + tolerance
 }
 
 /// The smallest integer whose square is at least `value`.

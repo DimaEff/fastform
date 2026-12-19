@@ -6,20 +6,22 @@
 //! the explicit accessors.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use fastform_api::{
     ActorId, ChangeSet, DecodedDocument, DocView, DocumentHeader, MAX_OPAQUE_BYTES,
     MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
-    Origin, Payload, PluginId, PluginRef, Precondition, ResourceBytes, ResourceError, ResourceId,
-    ResourceMeta, ResourceView, Sample, StrokePayload, StrokeStyle, Tombstone, TxId, Unknown,
-    unknown_encoded_cost,
+    Origin, Payload, PluginId, PluginRef, Precondition, PrefixVersion, ResourceBytes,
+    ResourceError, ResourceId, ResourceMeta, ResourceView, Sample, StrokePayload, StrokeStyle,
+    Tombstone, TxId, Unknown, unknown_encoded_cost,
 };
-use fastform_math::{Rect, max, min};
+use fastform_math::{Rect, Vec2, max, min};
 
 use crate::error::{ApplyError, InvariantError};
 use crate::history::History;
-use crate::index::{BoundsIndex, DocumentState, UNBUILT};
+use crate::index::{BoundsIndex, DocumentState, UNBUILT, rect_aabb};
 
 /// The maximum tree depth from `ROOT` (`design/45 §4.3`).
 pub(crate) const MAX_DEPTH: usize = 64;
@@ -357,6 +359,165 @@ impl Document {
         out
     }
 
+    /// Appends the live ids within `tolerance` of `point`, topmost first.
+    ///
+    /// Topmost follows the renderer's draw order in reverse: children above
+    /// their parents and later siblings (`pos, actor, counter`) above earlier
+    /// ones. Candidate lookup uses the lazy R-tree, so the same lazy rebuild
+    /// as [`Self::query`] applies.
+    pub fn query_hit(&mut self, point: Vec2, tolerance: f32, out: &mut Vec<ObjId>) {
+        self.ensure_index();
+        self.index.query_hit(point, tolerance, out);
+    }
+
+    /// Returns the live ids within `tolerance` of `point`, topmost first.
+    #[must_use]
+    pub fn hit_test(&mut self, point: Vec2, tolerance: f32) -> Vec<ObjId> {
+        let mut out = Vec::new();
+        self.query_hit(point, tolerance, &mut out);
+        out
+    }
+
+    /// Returns the ABI-facing read model of one live object
+    /// (`design/48 §1.3`).
+    #[must_use]
+    pub fn object_info(&self, id: ObjId) -> Option<ObjectInfo> {
+        let record = self.objects.get(&id)?;
+        let world = self.world_aabb(id)?;
+        let mut info = ObjectInfo {
+            id,
+            parent: record.parent,
+            kind: ObjectKind::Group,
+            flags: object_flags::AVAILABLE,
+            bounds_parent: record.bounds,
+            bounds_world: Rect::new(world[0], world[1], world[2] - world[0], world[3] - world[1]),
+            transform_parent: record.transform,
+            brush_id: String::new(),
+            brush_version: PrefixVersion::new(0, 0, 0),
+            provider_id: String::new(),
+            provider_version: PrefixVersion::new(0, 0, 0),
+            media_type: String::new(),
+            type_id: String::new(),
+            original_type: String::new(),
+            unavailable_reason: 0,
+            natural_wh: [0, 0],
+            resource_id: None,
+            poster_id: None,
+            schema: 0,
+        };
+        match &record.payload {
+            Payload::Stroke(stroke) => {
+                info.kind = ObjectKind::Stroke;
+                info.flags =
+                    object_flags::CAN_EDIT | object_flags::CAN_RESIZE | object_flags::AVAILABLE;
+                info.brush_id = String::from(stroke.brush.id.as_str());
+                info.brush_version = stroke.brush.version;
+            }
+            Payload::Image(image) => {
+                info.kind = ObjectKind::Image;
+                info.flags =
+                    object_flags::CAN_EDIT | object_flags::CAN_RESIZE | object_flags::AVAILABLE;
+                info.natural_wh = image.natural;
+                info.resource_id = Some(image.resource);
+            }
+            Payload::Group(_) => {
+                info.kind = ObjectKind::Group;
+                info.flags =
+                    object_flags::CAN_EDIT | object_flags::CAN_RESIZE | object_flags::AVAILABLE;
+            }
+            Payload::Embedded(embedded) => {
+                info.kind = ObjectKind::Embedded;
+                info.flags = object_flags::CAN_RESIZE | object_flags::AVAILABLE;
+                info.media_type = String::from(embedded.media_type.as_str());
+                if let Some(provider) = &embedded.provider {
+                    info.provider_id = String::from(provider.id.as_str());
+                    info.provider_version = provider.version;
+                }
+                info.natural_wh = embedded.natural;
+                info.resource_id = Some(embedded.resource);
+                info.poster_id = embedded.poster;
+            }
+            Payload::Plugin(plugin) => {
+                info.kind = ObjectKind::Plugin;
+                info.flags = object_flags::CAN_RESIZE | object_flags::AVAILABLE;
+                info.type_id =
+                    format!("{}:{}", plugin.type_id.plugin.as_str(), plugin.type_id.name);
+                info.schema = u32::from(plugin.schema);
+                if let Some(provider) = &plugin.provider {
+                    info.provider_id = String::from(provider.id.as_str());
+                    info.provider_version = provider.version;
+                }
+            }
+            Payload::Unavailable(unavailable) => {
+                info.kind = ObjectKind::Unavailable;
+                info.flags = 0;
+                info.original_type.clone_from(&unavailable.original_type);
+                info.unavailable_reason = match unavailable.reason {
+                    fastform_api::UnavailableReason::UnknownType => {
+                        unavailable_reason::UNKNOWN_TYPE
+                    }
+                    fastform_api::UnavailableReason::ProviderMissing => {
+                        unavailable_reason::PROVIDER_MISSING
+                    }
+                    fastform_api::UnavailableReason::SchemaMismatch => {
+                        unavailable_reason::SCHEMA_MISMATCH
+                    }
+                };
+            }
+        }
+        Some(info)
+    }
+
+    /// Returns the world-space AABB union of `ids` (`design/48 §1.3`).
+    ///
+    /// All-or-nothing: any id that is not live yields
+    /// [`ApplyError::NotFound`]. An empty selection yields a zero rectangle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError::NotFound`] when one of `ids` is absent.
+    pub fn selection_bounds(&self, ids: &[ObjId]) -> Result<Rect, ApplyError> {
+        if ids.is_empty() {
+            return Ok(Rect::new(0.0, 0.0, 0.0, 0.0));
+        }
+        let mut union = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for &id in ids {
+            let aabb = self.world_aabb(id).ok_or(ApplyError::NotFound)?;
+            union[0] = union[0].min(aabb[0]);
+            union[1] = union[1].min(aabb[1]);
+            union[2] = union[2].max(aabb[2]);
+            union[3] = union[3].max(aabb[3]);
+        }
+        Ok(Rect::new(
+            union[0],
+            union[1],
+            union[2] - union[0],
+            union[3] - union[1],
+        ))
+    }
+
+    /// Returns the world-space AABB of one live object's parent-space bounds.
+    fn world_aabb(&self, id: ObjId) -> Option<[f32; 4]> {
+        let record = self.objects.get(&id)?;
+        let mut chain = Vec::new();
+        let mut parent = record.parent;
+        while parent != ObjId::ROOT {
+            let parent_record = self.objects.get(&parent)?;
+            chain.push(parent_record.transform);
+            parent = parent_record.parent;
+        }
+        let mut matrix = Mat2x3::IDENTITY;
+        for transform in chain.iter().rev() {
+            matrix = matrix.compose(*transform);
+        }
+        Some(rect_aabb(matrix, record.bounds))
+    }
+
     /// Builds the one `Add` a finished stroke commits.
     ///
     /// This is the only place the host receives an `ObjId`, a sibling `pos`,
@@ -550,6 +711,96 @@ impl Document {
         };
         self.index.rebuild(&state);
     }
+}
+
+/// The payload kind reported by `FfObjInfo.kind` (`design/48 §1.3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ObjectKind {
+    /// `Payload::Stroke`.
+    Stroke = 0,
+    /// `Payload::Image`.
+    Image = 1,
+    /// `Payload::Group`.
+    Group = 2,
+    /// `Payload::Embedded`.
+    Embedded = 3,
+    /// `Payload::Plugin`.
+    Plugin = 4,
+    /// `Payload::Unavailable`.
+    Unavailable = 5,
+}
+
+/// Bit values of `FfObjInfo.flags` (`design/49 §2`).
+pub mod object_flags {
+    /// Bit 0: the object content may be edited.
+    pub const CAN_EDIT: u32 = 1 << 0;
+    /// Bit 1: the object may be resized.
+    pub const CAN_RESIZE: u32 = 1 << 1;
+    /// Bit 2: the object may be bound.
+    pub const CAN_BIND: u32 = 1 << 2;
+    /// Bit 3: the object can be presented without the unavailable placeholder.
+    pub const AVAILABLE: u32 = 1 << 3;
+    /// Bit 4: the stroke's brush is not registered.
+    pub const MISSING_BRUSH: u32 = 1 << 4;
+    /// Bit 5: at least one string field was truncated to its ABI buffer.
+    pub const TRUNCATED: u32 = 1 << 5;
+}
+
+/// Numeric `FfObjInfo.unavailable_reason` values (`design/48 §1.3`).
+pub mod unavailable_reason {
+    /// The payload type is unknown to this build.
+    pub const UNKNOWN_TYPE: u32 = 0;
+    /// No installed provider can present the payload.
+    pub const PROVIDER_MISSING: u32 = 1;
+    /// The plugin data schema does not match.
+    pub const SCHEMA_MISMATCH: u32 = 2;
+}
+
+/// One object's ABI-facing read model (`design/48 §1.3`).
+///
+/// Strings are full UTF-8; the FFI boundary copies them into the fixed
+/// `FfObjInfo` buffers and sets the `truncated` flag when a copy is shortened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObjectInfo {
+    /// The object id.
+    pub id: ObjId,
+    /// The parent id, `ROOT` for top-level objects.
+    pub parent: ObjId,
+    /// The payload kind.
+    pub kind: ObjectKind,
+    /// The `FfObjInfo.flags` bits.
+    pub flags: u32,
+    /// Bounds in parent coordinates.
+    pub bounds_parent: Rect,
+    /// Bounds in world coordinates, after composing ancestor transforms.
+    pub bounds_world: Rect,
+    /// The object's transform in parent coordinates.
+    pub transform_parent: Mat2x3,
+    /// The stroke brush id, empty for other kinds.
+    pub brush_id: String,
+    /// The stroke brush version; zero when absent.
+    pub brush_version: PrefixVersion,
+    /// The embedded/plugin provider id, empty when absent.
+    pub provider_id: String,
+    /// The provider version; zero when absent.
+    pub provider_version: PrefixVersion,
+    /// The embedded media type, empty for other kinds.
+    pub media_type: String,
+    /// The plugin type id as `<plugin>:<name>`, empty for other kinds.
+    pub type_id: String,
+    /// The unavailable payload's original type, empty for other kinds.
+    pub original_type: String,
+    /// The numeric unavailable reason; `0` for available kinds.
+    pub unavailable_reason: u32,
+    /// Natural width and height for image and embedded payloads.
+    pub natural_wh: [u32; 2],
+    /// The payload's resource reference, when it has one.
+    pub resource_id: Option<ResourceId>,
+    /// The embedded poster reference, when it has one.
+    pub poster_id: Option<ResourceId>,
+    /// The plugin payload's data schema; zero for other kinds.
+    pub schema: u32,
 }
 
 impl DocView for Document {

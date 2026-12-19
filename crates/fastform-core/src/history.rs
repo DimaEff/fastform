@@ -35,7 +35,38 @@ pub(crate) struct History {
     pub(crate) redo: Vec<HistoryEntry>,
 }
 
+impl History {
+    /// Returns the public snapshot of the stacks (`design/48 §1.3`).
+    pub(crate) fn state(&self) -> HistoryState {
+        HistoryState {
+            can_undo: !self.undo.is_empty(),
+            can_redo: !self.redo.is_empty(),
+            undo_depth: u64::try_from(self.undo.len()).unwrap_or(u64::MAX),
+            redo_depth: u64::try_from(self.redo.len()).unwrap_or(u64::MAX),
+        }
+    }
+}
+
+/// A snapshot of the local undo/redo stacks (`design/48 §1.3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistoryState {
+    /// True when at least one local gesture can be undone.
+    pub can_undo: bool,
+    /// True when at least one undone gesture can be redone.
+    pub can_redo: bool,
+    /// The number of undo entries.
+    pub undo_depth: u64,
+    /// The number of redo entries.
+    pub redo_depth: u64,
+}
+
 impl Document {
+    /// Returns the undo/redo stack state (`design/48 §1.3`).
+    #[must_use]
+    pub fn history_state(&self) -> HistoryState {
+        self.history.state()
+    }
+
     /// Returns the lamport time of the next local set.
     pub(crate) fn next_lamport(&self) -> u64 {
         self.header
