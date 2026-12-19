@@ -62,7 +62,6 @@ extension Strings {
         "edit.arrange.front": "На передний план",
         "edit.arrange.back": "На задний план",
         "edit.delete.confirm": "Удалить выбранные объекты?",
-        "confirm.cancel": "Отмена",
         "edit.duplicate": "Дублировать",
         "edit.menu": "Изменить",
         "inspector.empty": "Ничего не выбрано",

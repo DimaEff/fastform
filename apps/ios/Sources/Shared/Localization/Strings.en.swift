@@ -91,7 +91,6 @@ extension Strings {
         "edit.arrange.front": "Bring to front",
         "edit.arrange.back": "Send to back",
         "edit.delete.confirm": "Delete the selected objects?",
-        "confirm.cancel": "Cancel",
         "edit.duplicate": "Duplicate",
         "edit.menu": "Edit",
         "inspector.empty": "Nothing selected",
