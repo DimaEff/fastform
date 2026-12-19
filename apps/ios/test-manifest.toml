@@ -791,3 +791,141 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/BrushPanelTests.swift"
 name = "testRevokedTokenUnmountsPanelToPlaceholder"
 sha256 = "fe1cea117f9a68b555263fda522fd294228eed57aef658f9e7b00ae6e1cc6462"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testAutosaveDebouncesTwoSeconds"
+sha256 = "ceeb23feb2c684db8c32ac45862f54a18ec77feb18fa66eed5b635d4ec3a18b5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testBackgroundSavesImmediately"
+sha256 = "cda2fcc22d3bd8a52927ea2252abc5e077d11f420ea7a04ce75cc34a49a4e4cb"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testSaveUsesTempFsyncRename"
+sha256 = "310ff6aae799111c14a076a8e02ca9667a0eeea30018ea000cd3a403448f0edf"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testSaveFileIoIsOffMainThread"
+sha256 = "acb0035d07344c6454070000a398c4c6ad8979654a65614a2fbe62e59390b8a5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testSaveWritesReplicaSidecar"
+sha256 = "0c7f680889fcf9f11959107bf278e31abc651ef8077ee5ab80f3d386655b7842"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testThumbnailWrittenOnSaveAndInvalidatedByGeneration"
+sha256 = "fe654837e802b90e8ea3208698b296cfd16bbcfe8e57d39e8ef219cf946d9925"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testUndoRedoDisabledFromHistory"
+sha256 = "3e1f90c7377df55f421a538df438e844d9b6669944449ba225251ebcaf7ba20c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testUndoManagerRemoveAllActionsOnOpen"
+sha256 = "5cdf069134c7013a71a6b783b8934c3a76e26ba21b621252059342320c034b44"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testStaleUndoUnavailableAfterReopen"
+sha256 = "da378dc5c51b6dd0b3c715d55686d05b40aaa753c3fabb31c62aed3fa8b47271"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testNewDocumentOpensCanvas"
+sha256 = "9e615f4cd49985c78098264bc00f169479823255d5b4e9fdac3f112f0801c642"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testOpenCopiesFileIntoLibrary"
+sha256 = "0856d0fbb397fc61321291e2e0ab6288a2546e3e06d551958bb7a5ecdc04be98"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testOpenErrorMapsFormatTooNewMalformedLimit"
+sha256 = "87f4e87f8e0002165355680186ba07db6144b8b77c065533b3319af11aab7ca3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testDuplicateUsesCloneWithNewDocumentId"
+sha256 = "892c85fce28934b7682bc34689d4a176ef02c79de1477e719bd768000cae713a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testRecentIsAtMostEightModifiedDesc"
+sha256 = "e91e0a3af8231b0b4285146a7ebfb54cb0ee1ddeaec6fa7c86033b617654654e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportTests.swift"
+name = "testExportPngDimensionsAreBoundsTimesScale"
+sha256 = "06d60bad0c1b2bb07260f49832f3a1515065a8f23df22c8692dc9980ad6b2789"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportTests.swift"
+name = "testExportPdfPageIsBoundsWithRaster2x"
+sha256 = "d34b7784e893c28b8a77d3114c7a7c2b6c82ca029f3874b0fe6763d07a071244"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportTests.swift"
+name = "testExportIsThemeIndependent"
+sha256 = "d4a4a4b5e1aca0a3d3bed5c0424789bf0393b8893ca0114ba3d45ba2bb9947d5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportTests.swift"
+name = "testEmptyDocumentExportIsDisabled"
+sha256 = "4d46d13b78980796a1669928147c0a52992b7ab04c4d3e9cd27c19e329a95f38"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testFirstStrokeCreatesDocument"
+sha256 = "a8b752064cdb64913ce57d6ce6caf4ed6e4cc3cabcddf355c6e5b0893d57135d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testEmptyStateFirstStrokeCreatesObject"
+sha256 = "9319c3f4cc5b282640165340c9d306c512a0c1637e1db21de1498c31b2f618f2"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testOnboardingDismissalPersistsAcrossRelaunch"
+sha256 = "749a05166047fded1d7fdf66977ee542a2c921d58502cc8e2603a3bccc96b562"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testEmptyStateRecentShowsAtMostEightThumbnails"
+sha256 = "3ad098c4930b5438f6eead8a9bee0ed31799a9a3c032fdc466a77de79282de4d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testStringsCatalogsAreSymmetric"
+sha256 = "1ec61862a7d51a6b72f304b75d4b0bc3762da4543821e8251fcc7c23dfc59fd3"

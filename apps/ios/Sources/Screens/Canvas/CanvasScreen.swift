@@ -59,15 +59,33 @@ struct CanvasScreen: View {
     @StateObject private var tools = ToolStateStore()
     @StateObject private var brushPanel = BrushPanelPresenter()
     @State private var showsBrushMoreSheet = false
+    @State private var showsLibrary = false
+    @State private var showsExport = false
+    @State private var exportedURL: URL?
+    @State private var onboardingHints: [OnboardingHint] = OnboardingStore().visibleHints
+    @StateObject private var exporter = ExportPresenter()
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     private let slotHost = SlotHost()
     private let locale: UiLocale
+    private let onboardingStore = OnboardingStore()
+    /// App-layer composition seam for the library screen; Screens never
+    /// reference sibling screens (`design/48 §6.2`).
+    private let libraryContent: (
+        (@escaping (OpenedDocument) -> Void, @escaping () -> Void) -> AnyView
+    )?
 
-    init(locale: UiLocale = .en) {
+    init(
+        locale: UiLocale = .en,
+        libraryContent: (
+            (@escaping (OpenedDocument) -> Void, @escaping () -> Void) -> AnyView
+        )? = nil
+    ) {
         self.locale = locale
+        self.libraryContent = libraryContent
     }
 
     var body: some View {
@@ -154,9 +172,17 @@ struct CanvasScreen: View {
 
                 SlotView(slot: .toolbar, environment: environment) {
                     HStack(spacing: 12) {
+                        Button(Strings.text("library.title", locale: locale)) {
+                            showsLibrary = true
+                        }
                         Text("\(presenter.strokeCount) strokes")
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
+                        if presenter.saveState == .saving {
+                            Text(Strings.text("status.saving", locale: locale))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Button("Undo") {
                             dispatch(.editUndo)
@@ -166,6 +192,10 @@ struct CanvasScreen: View {
                             dispatch(.editRedo)
                         }
                         .disabled(!presenter.redoEnabled)
+                        Button(Strings.text("export.confirm", locale: locale)) {
+                            showsExport = true
+                        }
+                        .disabled(!exporter.isEnabled)
                         Button("Fit") {
                             dispatch(.viewFit)
                         }
@@ -179,6 +209,10 @@ struct CanvasScreen: View {
                     .background(.ultraThinMaterial)
                 }
 
+                if presenter.documentEmpty {
+                    emptyStateOverlay(environment: environment)
+                }
+
                 inspectorOverlay(
                     node: inspectorNode,
                     layout: layout,
@@ -187,6 +221,10 @@ struct CanvasScreen: View {
 
                 if presenter.pendingDialog != nil {
                     dialogOverlay(environment: environment)
+                }
+
+                if showsExport {
+                    exportOverlay(environment: environment)
                 }
 
                 VStack(spacing: 0) {
@@ -214,14 +252,157 @@ struct CanvasScreen: View {
                 configureEraser()
                 configureBrush()
                 presenter.setActiveTool(stateStore.state.tool)
+                if let bridge = presenter.bridge {
+                    exporter.attach(bridge)
+                }
                 syncStore()
             }
             .onChange(of: presenter.generation) { _, _ in
                 configureSelection()
                 configureEraser()
+                exporter.refresh()
                 syncStore()
             }
+            .onChange(of: presenter.documentRef) { _, _ in
+                configureSelection()
+                configureEraser()
+                if let bridge = presenter.bridge {
+                    exporter.attach(bridge)
+                }
+                syncStore()
+            }
+            .sheet(isPresented: $showsLibrary) {
+                if let libraryContent {
+                    libraryContent({ opened in
+                        presenter.openDocument(opened.bridge)
+                        presenter.attach(documentSession: opened.session)
+                        exporter.attach(opened.bridge)
+                        onboardingHints = onboardingStore.visibleHints
+                        syncStore()
+                    }, {
+                        showsLibrary = false
+                    })
+                } else {
+                    EmptyView()
+                }
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: { exportedURL != nil },
+                    set: { if !$0 { exportedURL = nil } }
+                )
+            ) {
+                if let exportedURL {
+                    ShareSheet(url: exportedURL)
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    presenter.applicationDidEnterBackground()
+                }
+            }
         }
+    }
+
+    /// Non-modal empty-state surface: the canvas stays live behind it and
+    /// the first stroke creates the first object/document (`design/48 §2.2`).
+    @ViewBuilder
+    private func emptyStateOverlay(environment: SlotEnvironment) -> some View {
+        let nodes = EmptyStatePresenter.present(
+            documentEmpty: presenter.documentEmpty,
+            recent: [],
+            hints: onboardingHints,
+            target: .current
+        )
+        ZStack {
+            Color.clear.allowsHitTesting(false)
+            VStack(spacing: 8) {
+                ForEach(nodes, id: \.id) { node in
+                    slotHost.render(node, environment: environment)
+                }
+                if !onboardingHints.isEmpty {
+                    Button(Strings.text("onboarding.dismiss", locale: locale)) {
+                        onboardingStore.dismissAll()
+                        onboardingHints = onboardingStore.visibleHints
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(16)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: UiTokens.Radius.l))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Export dialog (`design/48 §2.7`): explicit format/scale/background;
+    /// the Export button is disabled for an empty document.
+    @ViewBuilder
+    private func exportOverlay(environment: SlotEnvironment) -> some View {
+        ZStack {
+            Color.black.opacity(0.15).allowsHitTesting(false)
+            SlotView(slot: .dialogsExport, environment: environment) {
+                VStack(spacing: 12) {
+                    Text(Strings.text("export.title", locale: locale))
+                        .font(.headline)
+                    Picker(
+                        Strings.text("export.format", locale: locale),
+                        selection: Binding(
+                            get: { exporter.request.format },
+                            set: { exporter.selectFormat($0) }
+                        )
+                    ) {
+                        ForEach(ExportFormat.allCases, id: \.self) { format in
+                            Text(Strings.text(format.labelKey, locale: locale)).tag(format)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Picker(
+                        Strings.text("export.scale", locale: locale),
+                        selection: Binding(
+                            get: { exporter.request.scale },
+                            set: { exporter.selectScale($0) }
+                        )
+                    ) {
+                        ForEach(ExportScale.allCases, id: \.self) { scale in
+                            Text(Strings.text(scale.labelKey, locale: locale)).tag(scale)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Picker(
+                        Strings.text("export.background", locale: locale),
+                        selection: Binding(
+                            get: { exporter.request.background },
+                            set: { exporter.selectBackground($0) }
+                        )
+                    ) {
+                        ForEach(ExportBackground.allCases, id: \.self) { background in
+                            Text(Strings.text(background.labelKey, locale: locale)).tag(background)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    HStack(spacing: 12) {
+                        Button(Strings.text("export.cancel", locale: locale)) {
+                            showsExport = false
+                        }
+                        Button(Strings.text("export.confirm", locale: locale)) {
+                            if let result = try? exporter.export() {
+                                let url = FileManager.default.temporaryDirectory
+                                    .appendingPathComponent("FastForm.\(result.format.rawValue)")
+                                if (try? result.data.write(to: url, options: .atomic)) != nil {
+                                    exportedURL = url
+                                }
+                            }
+                            showsExport = false
+                        }
+                        .disabled(!exporter.isEnabled)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: 320)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Tool-options surface. The brush panel is mounted from `ff_brush_*`
@@ -328,19 +509,14 @@ struct CanvasScreen: View {
     private func syncStore() {
         let cameraState = presenter.camera.cameraState
         let generation = presenter.generation
-        let canUndo = presenter.undoEnabled
-        let canRedo = presenter.redoEnabled
+        let history = presenter.history
+        let saveState = presenter.saveState
         stateStore.update { state in
             state.generation = generation
             state.camera = cameraState
             state.selection = presenter.selectionModel.summary
-            state.history = HistoryState(
-                canUndo: canUndo,
-                canRedo: canRedo,
-                undoDepth: state.history.undoDepth,
-                redoDepth: state.history.redoDepth,
-                generation: generation
-            )
+            state.history = history
+            state.saveState = saveState
         }
     }
 
@@ -429,19 +605,14 @@ struct CanvasScreen: View {
         let sync: () -> Void = {
             let cameraState = presenter.camera.cameraState
             let generation = presenter.generation
-            let canUndo = presenter.undoEnabled
-            let canRedo = presenter.redoEnabled
+            let history = presenter.history
+            let saveState = presenter.saveState
             stateStore.update { state in
                 state.generation = generation
                 state.camera = cameraState
                 state.selection = presenter.selectionModel.summary
-                state.history = HistoryState(
-                    canUndo: canUndo,
-                    canRedo: canRedo,
-                    undoDepth: state.history.undoDepth,
-                    redoDepth: state.history.redoDepth,
-                    generation: generation
-                )
+                state.history = history
+                state.saveState = saveState
             }
         }
         sink.performHandler = { command in
@@ -500,6 +671,14 @@ struct CanvasScreen: View {
             case .documentNew:
                 presenter.clear()
                 sync()
+            case .libraryNew:
+                presenter.clear()
+                sync()
+            case .documentSave:
+                presenter.saveDocument()
+                sync()
+            case .libraryOpen, .documentOpen, .documentExport, .exportConfirm, .exportCancel:
+                break
             default:
                 return .invalidInput
             }

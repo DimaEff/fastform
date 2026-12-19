@@ -9,10 +9,12 @@ import Foundation
 /// `MetalCanvasView` is the dumb rendering surface; no document mutation
 /// happens in the SwiftUI view layer.
 final class CanvasPresenter: ObservableObject {
-    let bridge: FastForm?
-    let editing: DocumentEditingAdapter?
-    private let sceneSync: SceneSync?
+    private(set) var bridge: FastForm?
+    private(set) var editing: DocumentEditingAdapter?
+    private var sceneSync: SceneSync?
     private let cameraStore: UserDefaults
+    /// System undo bridge (`design/48 §2.12`); cleared on open/switch.
+    let undoManager: UndoManager
 
     private(set) var documentRef: String
     @Published private(set) var camera: Camera = Camera()
@@ -50,13 +52,21 @@ final class CanvasPresenter: ObservableObject {
     @Published private(set) var generation: UInt64 = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
+    /// The neutral `ff_doc_history` snapshot (`design/48 §2.12`).
+    @Published private(set) var history: HistoryState = .empty
+    /// The document save state mirrored from `DocumentSession`
+    /// (`design/48 §2.13`).
+    @Published private(set) var saveState: SaveState = .clean
+    /// True while the open document has no objects (empty-state surface).
+    @Published private(set) var documentEmpty = true
     /// Undo/redo are disabled while an active tool session borrows the
     /// document (`design/48 §2.12`); `ff_doc_undo`/`redo` would return
     /// `Protocol` until the session ends.
-    var undoEnabled: Bool { canUndo && !toolSessionActive }
-    var redoEnabled: Bool { canRedo && !toolSessionActive }
+    var undoEnabled: Bool { history.canUndo && !toolSessionActive }
+    var redoEnabled: Bool { history.canRedo && !toolSessionActive }
     @Published private(set) var zoomPercent: Int = 100
 
+    private var documentSession: DocumentSession?
     private var didOpen = false
     private var requestRenderHandler: (() -> Void)?
 
@@ -70,7 +80,8 @@ final class CanvasPresenter: ObservableObject {
         bridge: FastForm? = nil,
         cameraStore: UserDefaults = .standard,
         target: InputTarget = .current,
-        prefersPencilOnlyDrawing: Bool = InputPolicy.systemPrefersPencilOnlyDrawing()
+        prefersPencilOnlyDrawing: Bool = InputPolicy.systemPrefersPencilOnlyDrawing(),
+        undoManager: UndoManager = UndoManager()
     ) {
         let resolvedBridge: FastForm?
         if let bridge {
@@ -80,6 +91,7 @@ final class CanvasPresenter: ObservableObject {
         }
         self.bridge = resolvedBridge
         self.cameraStore = cameraStore
+        self.undoManager = undoManager
         self.documentRef = resolvedBridge?.documentID ?? "untitled"
         self.sceneSync = resolvedBridge.map { SceneSync(source: $0) }
         self.editing = resolvedBridge.map { DocumentEditingAdapter(bridge: $0) }
@@ -91,6 +103,65 @@ final class CanvasPresenter: ObservableObject {
         )
         self.camera = Camera()
         refreshDocumentState()
+    }
+
+    // MARK: - Document lifecycle
+
+    /// Switches to another document (open/new/duplicate). Clears all host
+    /// undo actions so the previous document's undo cannot fire
+    /// (`design/48 §2.12`).
+    func openDocument(_ newBridge: FastForm) {
+        selectionControl?.cancel()
+        selectionControl = nil
+        selectionModel = .empty
+        selectionPreview = .empty
+        eraserControl?.cancel()
+        eraserControl = nil
+        eraserPreview = .empty
+        eraserHighlightBounds = []
+        toolSessionActive = false
+        pendingDialog = nil
+        lastDialogKey = nil
+        strokePlaceholderKey = nil
+
+        undoManager.removeAllActions()
+        documentSession = nil
+        saveState = .clean
+        bridge = newBridge
+        editing = DocumentEditingAdapter(bridge: newBridge)
+        sceneSync = SceneSync(source: newBridge)
+        documentRef = newBridge.documentID
+        didOpen = false
+        camera = Camera()
+        history = .empty
+        canUndo = false
+        canRedo = false
+        if viewSize.width > 0, viewSize.height > 0 {
+            updateViewport(size: viewSize, insets: contentInsets)
+        }
+        refreshDocumentState()
+        requestRender()
+    }
+
+    /// Attaches the save session owned by the library/screen for the current
+    /// document and mirrors its state into `saveState`.
+    func attach(documentSession session: DocumentSession) {
+        documentSession = session
+        saveState = session.state
+        session.observe { [weak self] observed in
+            guard let self else { return }
+            self.saveState = observed.state
+        }
+    }
+
+    /// Saves immediately (host `document.save` command).
+    func saveDocument() {
+        documentSession?.saveNow()
+    }
+
+    /// Backgrounding saves immediately without waiting for the 2 s debounce.
+    func applicationDidEnterBackground() {
+        documentSession?.applicationDidEnterBackground()
     }
 
     // MARK: - Wiring
@@ -192,7 +263,7 @@ final class CanvasPresenter: ObservableObject {
         guard !toolSessionActive, let bridge else { return }
         do {
             try bridge.undo()
-            documentDidMutate()
+            documentDidMutate(registerUndo: false)
         } catch {
             print("canvas: undo failed: \(error)")
         }
@@ -202,9 +273,41 @@ final class CanvasPresenter: ObservableObject {
         guard !toolSessionActive, let bridge else { return }
         do {
             try bridge.redo()
-            documentDidMutate()
+            documentDidMutate(registerUndo: false)
         } catch {
             print("canvas: redo failed: \(error)")
+        }
+    }
+
+    /// System `UndoManager` path: undoes through `ff_doc_undo` on the owner
+    /// thread and registers the matching redo action.
+    private func performSystemUndo() {
+        guard !toolSessionActive, let bridge, history.canUndo else { return }
+        do {
+            try bridge.undo()
+            documentDidMutate(registerUndo: false)
+            if history.canRedo {
+                undoManager.registerUndo(withTarget: self) { target in
+                    target.performSystemRedo()
+                }
+            }
+        } catch {
+            print("canvas: system undo failed: \(error)")
+        }
+    }
+
+    private func performSystemRedo() {
+        guard !toolSessionActive, let bridge, history.canRedo else { return }
+        do {
+            try bridge.redo()
+            documentDidMutate(registerUndo: false)
+            if history.canUndo {
+                undoManager.registerUndo(withTarget: self) { target in
+                    target.performSystemUndo()
+                }
+            }
+        } catch {
+            print("canvas: system redo failed: \(error)")
         }
     }
 
@@ -221,12 +324,17 @@ final class CanvasPresenter: ObservableObject {
         toolSessionActive = false
         pendingDialog = nil
         lastDialogKey = nil
+        undoManager.removeAllActions()
+        documentSession?.cancelPendingAutosave()
+        documentSession = nil
+        saveState = .clean
         do {
             try bridge.reset()
             sceneSync?.reset()
             documentRef = bridge.documentID
             didOpen = false
             camera = Camera()
+            history = .empty
             updateViewport(size: viewSize, insets: contentInsets)
             refreshDocumentState()
             requestRender()
@@ -496,8 +604,14 @@ final class CanvasPresenter: ObservableObject {
         }
     }
 
-    func documentDidMutate() {
+    func documentDidMutate(registerUndo: Bool = true) {
+        documentSession?.markMutated()
         refreshDocumentState()
+        if registerUndo, !toolSessionActive, history.canUndo {
+            undoManager.registerUndo(withTarget: self) { target in
+                target.performSystemUndo()
+            }
+        }
         requestRender()
     }
 
@@ -507,13 +621,21 @@ final class CanvasPresenter: ObservableObject {
             generation = 0
             canUndo = false
             canRedo = false
+            history = .empty
+            documentEmpty = true
             return
         }
         strokeCount = bridge.objectCount
         generation = bridge.generation
-        if let history = try? bridge.history() {
-            canUndo = history.canUndo
-            canRedo = history.canRedo
+        documentEmpty = bridge.objectCount == 0
+        if let snapshot = try? bridge.historyState() {
+            history = snapshot
+            canUndo = snapshot.canUndo
+            canRedo = snapshot.canRedo
+        } else {
+            history = .empty
+            canUndo = false
+            canRedo = false
         }
     }
 

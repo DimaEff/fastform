@@ -35,9 +35,27 @@ final class FastForm {
     private(set) var documentID: String = ""
 
     /// Creates an empty document. `nextSeq`/`nextOp` start the sidecar
-    /// counters; the tests use `1`/`2`, so the demo does the same.
-    init(actor: UInt64 = 1, nextSeq: UInt64 = 1, nextOp: UInt64 = 2) throws {
-        try create(actor: actor, nextSeq: nextSeq, nextOp: nextOp)
+    /// counters; tests use `1`/`2`, so the demo does the same. An explicit
+    /// `documentId` lets the library key the file/thumbnail by the same id.
+    init(
+        documentId: UUID? = nil,
+        actor: UInt64 = 1,
+        nextSeq: UInt64 = 1,
+        nextOp: UInt64 = 2
+    ) throws {
+        try create(
+            documentId: documentId ?? UUID(),
+            actor: actor,
+            nextSeq: nextSeq,
+            nextOp: nextOp
+        )
+    }
+
+    /// Adopts an existing handle returned by `ff_doc_create_ex` or
+    /// `ff_doc_clone` (`Shared/FFI/Replica.swift`).
+    init(adopting doc: OpaquePointer, documentID: String) {
+        self.doc = doc
+        self.documentID = documentID
     }
 
     deinit {
@@ -46,8 +64,12 @@ final class FastForm {
         }
     }
 
-    private func create(actor: UInt64, nextSeq: UInt64, nextOp: UInt64) throws {
-        let uuid = UUID()
+    private func create(
+        documentId uuid: UUID,
+        actor: UInt64,
+        nextSeq: UInt64,
+        nextOp: UInt64
+    ) throws {
         var documentId = withUnsafeBytes(of: uuid.uuid) { Array($0) }
         precondition(documentId.count == 16)
         var pointer: OpaquePointer?
@@ -69,7 +91,7 @@ final class FastForm {
             ff_doc_free(doc)
             self.doc = nil
         }
-        try create(actor: 1, nextSeq: 1, nextOp: 2)
+        try create(documentId: UUID(), actor: 1, nextSeq: 1, nextOp: 2)
     }
 
     var generation: UInt64 {
@@ -251,7 +273,7 @@ final class FastForm {
 
     // MARK: - Helpers
 
-    private static func require(_ status: Int32, _ operation: String) throws {
+    static func require(_ status: Int32, _ operation: String) throws {
         guard status == FfCode.ok else {
             throw FastFormError(operation: operation, status: status)
         }
