@@ -2,50 +2,58 @@ import QuartzCore
 import UIKit
 import os
 
-/// The Metal canvas: a `CAMetalLayer` view plus touch handling
-/// (`design/46 §6.1–6.3`).
+/// The Metal canvas: the single `UIView` surface, gesture routing, stroke
+/// input and the display link (`design/46 §6.1–6.3`, `design/48 §3.5`,
+/// `§2.10–2.11`, `plan/59` Task 13).
 ///
-/// Touches feed the T0 stroke path; the display link redraws the committed
-/// scene and the active stroke. All document calls stay on the main thread.
+/// Touches are routed through the single `GestureRouter` owned by this view;
+/// coalesced samples go through `StrokeInput` into `ff_stroke_*`; committed
+/// frames come from `SceneSync` over `ff_scene_build_v2`/`ff_scene_dirty` and
+/// are drawn beside the active stroke by `MetalCanvasBackend`.
 final class MetalCanvasView: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
     private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
 
-    private let bridge: FastForm?
-    private var renderer: Renderer?
+    private weak var presenter: CanvasPresenter?
+    private var backend: MetalCanvasBackend?
     private let displayDriver = DisplayDriver()
     private var displayLink: CAMetalDisplayLink?
-
     private let pushLog = PushLog()
-    private let signpostLog = OSLog(subsystem: "dev.fastform.spike", category: .pointsOfInterest)
+    private let signpostLog = OSLog(
+        subsystem: "dev.fastform.spike",
+        category: .pointsOfInterest
+    )
 
-    /// The stroke count shown by the SwiftUI toolbar.
-    var onCountChange: ((Int) -> Void)?
-
-    /// What the renderer's scene snapshot was built for.
-    private var builtGeneration: UInt64 = .max
-    private var builtViewSize: CGSize = .zero
+    private let gestureRouter = GestureRouter(policy: InputPolicy())
+    private var contentInsets: CanvasInsets = .zero
 
     private var activeStroke: OpaquePointer?
     private var activeTouch: UITouch?
-    private var strokeOrigin: TimeInterval = 0
-    private var lastMicros: UInt64 = 0
-    private var pushCounter = 0
-    private var seed: UInt64 = 7
+    private var activeTouchID: Int?
+    private var activeKind: TouchKind?
+    private var strokeInput: StrokeInput?
 
-    private let brushParams = FfBrushParams(size: 4.0, opacity: 1.0, color: 0xFF1C1815, reserved: 0)
+    private var touchIDs: [ObjectIdentifier: Int] = [:]
+    private var touchesByID: [Int: UITouch] = [:]
+    private var nextTouchID = 1
+
+    private var seed: UInt64 = 7
+    private let brushParams = FfBrushParams(
+        size: 4.0,
+        opacity: 1.0,
+        color: 0xFF1C1815,
+        reserved: 0
+    )
 
     override init(frame: CGRect) {
-        bridge = try? FastForm()
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         isOpaque = true
         backgroundColor = .white
         metalLayer.pixelFormat = .bgra8Unorm
-        renderer = Renderer(metalLayer: metalLayer)
-        displayDriver.canvas = self
-        if bridge == nil {
-            print("canvas: ff_doc_new failed; drawing is disabled")
+        backend = MetalCanvasBackend(metalLayer: metalLayer)
+        if backend == nil {
+            print("canvas: Metal backend unavailable; drawing is disabled")
         }
     }
 
@@ -56,7 +64,58 @@ final class MetalCanvasView: UIView {
 
     deinit {
         displayLink?.invalidate()
-        cancelActiveStroke()
+        if let bridge = presenter?.bridge, let stroke = activeStroke {
+            bridge.abort(stroke)
+            bridge.free(stroke)
+        }
+        gestureRouter.detachRecognizers()
+    }
+
+    // MARK: - Configuration
+
+    func configure(presenter: CanvasPresenter, contentInsets: CanvasInsets) {
+        self.presenter = presenter
+        self.contentInsets = contentInsets
+        presenter.updateContentInsets(contentInsets)
+        presenter.setRequestRender { [weak self] in
+            self?.setNeedsDisplay()
+        }
+        gestureRouter.policy = presenter.inputPolicy
+        gestureRouter.onPolicyChange = { [weak presenter] state in
+            presenter?.applyInputPolicyState(state)
+        }
+        gestureRouter.onAsyncEvent = { [weak self] event in
+            self?.handleAsync(event)
+        }
+        updateSlotHitRegions()
+        gestureRouter.attachRecognizers(to: self)
+    }
+
+    func updateContentInsets(_ insets: CanvasInsets) {
+        contentInsets = insets
+        presenter?.updateContentInsets(insets)
+        updateSlotHitRegions()
+        if bounds.width > 0, bounds.height > 0 {
+            presenter?.updateViewport(
+                size: CanvasSize(width: Float(bounds.width), height: Float(bounds.height)),
+                insets: insets
+            )
+        }
+    }
+
+    private func updateSlotHitRegions() {
+        gestureRouter.slotHitRegions = [
+            SlotHitRegion(
+                slot: .canvasSurface,
+                rect: RectRef(
+                    x: 0,
+                    y: 0,
+                    w: Float(bounds.width),
+                    h: Float(bounds.height)
+                ),
+                allowsHitTesting: true
+            )
+        ]
     }
 
     // MARK: - Lifecycle
@@ -70,7 +129,11 @@ final class MetalCanvasView: UIView {
             if displayLink == nil {
                 let link = CAMetalDisplayLink(metalLayer: metalLayer)
                 link.delegate = displayDriver
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                link.preferredFrameRateRange = CAFrameRateRange(
+                    minimum: 60,
+                    maximum: 120,
+                    preferred: 120
+                )
                 link.add(to: .main, forMode: .common)
                 displayLink = link
             }
@@ -79,185 +142,257 @@ final class MetalCanvasView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let scale = contentScaleFactor
-        metalLayer.contentsScale = scale
-        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-    }
-
-    /// Publishes the current object count to the toolbar.
-    func publishCount() {
-        onCountChange?(bridge?.objectCount ?? 0)
-    }
-
-    // MARK: - Toolbar actions
-
-    func clearDocument() {
-        cancelActiveStroke()
-        do {
-            try bridge?.reset()
-        } catch {
-            print("canvas: clear failed: \(error)")
-        }
-        builtGeneration = .max
-        renderer?.updateActive(nil)
-        publishCount()
-    }
-
-    func undoDocument() {
-        cancelActiveStroke()
-        do {
-            try bridge?.undo()
-        } catch {
-            print("canvas: undo failed: \(error)")
-        }
-        builtGeneration = .max
-        publishCount()
-    }
-
-    func redoDocument() {
-        cancelActiveStroke()
-        do {
-            try bridge?.redo()
-        } catch {
-            print("canvas: redo failed: \(error)")
-        }
-        builtGeneration = .max
-        publishCount()
+        let viewport = CanvasViewport(
+            size: CanvasSize(
+                width: Float(bounds.width),
+                height: Float(bounds.height)
+            ),
+            contentInsets: contentInsets
+        )
+        backend?.configure(viewport: viewport, pixelScale: Float(contentScaleFactor))
+        updateSlotHitRegions()
+        presenter?.updateContentInsets(contentInsets)
+        presenter?.updateViewport(size: viewport.size, insets: contentInsets)
     }
 
     // MARK: - Frame
 
     fileprivate func renderFrame(drawable: CAMetalDrawable) {
-        guard let bridge, let renderer, bounds.width > 0, bounds.height > 0 else { return }
-        let camera = CanvasCamera(viewSize: bounds.size)
-        let generation = bridge.generation
+        os_signpost(.begin, log: signpostLog, name: "canvas.frame")
+        defer { os_signpost(.end, log: signpostLog, name: "canvas.frame") }
 
-        if generation != builtGeneration || bounds.size != builtViewSize {
-            do {
-                let geometry = try bridge.scene(viewport: camera.documentRect)
-                renderer.updateScene(geometry)
-                builtGeneration = generation
-                builtViewSize = bounds.size
-            } catch {
-                print("canvas: scene build failed: \(error)")
-            }
+        guard let presenter, let backend, bounds.width > 0, bounds.height > 0 else {
+            return
         }
+        let viewSize = CanvasSize(
+            width: Float(bounds.width),
+            height: Float(bounds.height)
+        )
+        let camera = presenter.camera
+        let viewportRect = camera.documentRect(for: viewSize)
 
-        if let stroke = activeStroke {
+        if let update = presenter.syncScene(viewport: viewportRect) {
+            backend.applyCommitted(update)
+        }
+        if let stroke = activeStroke, let bridge = presenter.bridge {
             do {
-                renderer.updateActive(try bridge.strokeGeometry(stroke))
+                backend.applyActiveStroke(try bridge.strokeGeometry(stroke))
             } catch {
                 print("canvas: active geometry failed: \(error)")
+                backend.applyActiveStroke(nil)
             }
         } else {
-            renderer.updateActive(nil)
+            backend.applyActiveStroke(nil)
         }
 
-        renderer.draw(uniforms: camera.ndcTransform, drawable: drawable)
+        backend.setDrawable(drawable)
+        backend.draw(camera: camera.cameraState)
     }
 
     // MARK: - Touch input
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard activeTouch == nil, let bridge else { return }
-        let candidates = preferredTouches(from: touches)
-        guard let touch = candidates.first else { return }
+        for touch in ordered(touches) {
+            let id = id(for: touch)
+            let events = gestureRouter.process(gesture(for: touch, id: id, phase: .began))
+            handle(events, event: event)
+        }
+    }
 
-        activeTouch = touch
-        strokeOrigin = touch.timestamp
-        lastMicros = 0
-        pushCounter = 0
-        seed &+= 1
-        pushLog?.beginStroke()
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            guard let id = touchIDs[ObjectIdentifier(touch)] else { continue }
+            let events = gestureRouter.process(gesture(for: touch, id: id, phase: .moved))
+            handle(events, event: event)
+        }
+    }
 
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            guard let id = touchIDs[ObjectIdentifier(touch)] else { continue }
+            let events = gestureRouter.process(gesture(for: touch, id: id, phase: .ended))
+            handle(events, event: event)
+            forget(touch, id: id)
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            guard let id = touchIDs[ObjectIdentifier(touch)] else { continue }
+            let events = gestureRouter.process(gesture(for: touch, id: id, phase: .cancelled))
+            handle(events, event: event)
+            forget(touch, id: id)
+        }
+    }
+
+    /// Pencil is routed before a finger when both arrive in one event.
+    private func ordered(_ touches: Set<UITouch>) -> [UITouch] {
+        touches.sorted { left, right in
+            left.type == .pencil && right.type != .pencil
+        }
+    }
+
+    private func id(for touch: UITouch) -> Int {
+        let key = ObjectIdentifier(touch)
+        if let existing = touchIDs[key] {
+            return existing
+        }
+        let id = nextTouchID
+        nextTouchID += 1
+        touchIDs[key] = id
+        touchesByID[id] = touch
+        return id
+    }
+
+    private func forget(_ touch: UITouch, id: Int) {
+        touchIDs.removeValue(forKey: ObjectIdentifier(touch))
+        touchesByID.removeValue(forKey: id)
+    }
+
+    private func gesture(
+        for touch: UITouch,
+        id: Int,
+        phase: TouchPhase
+    ) -> GestureTouch {
+        let location = touch.location(in: self)
+        return GestureTouch(
+            id: id,
+            kind: touch.type == .pencil ? .pencil : .direct,
+            phase: phase,
+            location: Vec2(x: Float(location.x), y: Float(location.y)),
+            timestamp: touch.timestamp
+        )
+    }
+
+    private func handle(_ events: [GestureEvent], event: UIEvent?) {
+        for gestureEvent in events {
+            switch gestureEvent {
+            case .strokeBegan(let touchID, let kind, _):
+                guard let touch = touchesByID[touchID] else { continue }
+                startStroke(touch: touch, touchID: touchID, kind: kind, event: event)
+
+            case .strokeMoved(let touchID, let kind, _):
+                guard activeTouchID == touchID, activeKind == kind,
+                      let touch = touchesByID[touchID] else { continue }
+                appendSamples(for: touch, event: event)
+
+            case .strokeEnded(let touchID, let kind):
+                guard activeTouchID == touchID, activeKind == kind,
+                      let touch = touchesByID[touchID] else { continue }
+                finishStroke(touch: touch, event: event)
+
+            case .strokeCancelled(let touchID, _):
+                if activeTouchID == touchID {
+                    cancelActiveStroke()
+                    presenter?.documentDidMutate()
+                }
+
+            case .pan(let dx, let dy):
+                presenter?.pan(by: Vec2(x: dx, y: dy))
+
+            case .zoom(let factor, let anchor):
+                presenter?.zoom(by: factor, anchor: anchor)
+
+            case .palmRejected:
+                break
+            }
+        }
+    }
+
+    private func handleAsync(_ event: GestureEvent) {
+        switch event {
+        case .pan(let dx, let dy):
+            presenter?.pan(by: Vec2(x: dx, y: dy))
+        case .zoom(let factor, let anchor):
+            presenter?.zoom(by: factor, anchor: anchor)
+        default:
+            break
+        }
+    }
+
+    // MARK: - Stroke helpers
+
+    private func startStroke(
+        touch: UITouch,
+        touchID: Int,
+        kind: TouchKind,
+        event: UIEvent?
+    ) {
+        guard let bridge = presenter?.bridge else { return }
+        if activeStroke != nil {
+            cancelActiveStroke()
+        }
         do {
             let stroke = try bridge.beginStroke(params: brushParams, seed: seed)
+            seed &+= 1
             activeStroke = stroke
-            let samples = samples(for: touch, event: event)
-            try push(samples, into: stroke)
+            activeTouch = touch
+            activeTouchID = touchID
+            activeKind = kind
+            pushLog?.beginStroke()
+
+            let viewSize = CanvasSize(
+                width: Float(bounds.width),
+                height: Float(bounds.height)
+            )
+            var input = StrokeInput(
+                camera: presenter?.camera ?? Camera(),
+                viewSize: viewSize,
+                origin: touch.timestamp
+            )
+            let samples = input.samples(for: touch, event: event, in: self)
+            strokeInput = input
+            try push(samples, into: stroke, bridge: bridge)
         } catch {
             print("canvas: stroke begin failed: \(error)")
             cancelActiveStroke()
         }
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let stroke = activeStroke, let activeTouch,
-              touches.contains(where: { $0 === activeTouch }) else {
+    private func appendSamples(for touch: UITouch, event: UIEvent?) {
+        guard let bridge = presenter?.bridge,
+              let stroke = activeStroke,
+              var input = strokeInput else {
             return
         }
-        let samples = samples(for: activeTouch, event: event)
+        let samples = input.samples(for: touch, event: event, in: self)
+        strokeInput = input
         do {
-            try push(samples, into: stroke)
+            try push(samples, into: stroke, bridge: bridge)
         } catch {
             print("canvas: stroke push failed: \(error)")
             cancelActiveStroke()
         }
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let bridge, let stroke = activeStroke, let activeTouch,
-              touches.contains(where: { $0 === activeTouch }) else {
+    private func finishStroke(touch: UITouch, event: UIEvent?) {
+        guard let bridge = presenter?.bridge, let stroke = activeStroke else {
             return
         }
-        let samples = samples(for: activeTouch, event: event)
-
+        appendSamples(for: touch, event: event)
         do {
-            try push(samples, into: stroke)
             try bridge.flush(stroke)
-            let changeSet = try bridge.finish(stroke)
-            try bridge.apply(changeSet)
+            let bytes = try bridge.finish(stroke)
+            try bridge.apply(bytes)
         } catch {
             print("canvas: stroke finish failed: \(error)")
         }
-
         bridge.free(stroke)
-        activeStroke = nil
-        self.activeTouch = nil
-        builtGeneration = .max
-        renderer?.updateActive(nil)
-        publishCount()
+        clearActiveStroke()
+        presenter?.documentDidMutate()
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let activeTouch, touches.contains(where: { $0 === activeTouch }) else { return }
-        cancelActiveStroke()
-        publishCount()
-    }
-
-    // MARK: - Stroke helpers
-
-    /// Pencil is preferred over a finger when both arrive in one event.
-    private func preferredTouches(from touches: Set<UITouch>) -> [UITouch] {
-        let pencil = touches.filter { $0.type == .pencil }
-        return pencil.isEmpty ? Array(touches) : Array(pencil)
-    }
-
-    /// Coalesced touches of one event, mapped to document-space samples.
-    private func samples(for touch: UITouch, event: UIEvent?) -> [FfSample] {
-        let camera = CanvasCamera(viewSize: bounds.size)
-        let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
-        return coalesced.map { coalescedTouch in
-            SampleMapping.sample(
-                touch: coalescedTouch,
-                camera: camera,
-                view: self,
-                origin: strokeOrigin,
-                previousMicros: &lastMicros
-            )
-        }
-    }
-
-    private func push(_ samples: [FfSample], into stroke: OpaquePointer) throws {
-        guard let bridge, !samples.isEmpty else { return }
-        pushCounter += 1
+    private func push(
+        _ samples: [FfSample],
+        into stroke: OpaquePointer,
+        bridge: FastForm
+    ) throws {
+        guard !samples.isEmpty else { return }
         os_signpost(
             .begin,
             log: signpostLog,
             name: "ff_stroke_push",
-            "stroke=%d push=%d samples=%d",
-            pushLog?.strokeIndex ?? 0,
-            pushCounter,
+            "samples=%d",
             samples.count
         )
         try bridge.push(samples, into: stroke)
@@ -266,11 +401,19 @@ final class MetalCanvasView: UIView {
     }
 
     private func cancelActiveStroke() {
-        guard let bridge, let stroke = activeStroke else { return }
-        bridge.abort(stroke)
-        bridge.free(stroke)
+        if let bridge = presenter?.bridge, let stroke = activeStroke {
+            bridge.abort(stroke)
+            bridge.free(stroke)
+        }
+        clearActiveStroke()
+    }
+
+    private func clearActiveStroke() {
         activeStroke = nil
         activeTouch = nil
+        activeTouchID = nil
+        activeKind = nil
+        strokeInput = nil
     }
 }
 
@@ -279,7 +422,10 @@ final class MetalCanvasView: UIView {
 private final class DisplayDriver: NSObject, CAMetalDisplayLinkDelegate {
     weak var canvas: MetalCanvasView?
 
-    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+    func metalDisplayLink(
+        _ link: CAMetalDisplayLink,
+        needsUpdate update: CAMetalDisplayLink.Update
+    ) {
         canvas?.renderFrame(drawable: update.drawable)
     }
 }

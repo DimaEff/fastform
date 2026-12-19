@@ -288,8 +288,8 @@ fn m2_files_moved_not_duplicated() {
     let new_paths = [
         "Screens/Canvas/CanvasScreen.swift",
         "Features/Drawing/Platform/MetalCanvasView.swift",
-        "Features/Drawing/Platform/Renderer.swift",
-        "Features/Drawing/Platform/SampleMapping.swift",
+        "Features/Drawing/Platform/MetalRenderer.swift",
+        "Features/Drawing/Platform/StrokeInput.swift",
         "Entities/Canvas/Camera.swift",
         "Shared/FFI/FastForm.swift",
         "Shared/Diagnostics/PushLog.swift",
@@ -309,8 +309,8 @@ fn m2_files_moved_not_duplicated() {
     for name in [
         "CanvasScreen.swift",
         "MetalCanvasView.swift",
-        "Renderer.swift",
-        "SampleMapping.swift",
+        "MetalRenderer.swift",
+        "StrokeInput.swift",
         "Camera.swift",
         "FastForm.swift",
         "PushLog.swift",

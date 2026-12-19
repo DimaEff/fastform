@@ -3,6 +3,144 @@
 /// `Shared/Contracts` never imports FFI types; presenters and `EffectApplier`
 /// see only the neutral DTOs and this mapping is the sole boundary.
 enum FfiMapping {
+    // MARK: - Scene frames
+
+    /// Converts one C vertex to the neutral 24-byte vertex layout.
+    static func canvasVertex(_ vertex: FfVertex) -> CanvasVertex {
+        CanvasVertex(
+            x: vertex.pos.0,
+            y: vertex.pos.1,
+            width: vertex.width,
+            u: vertex.uv.0,
+            v: vertex.uv.1,
+            color: vertex.color
+        )
+    }
+
+    /// Converts one C draw batch to the neutral batch.
+    static func canvasBatch(_ batch: FfDrawBatch) -> CanvasDrawBatch {
+        CanvasDrawBatch(
+            indexStart: batch.index_start,
+            indexCount: batch.index_count,
+            z: batch.z,
+            pipeline: batch.pipeline
+        )
+    }
+
+    /// Converts one v2 scene item to the neutral item.
+    static func canvasItem(_ item: FfSceneItem) -> CanvasItem {
+        CanvasItem(
+            objectId: objIdRef(item.object_id),
+            kind: item.kind,
+            pipeline: item.pipeline,
+            textureIndex: item.texture_index,
+            z: item.z,
+            vertexStart: item.vertex_start,
+            vertexCount: item.vertex_count,
+            indexStart: item.index_start,
+            indexCount: item.index_count,
+            boundsWorld: RectRef(
+                x: item.bounds_world.0,
+                y: item.bounds_world.1,
+                w: item.bounds_world.2,
+                h: item.bounds_world.3
+            )
+        )
+    }
+
+    /// Converts one texture reference to the neutral reference.
+    static func canvasTexture(_ texture: FfResourceRef) -> CanvasTextureRef {
+        let id = withUnsafeBytes(of: texture.id) { Array($0) }
+        let length = min(Int(texture.media_type_len), 64)
+        let mediaBytes = withUnsafeBytes(of: texture.media_type) { raw in
+            Array(raw.prefix(length))
+        }
+        return CanvasTextureRef(
+            id: id,
+            mediaType: String(decoding: mediaBytes, as: UTF8.self),
+            width: texture.width,
+            height: texture.height
+        )
+    }
+
+    /// Copies one borrowed geometry view (stroke/active geometry) into a
+    /// neutral frame.
+    static func canvasFrame(_ view: FfGeometryView) -> CanvasFrame {
+        var vertices: [CanvasVertex] = []
+        if let base = view.vertices, view.vertex_count > 0 {
+            vertices = UnsafeBufferPointer(start: base, count: view.vertex_count)
+                .map(canvasVertex)
+        }
+        var indices: [UInt32] = []
+        if let base = view.indices, view.index_count > 0 {
+            indices = Array(UnsafeBufferPointer(start: base, count: view.index_count))
+        }
+        var batches: [CanvasDrawBatch] = []
+        if let base = view.batches, view.batch_count > 0 {
+            batches = UnsafeBufferPointer(start: base, count: view.batch_count)
+                .map(canvasBatch)
+        }
+        return CanvasFrame(
+            vertices: vertices,
+            indices: indices,
+            batches: batches,
+            items: [],
+            textures: [],
+            bounds: RectRef(
+                x: view.bounds_xywh.0,
+                y: view.bounds_xywh.1,
+                w: view.bounds_xywh.2,
+                h: view.bounds_xywh.3
+            ),
+            generation: 0,
+            fullRebuild: false
+        )
+    }
+
+    /// Copies one borrowed v2 scene view into a neutral frame.
+    static func canvasFrame(_ view: FfSceneView) -> CanvasFrame {
+        var vertices: [CanvasVertex] = []
+        if let base = view.vertices, view.vertex_count > 0 {
+            vertices = UnsafeBufferPointer(start: base, count: view.vertex_count)
+                .map(canvasVertex)
+        }
+        var indices: [UInt32] = []
+        if let base = view.indices, view.index_count > 0 {
+            indices = Array(UnsafeBufferPointer(start: base, count: view.index_count))
+        }
+        var batches: [CanvasDrawBatch] = []
+        if let base = view.batches, view.batch_count > 0 {
+            batches = UnsafeBufferPointer(start: base, count: view.batch_count)
+                .map(canvasBatch)
+        }
+        var items: [CanvasItem] = []
+        if let base = view.items, view.item_count > 0 {
+            items = UnsafeBufferPointer(start: base, count: view.item_count)
+                .map(canvasItem)
+        }
+        var textures: [CanvasTextureRef] = []
+        if let base = view.textures, view.texture_count > 0 {
+            textures = UnsafeBufferPointer(start: base, count: view.texture_count)
+                .map(canvasTexture)
+        }
+        return CanvasFrame(
+            vertices: vertices,
+            indices: indices,
+            batches: batches,
+            items: items,
+            textures: textures,
+            bounds: RectRef(
+                x: view.bounds_xywh.0,
+                y: view.bounds_xywh.1,
+                w: view.bounds_xywh.2,
+                h: view.bounds_xywh.3
+            ),
+            generation: view.generation,
+            fullRebuild: view.full_rebuild != 0
+        )
+    }
+
+    // MARK: - Editing
     /// Converts a neutral id to the C ABI id.
     static func ffObjId(_ id: ObjIdRef) -> FfObjId {
         var value = FfObjId()

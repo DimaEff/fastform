@@ -437,3 +437,75 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/HostRequirementsTests.swift"
 name = "testHostRequirementsBumpUpdatesLockAndConfigHash"
 sha256 = "d97936e1184813e271dd659f580172cb228cdbd931555d98212b85a292096e5a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CameraTests.swift"
+name = "testCameraFitUsesBoundsAndContentInsets"
+sha256 = "bc883010e12cbd416ae6f9082b7b0e5c087ed8eb5511314841c4cce7c1c6eebd"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CameraTests.swift"
+name = "testCameraZoomIsClamped"
+sha256 = "21ffb5c873f6e7941c9e406e78bc07f5e57e1319afe580857b8632588d37e625"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CameraTests.swift"
+name = "testFitOnOpenOnlyWithoutSavedCamera"
+sha256 = "ae87c09941aa79b5c84c27c4a18f8bc3abeb0bc74b36d0bfa661ae77537e6f59"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CameraTests.swift"
+name = "testRotationPreservesCenterAndClampsZoom"
+sha256 = "22dc36a504979d1820dd3ec223f41eb084f62d339b8172014a3edea024596090"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/GestureRouterTests.swift"
+name = "testGestureRouterIsSingleOwner"
+sha256 = "75ea9b85be5566c31ee0f9759536256ae1952ed8e9d84d0686d2fa6628f19285"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/GestureRouterTests.swift"
+name = "testPencilTouchDoesNotStartFingerStroke"
+sha256 = "825c14303ac174e0686e8921ff102b9b2c1bf354bd4476f6ade53868a977c029"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/GestureRouterTests.swift"
+name = "testTwoFingerPanWorksDuringPencil"
+sha256 = "2b604fb0979c74f7dfd6924b6282cbbfa0fb204c47a428fb0649a0c229b3a570"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/GestureRouterTests.swift"
+name = "testPalmTouchesDoNotDraw"
+sha256 = "da851eb59165511598feb65e264f3d37bcb7188e9b8faa1df162cca78be613a0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InputPolicyTests.swift"
+name = "testDrawWithFingerDefaultDependsOnTarget"
+sha256 = "b5f16fa0041fdfd50ebd3049f92d499ba40507868e0f78cd70a392c5124cc914"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InputPolicyTests.swift"
+name = "testFirstPencilTouchLatchesFingerDrawingOff"
+sha256 = "9be37da432d45cd90f9029271732f4e7a0635124d24ff20b37d2c09b16b9fc1d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SceneSyncTests.swift"
+name = "testSceneDirtyUpdatesOnlyChangedItems"
+sha256 = "73a5dd01fcbfcc65d19d7a6a33f8170b356c158754c653cf67b6c1cb9679dee4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SceneSyncTests.swift"
+name = "testCanvasSurfaceBuilderIsCalledOnce"
+sha256 = "b3d2c106ee0082f166ceeacb232fb7fd18abe58ad433483e0713c72152e04b81"

@@ -25,26 +25,14 @@ struct FastFormError: Error, CustomStringConvertible {
     }
 }
 
-/// A copied snapshot of one `FfGeometryView`.
-///
-/// The C view borrows memory owned by the document or stroke handle, so the
-/// bridge copies it immediately; the renderer then owns plain Swift arrays.
-struct SceneGeometry {
-    var vertices: [FfVertex]
-    var indices: [UInt32]
-    var batches: [FfDrawBatch]
-    var bounds: SIMD4<Float>
-
-    static let empty = SceneGeometry(vertices: [], indices: [], batches: [], bounds: .zero)
-}
-
-/// A thin wrapper over the M2 C ABI (`design/46 §7.3`).
+/// A thin wrapper over the Rust C ABI (`design/46 §7.3`, `design/48 §1`).
 ///
 /// The wrapper owns one document handle and performs no rendering logic. All
 /// calls happen on the main thread, which satisfies the thread contract of
 /// `FfDoc` documented in `fastform.h`.
 final class FastForm {
     private(set) var doc: OpaquePointer?
+    private(set) var documentID: String = ""
 
     /// Creates an empty document. `nextSeq`/`nextOp` start the sidecar
     /// counters; the tests use `1`/`2`, so the demo does the same.
@@ -59,7 +47,8 @@ final class FastForm {
     }
 
     private func create(actor: UInt64, nextSeq: UInt64, nextOp: UInt64) throws {
-        var documentId = withUnsafeBytes(of: UUID().uuid) { Array($0) }
+        let uuid = UUID()
+        var documentId = withUnsafeBytes(of: uuid.uuid) { Array($0) }
         precondition(documentId.count == 16)
         var pointer: OpaquePointer?
         let status = documentId.withUnsafeMutableBufferPointer { buffer in
@@ -70,6 +59,7 @@ final class FastForm {
             throw FastFormError(operation: "ff_doc_new", status: FfCode.poisoned)
         }
         doc = pointer
+        documentID = uuid.uuidString
     }
 
     /// Drops the current document and starts a new empty one (the Clear
@@ -92,9 +82,9 @@ final class FastForm {
 
     // MARK: - Document
 
-    func apply(_ changeSet: [UInt8]) throws {
-        guard !changeSet.isEmpty else { return }
-        let status = changeSet.withUnsafeBufferPointer { buffer in
+    func apply(_ bytes: [UInt8]) throws {
+        guard !bytes.isEmpty else { return }
+        let status = bytes.withUnsafeBufferPointer { buffer in
             ff_doc_apply(doc, buffer.baseAddress, buffer.count)
         }
         try Self.require(status, "ff_doc_apply")
@@ -108,15 +98,95 @@ final class FastForm {
         try Self.require(ff_doc_redo(doc), "ff_doc_redo")
     }
 
-    /// Builds (or returns the cached) scene for the document-space viewport.
-    func scene(viewport: [Float]) throws -> SceneGeometry {
-        var view = FfGeometryView()
-        var rect = viewport
-        let status = rect.withUnsafeMutableBufferPointer { buffer in
-            ff_scene_build(doc, buffer.baseAddress, &view)
+    /// The undo/redo stack availability and generation (`ff_doc_history`).
+    func history() throws -> (canUndo: Bool, canRedo: Bool) {
+        var view = FfHistoryView()
+        try Self.require(ff_doc_history(doc, &view), "ff_doc_history")
+        return (view.can_undo != 0, view.can_redo != 0)
+    }
+
+    /// The document content bounds (`ff_doc_bounds`); an empty document
+    /// yields a zero rectangle.
+    func bounds() throws -> RectRef {
+        var values = [Float](repeating: 0, count: 4)
+        let status = values.withUnsafeMutableBufferPointer { buffer in
+            ff_doc_bounds(doc, buffer.baseAddress)
         }
-        try Self.require(status, "ff_scene_build")
-        return Self.copy(view)
+        try Self.require(status, "ff_doc_bounds")
+        return RectRef(x: values[0], y: values[1], w: values[2], h: values[3])
+    }
+
+    // MARK: - Scene v2
+
+    /// Queries the object ids changed since `since` (`ff_scene_dirty`).
+    func dirty(since sinceGeneration: UInt64) throws -> SceneDirtyReport {
+        var count = 0
+        var fullRebuild: UInt32 = 0
+        let queryStatus = ff_scene_dirty(
+            doc,
+            sinceGeneration,
+            nil,
+            0,
+            &count,
+            &fullRebuild
+        )
+        if queryStatus == FfCode.ok, count == 0 {
+            return SceneDirtyReport(
+                changed: [],
+                fullRebuild: fullRebuild != 0,
+                generation: generation
+            )
+        }
+        guard queryStatus == FfCode.bufferFull || queryStatus == FfCode.ok else {
+            throw FastFormError(operation: "ff_scene_dirty", status: queryStatus)
+        }
+        var raw = [FfObjId](repeating: FfObjId(), count: count)
+        var written = 0
+        var full: UInt32 = 0
+        let status = raw.withUnsafeMutableBufferPointer { buffer in
+            ff_scene_dirty(
+                doc,
+                sinceGeneration,
+                buffer.baseAddress,
+                buffer.count,
+                &written,
+                &full
+            )
+        }
+        try Self.require(status, "ff_scene_dirty")
+        let changed = raw.prefix(min(written, raw.count)).map(FfiMapping.objIdRef)
+        return SceneDirtyReport(
+            changed: changed,
+            fullRebuild: full != 0,
+            generation: generation
+        )
+    }
+
+    /// Builds or returns the cached v2 committed scene frame.
+    func buildScene(viewport: RectRef) throws -> CanvasFrame {
+        var view = FfSceneView()
+        var rect = [viewport.x, viewport.y, viewport.w, viewport.h]
+        let status = rect.withUnsafeMutableBufferPointer { buffer in
+            ff_scene_build_v2(doc, buffer.baseAddress, &view)
+        }
+        try Self.require(status, "ff_scene_build_v2")
+        return FfiMapping.canvasFrame(view)
+    }
+
+    /// Builds the selection preview sub-frame without mutating the document.
+    func buildSelection(ids: [ObjIdRef]) throws -> CanvasFrame? {
+        var view = FfSceneView()
+        let raw = ids.map(FfiMapping.ffObjId)
+        let status = raw.withUnsafeBufferPointer { buffer in
+            ff_scene_build_selection(
+                doc,
+                buffer.baseAddress,
+                buffer.count,
+                &view
+            )
+        }
+        try Self.require(status, "ff_scene_build_selection")
+        return FfiMapping.canvasFrame(view)
     }
 
     // MARK: - Stroke
@@ -144,15 +214,16 @@ final class FastForm {
         try Self.require(ff_stroke_flush(stroke), "ff_stroke_flush")
     }
 
-    /// Returns the borrowed active-stroke geometry, copied.
-    func strokeGeometry(_ stroke: OpaquePointer) throws -> SceneGeometry {
+    /// Returns the borrowed active-stroke geometry, copied into a neutral
+    /// frame.
+    func strokeGeometry(_ stroke: OpaquePointer) throws -> CanvasFrame {
         var view = FfGeometryView()
         let status = ff_stroke_geometry(stroke, &view)
         try Self.require(status, "ff_stroke_geometry")
-        return Self.copy(view)
+        return FfiMapping.canvasFrame(view)
     }
 
-    /// Finishes the stroke and returns its canonical-CBOR `ChangeSet`.
+    /// Finishes the stroke and returns its canonical-CBOR bytes.
     ///
     /// The first call is the size query: `BufferFull` is the expected answer
     /// because no buffer is passed.
@@ -180,31 +251,11 @@ final class FastForm {
 
     // MARK: - Helpers
 
-    private static func copy(_ view: FfGeometryView) -> SceneGeometry {
-        var vertices: [FfVertex] = []
-        if let base = view.vertices, view.vertex_count > 0 {
-            vertices = Array(UnsafeBufferPointer(start: base, count: view.vertex_count))
-        }
-        var indices: [UInt32] = []
-        if let base = view.indices, view.index_count > 0 {
-            indices = Array(UnsafeBufferPointer(start: base, count: view.index_count))
-        }
-        var batches: [FfDrawBatch] = []
-        if let base = view.batches, view.batch_count > 0 {
-            batches = Array(UnsafeBufferPointer(start: base, count: view.batch_count))
-        }
-        let xywh = view.bounds_xywh
-        return SceneGeometry(
-            vertices: vertices,
-            indices: indices,
-            batches: batches,
-            bounds: SIMD4<Float>(xywh.0, xywh.1, xywh.2, xywh.3)
-        )
-    }
-
     private static func require(_ status: Int32, _ operation: String) throws {
         guard status == FfCode.ok else {
             throw FastFormError(operation: operation, status: status)
         }
     }
 }
+
+extension FastForm: SceneSource {}

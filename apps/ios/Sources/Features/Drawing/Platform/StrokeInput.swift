@@ -1,7 +1,24 @@
 import UIKit
 
-/// Converts UIKit touches into the `FfSample` record (`design/46 §6.2`).
-enum SampleMapping {
+/// Converts coalesced UIKit touches into document-space `FfSample` records
+/// (`design/46 §6.2`, `design/48 §2.10`).
+///
+/// The input path maps view points through the current `Camera` and enforces
+/// the strictly increasing `t_micros` contract. Coalesced touches are read
+/// from the owning `UIEvent` so a stroke consumes every sample the system
+/// delivers, not just the last location.
+struct StrokeInput {
+    let camera: Camera
+    let viewSize: CanvasSize
+    let origin: TimeInterval
+    private(set) var previousMicros: UInt64 = 0
+
+    init(camera: Camera, viewSize: CanvasSize, origin: TimeInterval) {
+        self.camera = camera
+        self.viewSize = viewSize
+        self.origin = origin
+    }
+
     /// Enforces the strictly increasing `t_micros` contract.
     ///
     /// `now <= previous` becomes `previous + 1`; otherwise `now` is kept.
@@ -18,10 +35,6 @@ enum SampleMapping {
     }
 
     /// Tilt from the altitude/azimuth angles, in radians.
-    ///
-    /// The M2 pencil ignores tilt (`tilt_gain = 0`) but the fields are part
-    /// of the sample layout. `sin`/`cos` are computed here in Swift, never in
-    /// the deterministic Rust core.
     static func tilt(for touch: UITouch, in view: UIView) -> (Float, Float) {
         guard touch.type == .pencil else { return (0, 0) }
         let altitude = touch.altitudeAngle
@@ -42,25 +55,49 @@ enum SampleMapping {
     /// Builds one sample and advances the monotonic timestamp cursor.
     static func sample(
         touch: UITouch,
-        camera: CanvasCamera,
+        camera: Camera,
+        viewSize: CanvasSize,
         view: UIView,
         origin: TimeInterval,
         previousMicros: inout UInt64
     ) -> FfSample {
-        let point = camera.documentPoint(from: touch.location(in: view))
+        let location = touch.location(in: view)
+        let point = camera.documentPoint(
+            forScreen: Vec2(x: Float(location.x), y: Float(location.y)),
+            viewSize: viewSize
+        )
         let candidate = timestampMicros(touch, origin: origin)
         let micros = tMicros(now: candidate, previous: previousMicros)
         previousMicros = micros
         let (tiltX, tiltY) = tilt(for: touch, in: view)
 
         var sample = FfSample()
-        sample.x = Float(point.x)
-        sample.y = Float(point.y)
+        sample.x = point.x
+        sample.y = point.y
         sample.pressure = pressure(for: touch)
         sample.tilt_x = tiltX
         sample.tilt_y = tiltY
         sample._reserved = 0
         sample.t_micros = micros
         return sample
+    }
+
+    /// Returns all coalesced samples for `touch`, advancing the timestamp
+    /// cursor.
+    mutating func samples(for touch: UITouch, event: UIEvent?, in view: UIView) -> [FfSample] {
+        let coalesced = event?.coalescedTouches(for: touch) ?? [touch]
+        var cursor = previousMicros
+        let result = coalesced.map { coalescedTouch in
+            Self.sample(
+                touch: coalescedTouch,
+                camera: camera,
+                viewSize: viewSize,
+                view: view,
+                origin: origin,
+                previousMicros: &cursor
+            )
+        }
+        previousMicros = cursor
+        return result
     }
 }
