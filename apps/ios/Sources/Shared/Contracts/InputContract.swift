@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// The closed input contract vocabulary (`design/48 §3.10`).
 enum InputContract: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
@@ -214,4 +217,131 @@ struct PanelInput: SlotInput, Equatable, Sendable {
     var byteCount: Int {
         SlotPayloadSizing.text(panelInstance) + 64 + (event == nil ? 0 : 32)
     }
+}
+
+
+// MARK: - Draw-with-finger policy
+
+/// Where the app runs, used only for the `Draw with finger` default
+/// (`design/48 §2.11`). No public API detects a paired Pencil.
+enum InputTarget: Equatable, Sendable {
+    case pad
+    case simulator
+
+    static var current: InputTarget {
+        #if targetEnvironment(simulator)
+        return .simulator
+        #else
+        return .pad
+        #endif
+    }
+}
+
+/// The persisted user choices for draw-with-finger (`design/48 §2.11`).
+struct InputPolicyState: Equatable, Sendable {
+    /// True after the first Pencil contact has ever been observed.
+    var pencilSeen: Bool
+    /// True once the user chose `Draw with finger` manually.
+    var manualOverride: Bool
+    /// The manual or latched draw-with-finger value.
+    var drawWithFinger: Bool
+
+    init(
+        pencilSeen: Bool = false,
+        manualOverride: Bool = false,
+        drawWithFinger: Bool = false
+    ) {
+        self.pencilSeen = pencilSeen
+        self.manualOverride = manualOverride
+        self.drawWithFinger = drawWithFinger
+    }
+}
+
+/// Pencil-vs-finger input policy (`design/48 §2.11`).
+///
+/// Defaults: iPad off, simulator on. The first Pencil contact latches
+/// `pencilSeen` and forces finger drawing off unless the user has manually
+/// overridden it; the manual choice always wins over the latch.
+/// `prefersPencilOnlyDrawing` forces finger drawing off unconditionally.
+struct InputPolicy: Equatable, Sendable {
+    /// Direct touches within this window after a Pencil contact are palm and
+    /// never draw.
+    static let palmRejectionWindow: TimeInterval = 0.150
+
+    var target: InputTarget
+    var state: InputPolicyState
+    var prefersPencilOnlyDrawing: Bool
+
+    init(
+        target: InputTarget = .current,
+        state: InputPolicyState = InputPolicyState(),
+        prefersPencilOnlyDrawing: Bool = false
+    ) {
+        self.target = target
+        self.state = state
+        self.prefersPencilOnlyDrawing = prefersPencilOnlyDrawing
+    }
+
+    static func defaultDrawWithFinger(for target: InputTarget) -> Bool {
+        target == .simulator
+    }
+
+    static func systemPrefersPencilOnlyDrawing() -> Bool {
+        #if canImport(UIKit)
+        return UIPencilInteraction.prefersPencilOnlyDrawing
+        #else
+        return false
+        #endif
+    }
+
+    /// The effective decision after defaults, latch, manual override and the
+    /// system `prefersPencilOnlyDrawing` setting.
+    var effectiveDrawWithFinger: Bool {
+        if prefersPencilOnlyDrawing {
+            return false
+        }
+        if state.manualOverride {
+            return state.drawWithFinger
+        }
+        if state.pencilSeen {
+            return false
+        }
+        return Self.defaultDrawWithFinger(for: target)
+    }
+
+    /// The first (and subsequent) Pencil contact latches `pencilSeen` and
+    /// disables finger drawing unless manually overridden.
+    mutating func observePencilTouch() {
+        state.pencilSeen = true
+        if !state.manualOverride {
+            state.drawWithFinger = false
+        }
+    }
+
+    /// A manual user choice overrides the latch and persists.
+    mutating func setDrawWithFinger(_ enabled: Bool) {
+        state.manualOverride = true
+        state.drawWithFinger = enabled
+    }
+}
+
+
+
+/// `UserDefaults` keys shared by the canvas input policy and Settings
+/// (`design/48 §2.11`). Settings and the canvas both persist the same
+/// manual-override and first-Pencil-latch state.
+enum InputPolicyKeys {
+    static let pencilSeen = "canvas.input.pencilSeen"
+    static let manualOverride = "canvas.input.manualOverride"
+    static let drawWithFinger = "canvas.input.drawWithFinger"
+}
+
+/// Settings-to-canvas boundary for the draw-with-finger policy
+/// (`design/48 §2.11`, `§6.2`). Features depend on the contract, never on
+/// sibling Features.
+protocol InputPolicyOwning: AnyObject {
+    var inputState: InputPolicyState { get }
+    var inputPolicy: InputPolicy { get }
+    var onInputPolicyChange: ((InputPolicyState) -> Void)? { get set }
+    func adoptInputState(_ state: InputPolicyState)
 }

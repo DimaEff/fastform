@@ -95,6 +95,9 @@ final class MetalCanvasView: UIView {
         gestureRouter.onPolicyChange = { [weak presenter] state in
             presenter?.applyInputPolicyState(state)
         }
+        presenter.onInputPolicyChanged = { [weak self] policy in
+            self?.gestureRouter.policy = policy
+        }
         gestureRouter.onAsyncEvent = { [weak self] event in
             self?.handleAsync(event)
         }
@@ -566,7 +569,7 @@ final class MetalCanvasView: UIView {
     }
 
     private func startEraserStroke(touch: UITouch, touchID: Int, kind: TouchKind) {
-        guard let presenter, kind == .pencil else { return }
+        guard let presenter, kind == .pencil, !presenter.isReadOnly else { return }
         activeEraserTouchID = touchID
         eraserSampleCursor = 0
         presenter.beginEraser(at: worldPoint(for: touch), inputKind: .pencil)
@@ -606,7 +609,7 @@ final class MetalCanvasView: UIView {
         kind: TouchKind,
         event: UIEvent?
     ) {
-        guard let bridge = presenter?.bridge else { return }
+        guard let bridge = presenter?.bridge, presenter?.isReadOnly != true else { return }
         if activeStroke != nil {
             cancelActiveStroke()
         }
@@ -667,6 +670,10 @@ final class MetalCanvasView: UIView {
     }
 
     private func finishStroke(touch: UITouch, event: UIEvent?) {
+        guard presenter?.isReadOnly != true else {
+            cancelActiveStroke()
+            return
+        }
         guard let bridge = presenter?.bridge, let stroke = activeStroke else {
             return
         }

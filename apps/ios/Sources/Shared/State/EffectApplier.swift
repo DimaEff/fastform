@@ -95,6 +95,12 @@ final class EffectApplier {
             return .success(Applied(effectCount: 0, documentMutated: false, generation: nil))
         }
 
+        // Read-only recovery rejects any document mutation before staging UI
+        // effects (`design/48 §1.7`, D5(a)).
+        if editIntent != nil, document.isReadOnly {
+            return .failure(.denied)
+        }
+
         // 3. Stage non-document effects reversibly in order.
         let uiEffects = effects.filter { effect in
             if case .applyEdit = effect { return false }
@@ -121,6 +127,9 @@ final class EffectApplier {
             do {
                 let receipt = try document.apply(editIntent)
                 generation = receipt.generation
+            } catch DocumentEditingError.readOnly {
+                transaction?.rollback()
+                return .failure(.denied)
             } catch {
                 transaction?.rollback()
                 return .failure(.internalError)

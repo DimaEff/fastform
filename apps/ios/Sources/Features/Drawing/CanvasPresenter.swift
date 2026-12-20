@@ -68,16 +68,20 @@ final class CanvasPresenter: ObservableObject {
     var undoEnabled: Bool { history.canUndo && !toolSessionActive }
     var redoEnabled: Bool { history.canRedo && !toolSessionActive }
     @Published private(set) var zoomPercent: Int = 100
+    /// Recovery read-only mode (`plan/59` Task 19, `design/48 §1.7`, D5(a)):
+    /// apply/edit/tool mutations are rejected before reaching the document.
+    @Published private(set) var isReadOnly = false
+    /// The report that put the screen in read-only recovery, if any.
+    @Published private(set) var recoveryDocument: BootReportDocument?
 
     private var documentSession: DocumentSession?
     private var didOpen = false
     private var requestRenderHandler: (() -> Void)?
-
-    private enum InputKeys {
-        static let pencilSeen = "canvas.input.pencilSeen"
-        static let manualOverride = "canvas.input.manualOverride"
-        static let drawWithFinger = "canvas.input.drawWithFinger"
-    }
+    /// Settings owner bridged only through the shared `InputPolicyOwning`
+    /// contract so Features/Drawing never depends on Features/Settings.
+    private var settings: InputPolicyOwning?
+    /// Notifies the platform layer when the effective policy changes.
+    var onInputPolicyChanged: ((InputPolicy) -> Void)?
 
     init(
         bridge: FastForm? = nil,
@@ -133,6 +137,7 @@ final class CanvasPresenter: ObservableObject {
         saveState = .clean
         bridge = newBridge
         editing = DocumentEditingAdapter(bridge: newBridge)
+        editing?.setReadOnly(isReadOnly)
         sceneSync = SceneSync(source: newBridge)
         documentRef = newBridge.documentID
         didOpen = false
@@ -167,6 +172,29 @@ final class CanvasPresenter: ObservableObject {
     /// Backgrounding saves immediately without waiting for the 2 s debounce.
     func applicationDidEnterBackground() {
         documentSession?.applicationDidEnterBackground()
+    }
+
+    // MARK: - Recovery read-only
+
+    /// Enters read-only recovery from a decoded boot report
+    /// (`design/48 §1.7`, `§2.7`, D5(a)). The document adapter, presenter
+    /// guards and tool sessions reject every mutation.
+    func enterReadOnly(document: BootReportDocument) {
+        noteLocalInput()
+        recoveryDocument = document
+        isReadOnly = true
+        editing?.setReadOnly(true)
+        selectionControl?.cancel()
+        selectionControl = nil
+        selectionModel = .empty
+        selectionPreview = .empty
+        eraserControl?.cancel()
+        eraserControl = nil
+        eraserPreview = .empty
+        eraserHighlightBounds = []
+        toolSessionActive = false
+        pendingDialog = nil
+        undoManager.removeAllActions()
     }
 
     // MARK: - Wiring
@@ -269,7 +297,7 @@ final class CanvasPresenter: ObservableObject {
 
     func undo() {
         noteLocalInput()
-        guard !toolSessionActive, let bridge else { return }
+        guard !isReadOnly, !toolSessionActive, let bridge else { return }
         do {
             try bridge.undo()
             documentDidMutate(registerUndo: false)
@@ -280,7 +308,7 @@ final class CanvasPresenter: ObservableObject {
 
     func redo() {
         noteLocalInput()
-        guard !toolSessionActive, let bridge else { return }
+        guard !isReadOnly, !toolSessionActive, let bridge else { return }
         do {
             try bridge.redo()
             documentDidMutate(registerUndo: false)
@@ -292,7 +320,7 @@ final class CanvasPresenter: ObservableObject {
     /// System `UndoManager` path: undoes through `ff_doc_undo` on the owner
     /// thread and registers the matching redo action.
     private func performSystemUndo() {
-        guard !toolSessionActive, let bridge, history.canUndo else { return }
+        guard !isReadOnly, !toolSessionActive, let bridge, history.canUndo else { return }
         do {
             try bridge.undo()
             documentDidMutate(registerUndo: false)
@@ -307,7 +335,7 @@ final class CanvasPresenter: ObservableObject {
     }
 
     private func performSystemRedo() {
-        guard !toolSessionActive, let bridge, history.canRedo else { return }
+        guard !isReadOnly, !toolSessionActive, let bridge, history.canRedo else { return }
         do {
             try bridge.redo()
             documentDidMutate(registerUndo: false)
@@ -323,7 +351,7 @@ final class CanvasPresenter: ObservableObject {
 
     func clear() {
         noteLocalInput()
-        guard let bridge else { return }
+        guard !isReadOnly, let bridge else { return }
         selectionControl?.cancel()
         selectionControl = nil
         selectionModel = .empty
@@ -415,6 +443,7 @@ final class CanvasPresenter: ObservableObject {
     /// and never mutate the document.
     func beginSelection(at point: PointRef, inputKind: SelectionInputKind? = nil) {
         noteLocalInput()
+        guard !isReadOnly else { return }
         do {
             try selectionControl?.begin(at: point, inputKind: inputKind)
         } catch {
@@ -426,6 +455,7 @@ final class CanvasPresenter: ObservableObject {
     @discardableResult
     func updateSelection(samples: [SlotSample]) -> SelectionPreview {
         noteLocalInput()
+        guard !isReadOnly else { return selectionPreview }
         do {
             _ = try selectionControl?.update(samples: samples)
         } catch {
@@ -438,6 +468,7 @@ final class CanvasPresenter: ObservableObject {
     @discardableResult
     func endSelection() -> SelectionModel? {
         noteLocalInput()
+        guard !isReadOnly else { return selectionModel }
         do {
             let model = try selectionControl?.end()
             syncSelectionState()
@@ -464,6 +495,7 @@ final class CanvasPresenter: ObservableObject {
 
     func commitTransform(_ delta: TransformDelta, for model: SelectionModel? = nil) {
         noteLocalInput()
+        guard !isReadOnly else { return }
         applySelectionOutcome(
             selectionControl?.commitTransform(delta, for: model) ?? .ignored
         )
@@ -471,26 +503,31 @@ final class CanvasPresenter: ObservableObject {
 
     func groupSelection() {
         noteLocalInput()
+        guard !isReadOnly else { return }
         applySelectionOutcome(selectionControl?.group(nil) ?? .ignored)
     }
 
     func ungroupSelection() {
         noteLocalInput()
+        guard !isReadOnly else { return }
         applySelectionOutcome(selectionControl?.ungroup(nil) ?? .ignored)
     }
 
     func arrangeSelection(_ arrange: ArrangeIntent) {
         noteLocalInput()
+        guard !isReadOnly else { return }
         applySelectionOutcome(selectionControl?.arrange(arrange, ids: nil) ?? .ignored)
     }
 
     func requestDeleteSelection() {
         noteLocalInput()
+        guard !isReadOnly else { return }
         applySelectionOutcome(selectionControl?.requestDelete(ids: nil) ?? .ignored)
     }
 
     func confirmDeleteSelection() {
         noteLocalInput()
+        guard !isReadOnly else { return }
         applySelectionOutcome(selectionControl?.confirmDelete() ?? .ignored)
     }
 
@@ -556,6 +593,7 @@ final class CanvasPresenter: ObservableObject {
     /// dialog and never mutate the document.
     func beginEraser(at point: PointRef, inputKind: EraserInputKind = .pencil) {
         noteLocalInput()
+        guard !isReadOnly else { return }
         do {
             try eraserControl?.begin(at: point, inputKind: inputKind)
         } catch {
@@ -567,6 +605,7 @@ final class CanvasPresenter: ObservableObject {
     @discardableResult
     func updateEraser(samples: [SlotSample]) -> EraserPreview {
         noteLocalInput()
+        guard !isReadOnly else { return eraserPreview }
         do {
             _ = try eraserControl?.update(samples: samples)
         } catch {
@@ -579,6 +618,7 @@ final class CanvasPresenter: ObservableObject {
     @discardableResult
     func endEraser() -> EraserCommit? {
         noteLocalInput()
+        guard !isReadOnly else { return nil }
         do {
             let commit = try eraserControl?.end()
             syncEraserState()
@@ -625,7 +665,7 @@ final class CanvasPresenter: ObservableObject {
     @discardableResult
     func applyEdit(_ intent: EditIntent) -> EditReceipt? {
         noteLocalInput()
-        guard let editing else { return nil }
+        guard !isReadOnly, let editing else { return nil }
         do {
             let receipt = try editing.apply(intent)
             documentDidMutate()
@@ -638,6 +678,7 @@ final class CanvasPresenter: ObservableObject {
 
     func documentDidMutate(registerUndo: Bool = true) {
         noteLocalInput()
+        guard !isReadOnly else { return }
         documentSession?.markMutated()
         refreshDocumentState()
         if registerUndo, !toolSessionActive, history.canUndo {
@@ -674,24 +715,39 @@ final class CanvasPresenter: ObservableObject {
 
     // MARK: - Input policy
 
+    /// Binds Settings' draw-with-finger policy to the canvas without
+    /// Features/Drawing referencing Features/Settings (`InputPolicyOwning`
+    /// lives in Shared/Contracts).
+    func configureSettings(_ settings: InputPolicyOwning) {
+        self.settings = settings
+        inputPolicy = settings.inputPolicy
+        settings.onInputPolicyChange = { [weak self] state in
+            self?.applyInputPolicyState(state)
+        }
+        onInputPolicyChanged?(inputPolicy)
+    }
+
     /// Stores the policy state produced by `GestureRouter` (first-Pencil
     /// latch or manual override) so it persists across launches.
     func applyInputPolicyState(_ state: InputPolicyState) {
-        inputPolicy = InputPolicy(
+        let policy = InputPolicy(
             target: inputPolicy.target,
             state: state,
             prefersPencilOnlyDrawing: inputPolicy.prefersPencilOnlyDrawing
         )
-        cameraStore.set(state.pencilSeen, forKey: InputKeys.pencilSeen)
-        cameraStore.set(state.manualOverride, forKey: InputKeys.manualOverride)
-        cameraStore.set(state.drawWithFinger, forKey: InputKeys.drawWithFinger)
+        inputPolicy = policy
+        cameraStore.set(state.pencilSeen, forKey: InputPolicyKeys.pencilSeen)
+        cameraStore.set(state.manualOverride, forKey: InputPolicyKeys.manualOverride)
+        cameraStore.set(state.drawWithFinger, forKey: InputPolicyKeys.drawWithFinger)
+        settings?.adoptInputState(state)
+        onInputPolicyChanged?(policy)
     }
 
     private static func loadInputState(from defaults: UserDefaults) -> InputPolicyState {
         InputPolicyState(
-            pencilSeen: defaults.bool(forKey: InputKeys.pencilSeen),
-            manualOverride: defaults.bool(forKey: InputKeys.manualOverride),
-            drawWithFinger: defaults.bool(forKey: InputKeys.drawWithFinger)
+            pencilSeen: defaults.bool(forKey: InputPolicyKeys.pencilSeen),
+            manualOverride: defaults.bool(forKey: InputPolicyKeys.manualOverride),
+            drawWithFinger: defaults.bool(forKey: InputPolicyKeys.drawWithFinger)
         )
     }
 

@@ -9,12 +9,26 @@ import Foundation
 /// never constructs, encodes or applies one.
 final class DocumentEditingAdapter: DocumentEditing {
     private let bridge: FastForm
+    private var readOnly: Bool
 
-    init(bridge: FastForm) {
+    init(bridge: FastForm, readOnly: Bool = false) {
         self.bridge = bridge
+        self.readOnly = readOnly
+    }
+
+    /// True when recovery opened the document read-only (`design/48 §1.7`).
+    var isReadOnly: Bool { readOnly }
+
+    /// Switches the boundary to/from recovery read-only mode; every later
+    /// `apply` throws `DocumentEditingError.readOnly` without touching FFI.
+    func setReadOnly(_ value: Bool) {
+        readOnly = value
     }
 
     func apply(_ intent: EditIntent) throws -> EditReceipt {
+        guard !readOnly else {
+            throw DocumentEditingError.readOnly
+        }
         guard let doc = bridge.doc else {
             throw FastFormError(operation: "document", status: FfCode.poisoned)
         }
@@ -143,5 +157,23 @@ final class DocumentEditingAdapter: DocumentEditing {
             ff_edit_cancel(edit)
             throw FastFormError(operation: operation, status: status)
         }
+    }
+}
+
+/// Read-only decorator over any `DocumentEditing` (`design/48 §1.7`,
+/// `§2.7`, D5(a)). Recovery wraps the boundary so apply/edit/tool mutations
+/// fail with `DocumentEditingError.readOnly` before the wrapped adapter is
+/// reached.
+final class ReadOnlyDocumentEditing: DocumentEditing {
+    private let wrapped: DocumentEditing
+
+    init(wrapping wrapped: DocumentEditing) {
+        self.wrapped = wrapped
+    }
+
+    var isReadOnly: Bool { true }
+
+    func apply(_ intent: EditIntent) throws -> EditReceipt {
+        throw DocumentEditingError.readOnly
     }
 }

@@ -6,8 +6,9 @@ import Foundation
 /// keeps the bridge independent of how Clang names the enumerators in Swift.
 enum FfCode {
     static let ok: Int32 = 0
-    static let bufferFull: Int32 = 11
+    static let limitExceeded: Int32 = 4
     static let poisoned: Int32 = 7
+    static let bufferFull: Int32 = 11
 }
 
 /// A failed FFI call: the numeric status plus its stable i18n key.

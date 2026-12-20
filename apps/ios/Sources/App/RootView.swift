@@ -7,20 +7,30 @@ import SwiftUI
 /// (`design/48 §6.2`).
 struct RootView: View {
     let environment: AppEnvironment
+    @StateObject private var settings = SettingsPresenter()
 
     init(environment: AppEnvironment = AppEnvironment()) {
         self.environment = environment
     }
 
+    private var preferredColorScheme: ColorScheme? {
+        switch settings.appearance {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
     var body: some View {
-        CanvasScreen(locale: environment.locale) { onOpen, onClose in
+        CanvasScreen(locale: settings.language, settings: settings) { onOpen, onClose in
             AnyView(
                 LibraryScreen(
-                    locale: environment.locale,
+                    locale: settings.language,
                     onOpen: onOpen,
                     onClose: onClose
                 )
             )
         }
+        .preferredColorScheme(preferredColorScheme)
     }
 }

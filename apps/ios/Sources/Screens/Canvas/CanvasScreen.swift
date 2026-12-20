@@ -58,6 +58,7 @@ struct CanvasScreen: View {
     @StateObject private var stateStore = UiStateStore()
     @StateObject private var tools = ToolStateStore()
     @StateObject private var brushPanel = BrushPanelPresenter()
+    @ObservedObject private var settings: SettingsPresenter
     @State private var showsBrushMoreSheet = false
     @State private var showsLibrary = false
     @State private var showsExport = false
@@ -83,11 +84,13 @@ struct CanvasScreen: View {
 
     init(
         locale: UiLocale = .en,
+        settings: SettingsPresenter? = nil,
         libraryContent: (
             (@escaping (OpenedDocument) -> Void, @escaping () -> Void) -> AnyView
         )? = nil
     ) {
         self.locale = locale
+        _settings = ObservedObject(wrappedValue: settings ?? SettingsPresenter())
         self.libraryContent = libraryContent
     }
 
@@ -275,6 +278,7 @@ struct CanvasScreen: View {
                 }
             }
             .onAppear {
+                presenter.configureSettings(settings)
                 configureSelection()
                 configureEraser()
                 configureBrush()

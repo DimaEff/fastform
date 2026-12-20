@@ -977,3 +977,57 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/PresenceTests.swift"
 name = "testStubWithTwoActorsRendersAvatarsAndCursors"
 sha256 = "fed86c36c0c45d99695efa968b0f0f896b2f6b3cc4326c5a807f85b2918b42dd"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testBootReportSchema1Decodes"
+sha256 = "56fc9d5635ca69537971a24d5294dbcd417e3cbbfa09b0213a2533482f390129"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testRecoveryShowsOutcomeAndReason"
+sha256 = "54ec3569c09f700a19aaa69a944b7c6d5d3f42e618135ef7eb4b134037af3480"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testRecoveryHasNoActionButtonsUnderD5a"
+sha256 = "7ae46d0bd73fc057ac7fa8d0e9b9ffafebe52093c42e318132bbd94fee57e2db"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testCopyDiagnosticsCopiesStoreJson"
+sha256 = "57fe0fce7944b83c3ce76c661fd1be42306c47b54ea40baf4d34a6b1d51ddbc4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testReadOnlyDocumentBlocksMutations"
+sha256 = "29488deedaceef78a532e4d037cfc089bb29b3dbfabff6b7d3a341e6d4c825ad"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testP7aUsesPinnedFixtureBeforeM3Gate"
+sha256 = "6a00690980ad0532905beec8c38bf27ebc42214e41caece5aba3079815bb16ed"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testRecoveryDoesNotDuplicateStorePolicy"
+sha256 = "3b1a9e12e2e114f95186408e21419aa9f41c6a47793c39291cdddaab0aba5786"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testRecoveryStringsAreLocalized"
+sha256 = "76d7521afb314b6cbd4efe52e9019df01fc560e273b9b2e8d13d7b87fcaaf664"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testSettingsAppearanceLanguageAndFingerDrawing"
+sha256 = "1da4ddd6957eb8cc834a283b7d91eb31b4d6a08ced44b5fb88aa4e3e9fbddaa4"
