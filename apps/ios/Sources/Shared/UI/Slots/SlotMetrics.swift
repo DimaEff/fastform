@@ -120,6 +120,30 @@ struct ToolPaletteMetrics: Equatable, Sendable {
     var padding: CGFloat
 }
 
+/// Dynamic Type limits for host chrome (`design/48 §2.14`): chrome follows
+/// Dynamic Type up to AX3 and clamps beyond it.
+enum DynamicTypeLimit {
+    /// AX3 body line scale relative to the default large size (40/17).
+    static let ax3Scale: CGFloat = 2.35
+
+    static func clamp(_ scale: CGFloat) -> CGFloat {
+        min(max(scale, 1), ax3Scale)
+    }
+}
+
+/// Resolved chrome metrics for one accessibility setup (`plan/59` Task 21,
+/// `design/48 §2.8`, `§2.14`).
+struct ChromeLayout: Equatable, Sendable {
+    var dynamicTypeScale: CGFloat
+    var minHitTarget: CGFloat
+    var bodyLineHeight: CGFloat
+    var captionLineHeight: CGFloat
+    var titleLineHeight: CGFloat
+    var paletteHeight: CGFloat
+    var toolOptions: SlotSize
+    var inspectorWidth: CGFloat
+}
+
 /// Host layout metrics shared by presenters and the renderer
 /// (`design/48 §2.15`, `§3.8`).
 ///
@@ -173,14 +197,53 @@ struct SlotMetrics: Equatable, Sendable {
         }
     }
 
-    /// Fixed line-height per `type.*` token (`design/48 §3.8`: deterministic
-    /// strings, not font metrics).
+    /// Fixed base line-height per `type.*` token (`design/48 §3.8`:
+    /// deterministic strings, not font metrics).
     func lineHeight(for token: TypeToken?) -> CGFloat {
         switch token {
         case .title: 28
         case .body, .none: 20
         case .caption: 16
         }
+    }
+
+    /// Line-height scaled by Dynamic Type and clamped at AX3.
+    func lineHeight(for token: TypeToken?, dynamicTypeScale: CGFloat) -> CGFloat {
+        lineHeight(for: token) * DynamicTypeLimit.clamp(dynamicTypeScale)
+    }
+
+    /// Resolved chrome metrics at the clamped Dynamic Type scale.
+    ///
+    /// The palette grows only as much as its body line needs; controls never
+    /// shrink below the 44 pt hit target and panels keep their token widths.
+    func chromeLayout(
+        for a11y: UiA11y = UiA11y(),
+        layout: LayoutContext = .regular
+    ) -> ChromeLayout {
+        let scale = DynamicTypeLimit.clamp(a11y.dynamicTypeScale)
+        let body = lineHeight(for: .body, dynamicTypeScale: scale)
+        let caption = lineHeight(for: .caption, dynamicTypeScale: scale)
+        let title = lineHeight(for: .title, dynamicTypeScale: scale)
+        let paletteHeight = max(
+            capsule.height,
+            max(capsule.toolSize, body) + 2 * capsule.padding
+        )
+        let baseOptions = toolOptionsSize(for: layout)
+        let panelExtra = 2 * space(for: .space2)
+        let toolOptions = SlotSize(
+            width: max(baseOptions.width ?? 0, max(minHitTarget, body + panelExtra)),
+            height: max(baseOptions.height ?? 0, max(minHitTarget, body + panelExtra))
+        )
+        return ChromeLayout(
+            dynamicTypeScale: scale,
+            minHitTarget: minHitTarget,
+            bodyLineHeight: body,
+            captionLineHeight: caption,
+            titleLineHeight: title,
+            paletteHeight: paletteHeight,
+            toolOptions: toolOptions,
+            inspectorWidth: inspectorWidth(for: layout)
+        )
     }
 
     func previewSize(for token: PreviewSizeToken) -> SlotSize {
@@ -202,10 +265,17 @@ struct SlotMetrics: Equatable, Sendable {
     // MARK: - Intrinsic sizes and min hit
 
     /// Intrinsic size of one leaf per the §3.8 table.
-    func intrinsicSize(for leaf: Leaf, layout: LayoutContext = .regular) -> SlotSize {
+    func intrinsicSize(
+        for leaf: Leaf,
+        layout: LayoutContext = .regular,
+        dynamicTypeScale: CGFloat = 1
+    ) -> SlotSize {
         switch leaf.kind {
         case .text:
-            return SlotSize(width: nil, height: lineHeight(for: leaf.style.type))
+            return SlotSize(
+                width: nil,
+                height: lineHeight(for: leaf.style.type, dynamicTypeScale: dynamicTypeScale)
+            )
         case .icon, .button, .toggle, .slider, .colorSwatch, .segmented, .menu:
             return SlotSize(width: minHitTarget, height: minHitTarget)
         case .spacer:
@@ -237,14 +307,19 @@ struct SlotMetrics: Equatable, Sendable {
         for kind: LeafKind,
         fields: LeafFields? = nil,
         style: StyleRef = StyleRef(),
-        layout: LayoutContext = .regular
+        layout: LayoutContext = .regular,
+        dynamicTypeScale: CGFloat = 1
     ) -> SlotSize {
         let leaf = Leaf(
             kind: kind,
             fields: fields ?? Self.defaultFields(for: kind),
             style: style
         )
-        return intrinsicSize(for: leaf, layout: layout)
+        return intrinsicSize(
+            for: leaf,
+            layout: layout,
+            dynamicTypeScale: dynamicTypeScale
+        )
     }
 
     /// Deterministic default fields used when a table row needs only a kind.

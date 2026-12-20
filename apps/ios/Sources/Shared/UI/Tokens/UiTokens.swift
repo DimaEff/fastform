@@ -7,7 +7,7 @@ enum UiTokens {
         static let accent: SwiftUI.Color = .accentColor
         static let canvas: SwiftUI.Color = SwiftUI.Color(light: 0xFAFAF7, dark: 0x151515)
         static let danger: SwiftUI.Color = SwiftUI.Color(light: 0xFF3B30, dark: 0xFF3B30)
-        static let plugin: SwiftUI.Color = SwiftUI.Color(light: 0x8E8E93, dark: 0x98989D)
+        static let plugin: SwiftUI.Color = SwiftUI.Color(light: 0x6E6E73, dark: 0x98989D)
         static let selection: SwiftUI.Color = SwiftUI.Color(light: 0x0A84FF, dark: 0x0A84FF)
         static let surface: SwiftUI.Color = SwiftUI.Color(light: 0xFFFFFF, dark: 0x1E1E1E)
     }

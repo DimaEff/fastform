@@ -23,6 +23,8 @@ struct CanvasSurfaceRepresentable: UIViewRepresentable {
             os_signpost(.end, log: Self.signpostLog, name: "canvas.makeUIView")
         }
         let view = MetalCanvasView()
+        view.accessibilityIdentifier = CanvasAccessibilityContainer.identifier?.rawValue
+            ?? "canvas.surface"
         view.configure(presenter: presenter, contentInsets: contentInsets)
         presenter.refreshDocumentState()
         return view
@@ -195,9 +197,11 @@ struct CanvasScreen: View {
                         Button(Strings.text("library.title", locale: locale)) {
                             showsLibrary = true
                         }
+                        .accessibilityIdentifier("toolbar.library")
                         Text("\(presenter.strokeCount) strokes")
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("canvas.stroke-count")
                         if presenter.saveState == .saving {
                             Text(Strings.text("status.saving", locale: locale))
                                 .font(.caption)
@@ -217,21 +221,30 @@ struct CanvasScreen: View {
                         Button("Undo") {
                             dispatch(.editUndo)
                         }
+                        .accessibilityIdentifier("toolbar.undo")
                         .disabled(!presenter.undoEnabled)
                         Button("Redo") {
                             dispatch(.editRedo)
                         }
+                        .accessibilityIdentifier("toolbar.redo")
                         .disabled(!presenter.redoEnabled)
+                        Button(Strings.text("document.save", locale: locale)) {
+                            dispatch(.documentSave)
+                        }
+                        .accessibilityIdentifier("toolbar.save")
                         Button(Strings.text("export.confirm", locale: locale)) {
                             showsExport = true
                         }
+                        .accessibilityIdentifier("toolbar.export")
                         .disabled(!exporter.isEnabled)
                         Button("Fit") {
                             dispatch(.viewFit)
                         }
+                        .accessibilityIdentifier("toolbar.fit")
                         Button("Clear") {
                             dispatch(.documentNew)
                         }
+                        .accessibilityIdentifier("toolbar.clear")
                     }
                     .buttonStyle(.bordered)
                     .padding(.horizontal, 16)
@@ -390,6 +403,7 @@ struct CanvasScreen: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityIdentifier("export.format")
                     Picker(
                         Strings.text("export.scale", locale: locale),
                         selection: Binding(
@@ -402,6 +416,7 @@ struct CanvasScreen: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityIdentifier("export.scale")
                     Picker(
                         Strings.text("export.background", locale: locale),
                         selection: Binding(
@@ -414,10 +429,12 @@ struct CanvasScreen: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityIdentifier("export.background")
                     HStack(spacing: 12) {
                         Button(Strings.text("export.cancel", locale: locale)) {
                             showsExport = false
                         }
+                        .accessibilityIdentifier("export.cancel")
                         Button(Strings.text("export.confirm", locale: locale)) {
                             if let result = try? exporter.export() {
                                 let url = FileManager.default.temporaryDirectory
@@ -428,6 +445,7 @@ struct CanvasScreen: View {
                             }
                             showsExport = false
                         }
+                        .accessibilityIdentifier("export.dialog.confirm")
                         .disabled(!exporter.isEnabled)
                     }
                 }

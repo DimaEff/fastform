@@ -171,6 +171,7 @@ struct SlotView<Content: View>: View {
 
     var body: some View {
         identified
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .environment(\.uiTokens, environment.tokens)
             .environment(\.uiDispatch, environment.dispatch)
             .environment(\.uiLocale, environment.locale)

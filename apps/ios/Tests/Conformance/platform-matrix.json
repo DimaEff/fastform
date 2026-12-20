@@ -1,0 +1,34 @@
+{
+  "descriptor_goldens" : "apps\/ios\/Tests\/Conformance\/descriptor-goldens",
+  "platform_overrides" : {
+
+  },
+  "platforms" : [
+    "ios",
+    "macos",
+    "compose",
+    "web"
+  ],
+  "schema" : "fastform.ui.platform-matrix\/1",
+  "shared_fixtures" : "contracts\/ui\/fixtures",
+  "states" : [
+    "state-empty",
+    "state-drawing",
+    "state-tool-selected",
+    "state-selection-nonempty",
+    "state-embedded-selected",
+    "state-plugin-panel-tool-options",
+    "state-plugin-error",
+    "state-unknown-panel-kind",
+    "state-unavailable-object",
+    "state-provider-missing",
+    "state-saving",
+    "state-save-error",
+    "state-recovery",
+    "state-presence-stub",
+    "state-library-empty",
+    "state-library-populated",
+    "state-export-dialog",
+    "state-confirm-dialog"
+  ]
+}

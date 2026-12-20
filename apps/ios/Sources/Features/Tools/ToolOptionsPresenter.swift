@@ -62,7 +62,12 @@ enum ToolOptionsPresenter {
                 kind: .text,
                 fields: .text(textKey: state.tool.labelKey, valueRef: nil),
                 style: StyleRef(type: .title)
-            ))
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID("tool-options.title"),
+                labelKey: state.tool.labelKey,
+                role: .header
+            )
         )
         var children = [title]
         if state.tool == .select {
@@ -118,7 +123,11 @@ enum ToolOptionsPresenter {
                     valueRef: nil
                 ),
                 style: StyleRef(type: .caption)
-            ))
+            )),
+            a11y: A11yNode(
+                labelKey: item.disabledReasonKey ?? "insert.disabled.later",
+                role: .staticText
+            )
         )
         return UiNode(
             id: "tool-options.\(item.id)",

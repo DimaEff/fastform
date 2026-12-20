@@ -1,0 +1,1 @@
+{"content":{"panel":{"root":{"detail_key":"panel.plugin.error_detail","id":"panel.error","kind":"placeholder","reason_key":"panel.plugin.error"},"schema":"fastform.panel\/1","zone":"inspector"},"pluginInstance":"com.example.viewer","type":"pluginPanel","zone":"inspector"},"id":"plugin-panel.inspector.error","slot":"plugin-panel.inspector"}

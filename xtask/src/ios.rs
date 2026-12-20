@@ -1046,6 +1046,107 @@ fn run_arch_check(root: &Path) -> Result<()> {
 /// Repository-relative path of the Swift test list.
 pub const TEST_MANIFEST_PATH: &str = "apps/ios/test-manifest.toml";
 
+/// Repository-relative path of the `XcodeGen` project spec that defines the
+/// test targets and scheme `testTargets`.
+const PROJECT_PATH: &str = "apps/ios/project.yml";
+
+/// Unit-test bundle target name (`plan/59` Task 9/21).
+const UNIT_TEST_TARGET: &str = "FastFormDemoTests";
+
+/// UI-test bundle target name (`plan/59` Task 9/21).
+const UI_TEST_TARGET: &str = "FastFormDemoUITests";
+
+/// Test targets parsed from `apps/ios/project.yml`.
+struct ProjectTestTargets {
+    types: BTreeMap<String, String>,
+    scheme_targets: BTreeSet<String>,
+}
+
+/// Reads the test targets and scheme `testTargets` from `project.yml`.
+fn project_test_targets(root: &Path) -> std::result::Result<ProjectTestTargets, String> {
+    let path = root.join(PROJECT_PATH);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text)
+        .map_err(|error| format!("cannot parse {}: {error}", path.display()))?;
+    let targets = yaml_get(&yaml, "targets")
+        .and_then(serde_yaml_ng::Value::as_mapping)
+        .ok_or_else(|| format!("{}: missing targets mapping", path.display()))?;
+    let mut types = BTreeMap::new();
+    for (name, value) in targets {
+        let Some(name) = name.as_str() else { continue };
+        if let Some(kind) = yaml_get(value, "type").and_then(serde_yaml_ng::Value::as_str) {
+            types.insert(name.to_owned(), kind.to_owned());
+        }
+    }
+    let app = targets
+        .get(serde_yaml_ng::Value::String("FastFormDemo".to_owned()))
+        .ok_or_else(|| format!("{}: missing FastFormDemo target", path.display()))?;
+    let scheme_targets = yaml_get(app, "scheme")
+        .and_then(|scheme| yaml_get(scheme, "testTargets"))
+        .and_then(serde_yaml_ng::Value::as_sequence)
+        .ok_or_else(|| format!("{}: FastFormDemo scheme misses testTargets", path.display()))?
+        .iter()
+        .filter_map(serde_yaml_ng::Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    Ok(ProjectTestTargets {
+        types,
+        scheme_targets,
+    })
+}
+
+/// Looks up a string key in a YAML mapping.
+fn yaml_get<'a>(value: &'a serde_yaml_ng::Value, key: &str) -> Option<&'a serde_yaml_ng::Value> {
+    value
+        .as_mapping()?
+        .get(serde_yaml_ng::Value::String(key.to_owned()))
+}
+
+/// Validates the manifest targets against the `XcodeGen` project targets and
+/// the scheme's `testTargets` (`plan/59` Task 21: manifest entries match
+/// xcodebuild targets).
+fn project_target_violations(root: &Path, manifest: &SwiftTestManifest) -> Vec<Violation> {
+    let path = root.join(PROJECT_PATH);
+    let Ok(project) = project_test_targets(root) else {
+        return vec![guard_violation(&path, 0, "ios-test-target")];
+    };
+    let mut violations = Vec::new();
+    for (target, expected_type) in [
+        (UNIT_TEST_TARGET, "bundle.unit-test"),
+        (UI_TEST_TARGET, "bundle.ui-testing"),
+    ] {
+        if project.types.get(target).map(String::as_str) != Some(expected_type) {
+            violations.push(guard_violation(&path, 0, "ios-test-target"));
+        }
+        if !project.scheme_targets.contains(target) {
+            violations.push(guard_violation(&path, 0, "ios-test-target"));
+        }
+    }
+    for entry in &manifest.tests {
+        let expected = if entry.file.starts_with("apps/ios/Tests/") {
+            UNIT_TEST_TARGET
+        } else if entry.file.starts_with("apps/ios/UITests/") {
+            UI_TEST_TARGET
+        } else {
+            violations.push(guard_violation(
+                &root.join(&entry.file),
+                0,
+                "ios-test-target",
+            ));
+            continue;
+        };
+        if entry.target != expected || !project.types.contains_key(&entry.target) {
+            violations.push(guard_violation(
+                &root.join(&entry.file),
+                0,
+                "ios-test-target",
+            ));
+        }
+    }
+    violations
+}
+
 /// Manifest schema version understood by the guard.
 const TEST_MANIFEST_VERSION: u32 = 1;
 
@@ -1167,6 +1268,7 @@ pub fn test_guard(root: &Path) -> Vec<Violation> {
             }
         }
     }
+    violations.extend(project_target_violations(root, &manifest));
     violations
 }
 

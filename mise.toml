@@ -107,8 +107,8 @@ description = "Build the FastFormDemo app for the simulator or device"
 run = "cargo run -q -p xtask -- ios build"
 
 [tasks.ios-test]
-description = "Run the iOS unit and UI tests on the iPad Air 11-inch (M3) simulator"
-run = "cargo run -q -p xtask -- ios test"
+description = "Run the iOS unit and UI tests on the iPad Air 11-inch (M3) simulator, then the Swift test guard"
+run = "cargo run -q -p xtask -- ios test && cargo run -q -p xtask -- ios test-guard"
 
 # M4 FSD-lite boundary gate (`plan/59` Task 10, `design/48 §6.3`): a pure
 # source scan over `apps/ios/Sources`, so it also runs on Linux CI.

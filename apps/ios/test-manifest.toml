@@ -1031,3 +1031,87 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/RecoveryTests.swift"
 name = "testSettingsAppearanceLanguageAndFingerDrawing"
 sha256 = "1da4ddd6957eb8cc834a283b7d91eb31b4d6a08ced44b5fb88aa4e3e9fbddaa4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testDescriptorMatrixGoldensAreStable"
+sha256 = "84f389aa28ce81cc0a571f392f06a70d5079ed9d9eb5457bca09f07cb5b503f9"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testDescriptorGoldenMatrixIsThemeIndependent"
+sha256 = "5c23f0d6576f7f57139fb195312e03c72d67921a6948406b73b3c64382a7b28b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testNoSemanticStateMissingFromMatrix"
+sha256 = "3a65f7a5897c3d66e4232bce8ae4bf8bf73279f83be052ec4ff6f605b99083a6"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testSharedDescriptorGoldensMatchAcrossPlatforms"
+sha256 = "081d61254da555ee5e2067ade9d29aaee487afd27b03741d912da9730c7feb25"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testSnapshotMatrixCoversAllSlotsAndStates"
+sha256 = "272702ef8e7641aaf8d6b159d56e11d3ed179eab02ebfebce7a0a5b4b7fcd2e1"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testOneUiNodeJsonPerSemanticState"
+sha256 = "3246f03e6309d70da55f35d0b859cc75f7325c1d5beb7f9f193430a2eeb25efe"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testCanvasGoldenPerBackend"
+sha256 = "953fae4b9996daae724cd446e85d1ba6f587eb625f7f7e6bab9840c18c526e9e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testSwiftTestsImportNoUikitInPresenter"
+sha256 = "712af84f51a56720777d5a078e51e62d403611f523fa20d67d671b8f0d293f48"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/A11yConformanceTests.swift"
+name = "testA11yLabelsRolesAndFocusOrder"
+sha256 = "93c280737877a62a7775675756467cc6d09815e639dce356e3d8e5e3242ce9e8"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/A11yConformanceTests.swift"
+name = "testDynamicTypeAx3KeepsChromeUsable"
+sha256 = "bdec191910e5715a485980ca113dd3dea134c9b76af4528c761ac0cebd027933"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/A11yConformanceTests.swift"
+name = "testTextContrastMeets4_5"
+sha256 = "f3d63eca4d7803e37d8b0c7f700ded62d00a0036e4c2b49d26af7c2d353bb23c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/A11yConformanceTests.swift"
+name = "testVoiceOverCanvasContainerExposesSelection"
+sha256 = "aed0ea32b714ac78e69fa94459523735ac02841fa3d7300b71d813ac7a8cbd0a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LocalizationTests.swift"
+name = "testLocalizationEnRuKeysComplete"
+sha256 = "169a092453609cf8075c4fd91d2079411afd733591423bfec8f379bfbdd891fb"
+
+[[test]]
+target = "FastFormDemoUITests"
+file = "apps/ios/UITests/FastFormDemoUITests.swift"
+name = "testXcuitestDrawSelectMoveGroupArrangeUndoRedoSaveReopenExport"
+sha256 = "ddc4036e7ac29bddd3f5e8c0e64d554ef4ccd8bed16f7d802e81e7c28536385c"

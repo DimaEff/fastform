@@ -29,6 +29,23 @@ const TEST_FILE: &str = "apps/ios/Tests/DemoTests.swift";
 /// The declared test name used by the fixtures.
 const TEST_NAME: &str = "testExample";
 
+/// The `XcodeGen` project specification used by the throwaway fixtures.
+fn project_yml() -> String {
+    "name: FastFormDemo\n\
+     targets:\n\
+     \x20 FastFormDemo:\n\
+     \x20   type: application\n\
+     \x20   scheme:\n\
+     \x20     testTargets:\n\
+     \x20       - FastFormDemoTests\n\
+     \x20       - FastFormDemoUITests\n\
+     \x20 FastFormDemoTests:\n\
+     \x20   type: bundle.unit-test\n\
+     \x20 FastFormDemoUITests:\n\
+     \x20   type: bundle.ui-testing\n"
+        .to_owned()
+}
+
 /// A valid Swift test file carrying one assertion.
 fn valid_test() -> String {
     format!(
@@ -38,6 +55,7 @@ fn valid_test() -> String {
 
 /// Writes the fixture manifest with one declared test and records its hash.
 fn manifest_with_one_test(root: &Path) {
+    write(root, "apps/ios/project.yml", &project_yml());
     write(
         root,
         MANIFEST,
@@ -164,5 +182,170 @@ fn repository_test_guard_is_clean() {
     assert!(
         violations.is_empty(),
         "the committed Swift test list and hashes must pass the guard: {violations:?}"
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "named Swift test required by plan/59 Task 21"
+)]
+fn testGuardListsEverySwiftTest() {
+    let root = repository_root();
+    let violations = xtask::ios::test_guard(&root);
+    assert!(
+        !violations
+            .iter()
+            .any(|violation| violation.rule == "ios-test-unlisted"),
+        "every Swift test must be listed in the test manifest: {violations:?}"
+    );
+    assert!(
+        violations.is_empty(),
+        "the repository test list must pass the guard: {violations:?}"
+    );
+    let manifest = std::fs::read_to_string(root.join(MANIFEST)).expect("manifest reads");
+    let listed = manifest.matches("[[test]]").count();
+    assert!(
+        listed >= 185,
+        "the manifest lists every pre-existing and Task 21 Swift test: {listed}"
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "named Swift test required by plan/59 Task 21"
+)]
+fn testGuardRejectsRemovedOrWeakenedTest() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let root = directory.path();
+    write(root, TEST_FILE, &valid_test());
+    manifest_with_one_test(root);
+    assert!(xtask::ios::test_guard(root).is_empty());
+
+    write(
+        root,
+        TEST_FILE,
+        "import XCTest\n@testable import FastFormDemo\n\nfinal class DemoTests: XCTestCase {\n}\n",
+    );
+    let removed = xtask::ios::test_guard(root);
+    assert!(
+        has_rule(&removed, "ios-test-removed"),
+        "removing a declared test must fail the guard: {removed:?}"
+    );
+
+    write(root, TEST_FILE, &valid_test());
+    write(
+        root,
+        TEST_FILE,
+        "import XCTest\n@testable import FastFormDemo\n\nfinal class DemoTests: XCTestCase {\n    func testExample() {\n        print(1 + 1)\n    }\n}\n",
+    );
+    let weakened = xtask::ios::test_guard(root);
+    assert!(
+        has_rule(&weakened, "ios-test-weakened"),
+        "an assertion-free test must fail the guard: {weakened:?}"
+    );
+
+    write(
+        root,
+        TEST_FILE,
+        "import XCTest\n@testable import FastFormDemo\n\nfinal class DemoTests: XCTestCase {\n    func testExample() {\n        XCTAssertEqual(1 + 1, 3)\n    }\n}\n",
+    );
+    let changed = xtask::ios::test_guard(root);
+    assert!(
+        has_rule(&changed, "ios-test-weakened"),
+        "changing the expected outcome must fail the guard: {changed:?}"
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "named Swift test required by plan/59 Task 21"
+)]
+fn testTestManifestMatchesXcodeTargets() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let root = directory.path();
+    write(root, TEST_FILE, &valid_test());
+    manifest_with_one_test(root);
+    assert!(xtask::ios::test_guard(root).is_empty());
+
+    // A manifest entry whose target disagrees with its file location fails.
+    write(
+        root,
+        MANIFEST,
+        &format!(
+            "version = 1\n\n[[test]]\ntarget = \"FastFormDemoUITests\"\nfile = \"{TEST_FILE}\"\nname = \"{TEST_NAME}\"\n"
+        ),
+    );
+    let wrong_target = xtask::ios::test_guard(root);
+    assert!(
+        has_rule(&wrong_target, "ios-test-target"),
+        "a mismatched manifest/xcode target must fail: {wrong_target:?}"
+    );
+
+    // Restore the manifest; removing the UI target from the project fails.
+    write(
+        root,
+        MANIFEST,
+        &format!(
+            "version = 1\n\n[[test]]\ntarget = \"FastFormDemoTests\"\nfile = \"{TEST_FILE}\"\nname = \"{TEST_NAME}\"\n"
+        ),
+    );
+    write(
+        root,
+        "apps/ios/project.yml",
+        "name: FastFormDemo\ntargets:\n  FastFormDemo:\n    type: application\n    scheme:\n      testTargets:\n        - FastFormDemoTests\n  FastFormDemoTests:\n    type: bundle.unit-test\n",
+    );
+    let missing_ui = xtask::ios::test_guard(root);
+    assert!(
+        has_rule(&missing_ui, "ios-test-target"),
+        "a project without the UI test target must fail: {missing_ui:?}"
+    );
+    assert!(
+        xtask::ios::test_guard(&repository_root())
+            .iter()
+            .find(|violation| violation.rule == "ios-test-target")
+            .is_none()
+    );
+}
+
+#[test]
+#[allow(
+    non_snake_case,
+    reason = "named Swift test required by plan/59 Task 21"
+)]
+fn testGuardRejectsChangeSetSymbols() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let root = directory.path();
+    write(
+        root,
+        "apps/ios/Sources/Seeded.swift",
+        "import Foundation\n\nstruct Seeded {\n    func run() {\n        let a = ChangeSet()\n        let b = encode_change_set()\n        let c = decode_change_set()\n        let d = OrderKey::parse()\n        let e = Op::Delete\n    }\n}\n",
+    );
+    let violations = xtask::checks::ast_grep::check_swift_sources(root);
+    assert!(
+        violations.len() >= 5,
+        "ChangeSet/encode/OrderKey/Op symbols must be rejected: {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .all(|violation| violation.rule == "ast_grep"),
+        "{violations:?}"
+    );
+
+    write(
+        root,
+        "apps/ios/Sources/Seeded.swift",
+        "import Foundation\n\nstruct Seeded {\n    let proposal = ChangeSetProposal(intents: [])\n    let opacity = Opacity()\n    let erase = EraseOp()\n    func request() { _ = requestChangeSet(proposal) }\n}\n",
+    );
+    assert!(
+        xtask::checks::ast_grep::check_swift_sources(root).is_empty(),
+        "allowed near-name symbols (ChangeSetProposal/Opacity/EraseOp) pass"
+    );
+    assert!(
+        xtask::checks::ast_grep::check_swift_sources(&repository_root()).is_empty(),
+        "the committed Swift sources carry no forbidden ChangeSet symbols"
     );
 }

@@ -164,7 +164,8 @@ struct LeafPrimitiveView: View {
             )
         }
         .buttonStyle(.plain)
-        .foregroundStyle(isActive ? UiTokens.Color.accent : Color.primary)
+        .foregroundStyle(Color.primary)
+        .accessibilityIdentifier(fields.labelKey)
         .disabled(leaf.command == nil)
     }
 
@@ -204,12 +205,34 @@ struct LeafPrimitiveView: View {
         let fields = segmentedFields
         return HStack(spacing: 4) {
             ForEach(Array(fields.options.enumerated()), id: \.offset) { _, option in
-                Text(localized(option.labelKey, locale: locale))
-                    .padding(.horizontal, 6)
-                    .frame(minHeight: metrics.minHitTarget)
+                let command = segmentedCommand(for: option)
+                Button {
+                    if let command {
+                        environment.dispatch(command)
+                    }
+                } label: {
+                    Text(localized(option.labelKey, locale: locale))
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: metrics.minHitTarget)
+                }
+                .buttonStyle(.plain)
+                .disabled(command == nil)
+                .accessibilityIdentifier(option.id)
             }
         }
         .frame(minWidth: metrics.minHitTarget)
+    }
+
+    /// A segmented option value that names a closed host command dispatches
+    /// through the host sink (for example `selection.mode.*`).
+    private func segmentedCommand(for option: SegmentedOption) -> CommandId? {
+        guard case .string(let value) = option.value,
+              let command = CommandId(rawValue: value),
+              command.isBuiltIn
+        else {
+            return nil
+        }
+        return command
     }
 
     private var menuView: some View {

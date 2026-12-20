@@ -108,6 +108,7 @@ struct LibraryScreen: View {
             Button(text("library.done")) {
                 onClose()
             }
+            .accessibilityIdentifier("library.done")
             Text(text("library.title"))
                 .font(.headline)
             Spacer()
@@ -116,6 +117,7 @@ struct LibraryScreen: View {
             } label: {
                 Label(text("library.open"), systemImage: "folder")
             }
+            .accessibilityIdentifier("library.open")
             Button {
                 if let opened = try? presenter.newDocument() {
                     onOpen(opened)
@@ -124,6 +126,7 @@ struct LibraryScreen: View {
             } label: {
                 Label(text("library.new"), systemImage: "plus")
             }
+            .accessibilityIdentifier("library.new")
         }
         .padding(12)
     }
@@ -169,6 +172,7 @@ struct LibraryScreen: View {
                 thumbnailView(for: meta)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("library.document.\(meta.id.rawValue)")
             Text(meta.displayName)
                 .font(.callout)
                 .lineLimit(1)

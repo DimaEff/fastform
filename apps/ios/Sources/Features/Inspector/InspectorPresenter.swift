@@ -56,7 +56,12 @@ enum InspectorPresenter {
                     kind: .text,
                     fields: .text(textKey: "inspector.empty", valueRef: nil),
                     style: StyleRef(type: .caption)
-                ))
+                )),
+                a11y: A11yNode(
+                    a11yID: A11yID("inspector.empty"),
+                    labelKey: "inspector.empty",
+                    role: .staticText
+                )
             ))
         } else {
             children.append(UiNode(
@@ -76,33 +81,41 @@ enum InspectorPresenter {
                 )
             ))
             let actions: [UiNode] = [
-                UiNode(
+                actionNode(
                     id: "inspector.group",
-                    slot: .inspectorContextual,
-                    content: .leaf(Leaf(
-                        kind: .button,
-                        fields: .button(
-                            labelKey: "edit.group",
-                            iconId: nil,
-                            role: .normal
-                        ),
-                        command: .editGroup,
-                        enabled: "selection.multi"
-                    ))
+                    labelKey: "edit.group",
+                    command: .editGroup,
+                    enabled: "selection.multi"
                 ),
-                UiNode(
+                actionNode(
                     id: "inspector.duplicate",
-                    slot: .inspectorContextual,
-                    content: .leaf(Leaf(
-                        kind: .button,
-                        fields: .button(
-                            labelKey: "edit.duplicate",
-                            iconId: nil,
-                            role: .normal
-                        ),
-                        command: .editDuplicate,
-                        enabled: "selection.nonempty"
-                    ))
+                    labelKey: "edit.duplicate",
+                    command: .editDuplicate,
+                    enabled: "selection.nonempty"
+                ),
+                actionNode(
+                    id: "inspector.arrange.forward",
+                    labelKey: "edit.arrange.forward",
+                    command: .editArrangeForward,
+                    enabled: "selection.nonempty"
+                ),
+                actionNode(
+                    id: "inspector.arrange.backward",
+                    labelKey: "edit.arrange.backward",
+                    command: .editArrangeBackward,
+                    enabled: "selection.nonempty"
+                ),
+                actionNode(
+                    id: "inspector.arrange.front",
+                    labelKey: "edit.arrange.front",
+                    command: .editArrangeFront,
+                    enabled: "selection.nonempty"
+                ),
+                actionNode(
+                    id: "inspector.arrange.back",
+                    labelKey: "edit.arrange.back",
+                    command: .editArrangeBack,
+                    enabled: "selection.nonempty"
                 ),
                 UiNode(
                     id: "inspector.delete",
@@ -117,7 +130,12 @@ enum InspectorPresenter {
                         style: StyleRef(color: .colorDanger),
                         command: .editDelete,
                         enabled: "selection.nonempty"
-                    ))
+                    )),
+                    a11y: A11yNode(
+                        a11yID: A11yID("inspector.delete"),
+                        labelKey: "edit.delete",
+                        role: .button
+                    )
                 ),
             ]
             children.append(UiNode(
@@ -133,6 +151,30 @@ enum InspectorPresenter {
             id: "inspector.root",
             slot: .inspectorProperties,
             content: .stack(axis: .vertical, gap: .space2, children: children)
+        )
+    }
+
+    /// One command action button with an explicit accessibility label/role.
+    private static func actionNode(
+        id: StableID,
+        labelKey: I18nKey,
+        command: CommandId,
+        enabled: ValueRef
+    ) -> UiNode {
+        UiNode(
+            id: id,
+            slot: .inspectorContextual,
+            content: .leaf(Leaf(
+                kind: .button,
+                fields: .button(labelKey: labelKey, iconId: nil, role: .normal),
+                command: command,
+                enabled: enabled
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID(id),
+                labelKey: labelKey,
+                role: .button
+            )
         )
     }
 

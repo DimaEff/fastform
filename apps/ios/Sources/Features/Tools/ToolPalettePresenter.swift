@@ -43,7 +43,11 @@ enum ToolPalettePresenter {
                     kind: .text,
                     fields: .text(textKey: state.tool.labelKey, valueRef: nil),
                     style: StyleRef(type: .caption)
-                ))
+                )),
+                a11y: A11yNode(
+                    labelKey: state.tool.labelKey,
+                    role: .staticText
+                )
             ))
         }
         return UiNode(
@@ -70,7 +74,13 @@ enum ToolPalettePresenter {
         return UiNode(
             id: "tool-palette.tool.\(tool.rawValue)",
             slot: .overlay,
-            content: .leaf(leaf)
+            content: .leaf(leaf),
+            a11y: A11yNode(
+                a11yID: A11yID("tool-palette.tool.\(tool.rawValue)"),
+                labelKey: tool.labelKey,
+                role: .button,
+                traits: isActive ? [.selected] : nil
+            )
         )
     }
 }

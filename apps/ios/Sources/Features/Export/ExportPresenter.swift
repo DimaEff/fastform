@@ -308,7 +308,12 @@ final class ExportPresenter: ObservableObject {
                 kind: .text,
                 fields: .text(textKey: "export.title", valueRef: nil),
                 style: StyleRef(type: .title)
-            ))
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID("export.dialog.title"),
+                labelKey: "export.title",
+                role: .header
+            )
         )
         let format = UiNode(
             id: "export.dialog.format",
@@ -325,7 +330,12 @@ final class ExportPresenter: ObservableObject {
                     },
                     valueRef: "export.format"
                 )
-            ))
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID("export.dialog.format"),
+                labelKey: "export.format",
+                role: .adjustable
+            )
         )
         let scale = UiNode(
             id: "export.dialog.scale",
@@ -342,7 +352,12 @@ final class ExportPresenter: ObservableObject {
                     },
                     valueRef: "export.scale"
                 )
-            ))
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID("export.dialog.scale"),
+                labelKey: "export.scale",
+                role: .adjustable
+            )
         )
         let background = UiNode(
             id: "export.dialog.background",
@@ -359,7 +374,12 @@ final class ExportPresenter: ObservableObject {
                     },
                     valueRef: "export.background"
                 )
-            ))
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID("export.dialog.background"),
+                labelKey: "export.background",
+                role: .adjustable
+            )
         )
         let confirm = UiNode(
             id: "export.dialog.confirm",
@@ -370,7 +390,12 @@ final class ExportPresenter: ObservableObject {
                 style: StyleRef(role: .primary),
                 command: .exportConfirm,
                 enabled: enabled ? nil : "document.empty"
-            ))
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID("export.dialog.confirm"),
+                labelKey: "export.confirm",
+                role: .button
+            )
         )
         let cancel = UiNode(
             id: "export.dialog.cancel",
@@ -379,7 +404,12 @@ final class ExportPresenter: ObservableObject {
                 kind: .button,
                 fields: .button(labelKey: "export.cancel", iconId: nil, role: .normal),
                 command: .exportCancel
-            ))
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID("export.dialog.cancel"),
+                labelKey: "export.cancel",
+                role: .button
+            )
         )
         let actions = UiNode(
             id: "export.dialog.actions",

@@ -160,7 +160,12 @@ enum EmptyStatePresenter {
                     kind: .text,
                     fields: .text(textKey: "library.empty", valueRef: nil),
                     style: StyleRef(type: .caption)
-                ))
+                )),
+                a11y: A11yNode(
+                    a11yID: A11yID("empty.recent.empty"),
+                    labelKey: "library.empty",
+                    role: .staticText
+                )
             )
         }
         let thumbs = ordered.map { meta -> UiNode in
@@ -198,7 +203,12 @@ enum EmptyStatePresenter {
                 kind: .text,
                 fields: .text(textKey: key, valueRef: nil),
                 style: StyleRef(type: .caption)
-            ))
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID("empty.tip"),
+                labelKey: key,
+                role: .staticText
+            )
         )
     }
 
@@ -210,7 +220,12 @@ enum EmptyStatePresenter {
                 kind: .text,
                 fields: .text(textKey: hint.labelKey, valueRef: nil),
                 style: StyleRef(type: .caption)
-            ))
+            )),
+            a11y: A11yNode(
+                a11yID: A11yID("onboarding.hint.\(hint.rawValue)"),
+                labelKey: hint.labelKey,
+                role: .staticText
+            )
         )
     }
 }

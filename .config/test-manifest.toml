@@ -938,7 +938,7 @@ reason = "tooling: M4 iOS arch-check gate"
 
 [[test]]
 path = "xtask/tests/ios_test_guard.rs"
-sha256 = "dcf7854c5c0065e400e5eed4bd1af73e53dfab7a926493b42589f9cb88ca9004"
+sha256 = "e250ca7e74c3d77b5863fa09a43daee23d4a7ca414b206a0f282d6b565874eb7"
 kind = "integration"
 invariant = "ios_test_guard"
 red_commit = ""

@@ -66,6 +66,11 @@ final class MetalCanvasView: UIView {
         if backend == nil {
             print("canvas: Metal backend unavailable; drawing is disabled")
         }
+        isAccessibilityElement = false
+        accessibilityContainerType = .semanticGroup
+        accessibilityIdentifier = CanvasAccessibilityContainer.identifier?.rawValue
+            ?? "canvas.surface"
+        accessibilityLabel = Strings.text(CanvasAccessibilityContainer.labelKey, locale: .en)
     }
 
     @available(*, unavailable)
@@ -103,6 +108,42 @@ final class MetalCanvasView: UIView {
         }
         updateSlotHitRegions()
         gestureRouter.attachRecognizers(to: self)
+        refreshAccessibilityElements()
+    }
+
+    /// Exposes the canvas as an accessibility container whose elements are
+    /// the selected objects (`design/48 §2.14`).
+    private func refreshAccessibilityElements() {
+        let selection = presenter?.selectionModel.summary ?? .empty
+        let model = CanvasAccessibilityContainer(selection: selection, locale: .en)
+        accessibilityLabel = model.label
+        accessibilityElements = model.items.map { item in
+            let element = UIAccessibilityElement(accessibilityContainer: self)
+            element.accessibilityLabel = item.label
+            element.accessibilityIdentifier = item.a11yID.rawValue
+            element.accessibilityTraits = Self.accessibilityTraits(for: item.role)
+            element.accessibilityFrameInContainerSpace = bounds
+            return element
+        }
+    }
+
+    private static func accessibilityTraits(for role: A11yRole) -> UIAccessibilityTraits {
+        switch role {
+        case .button, .switchButton:
+            return .button
+        case .image:
+            return .image
+        case .staticText:
+            return .staticText
+        case .header:
+            return .header
+        case .link:
+            return .link
+        case .adjustable, .slider:
+            return .adjustable
+        case .list, .grid, .textField, .none:
+            return []
+        }
     }
 
     func updateContentInsets(_ insets: CanvasInsets) {
@@ -167,6 +208,7 @@ final class MetalCanvasView: UIView {
         updateSlotHitRegions()
         presenter?.updateContentInsets(contentInsets)
         presenter?.updateViewport(size: viewport.size, insets: contentInsets)
+        refreshAccessibilityElements()
     }
 
     // MARK: - Frame
@@ -201,6 +243,7 @@ final class MetalCanvasView: UIView {
 
         backend.setDrawable(drawable)
         backend.draw(camera: camera.cameraState)
+        refreshAccessibilityElements()
     }
 
     // MARK: - Touch input

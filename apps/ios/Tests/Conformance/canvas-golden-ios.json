@@ -1,0 +1,91 @@
+{
+  "backend" : "ios",
+  "frame" : {
+    "batches" : [
+      {
+        "indexCount" : 6,
+        "indexStart" : 0,
+        "pipeline" : 1,
+        "z" : 0
+      }
+    ],
+    "bounds" : {
+      "h" : 10,
+      "w" : 10,
+      "x" : 0,
+      "y" : 0
+    },
+    "fullRebuild" : true,
+    "generation" : 1,
+    "indices" : [
+      0,
+      1,
+      2,
+      0,
+      2,
+      3
+    ],
+    "items" : [
+      {
+        "boundsWorld" : {
+          "h" : 10,
+          "w" : 10,
+          "x" : 0,
+          "y" : 0
+        },
+        "indexCount" : 6,
+        "indexStart" : 0,
+        "kind" : 0,
+        "objectId" : {
+          "actor" : 1,
+          "counter" : 2
+        },
+        "pipeline" : 1,
+        "textureIndex" : 0,
+        "vertexCount" : 4,
+        "vertexStart" : 0,
+        "z" : 0
+      }
+    ],
+    "textures" : [
+
+    ],
+    "vertices" : [
+      {
+        "color" : 4280031253,
+        "u" : 0,
+        "v" : 0,
+        "width" : 4,
+        "x" : 0,
+        "y" : 0
+      },
+      {
+        "color" : 4280031253,
+        "u" : 1,
+        "v" : 0,
+        "width" : 4,
+        "x" : 10,
+        "y" : 0
+      },
+      {
+        "color" : 4280031253,
+        "u" : 1,
+        "v" : 1,
+        "width" : 4,
+        "x" : 10,
+        "y" : 10
+      },
+      {
+        "color" : 4280031253,
+        "u" : 0,
+        "v" : 1,
+        "width" : 4,
+        "x" : 0,
+        "y" : 10
+      }
+    ]
+  },
+  "human_bless" : "pending",
+  "note" : "deterministic structural canvas golden; device pixel golden (SSIM >= 0.995) requires the human D4 bless",
+  "schema" : "fastform.canvas.golden\/1"
+}
