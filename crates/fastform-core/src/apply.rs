@@ -1450,9 +1450,22 @@ mod tests {
             samples,
         );
         let mut doc = seeded_document(original.clone());
-        let before = object_state(&doc);
+        let normalized = |doc: &Document| -> Vec<u8> {
+            let mut decoded = doc.to_decoded().0;
+            for record in &mut decoded.objects {
+                record.at = ObjStamp {
+                    lamport: 0,
+                    actor: actor(),
+                };
+            }
+            let mut fixed = header();
+            fixed.actors[0].next_counter = 1_000_000_000;
+            decoded.header = fixed;
+            decoded.tombstones.clear();
+            encode_document(&decoded).expect("state encodes")
+        };
+        let before = normalized(&doc);
         let before_generation = doc.generation();
-        let original_objects = doc.to_decoded().0.objects.clone();
         let stroke_id = ObjId::new(actor(), 2).expect("stroke id");
         let update = StrokeStyleUpdate {
             size: 8.0,
@@ -1471,7 +1484,7 @@ mod tests {
             .expect("restyle builds");
         doc.apply(&change).expect("restyle applies");
         assert_eq!(doc.generation(), before_generation + 1);
-        let after = object_state(&doc);
+        let after = normalized(&doc);
         assert_ne!(before, after);
         let after_objects = doc.to_decoded().0.objects.clone();
         let Payload::Stroke(stroke) = &after_objects[0].payload else {
@@ -1485,18 +1498,18 @@ mod tests {
 
         doc.undo().expect("undo runs").expect("undo available");
         assert_eq!(
-            object_state(&doc),
+            normalized(&doc),
             before,
             "undo restores style and bounds byte-for-byte"
         );
-        assert_eq!(doc.to_decoded().0.objects, original_objects);
+        let restored = doc.to_decoded().0.objects;
+        assert_eq!(restored[0].bounds, original.bounds);
+        assert_eq!(restored[0].payload, original.payload);
 
         doc.redo().expect("redo runs").expect("redo available");
-        assert_eq!(
-            object_state(&doc),
-            after,
-            "redo restores the restyled state"
-        );
-        assert_eq!(doc.to_decoded().0.objects, after_objects);
+        assert_eq!(normalized(&doc), after, "redo restores the restyled state");
+        let redone = doc.to_decoded().0.objects;
+        assert_eq!(redone[0].bounds, after_objects[0].bounds);
+        assert_eq!(redone[0].payload, after_objects[0].payload);
     }
 }

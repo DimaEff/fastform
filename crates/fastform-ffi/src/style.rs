@@ -4,11 +4,16 @@
 //! Restyle writes take the borrowed `FfStrokeStyle`; the read path returns
 //! the fixed `FfStrokeStyleView` plus the opaque `extra` bytes through the
 //! size-query/retry contract. Until M5a-05 the symbols stay `pub(crate)` and
-//! carry no `#[unsafe(no_mangle)]`.
+//! carry no C export marker.
+
+#![allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
 
 use std::ptr;
 
-use fastform_api::{DocView, ErrorCode, MAX_OPAQUE_BYTES, ObjId, Payload};
+use fastform_api::{DocView, ErrorCode, ObjId, Payload};
 
 use crate::{FfDoc, FfObjId, FfStatus, with_doc_session_blocked};
 
@@ -66,17 +71,76 @@ pub(crate) struct FfStrokeStyleView {
 /// `doc` must be null or a live handle; `out` and `extra_written` must be
 /// writable; `extra_buf` must be null or point to `extra_cap` writable bytes.
 pub(crate) unsafe extern "C" fn ff_doc_stroke_style(
-    _doc: *mut FfDoc,
-    _id: FfObjId,
-    _out: *mut FfStrokeStyleView,
-    _extra_buf: *mut u8,
-    _extra_cap: usize,
-    _extra_written: *mut usize,
+    doc: *mut FfDoc,
+    id: FfObjId,
+    out: *mut FfStrokeStyleView,
+    extra_buf: *mut u8,
+    extra_cap: usize,
+    extra_written: *mut usize,
 ) -> FfStatus {
-    ErrorCode::Unsupported as FfStatus
+    with_doc_session_blocked(doc, |handle| {
+        if out.is_null() || extra_written.is_null() {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        // SAFETY: `extra_written` is writable by the contract above.
+        unsafe { *extra_written = 0 };
+        if extra_buf.is_null() && extra_cap > 0 {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        let Some(object_id) = convert_id(id) else {
+            return Err(ErrorCode::NotFound);
+        };
+        let Some(record) = handle.document.object(object_id) else {
+            return Err(ErrorCode::NotFound);
+        };
+        let Payload::Stroke(stroke) = &record.payload else {
+            return Err(ErrorCode::Unsupported);
+        };
+        let extra = stroke.style.extra.as_slice();
+        let extra_len = u32::try_from(extra.len()).map_err(|_| ErrorCode::LimitExceeded)?;
+        let view = FfStrokeStyleView {
+            struct_version: STROKE_STYLE_VERSION,
+            size: stroke.style.size,
+            opacity: stroke.style.opacity,
+            color: stroke.style.color.0,
+            extra_len,
+            reserved: 0,
+        };
+        // SAFETY: `out` is non-null and writable by the contract above.
+        unsafe { ptr::write(out, view) };
+        // SAFETY: `extra_written` is non-null and writable by the contract.
+        unsafe { *extra_written = extra.len() };
+        if extra.is_empty() {
+            return Ok(());
+        }
+        if extra_buf.is_null() || extra_cap < extra.len() {
+            return Err(ErrorCode::BufferFull);
+        }
+        // SAFETY: `extra_buf` points to `extra_cap >= extra.len()` writable bytes.
+        unsafe { ptr::copy_nonoverlapping(extra.as_ptr(), extra_buf, extra.len()) };
+        Ok(())
+    })
+}
+
+/// Converts a C object id; `None` covers the non-canonical sentinel forms.
+fn convert_id(value: FfObjId) -> Option<ObjId> {
+    if value.actor == 0 {
+        match value.counter {
+            0 => Some(ObjId::ROOT),
+            1 => Some(ObjId::NONE),
+            _ => None,
+        }
+    } else {
+        let actor = fastform_api::ActorId::new(value.actor)?;
+        ObjId::new(actor, value.counter)
+    }
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "named contract tests keep each fixture and all assertions in one flow"
+)]
 mod tests {
     use super::{FfStrokeStyle, FfStrokeStyleView, ff_doc_stroke_style};
     use core::mem::{align_of, size_of};
@@ -147,7 +211,7 @@ mod tests {
 
     fn commit_stroke(
         document: &mut Document,
-        stroke_style: StrokeStyle,
+        stroke_style: &StrokeStyle,
         samples: &[Sample],
     ) -> ObjId {
         let brush = PluginRef {
@@ -159,7 +223,7 @@ mod tests {
                 brush,
                 seed: 7,
                 samples,
-                style: &stroke_style,
+                style: stroke_style,
                 bounds: Rect::new(0.0, 0.0, 0.0, 0.0),
             })
             .expect("stroke change builds");
@@ -204,12 +268,12 @@ mod tests {
         ];
         let with_extra = commit_stroke(
             &mut document,
-            style(5.5, 0.7, 0x1122_3344, EXTRA.to_vec()),
+            &style(5.5, 0.7, 0x1122_3344, EXTRA.to_vec()),
             &samples,
         );
         let without_extra = commit_stroke(
             &mut document,
-            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &style(4.0, 1.0, 0xff00_0000, Vec::new()),
             &samples,
         );
         (document, group_id, with_extra, without_extra)
@@ -279,7 +343,7 @@ mod tests {
 
     #[test]
     fn stroke_style_view_size_query_contract() {
-        let (document, group_id, with_extra, without_extra) = fixture();
+        let (document, group_id, _with_extra, _without_extra) = fixture();
         let doc = OwnedDoc::open(document);
         let before_generation = doc.generation();
 
@@ -465,7 +529,7 @@ mod tests {
                     ptr::null_mut(),
                     ptr::null_mut(),
                     0,
-                    &mut written,
+                    &raw mut written,
                 )
             },
             INVALID_ARGUMENT
@@ -477,7 +541,7 @@ mod tests {
                 ff_doc_stroke_style(
                     doc.0,
                     ff_id(1000),
-                    &mut out,
+                    &raw mut out,
                     ptr::null_mut(),
                     0,
                     ptr::null_mut(),
@@ -493,10 +557,10 @@ mod tests {
                 ff_doc_stroke_style(
                     ptr::null_mut(),
                     ff_id(1000),
-                    &mut out,
+                    &raw mut out,
                     ptr::null_mut(),
                     0,
-                    &mut written,
+                    &raw mut written,
                 )
             },
             INVALID_ARGUMENT
@@ -608,10 +672,10 @@ mod tests {
                 ff_doc_stroke_style(
                     ptr::null_mut(),
                     ff_id(1000),
-                    &mut out,
+                    &raw mut out,
                     ptr::null_mut(),
                     0,
-                    &mut written,
+                    &raw mut written,
                 )
             },
             INVALID_ARGUMENT

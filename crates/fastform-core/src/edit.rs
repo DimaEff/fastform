@@ -11,8 +11,9 @@ use alloc::vec::Vec;
 
 use fastform_api::{
     BrushResolver, CborError, ChangeSet, Color, FieldPatch, GroupPayload, MAX_CHANGESET_BYTES,
-    MAX_OPS, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload,
-    Precondition, Rect, StrokePayload, StrokeStyle, encode_change_set,
+    MAX_OPAQUE_BYTES, MAX_OPS, MAX_STYLE_SIZE, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
+    Origin, Patch, Payload, Precondition, Rect, Sample, StrokePayload, StrokeStyle,
+    encode_change_set, is_canonical_cbor,
 };
 use fastform_math::{Vec2, cos, rect_under, sin};
 
@@ -40,6 +41,9 @@ pub struct StrokeStyleUpdate {
     /// How the opaque brush parameters change.
     pub extra: StrokeExtra,
 }
+
+/// The largest number of stroke targets in one restyle edit (`design/50 §6.1`).
+const MAX_RESTYLE_IDS: usize = 256;
 
 /// The four semantic transform kinds (`design/48 §1.4`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +144,52 @@ pub enum Arrange {
     Front,
     /// Move the selected set to the bottom of the order.
     Back,
+}
+
+/// Expands `bounds` only as far as needed to contain every sample centre.
+///
+/// The brush's geometry bounds can lag behind the raw samples (smoothing,
+/// tapered caps), while the core strict invariant requires every transformed
+/// sample centre inside the parent-space `record.bounds`. When the geometry
+/// bounds already cover the samples, `bounds` is returned bit-for-bit.
+fn cover_samples(transform: Mat2x3, bounds: Rect, samples: &[Sample]) -> Rect {
+    let mut rect = bounds;
+    for sample in samples {
+        let mapped = transform.transform_point(Vec2::new(sample.x, sample.y));
+        if !mapped.x.is_finite() || !mapped.y.is_finite() {
+            continue;
+        }
+        let right = rect.x + rect.w;
+        let bottom = rect.y + rect.h;
+        if mapped.x < rect.x || mapped.x > right || mapped.y < rect.y || mapped.y > bottom {
+            let left = rect.x.min(mapped.x);
+            let top = rect.y.min(mapped.y);
+            let max_x = right.max(mapped.x);
+            let max_y = bottom.max(mapped.y);
+            rect = Rect::new(left, top, max_x - left, max_y - top);
+        }
+    }
+    rect
+}
+
+/// Validates the style update against the strict stroke invariants and the
+/// core canonical-`extra` rule (`design/50 §4.2`, §6.2).
+fn validate_restyle_update(update: &StrokeStyleUpdate) -> Result<(), ApplyError> {
+    if !update.size.is_finite() || update.size <= 0.0 || update.size > MAX_STYLE_SIZE {
+        return Err(ApplyError::InvalidArgument);
+    }
+    if !update.opacity.is_finite() || !(0.0..=1.0).contains(&update.opacity) {
+        return Err(ApplyError::InvalidArgument);
+    }
+    if let StrokeExtra::Replace(bytes) = &update.extra {
+        if bytes.len() > MAX_OPAQUE_BYTES {
+            return Err(ApplyError::LimitExceeded { limit: "style" });
+        }
+        if !bytes.is_empty() && !is_canonical_cbor(bytes) {
+            return Err(ApplyError::InvalidArgument);
+        }
+    }
+    Ok(())
 }
 
 impl Document {
@@ -495,9 +545,20 @@ impl Document {
 
     /// Builds one restyle change set for the given stroke targets.
     ///
+    /// The targets are deduplicated in order and must be stroke objects that
+    /// share one resolvable brush. Each target gets one `Modify` carrying the
+    /// new [`StrokeStyle`] and the parent-space bounds computed as
+    /// `rect_under(record.transform, local_bounds)`, where the callback
+    /// replays the brush geometry in object space. Nothing is mutated here;
+    /// the caller applies the returned set atomically.
+    ///
     /// # Errors
     ///
-    /// Returns the selection, style, brush or replay error.
+    /// Returns [`ApplyError::InvalidArgument`] for an empty selection, an
+    /// invalid style or mixed brushes, [`ApplyError::LimitExceeded`] for a
+    /// selection or style/change-set limit, [`ApplyError::NotFound`] for a
+    /// missing id, [`ApplyError::Unsupported`] for a non-stroke target or an
+    /// unresolved brush, and any error returned by `replay_bounds`.
     pub fn edit_restyle(
         &mut self,
         ids: &[ObjId],
@@ -509,8 +570,78 @@ impl Document {
             &StrokeStyle,
         ) -> Result<Rect, ApplyError>,
     ) -> Result<ChangeSet, ApplyError> {
-        let _ = (ids, update, brushes, replay_bounds);
-        Err(ApplyError::Unsupported)
+        self.ensure_editable()?;
+        if ids.is_empty() {
+            return Err(ApplyError::InvalidArgument);
+        }
+        if ids.len() > MAX_RESTYLE_IDS {
+            return Err(ApplyError::LimitExceeded { limit: "ids" });
+        }
+        validate_restyle_update(update)?;
+
+        let mut unique: Vec<ObjId> = Vec::with_capacity(ids.len());
+        for &id in ids {
+            if !unique.contains(&id) {
+                unique.push(id);
+            }
+        }
+        let mut target_brush: Option<fastform_api::PluginRef> = None;
+        for &id in &unique {
+            let record = self.objects.get(&id).ok_or(ApplyError::NotFound)?;
+            let Payload::Stroke(stroke) = &record.payload else {
+                return Err(ApplyError::Unsupported);
+            };
+            match &target_brush {
+                None => target_brush = Some(stroke.brush.clone()),
+                Some(expected) if *expected != stroke.brush => {
+                    return Err(ApplyError::InvalidArgument);
+                }
+                Some(_) => {}
+            }
+        }
+        let brush = target_brush.ok_or(ApplyError::InvalidArgument)?;
+        if !brushes.resolves(&brush) {
+            return Err(ApplyError::Unsupported);
+        }
+
+        let mut ops = Vec::with_capacity(unique.len());
+        for &id in &unique {
+            let record = self.objects.get(&id).ok_or(ApplyError::NotFound)?;
+            let Payload::Stroke(stroke) = &record.payload else {
+                return Err(ApplyError::Unsupported);
+            };
+            let new_style = StrokeStyle {
+                size: update.size,
+                color: update.color,
+                opacity: update.opacity,
+                extra: match &update.extra {
+                    StrokeExtra::Preserve => stroke.style.extra.clone(),
+                    StrokeExtra::Replace(bytes) => bytes.clone(),
+                },
+            };
+            let local_bounds = replay_bounds(record, stroke, &new_style)?;
+            if !finite_rect(local_bounds) {
+                return Err(ApplyError::InvalidArgument);
+            }
+            let new_bounds = cover_samples(
+                record.transform,
+                rect_under(record.transform, local_bounds),
+                &stroke.samples,
+            );
+            if !finite_rect(new_bounds) {
+                return Err(ApplyError::InvalidArgument);
+            }
+            ops.push(Op::Modify {
+                id,
+                patch: Patch {
+                    fields: alloc::vec![
+                        FieldPatch::StrokeStyle(new_style),
+                        FieldPatch::Bounds(new_bounds),
+                    ],
+                },
+            });
+        }
+        self.finish_edit(ops)
     }
 
     /// Rejects edits on a poisoned document.
@@ -982,6 +1113,12 @@ mod tests {
         fixed.actors[0].next_counter = 1_000_000_000;
         decoded.header = fixed;
         decoded.tombstones.clear();
+        for record in &mut decoded.objects {
+            record.at = ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            };
+        }
         encode_document(&decoded).expect("document state encodes")
     }
 
@@ -1386,6 +1523,10 @@ mod tests {
         #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
 
         #[test]
+        #[allow(
+            clippy::float_cmp,
+            reason = "restyle copies the update fields bit-for-bit; exact comparison is the contract"
+        )]
         fn restyle_property_bounds_and_geometry_roundtrip(
             stroke_specs in proptest::collection::vec(
                 (
@@ -1501,6 +1642,9 @@ mod tests {
             doc.debug_check().expect("document invariants hold");
             let decoded = doc.to_decoded().0;
             for record in &decoded.objects {
+                if !unique_ids.contains(&record.id) {
+                    continue;
+                }
                 let Payload::Stroke(stroke) = &record.payload else {
                     continue;
                 };

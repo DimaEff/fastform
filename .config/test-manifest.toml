@@ -281,10 +281,10 @@ reason = "tooling: conformance harness"
 
 [[test]]
 path = "crates/fastform-core/src/apply.rs"
-sha256 = "071fd8b37e7131dc6caf0e0dc04a1d0f2b7e4c4b0d7ce4234b73296f70adbde3"
+sha256 = "9add5967275839035df48a9ba52e699c427c86bbf85c397aa1421914d502c3cd"
 kind = "unit"
 invariant = "apply"
-red_commit = "ef44ef1698e356dc9ba514bd3801aed393357a3e"
+red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
 red_status = "commit"
 reason = ""
 
@@ -294,6 +294,15 @@ sha256 = "7342d9990cf470dd8be4fab9df61c507aadbbf4b5031a0a7a574f8d0ca82099b"
 kind = "unit"
 invariant = "document"
 red_commit = "d6f55c5eda3e4a64137c7a4fcddf4c1dc57722cd"
+red_status = "commit"
+reason = ""
+
+[[test]]
+path = "crates/fastform-core/src/edit.rs"
+sha256 = "324884b4edbf6251349f694f1c575dd507746248a88d7a98c10b568f0a916079"
+kind = "unit"
+invariant = "edit"
+red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
 red_status = "commit"
 reason = ""
 
@@ -397,8 +406,26 @@ red_status = "not-applicable"
 reason = "greenfield: M2 core"
 
 [[test]]
+path = "crates/fastform-ffi/src/brush.rs"
+sha256 = "54d691b5f70a80c6d1018067ed7d98df1a82ee43e8c3c31ef651eac43adb22ea"
+kind = "unit"
+invariant = "brush"
+red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
+red_status = "commit"
+reason = ""
+
+[[test]]
+path = "crates/fastform-ffi/src/edit.rs"
+sha256 = "b48f735b953c910d8183d500e49c884a1e43f4c6a573618dbce13233799e0c1f"
+kind = "unit"
+invariant = "edit"
+red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
+red_status = "commit"
+reason = ""
+
+[[test]]
 path = "crates/fastform-ffi/src/lib.rs"
-sha256 = "8eb623767d5467611e2ab24991a079ab1788d50d7ea5beea09f00d9e91cfef70"
+sha256 = "08afdfb44366ba4f0bc92536d51157d9a1ad5a4ecebc425192f5ef8a933b1cf2"
 kind = "unit"
 invariant = "lib"
 red_commit = ""
@@ -431,6 +458,15 @@ invariant = "stroke"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/src/style.rs"
+sha256 = "10a06def1a27c700a45e65d79e3bbbba4843d8e4670ff8cefb842bdd008d619b"
+kind = "unit"
+invariant = "style"
+red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
+red_status = "commit"
+reason = ""
 
 [[test]]
 path = "crates/fastform-ffi/src/tool.rs"

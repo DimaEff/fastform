@@ -12,10 +12,17 @@ use std::slice;
 use std::thread::{self, ThreadId};
 
 use fastform_api::{
-    BrushEngine, BrushResolver, ChangeSet, DocView, ErrorCode, MAX_CHANGESET_BYTES, ObjId,
-    PluginRef, encode_change_set,
+    BrushEngine, BrushError, BrushParams, BrushResolver, ChangeSet, Color, CommonBrushParams,
+    DocView, ErrorCode, GeometryBuf, MAX_CHANGESET_BYTES, MAX_OPAQUE_BYTES, MAX_STYLE_SIZE, ObjId,
+    ObjectRecord, PluginRef, Rect, Sample, StrokePayload, StrokeStyle, Vertex, encode_change_set,
+    replay_stroke,
 };
-use fastform_core::{ApplyError, Arrange, Document, StrokeStyleUpdate, Transform, TransformKind};
+use fastform_compose::{RegistryBrushResolver, brush_engine, brush_version};
+use fastform_core::{
+    ApplyError, Arrange, Document, StrokeExtra, StrokeStyleUpdate, Transform, TransformKind,
+};
+
+use crate::style::FfStrokeStyle;
 
 use crate::{DocHandle, FfDoc, FfObjId, FfStatus, cbor_code, with_doc};
 
@@ -324,17 +331,152 @@ pub unsafe extern "C" fn ff_edit_ungroup(
 /// `doc` must be null or a live handle; `ids` must point to `count` readable
 /// ids; `style` must point to a readable [`crate::style::FfStrokeStyle`]; `out`
 /// must be writable.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
 pub(crate) unsafe extern "C" fn ff_edit_restyle(
-    _doc: *mut FfDoc,
-    _ids: *const FfObjId,
-    _count: usize,
-    _style: *const crate::style::FfStrokeStyle,
-    _out: *mut *mut FfEdit,
+    doc: *mut FfDoc,
+    ids: *const FfObjId,
+    count: usize,
+    style: *const FfStrokeStyle,
+    out: *mut *mut FfEdit,
 ) -> FfStatus {
-    ErrorCode::Unsupported as FfStatus
+    if out.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    // SAFETY: `out` is writable by the contract above.
+    unsafe { *out = ptr::null_mut() };
+    if style.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    // SAFETY: `style` is readable by the contract above.
+    let raw = unsafe { *style };
+    let update = match convert_style(raw) {
+        Ok(update) => update,
+        Err(code) => return code as FfStatus,
+    };
+    if count == 0 || ids.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    if count > MAX_RESTYLE_IDS {
+        return ErrorCode::LimitExceeded as FfStatus;
+    }
+    let ids = match unsafe { read_ids(ids, count) } {
+        Ok(ids) => ids,
+        Err(code) => return code as FfStatus,
+    };
+    with_doc(doc, false, |handle| {
+        let change = restyle_change_set(
+            &mut handle.document,
+            &ids,
+            &update,
+            &RegistryBrushResolver,
+            &registered_engine,
+        )
+        .map_err(ApplyError::code)?;
+        let base = handle.document.generation();
+        let edit = allocate_edit(doc, base, change)?;
+        // SAFETY: `out` is non-null and writable by the contract above.
+        unsafe { *out = edit };
+        Ok(())
+    })
+}
+
+/// The largest number of stroke ids one restyle may name.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+const MAX_RESTYLE_IDS: usize = 256;
+
+/// The largest replay geometry buffer, in vertices (`design/50 §6.1`).
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+const MAX_REPLAY_VERTICES: usize = 1_048_576;
+
+/// The deterministic first replay geometry capacity.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+const INITIAL_REPLAY_VERTICES: usize = 65_536;
+
+/// The ABI version of [`FfStrokeStyle`].
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+const STROKE_STYLE_VERSION: u32 = 1;
+
+/// A zero vertex used to size the replay geometry buffers.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+const EMPTY_VERTEX: Vertex = Vertex {
+    pos: [0.0; 2],
+    width: 0.0,
+    uv: [0.0; 2],
+    color: 0,
+};
+
+/// Converts the raw C style into a validated core style update.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+fn convert_style(raw: FfStrokeStyle) -> Result<StrokeStyleUpdate, ErrorCode> {
+    if raw.struct_version != STROKE_STYLE_VERSION || raw.reserved != 0 {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    if !raw.size.is_finite() || raw.size <= 0.0 || raw.size > MAX_STYLE_SIZE {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    if !raw.opacity.is_finite() || !(0.0..=1.0).contains(&raw.opacity) {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    if raw.extra.is_null() && raw.extra_len > 0 {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    if raw.extra_len > MAX_OPAQUE_BYTES {
+        return Err(ErrorCode::LimitExceeded);
+    }
+    let extra = if raw.extra.is_null() {
+        StrokeExtra::Preserve
+    } else if raw.extra_len == 0 {
+        StrokeExtra::Replace(Vec::new())
+    } else {
+        // SAFETY: `raw.extra` points to `raw.extra_len` readable bytes.
+        let bytes = unsafe { slice::from_raw_parts(raw.extra, raw.extra_len) };
+        StrokeExtra::Replace(bytes.to_vec())
+    };
+    Ok(StrokeStyleUpdate {
+        size: raw.size,
+        opacity: raw.opacity,
+        color: Color(raw.color),
+        extra,
+    })
+}
+
+/// Resolves a brush reference against the static registry by exact id+version.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+fn registered_engine(brush: &PluginRef) -> Option<&'static dyn BrushEngine> {
+    let key = fastform_api::PluginIdRef(brush.id.as_str());
+    let engine = brush_engine(key)?;
+    (brush_version(key) == Some(brush.version)).then_some(engine)
 }
 
 /// Builds a restyle change set through the shared core callback seam.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
 fn restyle_change_set(
     document: &mut Document,
     ids: &[ObjId],
@@ -342,8 +484,105 @@ fn restyle_change_set(
     resolver: &dyn BrushResolver,
     engine_for: &dyn Fn(&PluginRef) -> Option<&'static dyn BrushEngine>,
 ) -> Result<ChangeSet, ApplyError> {
-    let _ = (document, ids, update, resolver, engine_for);
-    Err(ApplyError::Unsupported)
+    let mut validated_brush: Option<PluginRef> = None;
+    let mut replay = |_record: &ObjectRecord,
+                      payload: &StrokePayload,
+                      style: &StrokeStyle|
+     -> Result<Rect, ApplyError> {
+        let engine = engine_for(&payload.brush).ok_or(ApplyError::Unsupported)?;
+        if let StrokeExtra::Replace(bytes) = &update.extra
+            && !bytes.is_empty()
+            && validated_brush.as_ref() != Some(&payload.brush)
+        {
+            crate::brush::validate_extra_bytes(engine.info().params_schema, &style.extra)
+                .map_err(style_error)?;
+            validated_brush = Some(payload.brush.clone());
+        }
+        replay_local_bounds(engine, payload.seed, &payload.samples, style)
+    };
+    document.edit_restyle(ids, update, resolver, &mut replay)
+}
+
+/// Maps schema validation errors onto the core `ApplyError` codes.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+fn style_error(code: ErrorCode) -> ApplyError {
+    match code {
+        ErrorCode::InvalidArgument => ApplyError::InvalidArgument,
+        ErrorCode::LimitExceeded => ApplyError::LimitExceeded { limit: "style" },
+        other => ApplyError::from(other),
+    }
+}
+
+/// Replays one stroke through `replay_stroke` and returns its local bounds.
+///
+/// `BufferFull` retries replay deterministically with capacity
+/// `max(2 * current, required)` up to [`MAX_REPLAY_VERTICES`]; the retry never
+/// changes the resulting bounds because every attempt is a fresh stroke.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+fn replay_local_bounds(
+    engine: &'static dyn BrushEngine,
+    seed: u64,
+    samples: &[Sample],
+    style: &StrokeStyle,
+) -> Result<Rect, ApplyError> {
+    let params = BrushParams {
+        common: CommonBrushParams {
+            size: style.size,
+            opacity: style.opacity,
+            color: style.color.0,
+            _reserved: 0,
+        },
+        extra: &style.extra,
+    };
+    let mut capacity = INITIAL_REPLAY_VERTICES;
+    loop {
+        let index_capacity = capacity
+            .checked_mul(3)
+            .and_then(|value| value.checked_add(64))
+            .ok_or(ApplyError::LimitExceeded {
+                limit: "replay_vertices",
+            })?;
+        let mut vertices = vec![EMPTY_VERTEX; capacity];
+        let mut indices = vec![0_u32; index_capacity];
+        let mut geometry = GeometryBuf::new(&mut vertices, &mut indices);
+        match replay_stroke(engine, params, seed, samples, &mut geometry) {
+            Ok(result) => return Ok(result.bounds),
+            Err(BrushError::BufferFull(required)) => {
+                let required = usize::try_from(required).unwrap_or(usize::MAX);
+                let next = capacity.saturating_mul(2).max(required);
+                if next > MAX_REPLAY_VERTICES || next <= capacity {
+                    return Err(ApplyError::LimitExceeded {
+                        limit: "replay_vertices",
+                    });
+                }
+                capacity = next;
+            }
+            Err(error) => return Err(map_brush_error(error)),
+        }
+    }
+}
+
+/// Maps a brush failure onto the core error code.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+fn map_brush_error(error: BrushError) -> ApplyError {
+    match error {
+        BrushError::Unsupported => ApplyError::Unsupported,
+        BrushError::BufferFull(_) => ApplyError::LimitExceeded {
+            limit: "replay_vertices",
+        },
+        BrushError::LimitExceeded { .. } => ApplyError::LimitExceeded { limit: "replay" },
+        BrushError::BadParams(_) => ApplyError::InvalidArgument,
+        BrushError::Internal(_) => ApplyError::Internal,
+    }
 }
 
 /// Writes the cached diagnostic bytes of `edit`.
@@ -658,8 +897,8 @@ mod tests {
     use fastform_api::{
         ActorId, ActorRecord, BrushInfo, BrushParams, BrushResult, BrushStroke, Color,
         CommonBrushParams, CostHint, DocumentHeader, DocumentId, FrameStats, GeometryBuf,
-        MAX_OPAQUE_BYTES, Mat2x3, ObjId, ObjectRecord, Op, OrderKey, Payload, PluginId, Rect,
-        Sample, StrokePayload, StrokeStyle, Vertex, encode_document, rect_under, replay_stroke,
+        MAX_OPAQUE_BYTES, Mat2x3, ObjId, ObjectRecord, Op, Payload, PluginId, Rect, Sample,
+        StrokeStyle, Vertex, encode_document, rect_under, replay_stroke,
     };
     use fastform_compose::{RegistryBrushResolver, brush_engine};
     use fastform_core::{Document, StrokeCommit, StrokeExtra};
@@ -668,7 +907,6 @@ mod tests {
 
     const OK: FfStatus = 0;
     const INVALID_ARGUMENT: FfStatus = 2;
-    const UNSUPPORTED: FfStatus = 3;
     const LIMIT_EXCEEDED: FfStatus = 4;
     const NOT_FOUND: FfStatus = 8;
     const PENCIL_ID: &str = "com.fastform.brush.pencil";
@@ -678,16 +916,8 @@ mod tests {
         ActorId::new(1).expect("1 is a valid actor")
     }
 
-    fn id(counter: u64) -> ObjId {
-        ObjId::new(actor(), counter).expect("valid object id")
-    }
-
     fn ff_id(counter: u64) -> FfObjId {
         FfObjId { actor: 1, counter }
-    }
-
-    fn key(text: &str) -> OrderKey {
-        OrderKey::parse(text.as_bytes()).expect("valid order key")
     }
 
     fn plugin(id: &str, version: (u16, u16, u16)) -> PluginRef {
@@ -721,6 +951,10 @@ mod tests {
         }
     }
 
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "test sample coordinates are small integer indices converted to f32"
+    )]
     fn samples(count: usize) -> Vec<Sample> {
         (0..count)
             .map(|index| {
@@ -742,7 +976,7 @@ mod tests {
 
     fn document_with_stroke(
         brush: PluginRef,
-        stroke_style: StrokeStyle,
+        stroke_style: &StrokeStyle,
         stroke_samples: &[Sample],
     ) -> (Document, ObjId) {
         let mut document = Document::new(header(), actor(), 1, 2).expect("document opens");
@@ -751,7 +985,7 @@ mod tests {
                 brush,
                 seed: 7,
                 samples: stroke_samples,
-                style: &stroke_style,
+                style: stroke_style,
                 bounds: Rect::new(0.0, 0.0, 0.0, 0.0),
             })
             .expect("stroke change builds");
@@ -868,7 +1102,7 @@ mod tests {
         let stroke_samples = samples(5);
         let (document, stroke_id) = document_with_stroke(
             pencil(),
-            style(4.0, 1.0, 0xff00_0000, extra.clone()),
+            &style(4.0, 1.0, 0xff00_0000, extra.clone()),
             &stroke_samples,
         );
         let doc = OwnedDoc::open(document);
@@ -900,7 +1134,7 @@ mod tests {
         commit(edit);
         let objects = doc.objects();
         let (cleared, _) = stroke_style_of(&objects, stroke_id);
-        assert!(cleared.extra.is_empty());
+        assert_eq!(cleared.extra, Vec::<u8>::new());
 
         // NULL + positive len is InvalidArgument and leaves the document alone.
         let before = doc.snapshot();
@@ -917,7 +1151,7 @@ mod tests {
         let stroke_samples = samples(5);
         let (document, stroke_id) = document_with_stroke(
             pencil(),
-            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &style(4.0, 1.0, 0xff00_0000, Vec::new()),
             &stroke_samples,
         );
         let doc = OwnedDoc::open(document);
@@ -953,7 +1187,7 @@ mod tests {
         let stroke_samples = samples(5);
         let (document, stroke_id) = document_with_stroke(
             pencil(),
-            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &style(4.0, 1.0, 0xff00_0000, Vec::new()),
             &stroke_samples,
         );
         let doc = OwnedDoc::open(document);
@@ -965,7 +1199,7 @@ mod tests {
         assert_eq!(call_restyle(&doc, &[], &valid), Err(INVALID_ARGUMENT));
         // SAFETY: the null ids pointer with a positive count is invalid.
         assert_eq!(
-            unsafe { ff_edit_restyle(doc.0, ptr::null(), 1, &valid, &raw mut out) },
+            unsafe { ff_edit_restyle(doc.0, ptr::null(), 1, &raw const valid, &raw mut out) },
             INVALID_ARGUMENT
         );
         assert!(out.is_null());
@@ -1015,7 +1249,7 @@ mod tests {
         let stroke_samples = samples(600);
         let (mut document, stroke_id) = document_with_stroke(
             pencil(),
-            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &style(4.0, 1.0, 0xff00_0000, Vec::new()),
             &stroke_samples,
         );
         let update = StrokeStyleUpdate {
@@ -1237,7 +1471,7 @@ mod tests {
         let stroke_samples = samples(1000);
         let (mut document, stroke_id) = document_with_stroke(
             fake_brush(480),
-            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &style(4.0, 1.0, 0xff00_0000, Vec::new()),
             &stroke_samples,
         );
         let change = restyle_change_set(
@@ -1258,7 +1492,7 @@ mod tests {
         let stroke_samples = samples(5_000);
         let (mut document, stroke_id) = document_with_stroke(
             fake_brush(480),
-            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &style(4.0, 1.0, 0xff00_0000, Vec::new()),
             &stroke_samples,
         );
         restyle_change_set(
@@ -1280,7 +1514,7 @@ mod tests {
         CHUNKS_0.lock().expect("recording mutex").clear();
         let (mut document, stroke_id) = document_with_stroke(
             fake_brush(0),
-            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &style(4.0, 1.0, 0xff00_0000, Vec::new()),
             &samples(3),
         );
         restyle_change_set(
@@ -1300,7 +1534,7 @@ mod tests {
         CHUNKS_480.lock().expect("recording mutex").clear();
         let (mut document, stroke_id) = document_with_stroke(
             fake_brush(480),
-            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &style(4.0, 1.0, 0xff00_0000, Vec::new()),
             &samples(8),
         );
         let update = StrokeStyleUpdate {

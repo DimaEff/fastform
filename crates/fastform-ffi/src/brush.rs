@@ -12,7 +12,9 @@ use std::ptr;
 use std::slice;
 use std::thread::{self, ThreadId};
 
-use fastform_api::{CommonBrushParams, ErrorCode, PluginId, PluginIdRef, PluginRef, PrefixVersion};
+use fastform_api::{
+    CommonBrushParams, ErrorCode, MAX_OPAQUE_BYTES, PluginId, PluginIdRef, PluginRef, PrefixVersion,
+};
 use fastform_compose::{
     brush_api_level, brush_capabilities, brush_default_common, brush_defaults, brush_engine,
     brush_info, brush_list, brush_schema, brush_version,
@@ -395,6 +397,120 @@ pub unsafe extern "C" fn ff_brush_defaults(
     catch_status(|| write_brush_bytes(id, buf, cap, written, brush_defaults))
 }
 
+/// Validates canonical `extra` bytes against the brush's `params_schema`.
+///
+/// Empty bytes are the empty map. Non-empty bytes must be one canonical CBOR
+/// map with text keys, no duplicate keys, and every key/value matching a
+/// declared schema rule.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+pub(crate) fn validate_extra_bytes(
+    schema: &str,
+    bytes: &[u8],
+) -> Result<BTreeMap<String, cbor2::Value>, ErrorCode> {
+    if bytes.len() > MAX_OPAQUE_BYTES {
+        return Err(ErrorCode::LimitExceeded);
+    }
+    if bytes.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    if !fastform_api::is_canonical_cbor(bytes) {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    let value: cbor2::Value = cbor2::from_slice(bytes).map_err(|_| ErrorCode::InvalidArgument)?;
+    let cbor2::Value::Map(entries) = value else {
+        return Err(ErrorCode::InvalidArgument);
+    };
+    let rules = parse_schema(schema).map_err(|()| ErrorCode::Internal)?;
+    let mut values = BTreeMap::new();
+    for (key, value) in entries {
+        let cbor2::Value::Text(key) = key else {
+            return Err(ErrorCode::InvalidArgument);
+        };
+        if values.contains_key(&key) {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        let rule = rules.get(&key).ok_or(ErrorCode::InvalidArgument)?;
+        validate_param_value(rule, &value)?;
+        values.insert(key, value);
+    }
+    Ok(values)
+}
+
+/// Checks one decoded CBOR value against a schema rule.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "schema bounds are JSON numbers compared in f64; integer parameters are small"
+)]
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+fn validate_param_value(rule: &SchemaRule, value: &cbor2::Value) -> Result<(), ErrorCode> {
+    let valid = match rule.kind {
+        ParamType::Number => match value {
+            cbor2::Value::Float(number) => number.is_finite() && check_bounds(rule, *number),
+            cbor2::Value::Integer(integer) => {
+                let number = i128::from(*integer) as f64;
+                number.is_finite() && check_bounds(rule, number)
+            }
+            _ => false,
+        },
+        ParamType::Integer => match value {
+            cbor2::Value::Integer(integer) => {
+                let raw = i128::from(*integer);
+                let number = raw as f64;
+                if !number.is_finite() || !check_bounds(rule, number) {
+                    false
+                } else if rule.enum_values.is_none() {
+                    true
+                } else {
+                    i64::try_from(raw).is_ok_and(|integer| integer_in_enum(rule, integer))
+                }
+            }
+            _ => false,
+        },
+        ParamType::Boolean => matches!(value, cbor2::Value::Bool(_)),
+        ParamType::String => matches!(value, cbor2::Value::Text(_)),
+    };
+    if valid && value_in_enum(rule, value) {
+        Ok(())
+    } else {
+        Err(ErrorCode::InvalidArgument)
+    }
+}
+
+/// True when `value` is allowed by the rule's optional `enum`.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
+fn value_in_enum(rule: &SchemaRule, value: &cbor2::Value) -> bool {
+    let Some(choices) = &rule.enum_values else {
+        return true;
+    };
+    if choices.is_empty() {
+        return false;
+    }
+    choices.iter().any(|choice| match value {
+        cbor2::Value::Text(text) => choice.as_str() == Some(text.as_str()),
+        cbor2::Value::Bool(flag) => choice.as_bool() == Some(*flag),
+        cbor2::Value::Integer(integer) => {
+            let raw = i128::from(*integer);
+            choice
+                .as_i64()
+                .is_some_and(|candidate| i128::from(candidate) == raw)
+                || choice
+                    .as_u64()
+                    .is_some_and(|candidate| i128::from(candidate) == raw)
+        }
+        cbor2::Value::Float(number) => choice.as_f64() == Some(*number),
+        _ => false,
+    })
+}
+
 /// Parses the brush's `params_schema` into key rules.
 fn parse_schema(schema: &str) -> Result<BTreeMap<String, SchemaRule>, ()> {
     let root: serde_json::Value = serde_json::from_str(schema).map_err(|_| ())?;
@@ -537,13 +653,66 @@ pub unsafe extern "C" fn ff_brush_params_new(
 /// `id` must point to a readable [`FfBrushId`]; `extra` must point to
 /// `extra_len` readable bytes (or be null when the length is zero); `out`
 /// must be writable.
+#[allow(
+    dead_code,
+    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
+)]
 pub(crate) unsafe extern "C" fn ff_brush_params_load(
-    _id: *const FfBrushId,
-    _extra: *const u8,
-    _extra_len: usize,
-    _out: *mut *mut FfBrushParamsBuilder,
+    id: *const FfBrushId,
+    extra: *const u8,
+    extra_len: usize,
+    out: *mut *mut FfBrushParamsBuilder,
 ) -> FfStatus {
-    ErrorCode::Unsupported as FfStatus
+    catch_status(|| {
+        if out.is_null() {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        // SAFETY: `out` is writable by the contract above.
+        unsafe { *out = ptr::null_mut() };
+        if extra_len > MAX_OPAQUE_BYTES {
+            return Err(ErrorCode::LimitExceeded);
+        }
+        if extra.is_null() && extra_len > 0 {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        let (brush_id, version) = resolve_brush(id)?;
+        let plugin_id = PluginId::new(&brush_id).ok_or(ErrorCode::NotFound)?;
+        let key = PluginIdRef(&brush_id);
+        let schema_text = brush_schema(key).ok_or(ErrorCode::NotFound)?;
+        let schema = parse_schema(schema_text).map_err(|()| ErrorCode::Internal)?;
+        let defaults = brush_defaults(key).ok_or(ErrorCode::Internal)?;
+        let defaults = decode_extra(&defaults)?;
+        let common = brush_default_common(key).ok_or(ErrorCode::NotFound)?;
+        let defaults_common = CommonBrushParams {
+            size: common.size,
+            opacity: common.opacity,
+            color: common.color,
+            _reserved: 0,
+        };
+        let values = if extra_len == 0 {
+            BTreeMap::new()
+        } else {
+            // SAFETY: `extra` points to `extra_len` readable bytes by contract.
+            let bytes = unsafe { slice::from_raw_parts(extra, extra_len) };
+            validate_extra_bytes(schema_text, bytes)?
+        };
+        let handle = Box::new(BuilderHandle {
+            plugin: PluginRef {
+                id: plugin_id,
+                version,
+            },
+            schema,
+            common: defaults_common,
+            values,
+            defaults,
+            defaults_common,
+            poisoned: false,
+            owner: thread::current().id(),
+        });
+        // SAFETY: `out` is writable by the contract above.
+        unsafe { *out = Box::into_raw(handle).cast::<FfBrushParamsBuilder>() };
+        Ok(())
+    })
 }
 
 /// Sets the common stroke width; the value must be finite and positive.
@@ -958,7 +1127,7 @@ mod tests {
     fn pencil_id() -> FfBrushId {
         let mut id = FfBrushId {
             id: [0; 96],
-            id_len: PENCIL_ID.len() as u32,
+            id_len: u32::try_from(PENCIL_ID.len()).expect("id fits u32"),
             version: FfVersion {
                 major: 0,
                 minor: 1,
@@ -1025,6 +1194,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one named test covers load-preserve and every rejected schema/CBOR case"
+    )]
     fn brush_params_load_preserves_extra_and_rejects_bad_schema() {
         let id = pencil_id();
         let defaults = fastform_compose::brush_default_common(PluginIdRef(PENCIL_ID))
@@ -1083,7 +1256,7 @@ mod tests {
         );
         let (common, out) = finish(builder);
         assert_eq!(common, expected_common);
-        assert!(out.is_empty());
+        assert_eq!(out, Vec::<u8>::new());
         // SAFETY: the builder is freed once.
         unsafe { ff_brush_params_free(builder) };
 
