@@ -973,6 +973,15 @@ red_status = "not-applicable"
 reason = "tooling: M3 milestone package gates"
 
 [[test]]
+path = "xtask/tests/milestone_m4.rs"
+sha256 = "c27819fb3b2a0b70da1992680bbea6d57ac8157956e08701e672bfeda4fe32a7"
+kind = "integration"
+invariant = "milestone_m4"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 milestone package gates"
+
+[[test]]
 path = "xtask/tests/slot_contracts.rs"
 sha256 = "8e9f46396fb0c087846f98d64d80ca0bb559465dfd2febcf3eb386a3d4efb16b"
 kind = "integration"
