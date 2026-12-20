@@ -28,6 +28,8 @@
 #define FF_PROTOCOL 13
 /* `ErrorCode::NotFound`. */
 #define FF_NOT_FOUND 8
+/* `ErrorCode::LimitExceeded`. */
+#define FF_LIMIT_EXCEEDED 4
 
 static int fail(const char *what, FfStatus status) {
     fprintf(stderr, "%s: status %d (%s)\n", what, status, ff_status_key(status));
@@ -71,7 +73,7 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    if (ff_api_version() != 2) {
+    if (ff_api_version() != 3) {
         fprintf(stderr, "unexpected api version %u\n", ff_api_version());
         return 1;
     }
@@ -689,6 +691,315 @@ int main(int argc, char **argv) {
         return fail("brush_params_finish(empty extra)", status);
     }
     ff_brush_params_free(empty_builder);
+
+    /*
+     * M5 ABI v3: style read, restyle, brush params load, the pixel tool v2
+     * session, resource-add and the Image/Embedded insert edits.
+     */
+    FfObjId restyle_id = ids[0];
+    FfStrokeStyleView style_view;
+    memset(&style_view, 0, sizeof style_view);
+    size_t style_extra_written = 0;
+    status = ff_doc_stroke_style(fresh, restyle_id, &style_view, NULL, 0,
+                                 &style_extra_written);
+    if (status != 0 || style_view.struct_version != 1 || style_view.size != 4.0f ||
+        style_view.opacity != 1.0f || style_view.color != 0xFF000000u ||
+        style_view.extra_len != 0 || style_view.reserved != 0 ||
+        style_extra_written != 0) {
+        return fail("doc_stroke_style", status);
+    }
+    FfStrokeStyleView missing_style_view;
+    memset(&missing_style_view, 0, sizeof missing_style_view);
+    FfObjId missing_stroke_id = {1u, 999u};
+    status = ff_doc_stroke_style(fresh, missing_stroke_id, &missing_style_view, NULL, 0,
+                                 &style_extra_written);
+    if (status != FF_NOT_FOUND) {
+        return fail("doc_stroke_style(missing)", status);
+    }
+    status = ff_doc_stroke_style(fresh, restyle_id, &style_view, NULL, 4,
+                                 &style_extra_written);
+    if (status != FF_INVALID_ARGUMENT) {
+        return fail("doc_stroke_style(null buffer with cap)", status);
+    }
+
+    FfStrokeStyle restyle_style;
+    memset(&restyle_style, 0, sizeof restyle_style);
+    restyle_style.struct_version = 1u;
+    restyle_style.size = 8.0f;
+    restyle_style.opacity = 0.5f;
+    restyle_style.color = 0xFF336699u;
+    FfEdit *restyle_edit = NULL;
+    status = ff_edit_restyle(fresh, &restyle_id, 1, &restyle_style, &restyle_edit);
+    if (status != 0 || restyle_edit == NULL) {
+        return fail("edit_restyle", status);
+    }
+    status = ff_edit_commit(restyle_edit);
+    if (status != 0) {
+        return fail("edit_restyle(commit)", status);
+    }
+    status = ff_doc_stroke_style(fresh, restyle_id, &style_view, NULL, 0,
+                                 &style_extra_written);
+    if (status != 0 || style_view.size != 8.0f || style_view.opacity != 0.5f ||
+        style_view.color != 0xFF336699u || style_view.reserved != 0) {
+        return fail("doc_stroke_style(restyled)", status);
+    }
+    FfStrokeStyle bad_style = restyle_style;
+    bad_style.struct_version = 2u;
+    FfEdit *bad_restyle_edit = NULL;
+    status = ff_edit_restyle(fresh, &restyle_id, 1, &bad_style, &bad_restyle_edit);
+    if (status != FF_INVALID_ARGUMENT || bad_restyle_edit != NULL) {
+        return fail("edit_restyle(bad version)", status);
+    }
+
+    FfBrushParamsBuilder *loaded_builder = NULL;
+    status = ff_brush_params_load(&pencil, NULL, 0, &loaded_builder);
+    if (status != 0 || loaded_builder == NULL) {
+        return fail("brush_params_load", status);
+    }
+    size_t loaded_written = 1;
+    status = ff_brush_params_finish(loaded_builder, &brush_common, NULL, 0, &loaded_written);
+    if (status != 0 || loaded_written != 0) {
+        ff_brush_params_free(loaded_builder);
+        return fail("brush_params_load(empty finish)", status);
+    }
+    ff_brush_params_free(loaded_builder);
+    const uint8_t bad_extra[1] = {0x00u};
+    FfBrushParamsBuilder *bad_loaded_builder = NULL;
+    status = ff_brush_params_load(&pencil, bad_extra, sizeof bad_extra, &bad_loaded_builder);
+    if (status != FF_INVALID_ARGUMENT || bad_loaded_builder != NULL) {
+        return fail("brush_params_load(bad extra)", status);
+    }
+
+    /*
+     * Pixel tool v2: a valid mask session blocks resource-add, previews hits,
+     * keeps the handle on an end size query, and cancel consumes it. Invalid
+     * v2 params and a version mismatch are rejected.
+     */
+    FfToolParamsV2 pixel_params;
+    memset(&pixel_params, 0, sizeof pixel_params);
+    pixel_params.struct_version = 1u;
+    pixel_params.eraser_mode = 2u; /* mask */
+    pixel_params.eraser_strength = 1.0f;
+    pixel_params.eraser_radius = 8.0f;
+    FfTool *pixel_tool = NULL;
+    status = ff_tool_begin_v2(fresh, FF_TOOL_ERASER, &pixel_params, &pixel_tool);
+    if (status != 0 || pixel_tool == NULL) {
+        return fail("tool_begin_v2", status);
+    }
+    FfResourceAdd *blocked_writer = NULL;
+    status = ff_resource_add_begin(fresh, (const uint8_t *)"image/png", 9, 4,
+                                   &blocked_writer);
+    if (status != FF_PROTOCOL || blocked_writer != NULL) {
+        ff_tool_cancel(pixel_tool);
+        return fail("resource_add_begin(during tool)", status);
+    }
+    FfToolPreview pixel_preview;
+    memset(&pixel_preview, 0, sizeof pixel_preview);
+    status = ff_tool_update(pixel_tool, erase_samples, 1, &pixel_preview);
+    if (status != 0 || pixel_preview.valid != 1 || pixel_preview.hit_count == 0) {
+        ff_tool_cancel(pixel_tool);
+        return fail("tool_update(pixel v2)", status);
+    }
+    size_t pixel_needed = 0;
+    status = ff_tool_end(pixel_tool, NULL, 0, &pixel_needed, NULL);
+    if (status != FF_BUFFER_FULL || pixel_needed == 0) {
+        ff_tool_cancel(pixel_tool);
+        return fail("tool_end(pixel v2 size query)", status);
+    }
+    ff_tool_cancel(pixel_tool);
+    FfToolParamsV2 bad_v2 = pixel_params;
+    bad_v2.struct_version = 2u;
+    FfTool *bad_pixel_tool = NULL;
+    status = ff_tool_begin_v2(fresh, FF_TOOL_ERASER, &bad_v2, &bad_pixel_tool);
+    if (status != FF_INVALID_ARGUMENT || bad_pixel_tool != NULL) {
+        return fail("tool_begin_v2(bad version)", status);
+    }
+
+    /*
+     * Resource-add: argument checks, the writer state machine, a successful
+     * upload with metadata/read-back, and idempotent duplicate upload.
+     */
+    FfResourceAdd *bad_writer = NULL;
+    status = ff_resource_add_begin(fresh, (const uint8_t *)"bad", 3, 4, &bad_writer);
+    if (status != FF_INVALID_ARGUMENT || bad_writer != NULL) {
+        return fail("resource_add_begin(bad media)", status);
+    }
+    status = ff_resource_add_begin(fresh, (const uint8_t *)"image/png", 9, 0, &bad_writer);
+    if (status != FF_INVALID_ARGUMENT || bad_writer != NULL) {
+        return fail("resource_add_begin(zero size)", status);
+    }
+    status = ff_resource_add_begin(fresh, (const uint8_t *)"image/png", 9,
+                                   (uint64_t)1u << 40, &bad_writer);
+    if (status != FF_LIMIT_EXCEEDED || bad_writer != NULL) {
+        return fail("resource_add_begin(oversize)", status);
+    }
+    FfResourceAdd *overflow = NULL;
+    status = ff_resource_add_begin(fresh, (const uint8_t *)"image/png", 9, 2, &overflow);
+    if (status != 0 || overflow == NULL) {
+        return fail("resource_add_begin(overflow fixture)", status);
+    }
+    const uint8_t image_bytes[4] = {0x89u, 0x50u, 0x4Eu, 0x47u};
+    status = ff_resource_add_write(overflow, image_bytes, sizeof image_bytes);
+    if (status != FF_LIMIT_EXCEEDED) {
+        ff_resource_add_abort(overflow);
+        return fail("resource_add_write(overflow)", status);
+    }
+    status = ff_resource_add_write(overflow, image_bytes, 0);
+    if (status != FF_PROTOCOL) {
+        ff_resource_add_abort(overflow);
+        return fail("resource_add_write(failed writer)", status);
+    }
+    uint8_t overflow_id[32];
+    memset(overflow_id, 0xEE, sizeof overflow_id);
+    status = ff_resource_add_finish(overflow, overflow_id);
+    if (status != FF_PROTOCOL || overflow_id[0] != 0xEEu) {
+        return fail("resource_add_finish(failed writer)", status);
+    }
+
+    FfResourceAdd *writer = NULL;
+    status = ff_resource_add_begin(fresh, (const uint8_t *)"image/png", 9,
+                                   sizeof image_bytes, &writer);
+    if (status != 0 || writer == NULL) {
+        return fail("resource_add_begin", status);
+    }
+    status = ff_resource_add_write(writer, image_bytes, 2);
+    if (status != 0) {
+        ff_resource_add_abort(writer);
+        return fail("resource_add_write(first)", status);
+    }
+    status = ff_resource_add_finish(writer, NULL);
+    if (status != FF_INVALID_ARGUMENT) {
+        ff_resource_add_abort(writer);
+        return fail("resource_add_finish(null id)", status);
+    }
+    status = ff_resource_add_write(writer, image_bytes + 2, 2);
+    if (status != 0) {
+        ff_resource_add_abort(writer);
+        return fail("resource_add_write(second)", status);
+    }
+    uint8_t resource_id[32];
+    memset(resource_id, 0, sizeof resource_id);
+    status = ff_resource_add_finish(writer, resource_id);
+    if (status != 0) {
+        return fail("resource_add_finish", status);
+    }
+    FfResourceMeta added_meta;
+    memset(&added_meta, 0, sizeof added_meta);
+    status = ff_resource_meta(fresh, resource_id, &added_meta);
+    if (status != 0 || added_meta.size != sizeof image_bytes ||
+        added_meta.media_type_len != 9 ||
+        memcmp(added_meta.media_type, "image/png", 9) != 0) {
+        return fail("resource_meta(added)", status);
+    }
+    uint8_t read_back[4];
+    size_t read_back_written = 0;
+    status = ff_resource_read(fresh, resource_id, 0, read_back, sizeof read_back,
+                              &read_back_written);
+    if (status != 0 || read_back_written != sizeof image_bytes ||
+        memcmp(read_back, image_bytes, sizeof image_bytes) != 0) {
+        return fail("resource_read(added)", status);
+    }
+    FfResourceAdd *duplicate = NULL;
+    status = ff_resource_add_begin(fresh, (const uint8_t *)"image/png", 9,
+                                   sizeof image_bytes, &duplicate);
+    if (status != 0 || duplicate == NULL) {
+        return fail("resource_add_begin(duplicate)", status);
+    }
+    status = ff_resource_add_write(duplicate, image_bytes, sizeof image_bytes);
+    if (status != 0) {
+        ff_resource_add_abort(duplicate);
+        return fail("resource_add_write(duplicate)", status);
+    }
+    uint8_t duplicate_id[32];
+    memset(duplicate_id, 0, sizeof duplicate_id);
+    status = ff_resource_add_finish(duplicate, duplicate_id);
+    if (status != 0 || memcmp(duplicate_id, resource_id, sizeof resource_id) != 0) {
+        return fail("resource_add_finish(duplicate)", status);
+    }
+
+    /*
+     * Insert Image: constructs one Add edit, rejects a missing resource, and
+     * commits once; the object count grows by one.
+     */
+    uint32_t natural_wh[2] = {1u, 1u};
+    float frame_xywh[4] = {0.0f, 0.0f, 10.0f, 10.0f};
+    FfObjId image_id = {0u, 0u};
+    FfEdit *insert_edit = NULL;
+    status = ff_edit_insert_image(fresh, resource_id, natural_wh, frame_xywh, 0u,
+                                  &image_id, &insert_edit);
+    if (status != 0 || insert_edit == NULL || image_id.counter == 0u) {
+        if (insert_edit != NULL) {
+            ff_edit_cancel(insert_edit);
+        }
+        return fail("edit_insert_image", status);
+    }
+    status = ff_edit_commit(insert_edit);
+    if (status != 0 || ff_doc_object_count(fresh) != 2) {
+        return fail("edit_insert_image(commit)", status);
+    }
+    const uint8_t missing_resource_id[32] = {0};
+    FfEdit *missing_insert = NULL;
+    status = ff_edit_insert_image(fresh, missing_resource_id, natural_wh, frame_xywh, 0u,
+                                  NULL, &missing_insert);
+    if (status != FF_NOT_FOUND || missing_insert != NULL) {
+        return fail("edit_insert_image(missing resource)", status);
+    }
+    const uint32_t bad_natural[2] = {0u, 1u};
+    status = ff_edit_insert_image(fresh, resource_id, bad_natural, frame_xywh, 0u,
+                                  NULL, &missing_insert);
+    if (status != FF_INVALID_ARGUMENT || missing_insert != NULL) {
+        return fail("edit_insert_image(bad natural)", status);
+    }
+
+    /*
+     * Insert Embedded: no poster is allowed, flags/reserved are validated,
+     * a missing poster is NotFound, and commit grows the object count.
+     */
+    FfEmbeddedInsert embedded;
+    memset(&embedded, 0, sizeof embedded);
+    embedded.struct_version = 1u;
+    memcpy(embedded.media_type, "image/png", 9);
+    embedded.media_type_len = 9;
+    memcpy(embedded.resource_id, resource_id, sizeof resource_id);
+    embedded.has_resource = 1u;
+    embedded.natural_wh[0] = 1u;
+    embedded.natural_wh[1] = 1u;
+    embedded.frame_xywh[0] = 20.0f;
+    embedded.frame_xywh[1] = 20.0f;
+    embedded.frame_xywh[2] = 10.0f;
+    embedded.frame_xywh[3] = 10.0f;
+    FfObjId embedded_id = {0u, 0u};
+    FfEdit *embedded_edit = NULL;
+    status = ff_edit_insert_embedded(fresh, &embedded, &embedded_id, &embedded_edit);
+    if (status != 0 || embedded_edit == NULL || embedded_id.counter == 0u) {
+        if (embedded_edit != NULL) {
+            ff_edit_cancel(embedded_edit);
+        }
+        return fail("edit_insert_embedded", status);
+    }
+    status = ff_edit_commit(embedded_edit);
+    if (status != 0 || ff_doc_object_count(fresh) != 3) {
+        return fail("edit_insert_embedded(commit)", status);
+    }
+    FfEmbeddedInsert bad_embedded = embedded;
+    bad_embedded.has_resource = 0u;
+    FfEdit *bad_embedded_edit = NULL;
+    status = ff_edit_insert_embedded(fresh, &bad_embedded, NULL, &bad_embedded_edit);
+    if (status != FF_INVALID_ARGUMENT || bad_embedded_edit != NULL) {
+        return fail("edit_insert_embedded(has_resource)", status);
+    }
+    FfEmbeddedInsert missing_poster = embedded;
+    missing_poster.has_poster = 1u;
+    status = ff_edit_insert_embedded(fresh, &missing_poster, NULL, &bad_embedded_edit);
+    if (status != FF_NOT_FOUND || bad_embedded_edit != NULL) {
+        return fail("edit_insert_embedded(missing poster)", status);
+    }
+    FfEmbeddedInsert bad_reserved = embedded;
+    bad_reserved.reserved = 1u;
+    status = ff_edit_insert_embedded(fresh, &bad_reserved, NULL, &bad_embedded_edit);
+    if (status != FF_INVALID_ARGUMENT || bad_embedded_edit != NULL) {
+        return fail("edit_insert_embedded(reserved)", status);
+    }
 
     /*
      * Read-only boot report: the directory holding the fixture is an empty

@@ -227,7 +227,7 @@ reason = "tooling: M3 two-process store lock driver"
 
 [[test]]
 path = "crates/fastform-conformance/tests/m4_abi.rs"
-sha256 = "e18bd1cb13e922c42033cf868100ccacfcb4d21c8d3cf4832893efd95265a865"
+sha256 = "3403e3bf4a8257d0bca1d6add81b8ba42d9ce66405ad112d89439edef197ac10"
 kind = "integration"
 invariant = "m4_abi"
 red_commit = ""
@@ -488,7 +488,7 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_abi_v2.rs"
-sha256 = "546bcf6fd16f98515bbb652cad81343e0d625a8f1a80da60d5c0cdc20f10bce1"
+sha256 = "858427756412a0fbfe4cf04bf69157f89c841ab2b55ff26ef6b9b45834cedc58"
 kind = "integration"
 invariant = "ffi_abi_v2"
 red_commit = ""
@@ -515,7 +515,7 @@ reason = "greenfield: M4 brush ABI (Task 5)"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_conformance.rs"
-sha256 = "7b228ed9ccaa21011077e9ff706d7653135f5a6504ffdff1b08110f36e1e0ce2"
+sha256 = "60332543f3e66f20db9933bbb60a3616c471d55f501b46d843ea74932886e8a3"
 kind = "integration"
 invariant = "ffi_conformance"
 red_commit = ""

@@ -1,7 +1,8 @@
-//! Task 8 SysV/C ABI cross-check (`plan/59` Task 8, `design/49` §1, §8):
-//! every function declared by the generated C header must be exported by the
-//! Rust `fastform-ffi` sources, every FFI type must round-trip the same way,
-//! and the M4 symbols must be additive over the M2 baseline.
+//! Task 8 SysV/C ABI cross-check (`plan/59` Task 8, `design/49` §1, §8) and
+//! the M5 ABI v3 additions (`design/50` §3.1, §10.5): every function declared
+//! by the generated C header must be exported by the Rust `fastform-ffi`
+//! sources, every FFI type must round-trip the same way, and the M4/M5 symbols
+//! must be additive over the M2 baseline.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -81,6 +82,20 @@ const NEW_FUNCTIONS: [&str; 47] = [
     "ff_tool_end",
     "ff_tool_cancel",
     "ff_tool_geometry",
+];
+
+/// The additive M5 symbols (`design/50 §3.1`, §6.3, §8.2, §8.3).
+const M5_FUNCTIONS: [&str; 10] = [
+    "ff_tool_begin_v2",
+    "ff_edit_restyle",
+    "ff_doc_stroke_style",
+    "ff_brush_params_load",
+    "ff_resource_add_begin",
+    "ff_resource_add_write",
+    "ff_resource_add_finish",
+    "ff_resource_add_abort",
+    "ff_edit_insert_image",
+    "ff_edit_insert_embedded",
 ];
 
 fn repository_root() -> PathBuf {
@@ -275,7 +290,11 @@ fn header_functions_match_exported_ffi_symbols() {
         declared, exported,
         "every ff_* prototype must have exactly one exported Rust symbol and vice versa"
     );
-    assert_eq!(declared.len(), OLD_FUNCTIONS.len() + NEW_FUNCTIONS.len());
+    assert_eq!(
+        declared.len(),
+        OLD_FUNCTIONS.len() + NEW_FUNCTIONS.len() + M5_FUNCTIONS.len(),
+        "the M5 ABI has 23 M2 + 47 M4 + 10 M5 = 80 exported functions"
+    );
 }
 
 #[test]
@@ -285,19 +304,24 @@ fn m4_symbol_additions_preserve_old_symbols() {
         .expect("contracts/ffi/fastform.h reads");
     let declared = header_functions(&header);
     let exported = exported_functions(&root);
-    for symbol in OLD_FUNCTIONS.into_iter().chain(NEW_FUNCTIONS) {
+    for symbol in OLD_FUNCTIONS
+        .into_iter()
+        .chain(NEW_FUNCTIONS)
+        .chain(M5_FUNCTIONS)
+    {
         assert!(
             declared.contains(symbol),
-            "header is missing the M2/M4 symbol `{symbol}`"
+            "header is missing the M2/M4/M5 symbol `{symbol}`"
         );
         assert!(
             exported.contains(symbol),
-            "fastform-ffi does not export the M2/M4 symbol `{symbol}`"
+            "fastform-ffi does not export the M2/M4/M5 symbol `{symbol}`"
         );
     }
     let expected: BTreeSet<String> = OLD_FUNCTIONS
         .into_iter()
         .chain(NEW_FUNCTIONS)
+        .chain(M5_FUNCTIONS)
         .map(str::to_owned)
         .collect();
     assert_eq!(declared, expected, "unexpected header symbol set");
@@ -340,6 +364,11 @@ fn header_types_match_ffi_pod_definitions() {
         "FfResourceRef",
         "FfSceneView",
         "FfResourceMeta",
+        "FfToolParamsV2",
+        "FfStrokeStyle",
+        "FfStrokeStyleView",
+        "FfResourceAdd",
+        "FfEmbeddedInsert",
     ] {
         assert!(declared_ffi.contains(required), "missing type {required}");
     }

@@ -175,6 +175,29 @@ const NEW_FUNCTIONS: [&str; 47] = [
     "ff_tool_geometry",
 ];
 
+/// The additive M5 symbols (`design/50 §3.1`, §6.3, §8.2, §8.3).
+const M5_FUNCTIONS: [&str; 10] = [
+    "ff_tool_begin_v2",
+    "ff_edit_restyle",
+    "ff_doc_stroke_style",
+    "ff_brush_params_load",
+    "ff_resource_add_begin",
+    "ff_resource_add_write",
+    "ff_resource_add_finish",
+    "ff_resource_add_abort",
+    "ff_edit_insert_image",
+    "ff_edit_insert_embedded",
+];
+
+/// The additive M5 `Ff*` types (`design/50 §3.1`).
+const M5_TYPES: [&str; 5] = [
+    "FfToolParamsV2",
+    "FfStrokeStyle",
+    "FfStrokeStyleView",
+    "FfResourceAdd",
+    "FfEmbeddedInsert",
+];
+
 const OLD_TYPES: [&str; 11] = [
     "FfDoc",
     "FfStroke",
@@ -223,8 +246,9 @@ const OLD_STATIC_ASSERTS: [&str; 5] = [
     "_Static_assert(sizeof(FfDrawBatch) == 16, \"FfDrawBatch must be 16 bytes\");",
 ];
 
-/// Static size assertions explicitly required by `design/49 §8`.
-const DESIGN_STATIC_ASSERTS: [(&str, usize); 20] = [
+/// Static size assertions explicitly required by `design/49 §8` and
+/// `design/50 §3.1`.
+const DESIGN_STATIC_ASSERTS: [(&str, usize); 24] = [
     ("FfSample", 32),
     ("FfVertex", 24),
     ("FfObjId", 16),
@@ -245,6 +269,18 @@ const DESIGN_STATIC_ASSERTS: [(&str, usize); 20] = [
     ("FfResourceRef", 108),
     ("FfSceneView", 112),
     ("FfResourceMeta", 120),
+    ("FfToolParamsV2", 32),
+    ("FfStrokeStyle", 40),
+    ("FfStrokeStyleView", 24),
+    ("FfEmbeddedInsert", 172),
+];
+
+/// M5 POD sizes and alignments (`design/50 §3.1`, §6.3, §8.3).
+const M5_LAYOUTS: [(&str, usize, usize); 4] = [
+    ("FfToolParamsV2", 32, 4),
+    ("FfStrokeStyle", 40, 8),
+    ("FfStrokeStyleView", 24, 4),
+    ("FfEmbeddedInsert", 172, 4),
 ];
 
 /// The frozen status codes 0–14 and their i18n keys (`design/45 §11.2`).
@@ -629,16 +665,26 @@ fn header_additions_are_additive() {
         .iter()
         .map(|p| prototype_name(p))
         .chain(NEW_FUNCTIONS)
+        .chain(M5_FUNCTIONS)
         .collect();
     assert_eq!(
         names, expected,
-        "the M4 header must be exactly the M2 symbols plus additive M4 functions"
+        "the M5 header must be exactly the M2 symbols plus additive M4 and M5 functions"
     );
-    assert_eq!(current.len(), OLD_PROTOTYPES.len() + NEW_FUNCTIONS.len());
+    assert_eq!(
+        current.len(),
+        OLD_PROTOTYPES.len() + NEW_FUNCTIONS.len() + M5_FUNCTIONS.len()
+    );
     for added in NEW_FUNCTIONS {
         assert!(
             names.contains(added),
             "new M4 symbol missing from the header: {added}"
+        );
+    }
+    for added in M5_FUNCTIONS {
+        assert!(
+            names.contains(added),
+            "new M5 symbol missing from the header: {added}"
         );
     }
 
@@ -648,6 +694,9 @@ fn header_additions_are_additive() {
     }
     for new in NEW_TYPES {
         assert!(types.contains(new), "new header type missing: {new}");
+    }
+    for new in M5_TYPES {
+        assert!(types.contains(new), "new M5 type missing: {new}");
     }
     for assertion in OLD_STATIC_ASSERTS {
         assert!(
@@ -706,6 +755,14 @@ fn every_new_pod_matches_design_49_size() {
     check_pod!("FfSceneView", ffi::FfSceneView, 112, 8);
     check_pod!("FfResourceMeta", ffi::FfResourceMeta, 120, 8);
     check_pod!("FfStatus", FfStatus, 4, 4);
+    // M5 shapes (`design/50 §3.1`, §6.3, §8.3) are verified through the
+    // generated header: the C compiler checks the cbindgen types against the
+    // pinned sizes and alignments.
+    for (name, size, align) in M5_LAYOUTS {
+        c_source.push_str(&format!(
+            "_Static_assert(sizeof({name}) == {size} && _Alignof({name}) == {align}, \"{name} layout\");\n"
+        ));
+    }
     c_source.push_str("int main(void) { return 0; }\n");
 
     for (name, size) in DESIGN_STATIC_ASSERTS {
@@ -735,13 +792,13 @@ fn every_new_pod_matches_design_49_size() {
 }
 
 #[test]
-fn api_version_is_two_and_plugin_api_level_is_one() {
-    assert_eq!(ffi::FF_API_VERSION, 2);
-    assert_eq!(ffi::ff_api_version(), 2);
+fn api_version_is_three_and_plugin_api_level_is_one() {
+    assert_eq!(ffi::FF_API_VERSION, 3);
+    assert_eq!(ffi::ff_api_version(), 3);
     assert!(HEADER.contains("uint32_t ff_api_version(void);"));
     assert!(
-        C_SMOKE.contains("ff_api_version() != 2"),
-        "c_smoke must assert the C ABI version is 2"
+        C_SMOKE.contains("ff_api_version() != 3"),
+        "c_smoke must assert the C ABI version is 3"
     );
 
     let brush = first_brush();
@@ -751,7 +808,7 @@ fn api_version_is_two_and_plugin_api_level_is_one() {
     assert_eq!(status, OK);
     assert_eq!(
         info.api_level, 1,
-        "the plugin API level stays 1 while the C ABI version is 2"
+        "the plugin API level stays 1 while the C ABI version is 3"
     );
     assert!(
         C_SMOKE.contains("brush_info.api_level != 1"),
@@ -2871,6 +2928,16 @@ fn c_smoke_covers_edit_tool_brush_scene_boot_resource() {
         "FF_BUFFER_FULL",
         "FF_NOT_FOUND",
         "ff_doc_apply(fresh, changeset",
+        "ff_tool_begin_v2",
+        "ff_edit_restyle",
+        "ff_doc_stroke_style",
+        "ff_brush_params_load",
+        "ff_resource_add_begin",
+        "ff_resource_add_write",
+        "ff_resource_add_finish",
+        "ff_resource_add_abort",
+        "ff_edit_insert_image",
+        "ff_edit_insert_embedded",
     ] {
         assert!(
             C_SMOKE.contains(required),
