@@ -1,0 +1,1165 @@
+# Swift test list for the iOS targets (plan/59 Tasks 9-10).
+#
+# `xtask ios test-guard` pins each listed test body's `sha256` and rejects a
+# removed test, a missing assertion, or a body that differs from the manifest.
+# Refresh the hashes with `xtask ios test-guard --record`.
+
+version = 1
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/UiNodeTests.swift"
+name = "testUiNodeHasSingleIdentity"
+sha256 = "72af620c8a4f96aaadab07fa4bb13a2564164159351df840edceae7c49f15af3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/UiNodeTests.swift"
+name = "testLeafFieldsAreClosedPerKind"
+sha256 = "eb7730dae2b335bc21c09442f2558fcb7bf1bcde3dac209e34a301096fba769b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/UiNodeTests.swift"
+name = "testCommandAndPredicateRegistriesRejectUnknown"
+sha256 = "3bccc49714855e94856a4255210424d3eb8f72dd968d1fa1bbb6c0780f32643c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/UiNodeTests.swift"
+name = "testLayoutAndThemeAreNotPredicates"
+sha256 = "ecca815b375f9648d680eed665568904c692685d12327c82d703d2a945c74774"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testEveryUiFixtureDecodesAgainstSchema"
+sha256 = "5cd5274a70ae9016c60035cfc83d4157e891a5c376503aa11e7690f192b51ac6"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testDescriptorMatrixHasAllStates"
+sha256 = "1597f7f65650657d434ad9fd7ddd4d1f136707cf00ac4899bf00ad345068b7a7"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testDarkModeProducesIdenticalDescriptorJson"
+sha256 = "4b933567ca2bfab5fb087576e58729c1613d92c366b0952962334b3e82ccf0e1"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testSlotSpoofingFixtureIsRejected"
+sha256 = "9f6f073de328f205fb04d48b28197acd0ee962df016ee888765291405b474421"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testDuplicateA11yIdFixtureIsRejected"
+sha256 = "31ad728b7d0192c5e8e4705246c80321ae41f226393395defaf1e929a8459a2c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testHostValueRefFromPanelFixtureIsRejected"
+sha256 = "c1155a29e01bc14aee7c9b8aee3c82f9dea87a6aa7a53918096b280d979507e3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DescriptorFixturesTests.swift"
+name = "testUnknownLeafKindRendersPlaceholderFixture"
+sha256 = "564fadc944e44553dbeee598279c600d2254a81062e38bb404c1b794ca3c2330"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testInvokeEmitsSpanForEveryOutcome"
+sha256 = "e0225691e4fd40f15941b595b80f3e8619be5aa1866a258ef1429c9f73003bbd"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testInvalidInputRejectedBeforeHandler"
+sha256 = "e14c60bc18ab91fe5ef55285b76e41094d976e3354670c7510482ba90500a4d4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testInvalidOutputRejectedAndNoEffectsApplied"
+sha256 = "2a89d3cc29a830119a6e2c0b6016bbf12029a85ce7afc2ed8b9fad5c81d371d5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testInvalidEffectRejectedAndRemainingEffectsStopped"
+sha256 = "9b73224f75df11692fe3fdd33889d4b41dbdc5b675ab0de162ec350421ac20c5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testDeadlineExceededReturnsErrorAndAppliesNoEffects"
+sha256 = "6e84cb24fe43c0d742289af3336b8ca33c3d52118b7716c2bcaf1027f25b2935"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testUnresponsiveWatchdogReturnsErrorAndAppliesNoEffects"
+sha256 = "8aaec40c78a1b79a6dbdbd76dd1838bf76a91d6badbfd8dea627b6e6014e77ce"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testTrapMapsToSlotErrorAndAppliesNoEffects"
+sha256 = "bf8a9ddd5fc6489bc1abbcdc44123b84d25a1d8879591b5e14c3af1599d5304a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testDeniedCapabilityTokenOnEveryInvoke"
+sha256 = "87028d2bebcf0ced649763d3fb2767ae213ed3a5811d7fc0c40113bc6b4ab8fc"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testHandlerCannotMutateDocumentDirectly"
+sha256 = "272e8e8ceee9f384b24a251f1d07b2b91d894a1ae47a670e616f2368b13517c4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotRuntimeTests.swift"
+name = "testRenderSlotInvokedOnStateChangeNotPerFrame"
+sha256 = "aba7591c160e36254b88e7f6b5bc9b4a2efd9b153e86d070908adcdecac89273"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetryCoversEveryOutcome"
+sha256 = "7c90a4374f3e2c61b9f2d4c6bd6f27214e37f1aba97d3289ace9490291d409bc"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetryIsHostAuthoritativeAndCannotBeSpoofed"
+sha256 = "deb3c0db5757b6609d9ee0a507b39d206cd09d7e8bdf1661dbfeebf464351750"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetryContainsNoPayloadPiiOrStrings"
+sha256 = "ff429028fb1c4805bf154e36b01bd182a3393bd2916bdb34b674a35be16756c0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetrySamplingAllErrorsAndOnePercentOk"
+sha256 = "80b33a768d048aba593b33b70b248990d3f57234dd20df3358b09e36acac68af"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testTelemetryRingDropsOldestAtCapacity"
+sha256 = "8e69ba33d801595de243a39433908faf412e986015c4c54dd963a07f2c069be9"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotTelemetryTests.swift"
+name = "testWrapperP99Under0_3msAndToolUnder0_2ms"
+sha256 = "d3ae4989db3eb83a6b70c095c6b4805ad9d1d360389be553f3d00bb339feabbf"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotContractTests.swift"
+name = "testSlotContractFixturesValidate"
+sha256 = "2c556ef09a452970d2ffa36d2bf606d4d2af69f7a7052731f81844883c7ab537"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SlotContractTests.swift"
+name = "testSeedHandlerSpoofRejected"
+sha256 = "240f52f6b909efde8be79cca06ad4438a6c2896eb74ce5343bb98307000fdf1d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testCommandRouteRegistryAssignsExactlyOneRoute"
+sha256 = "1e60bf149267d6c3e7c9cace09b6524e8a448408a08203b35e47508eae47a930"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testHostCommandsBypassSlotRuntimeAndAreNotEffects"
+sha256 = "f5c0690a50d6a0fa1fd7fc4c6f7bdf335617070b1c9f3b5bb22e9ecfc8ddb1f2"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testUnknownCommandRouteIsRejected"
+sha256 = "d5b18094e1839d0b81c4de76ef7d8e1711e52b978f28bd212077ba8a55552e17"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testRequiredCapDeniesHostUiToPlugin"
+sha256 = "28841a901e2739b3b671eb5096b4ce221be5aab5b68eb24f0fbcc9c4fb9a1522"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CommandRouteTests.swift"
+name = "testPanelWithOnlyUiPanelCannotApplyEditOrOpenDialog"
+sha256 = "0857736584c632f655eb1d81cd6202db8e83a79f068b18a9cf343687c8185404"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EffectAtomicityTests.swift"
+name = "testTwoApplyEditIsInvalidEffectBeforeMutation"
+sha256 = "df3f26f4969d24068af89c94d1beee477a62ddbf8cb282f36be714b5972c4aa3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EffectAtomicityTests.swift"
+name = "testEffectApplierCommitsDocumentLastAndRollsBackUi"
+sha256 = "a9b66203100740983dfd4b603c60924fa303b99acc12d9212d79328b40ebe5a6"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EffectAtomicityTests.swift"
+name = "testAtomicEffectsLeaveDocumentUnchangedOnFailure"
+sha256 = "995e36954f6a8b1516f97bcd880cf43ab2835e3ac65e5c3ee555273e5ab7c4c8"
+
+[[test]]
+target = "FastFormDemoUITests"
+file = "apps/ios/UITests/FastFormDemoUITests.swift"
+name = "testUITestTargetIsConfigured"
+sha256 = "2e9d65090dba2121e979ef012c9079223708853635280c3c9de0258b87bbd406"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testRegisterReturnsContributionsWithoutGlobalMutation"
+sha256 = "df717c10133f7f992d009093fb4ea0a4651306e648bf97c8652bbfb614bbbd53"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testNoGlobalDecorateApiExists"
+sha256 = "a4ba518544aaf47fcaed2a580d6f6fe71c7323c54cf2f61215ff22347b9f4d5b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testDependencyCycleRejectedAsSkippedNotGlobalFailure"
+sha256 = "b52724ba93f3ff025a7625b9aea3d76fe183f9dbfa662fe625dd98d59527b9f4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testDependencyVersionMismatchRejectedAsSkipped"
+sha256 = "9e5a73cdf87389bc3b87babe7115e0203826d955ce3c507795afdf66ffa4be31"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testHostApiMismatchRejected"
+sha256 = "4253ceabcc309baf1c2158e78c14c0c5e1e8790b5b50cf35bebbbe8a5815aaaa"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginContextTests.swift"
+name = "testPluginHasNoDirectMutationPath"
+sha256 = "79fe6d9f549af8e133c5c6b5e5648d4fc17db5a336b5872f6eccb62ca6ae2f4f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginIsolationTests.swift"
+name = "testSiblingPluginCannotRegisterInAnotherNamespace"
+sha256 = "f9733646786888d76110d9dce6e69d3c0b954dfc9b881b1275c1d94d5f20a168"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginIsolationTests.swift"
+name = "testSiblingPluginDoesNotSeeAnotherPluginsContributions"
+sha256 = "a524573dd198d7b42a71e7c527576d1fee652f77a854a31631c23be768f7f420"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginIsolationTests.swift"
+name = "testObjectViewOnlyForOwnTypeId"
+sha256 = "c468e8d420af3f485c6f60fbf74eecac2d1581f8e921ac5511a3a62c0f528ed0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT0RustToolIsWrappedByToolSlotHandler"
+sha256 = "d9a57bfd7e37058002596d4414aaf8239aa0f1ad89c4cc13b8a1896cff9a848d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT0RequestChangeSetGoesThroughHost"
+sha256 = "a351b04aed9c43721293049528abc79df9264faf8a809a993be195e4ce1d31ea"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT1RequestChangeSetAndEscapeHatchAreDenied"
+sha256 = "da012469505a6063afbe41ac97d47b7c84e305a67a73176585b82006197fec47"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT2DoesNotImplementPluginOrGetSlotHandlers"
+sha256 = "888e5226791326d77ac18dfec8ee7aabfc34187127a5adb0144a57abd017d041"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PluginTierTests.swift"
+name = "testT3IsT1LikeWithoutSystemChrome"
+sha256 = "234643521bc7f38b151f17d13af06f7548d0b52c7f555aea7d433312ed7ec58d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testObjectTypeDescDrivesFfObjInfoFlags"
+sha256 = "d45d5a651f2c652dc1697bd5e3d43966d5276c54a968b1666713ef6f11c215d9"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testResizeDeniedWhenCanResizeFalse"
+sha256 = "1e2d34b3ac83e9a761967f851e65f6261ed717948eb1321440c3a83ac45eb40f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testObjectViewRestrictedVocabularyRejectsSlotAndChrome"
+sha256 = "0798fb8a72295cfccb68adff0e9302c91d758778aa7e7d8600343d68ef9893ee"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testUnknownPayloadRendersUnavailableAndSaveKeepsOriginalBytes"
+sha256 = "18b70eef0e1ce501d0e0125be995a6e13a1a168555521d990f9fd838d4abbb4f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ObjectTypeDescTests.swift"
+name = "testPluginFailureRendersPlaceholderAndFrameAlive"
+sha256 = "4f65e9c7638bdf66e637b7b5293f2e92cada8fb2f3992b7c9bbf902887a3d6dc"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LifecycleTests.swift"
+name = "testPluginDisposerUnwindsInReverseOrder"
+sha256 = "10d8d5029cbb56983003a065928be66d8e20565707e8a833eedfe1c1b589ef82"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LifecycleTests.swift"
+name = "testRegisterDeactivateLeavesNoCallbacksOrMountedUi"
+sha256 = "10b8852be8ac0bd05e36e1d52324ba28ccf86feb4a81f540a61c32ce741b898b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LifecycleTests.swift"
+name = "testPluginWithoutDisposerIsNotMounted"
+sha256 = "523058b13ab0fb41c0635f9906d23ad19c629288d9c27d2d43ffdf3e75b757a4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testUnsupportedCapabilityIsSkippedWithReason"
+sha256 = "bed233cad4eb641317f918f30566522c2a2fd0bbaf05e7ba948052b322936431"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testSimulatedCapabilitySetWithoutPencilSkipsPencilPlugin"
+sha256 = "70f2ff49904e959ad1ec2fb63ee8ac956c91503bb118074221acd566ff818c46"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testCapabilityManifestHasNoDeviceModelStrings"
+sha256 = "496300fb51aa1db25244a1feeb712bb347d090cf2fd7752aea914c5755395d77"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testNoPerDevicePluginBuildArtifact"
+sha256 = "22808aa3f65ae5278d81ad8fcd3d53f55a398466f8fc8c9d51712eaa40dc62e4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testCapabilityResolverUsesOnlyCapabilities"
+sha256 = "ffcce1908e188fb78af201713335f6c36ff621b72225fdd8a08769cbc66186cb"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CapabilityTests.swift"
+name = "testNativeCodeT1T2IsDenied"
+sha256 = "a7b731cf9d6e735c78c17e98616c60f96f5b79c9c2620cbd8b52b89ed4cff97a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testHostRequirementsSchema2RejectsUnknownOrDuplicateFeature"
+sha256 = "36820eba8a88638e9616fbe9afa4c636081bf057482d93b143a54887620dfffd"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testApiLevelIsExactEqualityNoRange"
+sha256 = "b6ea4f46858dfcf4f0e8e2d772268b3b509e0e042f946fb9d6b38bf5d89a4ef5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testFilesystemIsPermissionNotHostFeature"
+sha256 = "7885baa67c28460f770d04dc2dacdb8d9d9a021e606671a550584e0af82eaf3d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testArchIsArtifactConstraintNotCapability"
+sha256 = "b8d9315a48fc6f7803c319f2d13165bc57b0fe38f1cb137cc31ccb8a1df58cf5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testSurfaceEmbeddedMapsToCapabilityAndPermission"
+sha256 = "2248e517f04d98f9ac04dabadf427307569bd04d7ca0c3881293f5fa26db0c1e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HostRequirementsTests.swift"
+name = "testHostRequirementsBumpUpdatesLockAndConfigHash"
+sha256 = "d97936e1184813e271dd659f580172cb228cdbd931555d98212b85a292096e5a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CameraTests.swift"
+name = "testCameraFitUsesBoundsAndContentInsets"
+sha256 = "bc883010e12cbd416ae6f9082b7b0e5c087ed8eb5511314841c4cce7c1c6eebd"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CameraTests.swift"
+name = "testCameraZoomIsClamped"
+sha256 = "21ffb5c873f6e7941c9e406e78bc07f5e57e1319afe580857b8632588d37e625"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CameraTests.swift"
+name = "testFitOnOpenOnlyWithoutSavedCamera"
+sha256 = "ae87c09941aa79b5c84c27c4a18f8bc3abeb0bc74b36d0bfa661ae77537e6f59"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CameraTests.swift"
+name = "testRotationPreservesCenterAndClampsZoom"
+sha256 = "22dc36a504979d1820dd3ec223f41eb084f62d339b8172014a3edea024596090"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/GestureRouterTests.swift"
+name = "testGestureRouterIsSingleOwner"
+sha256 = "75ea9b85be5566c31ee0f9759536256ae1952ed8e9d84d0686d2fa6628f19285"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/GestureRouterTests.swift"
+name = "testPencilTouchDoesNotStartFingerStroke"
+sha256 = "825c14303ac174e0686e8921ff102b9b2c1bf354bd4476f6ade53868a977c029"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/GestureRouterTests.swift"
+name = "testTwoFingerPanWorksDuringPencil"
+sha256 = "2b604fb0979c74f7dfd6924b6282cbbfa0fb204c47a428fb0649a0c229b3a570"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/GestureRouterTests.swift"
+name = "testPalmTouchesDoNotDraw"
+sha256 = "da851eb59165511598feb65e264f3d37bcb7188e9b8faa1df162cca78be613a0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InputPolicyTests.swift"
+name = "testDrawWithFingerDefaultDependsOnTarget"
+sha256 = "b5f16fa0041fdfd50ebd3049f92d499ba40507868e0f78cd70a392c5124cc914"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InputPolicyTests.swift"
+name = "testFirstPencilTouchLatchesFingerDrawingOff"
+sha256 = "9be37da432d45cd90f9029271732f4e7a0635124d24ff20b37d2c09b16b9fc1d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SceneSyncTests.swift"
+name = "testSceneDirtyUpdatesOnlyChangedItems"
+sha256 = "73a5dd01fcbfcc65d19d7a6a33f8170b356c158754c653cf67b6c1cb9679dee4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SceneSyncTests.swift"
+name = "testCanvasSurfaceBuilderIsCalledOnce"
+sha256 = "b3d2c106ee0082f166ceeacb232fb7fd18abe58ad433483e0713c72152e04b81"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PaletteTests.swift"
+name = "testPaletteHasFourToolsAtMinHitTarget"
+sha256 = "1592aa761a1be57e1d16591cebd2d81847d1abb741a4c120f12a943c0c16966c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PaletteTests.swift"
+name = "testActiveToolUsesAccentAndLabel"
+sha256 = "6e0f70747079adca31a4280650f25c9a24f35a182d5ca65682adda14d6753d68"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ToolOptionsTests.swift"
+name = "testToolOptionsPopoverIs320By220"
+sha256 = "7e0a632637866e8bddf24e24d1dbae9c94ab28446c61022c371695e6e1230208"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InspectorTests.swift"
+name = "testInspectorIs320RegularAndSheetCompact"
+sha256 = "4ff31ba43a46bf8ee156a97015b1592c82f826bc89eb957c41fc42e3e96f31d0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InspectorTests.swift"
+name = "testInspectorStrokeParametersAreReadOnly"
+sha256 = "b815f8e95e8523267aa72a0a108701bd8810575dce4798a9a522832c8721c9c5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testUnknownLeafKindRendersPlaceholder"
+sha256 = "35311eba867030974f728e2acc3644fa9ab3c6504c754142e85cc6fa436b47bf"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testPluginPanelNeverRendersUnderCanvas"
+sha256 = "52193a5ad898c03c13b906214a82c0d5d2e72469da9020905abdd979be4c13d1"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testPluginPanelOutsidePluginSlotIsRejected"
+sha256 = "8510da342022cee0a720d5890ec3ad0f423208389a627ae1d48b9a0b76413a54"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testCommandRegistryRejectsUnknownCommand"
+sha256 = "5de13b20dc9c213af178a68f7333abd53f1f4f4038d9a569f11cd69cb0791f7f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testPredicateRegistryRejectsExpressions"
+sha256 = "84dbe01129d4ce91cc4a7a3e6ef16c32d9ed8420b0dd009373a6f0cd3a801f29"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testDescriptorRendererIsPure"
+sha256 = "a4136b9340ac67adcc063b52fd2ca4662359a02bedc493f4bd787f2dd1cd0eaa"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testRenderedNodeUsesUiNodeId"
+sha256 = "edcba7acdd4b296c60200e772f037529442791369434f447d084aab2f5122623"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testIntrinsicSizesAndMinHitPerKind"
+sha256 = "b3d82c7def249105a4e32feb66c5205b4cd9d749b8963f43e60c8b68ced2c067"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererTests.swift"
+name = "testCanvasPreviewScopeIsSelectionOrViewportOnly"
+sha256 = "6b195aa70f002c60666247ed138935f33e68ad2ca315f70bbaa65b37886003aa"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testTapSelectsTopmostObject"
+sha256 = "9629d24ca3a6bf9c82747cb5cce560164a50392341053a56c704544053b8877a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testMarqueeSelectsIntersectingObjects"
+sha256 = "2511ba90ac32173fe3eba44af8d1c3c86b4227cfc05d7381e197a73fd8c5a79c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testLassoSelectsPolygon"
+sha256 = "c12e9cd1d077e7516b90e454af32fcd00cb77497a0ea1ea6377f52a448e62aac"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testNestedSelectionDedupesParentAndChild"
+sha256 = "bd9501c7b57dccecd72637bfd819822a5d0774ddc92136697994e3c857774e9d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/SelectionTests.swift"
+name = "testSelectionOverlayIsNotHitTestable"
+sha256 = "e4492dc5ebf35cb461d8f1dc82e11107a1c5b44af27310fc79f41f5a42f4812b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HandlesTests.swift"
+name = "testSingleSelectionUsesObbHandles"
+sha256 = "03fa105f1200a5425566d63ad91093caad1abac3fac515f5d9453a09f3a39b36"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HandlesTests.swift"
+name = "testMultiSelectionUsesAabbHandles"
+sha256 = "e3922b2f4a3a0793f0c334c73dcd4d10d86d90d9c95034eaeab9a24025f40d9a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HandlesTests.swift"
+name = "testHandlesMeetMinHitTarget"
+sha256 = "aeb53c7e6501f925cbd1307d76d97fea137e0ef491e130282db46be32103484a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/HandlesTests.swift"
+name = "testRotationSnapsToFifteenDegrees"
+sha256 = "bee0c8c41ac40e8879f1f05be447cd386b48dd378474204d2773ae0f3758fd10"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/TransformTests.swift"
+name = "testMoveScaleRotateIsOneUndo"
+sha256 = "eb7fd5ad09093743238bf51e1858c98cd287b0b4367ffad76986c4ba8738a829"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/TransformTests.swift"
+name = "testGroupAndUngroupPreserveWorldGeometry"
+sha256 = "1f341c1c85d61ca586e07461061fb45f557b22524a802bbdad6f8ca2a0e5a63b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/TransformTests.swift"
+name = "testArrangeForwardBackwardFrontBack"
+sha256 = "b6a486ad30bb57c63387c64033df6ab1428da607482909419438f85315e19f67"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/TransformTests.swift"
+name = "testDeleteSelectedAsksConfirmation"
+sha256 = "2bf2394ea40e074eb71fccb2b2f68e412401628fd64d9fe6a9b41e78fdbac37e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserPreviewHighlightsHits"
+sha256 = "53185b581f90adafd41266e7a7fdd8646856849b4c19e7537948f9d99b775e41"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserCommitDeletesOnEnd"
+sha256 = "00c5a3431575051fa5ff59538fd922da3de1e480879c80a0530c36ad9383bf31"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserCancelKeepsDocument"
+sha256 = "f3df0f537756aa6b8a54f22c3d282e223188b3b44a56c189563e1624508aa734"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserModeIsObjectOnly"
+sha256 = "5371e6d5ae591f002c65ff99167278dcd35f535f7782a2ced5b2625884bd6c90"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserHasNoPixelMaskUi"
+sha256 = "fdab766e10dd2ee2ad98791875abd3ceb0d7c62aefbd7cff6ee6a6bd6a0d9d1b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserUndoRestoresStroke"
+sha256 = "4c4aa50b2e36c8343ebb995a1d036d4cfaee5521de172393a81c07ccc9b9c3e8"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserIsReachableFromPalette"
+sha256 = "1a162034cf4d50931962618b553b16556f3c85536ca02d4896b824e1f037ca33"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserRespectsToolSessionProtocol"
+sha256 = "7d6b57cca8bff4ca16f0d472d6f6eb0fefd08fa2f212e4eb2c0b5580cc41b374"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelIsBuiltFromBrushInfoNotHardcoded"
+sha256 = "cff07e246a29c7de7316b56d9255a629eb288dda5a0de17ca036f6ecf5c392ee"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelHidesUnsupportedCapabilities"
+sha256 = "4801b2285036c43e6f97a158732fe7feefc1229d1c98c2e89106348776b6215f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelShowsThreeCommonAndMovesExtrasToMore"
+sha256 = "ece7fdf92eb47ff28fd4232ed40535a7de09e3afa01c66bc6d8acf6190c5e98a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testMoreSheetIsHostChromeNotPanelNode"
+sha256 = "1ef8e6fd43ae75cefd44ed46ff607fce882d1514664047e1cc1313d71ded5692"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelRejectsPixelHeight"
+sha256 = "7afbdd799c6f99790b230ae01d7d5c19bd9fff336bd13e2ac6deca215b7fbf61"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelUnknownKindRendersPlaceholder"
+sha256 = "594b1b4155a5084e4ab56dddc2ca40b2ed752a9450d55f0124480b04248ebec3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PanelTests.swift"
+name = "testPanelTextUsesLabelKeyForBundledT0"
+sha256 = "14bd4e5f76976947326da35ab05c0fdd51ad709ccb892f389445b2d1414c9917"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testChangeBuildsTypedParamsBuilder"
+sha256 = "9ab18a1939b6b481919161980011bfbe462157ae67488efca47f4c7f9241676d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testResetUsesBrushDefaults"
+sha256 = "7901df3292061dd296a0880b8646af4caef580ad366855bdec156cfbada9ebc7"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testUnknownBrushShowsPlaceholder"
+sha256 = "3d764ac2c1163a3c884cb6d256cf3611bb9969069894798c20372ac4998cae3f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testMissingBrushStrokeShowsPlaceholderAndFrameStaysAlive"
+sha256 = "5bc7af7091d7369894e9ebc7c498936b8b90e91651a94c0b779a4c4cd43c51ca"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/BrushPanelTests.swift"
+name = "testRevokedTokenUnmountsPanelToPlaceholder"
+sha256 = "fe1cea117f9a68b555263fda522fd294228eed57aef658f9e7b00ae6e1cc6462"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testAutosaveDebouncesTwoSeconds"
+sha256 = "ceeb23feb2c684db8c32ac45862f54a18ec77feb18fa66eed5b635d4ec3a18b5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testBackgroundSavesImmediately"
+sha256 = "cda2fcc22d3bd8a52927ea2252abc5e077d11f420ea7a04ce75cc34a49a4e4cb"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testSaveUsesTempFsyncRename"
+sha256 = "310ff6aae799111c14a076a8e02ca9667a0eeea30018ea000cd3a403448f0edf"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testSaveFileIoIsOffMainThread"
+sha256 = "acb0035d07344c6454070000a398c4c6ad8979654a65614a2fbe62e59390b8a5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testSaveWritesReplicaSidecar"
+sha256 = "0c7f680889fcf9f11959107bf278e31abc651ef8077ee5ab80f3d386655b7842"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testThumbnailWrittenOnSaveAndInvalidatedByGeneration"
+sha256 = "fe654837e802b90e8ea3208698b296cfd16bbcfe8e57d39e8ef219cf946d9925"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testUndoRedoDisabledFromHistory"
+sha256 = "3e1f90c7377df55f421a538df438e844d9b6669944449ba225251ebcaf7ba20c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testUndoManagerRemoveAllActionsOnOpen"
+sha256 = "5cdf069134c7013a71a6b783b8934c3a76e26ba21b621252059342320c034b44"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DocumentSessionTests.swift"
+name = "testStaleUndoUnavailableAfterReopen"
+sha256 = "da378dc5c51b6dd0b3c715d55686d05b40aaa753c3fabb31c62aed3fa8b47271"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testNewDocumentOpensCanvas"
+sha256 = "9e615f4cd49985c78098264bc00f169479823255d5b4e9fdac3f112f0801c642"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testOpenCopiesFileIntoLibrary"
+sha256 = "0856d0fbb397fc61321291e2e0ab6288a2546e3e06d551958bb7a5ecdc04be98"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testOpenErrorMapsFormatTooNewMalformedLimit"
+sha256 = "87f4e87f8e0002165355680186ba07db6144b8b77c065533b3319af11aab7ca3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testDuplicateUsesCloneWithNewDocumentId"
+sha256 = "892c85fce28934b7682bc34689d4a176ef02c79de1477e719bd768000cae713a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LibraryTests.swift"
+name = "testRecentIsAtMostEightModifiedDesc"
+sha256 = "e91e0a3af8231b0b4285146a7ebfb54cb0ee1ddeaec6fa7c86033b617654654e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportTests.swift"
+name = "testExportPngDimensionsAreBoundsTimesScale"
+sha256 = "06d60bad0c1b2bb07260f49832f3a1515065a8f23df22c8692dc9980ad6b2789"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportTests.swift"
+name = "testExportPdfPageIsBoundsWithRaster2x"
+sha256 = "d34b7784e893c28b8a77d3114c7a7c2b6c82ca029f3874b0fe6763d07a071244"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportTests.swift"
+name = "testExportIsThemeIndependent"
+sha256 = "d4a4a4b5e1aca0a3d3bed5c0424789bf0393b8893ca0114ba3d45ba2bb9947d5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportTests.swift"
+name = "testEmptyDocumentExportIsDisabled"
+sha256 = "4d46d13b78980796a1669928147c0a52992b7ab04c4d3e9cd27c19e329a95f38"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testFirstStrokeCreatesDocument"
+sha256 = "a8b752064cdb64913ce57d6ce6caf4ed6e4cc3cabcddf355c6e5b0893d57135d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testEmptyStateFirstStrokeCreatesObject"
+sha256 = "9319c3f4cc5b282640165340c9d306c512a0c1637e1db21de1498c31b2f618f2"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testOnboardingDismissalPersistsAcrossRelaunch"
+sha256 = "749a05166047fded1d7fdf66977ee542a2c921d58502cc8e2603a3bccc96b562"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testEmptyStateRecentShowsAtMostEightThumbnails"
+sha256 = "3ad098c4930b5438f6eead8a9bee0ed31799a9a3c032fdc466a77de79282de4d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EmptyStateTests.swift"
+name = "testStringsCatalogsAreSymmetric"
+sha256 = "1ec61862a7d51a6b72f304b75d4b0bc3762da4543821e8251fcc7c23dfc59fd3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testPresenceOrderIsByActorId"
+sha256 = "1a1c1162780a6807cfb8bb8bcc658e53fbd8ae8d1199a0708a6e6a667eb26e1e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testActorColorIsDeterministic"
+sha256 = "a82a133cea94153b3294bfa8ccb557718d86361a3a0acefe5ac7ed8593995e78"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testPresenceOverlayIsNotHitTestable"
+sha256 = "29e5f6bc946aff4a79ab4f639f46806c5666a3ff1bcc7a167f43fa2bf36a6e73"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testCameraFollowStopsOnLocalInput"
+sha256 = "977df87b8eec17d12d074b6c6167a2bdc64719c301897b05857f7041880a81b5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testRemoteSelectionIsNotSelectable"
+sha256 = "6de3dea310ad18aa52d6118e5e9c3a1bc792c4763706051813c1666db60dc020"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testCollaborateIsDisabled"
+sha256 = "5c27fdf6a6445049d96099093b16cb6e01cbe948e3c12803bc05764dc0ab2680"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testPresenceIsNotInUndoOrExport"
+sha256 = "8cb63d02d72aaea41f4ebcae185adc92f7de659e1527e9bfd06ecfb4d76a97a2"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PresenceTests.swift"
+name = "testStubWithTwoActorsRendersAvatarsAndCursors"
+sha256 = "fed86c36c0c45d99695efa968b0f0f896b2f6b3cc4326c5a807f85b2918b42dd"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testBootReportSchema1Decodes"
+sha256 = "56fc9d5635ca69537971a24d5294dbcd417e3cbbfa09b0213a2533482f390129"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testRecoveryShowsOutcomeAndReason"
+sha256 = "54ec3569c09f700a19aaa69a944b7c6d5d3f42e618135ef7eb4b134037af3480"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testRecoveryHasNoActionButtonsUnderD5a"
+sha256 = "7ae46d0bd73fc057ac7fa8d0e9b9ffafebe52093c42e318132bbd94fee57e2db"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testCopyDiagnosticsCopiesStoreJson"
+sha256 = "57fe0fce7944b83c3ce76c661fd1be42306c47b54ea40baf4d34a6b1d51ddbc4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testReadOnlyDocumentBlocksMutations"
+sha256 = "29488deedaceef78a532e4d037cfc089bb29b3dbfabff6b7d3a341e6d4c825ad"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testP7aUsesPinnedFixtureBeforeM3Gate"
+sha256 = "6a00690980ad0532905beec8c38bf27ebc42214e41caece5aba3079815bb16ed"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testRecoveryDoesNotDuplicateStorePolicy"
+sha256 = "3b1a9e12e2e114f95186408e21419aa9f41c6a47793c39291cdddaab0aba5786"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testRecoveryStringsAreLocalized"
+sha256 = "76d7521afb314b6cbd4efe52e9019df01fc560e273b9b2e8d13d7b87fcaaf664"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RecoveryTests.swift"
+name = "testSettingsAppearanceLanguageAndFingerDrawing"
+sha256 = "1da4ddd6957eb8cc834a283b7d91eb31b4d6a08ced44b5fb88aa4e3e9fbddaa4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testDescriptorMatrixGoldensAreStable"
+sha256 = "84f389aa28ce81cc0a571f392f06a70d5079ed9d9eb5457bca09f07cb5b503f9"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testDescriptorGoldenMatrixIsThemeIndependent"
+sha256 = "5c23f0d6576f7f57139fb195312e03c72d67921a6948406b73b3c64382a7b28b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testNoSemanticStateMissingFromMatrix"
+sha256 = "3a65f7a5897c3d66e4232bce8ae4bf8bf73279f83be052ec4ff6f605b99083a6"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testSharedDescriptorGoldensMatchAcrossPlatforms"
+sha256 = "081d61254da555ee5e2067ade9d29aaee487afd27b03741d912da9730c7feb25"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testSnapshotMatrixCoversAllSlotsAndStates"
+sha256 = "272702ef8e7641aaf8d6b159d56e11d3ed179eab02ebfebce7a0a5b4b7fcd2e1"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testOneUiNodeJsonPerSemanticState"
+sha256 = "3246f03e6309d70da55f35d0b859cc75f7325c1d5beb7f9f193430a2eeb25efe"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testCanvasGoldenPerBackend"
+sha256 = "953fae4b9996daae724cd446e85d1ba6f587eb625f7f7e6bab9840c18c526e9e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/RendererConformanceTests.swift"
+name = "testSwiftTestsImportNoUikitInPresenter"
+sha256 = "712af84f51a56720777d5a078e51e62d403611f523fa20d67d671b8f0d293f48"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/A11yConformanceTests.swift"
+name = "testA11yLabelsRolesAndFocusOrder"
+sha256 = "93c280737877a62a7775675756467cc6d09815e639dce356e3d8e5e3242ce9e8"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/A11yConformanceTests.swift"
+name = "testDynamicTypeAx3KeepsChromeUsable"
+sha256 = "bdec191910e5715a485980ca113dd3dea134c9b76af4528c761ac0cebd027933"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/A11yConformanceTests.swift"
+name = "testTextContrastMeets4_5"
+sha256 = "f3d63eca4d7803e37d8b0c7f700ded62d00a0036e4c2b49d26af7c2d353bb23c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/A11yConformanceTests.swift"
+name = "testVoiceOverCanvasContainerExposesSelection"
+sha256 = "aed0ea32b714ac78e69fa94459523735ac02841fa3d7300b71d813ac7a8cbd0a"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/LocalizationTests.swift"
+name = "testLocalizationEnRuKeysComplete"
+sha256 = "169a092453609cf8075c4fd91d2079411afd733591423bfec8f379bfbdd891fb"
+
+[[test]]
+target = "FastFormDemoUITests"
+file = "apps/ios/UITests/FastFormDemoUITests.swift"
+name = "testXcuitestDrawSelectMoveGroupArrangeUndoRedoSaveReopenExport"
+sha256 = "ddc4036e7ac29bddd3f5e8c0e64d554ef4ccd8bed16f7d802e81e7c28536385c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testCanvasRebuildP95Under16_7msAt10k"
+sha256 = "a93252c6cb451e88d4f9a44e30d385245f8a05d8d8a70f5a3bc9803543f1165b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testIncrementalEditP95Under16_7msAt10k"
+sha256 = "53c5f5fd64d4a3d867fefd36f69b33321b7db0ee5496746bce2e8aee245c03f6"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testSelectionPreviewP95Under16_7msAt10k"
+sha256 = "503e2e45afaee3a668754e1fba5a704c51c79888e11987697dffb2f3dc8ff794"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testHitTestP95Under1msAt10k"
+sha256 = "0b012635df23ae029f5ac7c72bbcb855ab2fa0e10ba4317f4b90956dada4c520"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testToolUpdateP95Under2ms"
+sha256 = "0b5c43590d2ac4192bba38e040beddb723ebad37ac14345a10361ae720f61783"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testSaveP95Under16_7msAt1kAnd100msAt10k"
+sha256 = "20f8f71af5e665fbc9655936c726084cb4550429f340de1c24c35f11e1e5fcff"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testOpenParseP95Under100msAt10k"
+sha256 = "027e3575ed0c9d21d1950176df9ee971897313b88ae51a76d65a4793efc999e0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportAcceptanceTests.swift"
+name = "testExportFileSpecsMatchContract"
+sha256 = "2dbeb68d9c73cc4eada12c88648319a5c6ab81ba9f9ae5be09ac03c9b8f14703"

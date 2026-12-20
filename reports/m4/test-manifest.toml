@@ -1,0 +1,1018 @@
+version = 1
+
+[[test]]
+path = "crates/fastform-api/src/cbor/decode.rs"
+sha256 = "865975d1f0c763ec483b6900d8429d17c56381fd2adc41727248ac7d1a20848c"
+kind = "unit"
+invariant = "decode"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 cbor"
+
+[[test]]
+path = "crates/fastform-api/src/cbor/encode.rs"
+sha256 = "8c08faa0ffa3f06b112de785999693e4e8723bf01678e0aaab0095cbe69467cd"
+kind = "unit"
+invariant = "encode"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 cbor"
+
+[[test]]
+path = "crates/fastform-api/src/geometry.rs"
+sha256 = "b51272e416524fd5264a197212443dd9cf38967c925abc551e6bb12d1ed4ea67"
+kind = "unit"
+invariant = "geometry"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
+path = "crates/fastform-api/src/id.rs"
+sha256 = "8cac4c2825b5f5a9ad2eeb7bebc4c31d79fe1e4e1f8d2852edc434a6b07d8518"
+kind = "unit"
+invariant = "id"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
+path = "crates/fastform-api/src/order.rs"
+sha256 = "bc14f74842818811ee650860be36c2e4d386ee95f9ba03baa63b6b0a63076c33"
+kind = "unit"
+invariant = "order"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
+path = "crates/fastform-api/src/version.rs"
+sha256 = "1046bfdb5fd2ff91845d942437ccd26dee41fb67887d43b401f4ea49b945424c"
+kind = "unit"
+invariant = "version"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
+path = "crates/fastform-api/tests/cbor_canonical.rs"
+sha256 = "cc1360853083ce11020471b7c364cfdeccd41d231b943d8b61d39b4b90c32500"
+kind = "integration"
+invariant = "cbor_canonical"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 cbor"
+
+[[test]]
+path = "crates/fastform-api/tests/change_set_contract.rs"
+sha256 = "1842d31ae2c7a0834cffbbac6edee589710887f97810c8bdbe33cf128cf7d3df"
+kind = "integration"
+invariant = "change_set_contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api document"
+
+[[test]]
+path = "crates/fastform-api/tests/container.rs"
+sha256 = "c7327cd99c950a5be4563ffd1ad743412eae0ae5c5f33381f1707d572281ec3e"
+kind = "integration"
+invariant = "container"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 cbor"
+
+[[test]]
+path = "crates/fastform-api/tests/error_and_cap.rs"
+sha256 = "f678fbfd1c8d18504db0a197fd2d860baa987627678fa2d71594220f7c2c46bc"
+kind = "integration"
+invariant = "error_and_cap"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 errors/cap"
+
+[[test]]
+path = "crates/fastform-api/tests/geometry_buf.rs"
+sha256 = "091dbeed26394ca3d1247a1e6a4ada861cbf79dd99e4b9448786b440fa4f110e"
+kind = "integration"
+invariant = "geometry_buf"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 render"
+
+[[test]]
+path = "crates/fastform-api/tests/order_key.rs"
+sha256 = "fdb2c8963d56f5678d37084e7d856319d31c5bab98a3972e71adc030ba4c0833"
+kind = "integration"
+invariant = "order_key"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-api/tests/size_contract.rs"
+sha256 = "47b031e4eb7651ffb67b0cfa01d38f160e225a978dc378e72c4226d9450824ee"
+kind = "integration"
+invariant = "size_contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 api scalars"
+
+[[test]]
+path = "crates/fastform-compose/tests/host_pipeline.rs"
+sha256 = "f426b50bcf7d9546d80658f7729d9e9e094c33c77afb040935d5a86801b71501"
+kind = "integration"
+invariant = "host_pipeline"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 host frozen and preset modes"
+
+[[test]]
+path = "crates/fastform-compose/tests/schemas.rs"
+sha256 = "06b5bcd2c14b3b8cae1b523b9675c1fb3ae3a4fa1b9734553082669e165aa2a6"
+kind = "integration"
+invariant = "schemas"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 compose"
+
+[[test]]
+path = "crates/fastform-compose/tests/store_contract.rs"
+sha256 = "f1c6060d293382906f34878fd80889670a1c95014625df4ce472a0d7f22b0130"
+kind = "integration"
+invariant = "store_contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 shared capability and path fixtures"
+
+[[test]]
+path = "crates/fastform-conformance/tests/boot_verify.rs"
+sha256 = "70491d12061ecca525bafe52164da81d6beb22245744f24481841cdaa66fcdd3"
+kind = "integration"
+invariant = "boot_verify"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: crash harness driver / boot verify (L3, ignored)"
+
+[[test]]
+path = "crates/fastform-conformance/tests/golden_geometry.rs"
+sha256 = "50b0e4ca58ec028103a53bc91bcdbdc4ecf275b1e2daf0fec277cdcbf8fa77e2"
+kind = "integration"
+invariant = "golden_geometry"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: conformance harness"
+
+[[test]]
+path = "crates/fastform-conformance/tests/host_adapter.rs"
+sha256 = "f8fb9c6ffc43f1119cb4b521c194e4a4be45accbda40d52689c1a5fe8fcf9fee"
+kind = "integration"
+invariant = "host_adapter"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M3 host adapter grammar and lock-to-target e2e"
+
+[[test]]
+path = "crates/fastform-conformance/tests/kill9.rs"
+sha256 = "ca385ee5f2d41c22ade820e542b36547b74bdedc043f76fdcff81732e295d580"
+kind = "integration"
+invariant = "kill9"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: crash harness driver / boot verify (L3, ignored)"
+
+[[test]]
+path = "crates/fastform-conformance/tests/locking.rs"
+sha256 = "6ea5e5552a62cec9c4e3edbf597966d81452debb47497d1ad656193acf5febed"
+kind = "integration"
+invariant = "locking"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M3 two-process store lock driver"
+
+[[test]]
+path = "crates/fastform-conformance/tests/m4_abi.rs"
+sha256 = "e18bd1cb13e922c42033cf868100ccacfcb4d21c8d3cf4832893efd95265a865"
+kind = "integration"
+invariant = "m4_abi"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 ABI symbol cross-check (Task 8)"
+
+[[test]]
+path = "crates/fastform-conformance/tests/push_bench.rs"
+sha256 = "28ba4fe7e66a42fd26391c2b94d6851bdea78a3ba81b13bc88e031d8b1e4a3a8"
+kind = "integration"
+invariant = "push_bench"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: conformance harness"
+
+[[test]]
+path = "crates/fastform-conformance/tests/replica_two_process.rs"
+sha256 = "4ede1bd9ba6e4bd489634debd14db06bded974c279cd06bea32ff69dec115e00"
+kind = "integration"
+invariant = "replica_two_process"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 replica two-process conformance (Task 3)"
+
+[[test]]
+path = "crates/fastform-conformance/tests/wasm_limits.rs"
+sha256 = "71810c1f1e297e2e329c9e8824496cacf13918be08eb579077016b2c65eb3800"
+kind = "integration"
+invariant = "wasm_limits"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 P11 malicious WASM fixture expectations"
+
+[[test]]
+path = "crates/fastform-conformance/tests/z_order.rs"
+sha256 = "fdad1afaecfa509d9d22ebf7ba15f1ec8d6343c8ef44d0ac86d2a7418d387ada"
+kind = "integration"
+invariant = "z_order"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: conformance harness"
+
+[[test]]
+path = "crates/fastform-core/tests/apply_inverse.rs"
+sha256 = "5a71173a6886e3e9996943f20935090de3118e0e8e5af38f97ac0c66ff6037dc"
+kind = "integration"
+invariant = "apply_inverse"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 core apply"
+
+[[test]]
+path = "crates/fastform-core/tests/atomicity.rs"
+sha256 = "047f45088ce518bbd81068f3f5a0b3aeba66c15ad0931706a1e5b6d403d4ab7f"
+kind = "integration"
+invariant = "atomicity"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-core/tests/bounds_index.rs"
+sha256 = "07b1a34a571c3969dd27def8f88d510c37b5f2425b0c60d94b7f8cfa6a8cb8e9"
+kind = "integration"
+invariant = "bounds_index"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-core/tests/bridge.rs"
+sha256 = "9b8028c7d6581f76f94e4f5ba791213e50fa2a82467f28b246c7743241a1eb7b"
+kind = "integration"
+invariant = "bridge"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 core apply"
+
+[[test]]
+path = "crates/fastform-core/tests/document.rs"
+sha256 = "312dd50a3da58fdd8db9b866df896dd280265b7ec6ef163dd2f3bc2be5fb95a4"
+kind = "integration"
+invariant = "document"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-core/tests/edit_semantics.rs"
+sha256 = "462bdc9694bd599ffe1b5b4886d44891120378c9696e0f21cbee052d9b4fc3df"
+kind = "integration"
+invariant = "edit_semantics"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 edit ABI (Task 2)"
+
+[[test]]
+path = "crates/fastform-core/tests/history.rs"
+sha256 = "74cfd82c381447a739ea55185c33b81a71cb763148ab3f519b39e25f89cc2a50"
+kind = "integration"
+invariant = "history"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-core/tests/model_based.rs"
+sha256 = "363e13371f24e2a8bf7eb149eb1991315e30ea837b0c655326f7a6be53cd2590"
+kind = "integration"
+invariant = "model_based"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-core/tests/read_api.rs"
+sha256 = "8e16ea212e7420137ecd84591383317ed182114f2027a9f923bffd5c3c25927b"
+kind = "integration"
+invariant = "read_api"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 read ABI (Task 1)"
+
+[[test]]
+path = "crates/fastform-core/tests/tombstones.rs"
+sha256 = "826bd3ed787db4cbd53c46244fc1c11d57ee613ef584f0fdfc99857d88dcc456"
+kind = "integration"
+invariant = "tombstones"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 core"
+
+[[test]]
+path = "crates/fastform-ffi/src/lib.rs"
+sha256 = "67d8daef9280828c129bcb6a77c7a7ee19013e5ef95afeaae43cfd9b763a606c"
+kind = "unit"
+invariant = "lib"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/src/query.rs"
+sha256 = "f915f8de1fd745e66c59756d26f8740de303145aef90fa0aa173c884026b4c00"
+kind = "unit"
+invariant = "query"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/src/scene.rs"
+sha256 = "2eed62b3aa214a5a20d8580764d5a11ae3804e4cdd33b6f780b8c67c074b2d23"
+kind = "unit"
+invariant = "scene"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/src/stroke.rs"
+sha256 = "98a6df9abe095463c34de4987eb28c047e453ff732c1a1139179a586955e5991"
+kind = "unit"
+invariant = "stroke"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_abi_v2.rs"
+sha256 = "546bcf6fd16f98515bbb652cad81343e0d625a8f1a80da60d5c0cdc20f10bce1"
+kind = "integration"
+invariant = "ffi_abi_v2"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 ABI v2"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_boot.rs"
+sha256 = "8324a2f954d169e03520bf1e7630eb4d4c3982bd0aef22bce3f7796c6d634374"
+kind = "integration"
+invariant = "ffi_boot"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 boot report ABI (Task 7)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_brush.rs"
+sha256 = "849e4ddb16b573e0459fe51c705a85d44d4a196b11852a878b5c44d1199e5c77"
+kind = "integration"
+invariant = "ffi_brush"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 brush ABI (Task 5)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_conformance.rs"
+sha256 = "7b228ed9ccaa21011077e9ff706d7653135f5a6504ffdff1b08110f36e1e0ce2"
+kind = "integration"
+invariant = "ffi_conformance"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 ABI conformance (Task 8)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_edit.rs"
+sha256 = "3eba8ebd6dd55aaf7f1af7854bcd432a73f1dbac9bcf5534df367c46816ef7d3"
+kind = "integration"
+invariant = "ffi_edit"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 edit ABI (Task 2)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_read.rs"
+sha256 = "9a55f7f9b6be5fb1fd15aba0a6ad93c3b8b23f546ada058caac54f07df0bfd49"
+kind = "integration"
+invariant = "ffi_read"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 read ABI (Task 1)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_replica.rs"
+sha256 = "1db7ab0bed2ec49b0b80dcf9958ca55ed582e284882a4716772d6b7f6179aa68"
+kind = "integration"
+invariant = "ffi_replica"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 replica ABI (Task 3)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_resource.rs"
+sha256 = "6830ed97a4bbeee6193e029c3f4c19876eb87c8ba78be59b2bc44646b809988c"
+kind = "integration"
+invariant = "ffi_resource"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 resource read ABI (Task 6)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_scene.rs"
+sha256 = "0295586572b4259b39565ea67e2465cfa4b4f490dd57b07cedabe50065099503"
+kind = "integration"
+invariant = "ffi_scene"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_scene_v2.rs"
+sha256 = "93a8e667a4260a16366c1380b2d0abbaafee40294e2f48cb418c4bd69d6fdd1e"
+kind = "integration"
+invariant = "ffi_scene_v2"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 scene v2 ABI (Task 6)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_smoke.rs"
+sha256 = "c7b390cc5ac962727525dbb700b9dd5d893d7e204301dc65e9050f157d61cc43"
+kind = "integration"
+invariant = "ffi_smoke"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_stroke.rs"
+sha256 = "5a0c8c1995b9f04d94911ab60872b46e42206f0d9fdfa7a9301c70f27ad011ec"
+kind = "integration"
+invariant = "ffi_stroke"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_tool.rs"
+sha256 = "3fa5791fb4b5def1396764c9c3067480135a120b17f45a0b0210d982ae14ae7e"
+kind = "integration"
+invariant = "ffi_tool"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 tool ABI (Task 4)"
+
+[[test]]
+path = "crates/fastform-math/src/lib.rs"
+sha256 = "371673ead4ad5f0559aa5ba434db6228214a1b983dc22f0871b14f43af8339fd"
+kind = "unit"
+invariant = "lib"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M1 math surface"
+
+[[test]]
+path = "crates/fastform-render/tests/cache.rs"
+sha256 = "fd4bf5183a978b6c0043a8446fa5e776722cd97f8f02777621a9e77dfdf081ac"
+kind = "integration"
+invariant = "cache"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 render"
+
+[[test]]
+path = "crates/fastform-render/tests/frame.rs"
+sha256 = "707e1e0bfea8893e6cfcd5c32ff6ab7bf4967c7b7375f33735ba39b04461b3aa"
+kind = "integration"
+invariant = "frame"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 render"
+
+[[test]]
+path = "crates/fastform-render/tests/mesh.rs"
+sha256 = "64d7c170fc5af21ec66e8a75b42f97f5b734566c8bb098fae45f73c0967dad53"
+kind = "integration"
+invariant = "mesh"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 render"
+
+[[test]]
+path = "crates/fastform-store/src/archive.rs"
+sha256 = "f919c43040af43de5939dea0070ed1f484127bd58aea49aad3578ddf1b473a43"
+kind = "unit"
+invariant = "archive"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store tree and archive"
+
+[[test]]
+path = "crates/fastform-store/src/atomic.rs"
+sha256 = "916a4980483b613d08de0e53ae37ab245f81a82fe73b7bef5597d62691bfdedb"
+kind = "unit"
+invariant = "atomic"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
+path = "crates/fastform-store/src/bundle.rs"
+sha256 = "e647bbb40267b6b55d0c104482c251bcb32b2f974c1d2f8713cd61331ad1af4b"
+kind = "unit"
+invariant = "bundle"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 bundle inventory"
+
+[[test]]
+path = "crates/fastform-store/src/clock.rs"
+sha256 = "20f93278210cdc950b8edf104d2205d68cb7dc5a99ea12da014323e6f3d354f2"
+kind = "unit"
+invariant = "clock"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/src/data.rs"
+sha256 = "1067a4392a30d623578e55aed75451d689fa4f1d59af7d6ecb4d63d649dda334"
+kind = "unit"
+invariant = "data"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
+path = "crates/fastform-store/src/error.rs"
+sha256 = "bbdb011577814abb446d4b53cf8460fb9030a886c802c8862709509cb8d2b87e"
+kind = "unit"
+invariant = "error"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/src/failpoint.rs"
+sha256 = "4c4f3ee8f7eef47ef8f8da6729f906b324113f58d51f17d697f6d8656d30f26e"
+kind = "unit"
+invariant = "failpoint"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 crash harness failpoints"
+
+[[test]]
+path = "crates/fastform-store/src/gc.rs"
+sha256 = "35d1f59c3eca9f4559989759d28aebd33f548b4d3f6c74aa9ca15cb0283b1934"
+kind = "unit"
+invariant = "gc"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 GC removal safety units"
+
+[[test]]
+path = "crates/fastform-store/src/hash.rs"
+sha256 = "2169392f13981e5d96ae2a63573bf31d39828bf68d5197bc3d01f8b06efc5b2f"
+kind = "unit"
+invariant = "hash"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
+
+[[test]]
+path = "crates/fastform-store/src/host_adapter.rs"
+sha256 = "f5b19f586dbb7ef56f0b2068096ab59e4327f50c8682623cd75d34dfdced8a16"
+kind = "unit"
+invariant = "host_adapter"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
+
+[[test]]
+path = "crates/fastform-store/src/install.rs"
+sha256 = "9a236acd5eb19e69914b7eb8e506f8b8280b80ebb4e6e33a3629289d73c6e829"
+kind = "unit"
+invariant = "install"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 install, signature and bundle pins"
+
+[[test]]
+path = "crates/fastform-store/src/journal.rs"
+sha256 = "93e91112dd7da9a8995dd255f5d78bc187deb20c16a0466740a9bcd5f56ce1fd"
+kind = "unit"
+invariant = "journal"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 journaled rollback"
+
+[[test]]
+path = "crates/fastform-store/src/manifest.rs"
+sha256 = "c0ddf8161664aa3f8e50a041a598b48160508f3bd76663b6dc991384f7dfabba"
+kind = "unit"
+invariant = "manifest"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
+
+[[test]]
+path = "crates/fastform-store/src/pointer.rs"
+sha256 = "c461d2f5607c7cf47b9d21c6ab6f71c7ef7194c879dc4bc2aacf959094bc0939"
+kind = "unit"
+invariant = "pointer"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
+path = "crates/fastform-store/src/quarantine.rs"
+sha256 = "652576681d08352975831470c3c6f202eb7a6238995be08f4781238313510cc0"
+kind = "unit"
+invariant = "quarantine"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 quarantine"
+
+[[test]]
+path = "crates/fastform-store/src/report.rs"
+sha256 = "e96069a163bfeece458fd372fe94425c27f078c95f9204221956daa0e8c1ab9f"
+kind = "unit"
+invariant = "report"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 report vocabulary"
+
+[[test]]
+path = "crates/fastform-store/src/safe_mode.rs"
+sha256 = "f0ef01c7edbb8b514583bc59f3f2df01ec99eeea42df112318e8367afd9dd71c"
+kind = "unit"
+invariant = "safe_mode"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 safe mode and report"
+
+[[test]]
+path = "crates/fastform-store/src/safepath.rs"
+sha256 = "70b31325fd895f53e41fe8127db93ce366df05abc5be6d1789e46969fa9fa1ea"
+kind = "unit"
+invariant = "safepath"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store tree and archive"
+
+[[test]]
+path = "crates/fastform-store/src/signature.rs"
+sha256 = "69d15056d95912f016c1bdc8e6451a1c0ff13760ac3befa9d066511069b54370"
+kind = "unit"
+invariant = "signature"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 install and signature"
+
+[[test]]
+path = "crates/fastform-store/src/store.rs"
+sha256 = "8317aa90235307dd98f0ee8355fa9ebcff4a4ba03120763ef34f9d1a2747baed"
+kind = "unit"
+invariant = "store"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
+path = "crates/fastform-store/src/tree.rs"
+sha256 = "23addce4b25788efd5db00a2d8616babae0001681e3a53b3b3bad81eb5045a71"
+kind = "unit"
+invariant = "tree"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store tree and archive"
+
+[[test]]
+path = "crates/fastform-store/tests/boot.rs"
+sha256 = "b975a76369971a138c65197a0246ed49881fec08e5981d7fa94e6df6a6626c6d"
+kind = "integration"
+invariant = "boot"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 boot, cache miss and quarantine"
+
+[[test]]
+path = "crates/fastform-store/tests/corrupt.rs"
+sha256 = "963eee399cfbafbbf7a0d1dfe685f0a44f8e06e33c01f2831da0f73d77c6f08f"
+kind = "integration"
+invariant = "corrupt"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 install, signature and bundle pins"
+
+[[test]]
+path = "crates/fastform-store/tests/error.rs"
+sha256 = "cbfb5138d22dfa8fd4b8911bb12e0d308f8c9b258b5416b62e059db1acba434a"
+kind = "integration"
+invariant = "error"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/fresh_root.rs"
+sha256 = "5e5b2af2fe086708b74e7398bdfba6c1e04e3e1957ddbd9599992dbf1d0ae67b"
+kind = "integration"
+invariant = "fresh_root"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
+path = "crates/fastform-store/tests/gc.rs"
+sha256 = "2e54abf730514c41c31ec1e05b73e7bf9ec2dfc5b53dd08791f23e2e6be4d465"
+kind = "integration"
+invariant = "gc"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 GC keep-set, fail-closed and trash"
+
+[[test]]
+path = "crates/fastform-store/tests/hash.rs"
+sha256 = "43f03a73068785b6729aa1dc1ac5ba6a4612743fbc5f1087c71e7c74336479af"
+kind = "integration"
+invariant = "hash"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/host_adapter.rs"
+sha256 = "7e3df3a2a8dd0ba40a0b136079fe8ae283ab26d3da8d73cd73e8e651108dd57c"
+kind = "integration"
+invariant = "host_adapter"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
+
+[[test]]
+path = "crates/fastform-store/tests/identity.rs"
+sha256 = "4bc105a77434e05a1694e9312c6595c0d1e8f0ea496403d05bddaf35aa916988"
+kind = "integration"
+invariant = "identity"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 generation identity and host adapter"
+
+[[test]]
+path = "crates/fastform-store/tests/ids.rs"
+sha256 = "c2a8818fc6a2340c6121117871ad709327f8a5352318864e9421b92f82a4bd36"
+kind = "integration"
+invariant = "ids"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/locking.rs"
+sha256 = "b92c017e0839772e49f7c20d0d2454e0ae153e1bb0d33c96f6944f165fb8b31c"
+kind = "integration"
+invariant = "locking"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store layout and atomic writer"
+
+[[test]]
+path = "crates/fastform-store/tests/path.rs"
+sha256 = "c7f7f7a813f47a7542d6119638c571044f085e25bf2dff976279928d291e2aff"
+kind = "integration"
+invariant = "path"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store tree and archive"
+
+[[test]]
+path = "crates/fastform-store/tests/properties.rs"
+sha256 = "bc3a49f211800bbad7e57fb4b909a47e43b4bfbf169c5e2da82f59fe730e357f"
+kind = "integration"
+invariant = "properties"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 store skeleton"
+
+[[test]]
+path = "crates/fastform-store/tests/report.rs"
+sha256 = "baf79f5d91dedc70f80caa8465ade7116d24f43e0654ed443ce968c69761412f"
+kind = "integration"
+invariant = "report"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 safe mode and report"
+
+[[test]]
+path = "crates/fastform-store/tests/signature.rs"
+sha256 = "9d40ee47917abd1c55fd6840cdf349a687640749c68defb3420660d39620ff19"
+kind = "integration"
+invariant = "signature"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 install, signature and bundle pins"
+
+[[test]]
+path = "crates/fastform-store/tests/support.rs"
+sha256 = "99ddc65c3d4f3d08fddea35e0a5efd97e34c530fc5bd99a2886ac510f5a2f5b0"
+kind = "integration"
+invariant = "support"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M3 integration test helpers"
+
+[[test]]
+path = "plugins/brush-eraser/tests/contract.rs"
+sha256 = "f337816e4d1272f195e82c338714ed300aeba23994953cc9376765f3c4c2813f"
+kind = "integration"
+invariant = "contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 tool ABI (Task 4)"
+
+[[test]]
+path = "plugins/brush-pencil/src/domain/mod.rs"
+sha256 = "2a678c5711a2f77bccf5832561f708dcfb7f483aef70767a704bf8d529c792ff"
+kind = "unit"
+invariant = "mod"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
+path = "plugins/brush-pencil/src/domain/tests.rs"
+sha256 = "debcfa463e9be5e205238bd28e89c5c7858430cea4ef567974dd2ebaa6973251"
+kind = "unit"
+invariant = "tests"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
+path = "plugins/brush-pencil/tests/batch_invariance.rs"
+sha256 = "1f7f9dda2e5d6d178146cba4c4dc7fccb0c385ee2f190deb063813dad037d585"
+kind = "integration"
+invariant = "batch_invariance"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
+path = "plugins/brush-pencil/tests/contract.rs"
+sha256 = "62575f11d4d687493e465e91ed600a4f54dcf805a013305aba44928862a3df94"
+kind = "integration"
+invariant = "contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
+path = "plugins/brush-pencil/tests/no_alloc.rs"
+sha256 = "6769b9f703526932442e0e885f865f5e5fba9eff8acb1f8e6380a997ceef3673"
+kind = "integration"
+invariant = "no_alloc"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M2 brush"
+
+[[test]]
+path = "xtask/tests/capability_manifest.rs"
+sha256 = "07650af2e4b74ee7d337f87b33ab4095ebea82f883be8b894f4d9152e2f0a9f5"
+kind = "integration"
+invariant = "capability_manifest"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 D6 capability manifest acceptance gate"
+
+[[test]]
+path = "xtask/tests/codegen_ui.rs"
+sha256 = "034f3339931ab3aa5ce89e47059153ee6731c0f863f6da093a32c98ecf8c7e03"
+kind = "integration"
+invariant = "codegen_ui"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 contract codegen gates"
+
+[[test]]
+path = "xtask/tests/forbidden_api_plugins.rs"
+sha256 = "5ae4d55b5d6e512642b65d489e4e8182cf9090b0448c33987a851f1154728ba2"
+kind = "integration"
+invariant = "forbidden_api_plugins"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: gate check"
+
+[[test]]
+path = "xtask/tests/golden_cross.rs"
+sha256 = "9fc16ea86abd43bd827ea3f1c54f61c9c8c765dc016628c9c5f7b7b21bfb795f"
+kind = "integration"
+invariant = "golden_cross"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: gate check"
+
+[[test]]
+path = "xtask/tests/host_requirements.rs"
+sha256 = "8aad6c2bfd33b4ec1af3f9fe3b462bf286e49fc4e3ec5677b3e12003a8f66472"
+kind = "integration"
+invariant = "host_requirements"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 host requirements and capability filtering gate"
+
+[[test]]
+path = "xtask/tests/ios_arch.rs"
+sha256 = "3d22b334f3bdf5738b68aca4f2fe156d87c4edbaaae638ed7a9f0291690e5ddc"
+kind = "integration"
+invariant = "ios_arch"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 iOS arch-check gate"
+
+[[test]]
+path = "xtask/tests/ios_fixture.rs"
+sha256 = "c51586236cf18dec152379b098fba7f60bf0b51aaa9cf0598ccb6b7bacbd575c"
+kind = "integration"
+invariant = "ios_fixture"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 iOS 10k fixture generator gate"
+
+[[test]]
+path = "xtask/tests/ios_test_guard.rs"
+sha256 = "e250ca7e74c3d77b5863fa09a43daee23d4a7ca414b206a0f282d6b565874eb7"
+kind = "integration"
+invariant = "ios_test_guard"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 iOS test-guard gate"
+
+[[test]]
+path = "xtask/tests/milestone_m3.rs"
+sha256 = "1646cdee9ce8c3b4469b47ef391b7758b73eecbb6a4dd7ed6d21049bb4a7252f"
+kind = "integration"
+invariant = "milestone_m3"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M3 milestone package gates"
+
+[[test]]
+path = "xtask/tests/milestone_m4.rs"
+sha256 = "c27819fb3b2a0b70da1992680bbea6d57ac8157956e08701e672bfeda4fe32a7"
+kind = "integration"
+invariant = "milestone_m4"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 milestone package gates"
+
+[[test]]
+path = "xtask/tests/slot_contracts.rs"
+sha256 = "8e9f46396fb0c087846f98d64d80ca0bb559465dfd2febcf3eb386a3d4efb16b"
+kind = "integration"
+invariant = "slot_contracts"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 slot contract codegen gate"
+
+[[test]]
+path = "xtask/tests/store_gates.rs"
+sha256 = "ddfc9747b48a4a385807c04f25bbc478f1c5eff681f2fa71e1bcd700c4c7c242"
+kind = "integration"
+invariant = "store_gates"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M3 store landing gates"
+
+[[test]]
+path = "xtask/tests/wasm_limits.rs"
+sha256 = "49f1e41fb61cbe5eb5edab55ca6d99f5356d2d949dec74666ba19b00b964a632"
+kind = "integration"
+invariant = "wasm_limits"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 P11 WASM contract and limits gate"
+
+[[test]]
+path = "xtask/tests/wit.rs"
+sha256 = "19029880acf5231bcedee72a416e0a9cef1dbf56b46f62a3387eb0456be774a2"
+kind = "integration"
+invariant = "wit"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: gate check"
