@@ -402,10 +402,6 @@ pub unsafe extern "C" fn ff_brush_defaults(
 /// Empty bytes are the empty map. Non-empty bytes must be one canonical CBOR
 /// map with text keys, no duplicate keys, and every key/value matching a
 /// declared schema rule.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 pub(crate) fn validate_extra_bytes(
     schema: &str,
     bytes: &[u8],
@@ -444,10 +440,6 @@ pub(crate) fn validate_extra_bytes(
     clippy::cast_precision_loss,
     reason = "schema bounds are JSON numbers compared in f64; integer parameters are small"
 )]
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 fn validate_param_value(rule: &SchemaRule, value: &cbor2::Value) -> Result<(), ErrorCode> {
     let valid = match rule.kind {
         ParamType::Number => match value {
@@ -483,10 +475,6 @@ fn validate_param_value(rule: &SchemaRule, value: &cbor2::Value) -> Result<(), E
 }
 
 /// True when `value` is allowed by the rule's optional `enum`.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 fn value_in_enum(rule: &SchemaRule, value: &cbor2::Value) -> bool {
     let Some(choices) = &rule.enum_values else {
         return true;
@@ -653,11 +641,8 @@ pub unsafe extern "C" fn ff_brush_params_new(
 /// `id` must point to a readable [`FfBrushId`]; `extra` must point to
 /// `extra_len` readable bytes (or be null when the length is zero); `out`
 /// must be writable.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
-pub(crate) unsafe extern "C" fn ff_brush_params_load(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_brush_params_load(
     id: *const FfBrushId,
     extra: *const u8,
     extra_len: usize,

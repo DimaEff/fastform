@@ -329,13 +329,10 @@ pub unsafe extern "C" fn ff_edit_ungroup(
 /// # Safety
 ///
 /// `doc` must be null or a live handle; `ids` must point to `count` readable
-/// ids; `style` must point to a readable [`crate::style::FfStrokeStyle`]; `out`
-/// must be writable.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
-pub(crate) unsafe extern "C" fn ff_edit_restyle(
+/// ids; `style` must point to a readable [`crate::FfStrokeStyle`]; `out` must
+/// be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_edit_restyle(
     doc: *mut FfDoc,
     ids: *const FfObjId,
     count: usize,
@@ -384,38 +381,18 @@ pub(crate) unsafe extern "C" fn ff_edit_restyle(
 }
 
 /// The largest number of stroke ids one restyle may name.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 const MAX_RESTYLE_IDS: usize = 256;
 
 /// The largest replay geometry buffer, in vertices (`design/50 §6.1`).
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 const MAX_REPLAY_VERTICES: usize = 1_048_576;
 
 /// The deterministic first replay geometry capacity.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 const INITIAL_REPLAY_VERTICES: usize = 65_536;
 
 /// The ABI version of [`FfStrokeStyle`].
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 const STROKE_STYLE_VERSION: u32 = 1;
 
 /// A zero vertex used to size the replay geometry buffers.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 const EMPTY_VERTEX: Vertex = Vertex {
     pos: [0.0; 2],
     width: 0.0,
@@ -424,10 +401,6 @@ const EMPTY_VERTEX: Vertex = Vertex {
 };
 
 /// Converts the raw C style into a validated core style update.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 fn convert_style(raw: FfStrokeStyle) -> Result<StrokeStyleUpdate, ErrorCode> {
     if raw.struct_version != STROKE_STYLE_VERSION || raw.reserved != 0 {
         return Err(ErrorCode::InvalidArgument);
@@ -462,10 +435,6 @@ fn convert_style(raw: FfStrokeStyle) -> Result<StrokeStyleUpdate, ErrorCode> {
 }
 
 /// Resolves a brush reference against the static registry by exact id+version.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 fn registered_engine(brush: &PluginRef) -> Option<&'static dyn BrushEngine> {
     let key = fastform_api::PluginIdRef(brush.id.as_str());
     let engine = brush_engine(key)?;
@@ -473,10 +442,6 @@ fn registered_engine(brush: &PluginRef) -> Option<&'static dyn BrushEngine> {
 }
 
 /// Builds a restyle change set through the shared core callback seam.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 fn restyle_change_set(
     document: &mut Document,
     ids: &[ObjId],
@@ -504,10 +469,6 @@ fn restyle_change_set(
 }
 
 /// Maps schema validation errors onto the core `ApplyError` codes.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 fn style_error(code: ErrorCode) -> ApplyError {
     match code {
         ErrorCode::InvalidArgument => ApplyError::InvalidArgument,
@@ -521,10 +482,6 @@ fn style_error(code: ErrorCode) -> ApplyError {
 /// `BufferFull` retries replay deterministically with capacity
 /// `max(2 * current, required)` up to [`MAX_REPLAY_VERTICES`]; the retry never
 /// changes the resulting bounds because every attempt is a fresh stroke.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 fn replay_local_bounds(
     engine: &'static dyn BrushEngine,
     seed: u64,
@@ -569,10 +526,6 @@ fn replay_local_bounds(
 }
 
 /// Maps a brush failure onto the core error code.
-#[allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
 fn map_brush_error(error: BrushError) -> ApplyError {
     match error {
         BrushError::Unsupported => ApplyError::Unsupported,
@@ -898,7 +851,7 @@ fn convert_arrange(op: FfArrange) -> Arrange {
 /// The `Embedded` insert spec (`design/50 §8.3`), 172 bytes, align 4.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FfEmbeddedInsert {
+pub struct FfEmbeddedInsert {
     /// Structure version; must be `1`.
     pub struct_version: u32,
     /// UTF-8 media type bytes; `media_type_len` is authoritative.
@@ -929,18 +882,12 @@ const MAX_INSERT_AREA_PT2: f32 = 16_777_216.0;
 
 /// Creates one `Image` insert edit (`design/50 §8.3`).
 ///
-/// M5a-04 keeps the symbol crate-private without the exported C attribute
-/// until M5a-05 promotes it.
-///
 /// # Safety
 ///
 /// `doc` must be a live handle; the id and numeric pointers must be readable;
 /// `out_id` may be null; `out` must be writable.
-#[allow(
-    dead_code,
-    reason = "M5a-04 keeps the private insert ABI symbols until M5a-05 promotes and exports them"
-)]
-pub(crate) unsafe extern "C" fn ff_edit_insert_image(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_edit_insert_image(
     doc: *mut FfDoc,
     resource_id: *const u8,
     natural_wh: *const u32,
@@ -1003,18 +950,12 @@ pub(crate) unsafe extern "C" fn ff_edit_insert_image(
 
 /// Creates one `Embedded` insert edit (`design/50 §8.3`).
 ///
-/// M5a-04 keeps the symbol crate-private without the exported C attribute
-/// until M5a-05 promotes it.
-///
 /// # Safety
 ///
 /// `doc` must be a live handle; `spec` must point to a readable
 /// [`FfEmbeddedInsert`]; `out_id` may be null; `out` must be writable.
-#[allow(
-    dead_code,
-    reason = "M5a-04 keeps the private insert ABI symbols until M5a-05 promotes and exports them"
-)]
-pub(crate) unsafe extern "C" fn ff_edit_insert_embedded(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_edit_insert_embedded(
     doc: *mut FfDoc,
     spec: *const FfEmbeddedInsert,
     out_id: *mut FfObjId,

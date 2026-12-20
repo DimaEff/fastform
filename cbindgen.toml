@@ -45,6 +45,14 @@ _Static_assert(sizeof(FfSceneItem) == 64, \"FfSceneItem must be 64 bytes\");
 _Static_assert(sizeof(FfResourceRef) == 108, \"FfResourceRef must be 108 bytes\");
 _Static_assert(sizeof(FfSceneView) == 112, \"FfSceneView must be 112 bytes\");
 _Static_assert(sizeof(FfResourceMeta) == 120, \"FfResourceMeta must be 120 bytes\");
+_Static_assert(sizeof(FfToolParamsV2) == 32, \"FfToolParamsV2 must be 32 bytes\");
+_Static_assert(_Alignof(FfToolParamsV2) == 4, \"FfToolParamsV2 must be 4-byte aligned\");
+_Static_assert(sizeof(FfStrokeStyle) == 40, \"FfStrokeStyle must be 40 bytes\");
+_Static_assert(_Alignof(FfStrokeStyle) == 8, \"FfStrokeStyle must be 8-byte aligned\");
+_Static_assert(sizeof(FfStrokeStyleView) == 24, \"FfStrokeStyleView must be 24 bytes\");
+_Static_assert(_Alignof(FfStrokeStyleView) == 4, \"FfStrokeStyleView must be 4-byte aligned\");
+_Static_assert(sizeof(FfEmbeddedInsert) == 172, \"FfEmbeddedInsert must be 172 bytes\");
+_Static_assert(_Alignof(FfEmbeddedInsert) == 4, \"FfEmbeddedInsert must be 4-byte aligned\");
 """
 
 [export]

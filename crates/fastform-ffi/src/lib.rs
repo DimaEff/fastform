@@ -77,15 +77,16 @@ mod tool;
 pub use brush::{
     FF_BRUSH_COLOR, FF_BRUSH_OPACITY, FF_BRUSH_SIZE, FfBrushId, FfBrushInfo, FfBrushParamsBuilder,
     ff_brush_defaults, ff_brush_icon_png, ff_brush_info, ff_brush_list, ff_brush_name,
-    ff_brush_params_defaults, ff_brush_params_finish, ff_brush_params_free, ff_brush_params_new,
-    ff_brush_params_schema, ff_brush_params_set_bool, ff_brush_params_set_color,
-    ff_brush_params_set_enum, ff_brush_params_set_f32, ff_brush_params_set_opacity,
-    ff_brush_params_set_size,
+    ff_brush_params_defaults, ff_brush_params_finish, ff_brush_params_free, ff_brush_params_load,
+    ff_brush_params_new, ff_brush_params_schema, ff_brush_params_set_bool,
+    ff_brush_params_set_color, ff_brush_params_set_enum, ff_brush_params_set_f32,
+    ff_brush_params_set_opacity, ff_brush_params_set_size,
 };
 use edit::EditHandle;
 pub use edit::{
-    FfArrange, FfEdit, FfTransform, ff_edit_cancel, ff_edit_change_set, ff_edit_commit,
-    ff_edit_delete, ff_edit_group, ff_edit_reorder, ff_edit_transform, ff_edit_ungroup,
+    FfArrange, FfEdit, FfEmbeddedInsert, FfTransform, ff_edit_cancel, ff_edit_change_set,
+    ff_edit_commit, ff_edit_delete, ff_edit_group, ff_edit_insert_embedded, ff_edit_insert_image,
+    ff_edit_reorder, ff_edit_restyle, ff_edit_transform, ff_edit_ungroup,
 };
 pub use query::{FfObjId, ff_doc_new, ff_doc_query};
 pub use read::{
@@ -93,7 +94,10 @@ pub use read::{
     ff_doc_object_info, ff_doc_object_infos, ff_doc_selection_bounds,
 };
 pub use replica::{FfReplica, ff_doc_clone, ff_doc_create_ex, ff_doc_replica};
-pub use resource::{FfResourceMeta, ff_resource_meta, ff_resource_read};
+pub use resource::{
+    FfResourceAdd, FfResourceMeta, ff_resource_add_abort, ff_resource_add_begin,
+    ff_resource_add_finish, ff_resource_add_write, ff_resource_meta, ff_resource_read,
+};
 pub use scene::{
     FfDrawBatch, FfGeometryView, FfResourceRef, FfSceneItem, FfSceneView, ff_scene_build,
     ff_scene_build_selection, ff_scene_build_v2, ff_scene_dirty, ff_scene_invalidate,
@@ -103,13 +107,15 @@ pub use stroke::{
     FfBrushParams, FfStroke, ff_stroke_abort, ff_stroke_begin, ff_stroke_finish, ff_stroke_flush,
     ff_stroke_free, ff_stroke_geometry, ff_stroke_last_push_ns, ff_stroke_push,
 };
+pub use style::{FfStrokeStyle, FfStrokeStyleView, ff_doc_stroke_style};
 pub use tool::{
     FfHandleKind, FfSelectMode, FfSelection, FfSelectionHandle, FfTool, FfToolKind, FfToolParams,
-    FfToolPreview, ff_tool_begin, ff_tool_cancel, ff_tool_end, ff_tool_geometry, ff_tool_update,
+    FfToolParamsV2, FfToolPreview, ff_tool_begin, ff_tool_begin_v2, ff_tool_cancel, ff_tool_end,
+    ff_tool_geometry, ff_tool_update,
 };
 
 /// The ABI version returned by [`ff_api_version`].
-pub const FF_API_VERSION: u32 = 2;
+pub const FF_API_VERSION: u32 = 3;
 
 /// A stable status code (`design/45 §11.2`).
 ///
@@ -173,7 +179,7 @@ struct DocHandle {
     retired_resource_writers: Vec<Box<dyn std::any::Any>>,
 }
 
-/// Returns the C ABI version; always `2` ([`FF_API_VERSION`]) in this build.
+/// Returns the C ABI version; always `3` ([`FF_API_VERSION`]) in this build.
 #[unsafe(no_mangle)]
 #[must_use]
 pub extern "C" fn ff_api_version() -> u32 {

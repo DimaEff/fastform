@@ -3,13 +3,7 @@
 //!
 //! Restyle writes take the borrowed `FfStrokeStyle`; the read path returns
 //! the fixed `FfStrokeStyleView` plus the opaque `extra` bytes through the
-//! size-query/retry contract. Until M5a-05 the symbols stay `pub(crate)` and
-//! carry no C export marker.
-
-#![allow(
-    dead_code,
-    reason = "M5a-03 keeps the private restyle/style ABI symbols until M5a-05 promotes and exports them"
-)]
+//! size-query/retry contract.
 
 use std::ptr;
 
@@ -23,39 +17,39 @@ const STROKE_STYLE_VERSION: u32 = 1;
 /// The stroke style passed to `ff_edit_restyle`, 40 bytes, align 8.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FfStrokeStyle {
+pub struct FfStrokeStyle {
     /// The structure version; `1`.
-    pub(crate) struct_version: u32,
+    pub struct_version: u32,
     /// Stroke width in document units, `0 < size <= 1024`.
-    pub(crate) size: f32,
+    pub size: f32,
     /// Opacity in `0.0..=1.0`.
-    pub(crate) opacity: f32,
+    pub opacity: f32,
     /// `RGBA8` color.
-    pub(crate) color: u32,
+    pub color: u32,
     /// Borrowed `extra` bytes; may be null when `extra_len == 0`.
-    pub(crate) extra: *const u8,
+    pub extra: *const u8,
     /// Length of `extra`; at most 4096.
-    pub(crate) extra_len: usize,
+    pub extra_len: usize,
     /// Reserved; must be zero.
-    pub(crate) reserved: u32,
+    pub reserved: u32,
 }
 
 /// The fixed part of a stroke style view, 24 bytes, align 4.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FfStrokeStyleView {
+pub struct FfStrokeStyleView {
     /// The structure version; `1`.
-    pub(crate) struct_version: u32,
+    pub struct_version: u32,
     /// Stroke width in document units.
-    pub(crate) size: f32,
+    pub size: f32,
     /// Opacity in `0.0..=1.0`.
-    pub(crate) opacity: f32,
+    pub opacity: f32,
     /// `RGBA8` color.
-    pub(crate) color: u32,
+    pub color: u32,
     /// Actual `extra` length, `0..=4096`.
-    pub(crate) extra_len: u32,
+    pub extra_len: u32,
     /// Reserved; always zero.
-    pub(crate) reserved: u32,
+    pub reserved: u32,
 }
 
 /// Reads the stroke style of `id` with the size-query/retry contract.
@@ -70,7 +64,8 @@ pub(crate) struct FfStrokeStyleView {
 ///
 /// `doc` must be null or a live handle; `out` and `extra_written` must be
 /// writable; `extra_buf` must be null or point to `extra_cap` writable bytes.
-pub(crate) unsafe extern "C" fn ff_doc_stroke_style(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_doc_stroke_style(
     doc: *mut FfDoc,
     id: FfObjId,
     out: *mut FfStrokeStyleView,

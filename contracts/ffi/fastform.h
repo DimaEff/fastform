@@ -184,6 +184,12 @@ typedef struct FfDoc FfDoc;
 // behind a pointer, so cbindgen emits a forward declaration.
 typedef struct FfEdit FfEdit;
 
+// The opaque resource-add writer handle (`design/50 §8.2`).
+//
+// Like `FfEdit` and `FfDoc` it has no `#[repr(C)]`: it only crosses the ABI
+// behind a pointer, so cbindgen emits a forward declaration.
+typedef struct FfResourceAdd FfResourceAdd;
+
 // The opaque read-only store handle.
 //
 // Like [`crate::FfDoc`] it has no `#[repr(C)]`: it only crosses the ABI
@@ -312,6 +318,48 @@ typedef struct FfTransform {
     // World-space pivot y for scale, rotate and similarity.
     float pivot_y;
 } FfTransform;
+
+// The stroke style passed to `ff_edit_restyle`, 40 bytes, align 8.
+typedef struct FfStrokeStyle {
+    // The structure version; `1`.
+    uint32_t struct_version;
+    // Stroke width in document units, `0 < size <= 1024`.
+    float size;
+    // Opacity in `0.0..=1.0`.
+    float opacity;
+    // `RGBA8` color.
+    uint32_t color;
+    // Borrowed `extra` bytes; may be null when `extra_len == 0`.
+    const uint8_t *extra;
+    // Length of `extra`; at most 4096.
+    size_t extra_len;
+    // Reserved; must be zero.
+    uint32_t reserved;
+} FfStrokeStyle;
+
+// The `Embedded` insert spec (`design/50 §8.3`), 172 bytes, align 4.
+typedef struct FfEmbeddedInsert {
+    // Structure version; must be `1`.
+    uint32_t struct_version;
+    // UTF-8 media type bytes; `media_type_len` is authoritative.
+    uint8_t media_type[64];
+    // The valid length of `media_type`, 1..=64.
+    uint32_t media_type_len;
+    // The main resource content address.
+    uint8_t resource_id[32];
+    // Must be `1`.
+    uint32_t has_resource;
+    // The poster content address; used when `has_poster == 1`.
+    uint8_t poster_id[32];
+    // `0` or `1`.
+    uint32_t has_poster;
+    // Natural width and height in pixels.
+    uint32_t natural_wh[2];
+    // Frame in root coordinates as `[x, y, w, h]`.
+    float frame_xywh[4];
+    // Must be `0`.
+    uint32_t reserved;
+} FfEmbeddedInsert;
 
 // A snapshot of the undo/redo stacks, 32 bytes.
 typedef struct FfHistoryView {
@@ -566,6 +614,22 @@ typedef struct FfSample {
     uint64_t t_micros;
 } FfSample;
 
+// The fixed part of a stroke style view, 24 bytes, align 4.
+typedef struct FfStrokeStyleView {
+    // The structure version; `1`.
+    uint32_t struct_version;
+    // Stroke width in document units.
+    float size;
+    // Opacity in `0.0..=1.0`.
+    float opacity;
+    // `RGBA8` color.
+    uint32_t color;
+    // Actual `extra` length, `0..=4096`.
+    uint32_t extra_len;
+    // Reserved; always zero.
+    uint32_t reserved;
+} FfStrokeStyleView;
+
 // The tool session parameters, 16 bytes (`design/49 §4`).
 typedef struct FfToolParams {
     // `FfSelectMode`; must be `0` for the eraser.
@@ -631,6 +695,24 @@ typedef struct FfSelection {
     float transform[6];
 } FfSelection;
 
+// The M5 tool session parameters, 32 bytes (`design/50 §5.5`).
+typedef struct FfToolParamsV2 {
+    // Structure version; must be `1`.
+    uint32_t struct_version;
+    // `FfSelectMode`; eraser -> `0`.
+    uint32_t selection_mode;
+    // `0` object | `1` split | `2` mask.
+    uint32_t eraser_mode;
+    // Pixel: `1.0±0.001`; object: `0.0`.
+    float eraser_strength;
+    // Pixel: `0` -> `8.0`, else `[0.5, 128]` pt; object/selection: `0.0`.
+    float eraser_radius;
+    // Selection/object: `0` -> `8.0`, `(0, 128]` pt; pixel: `0.0`.
+    float tolerance;
+    // Reserved; must be `[0, 0]`.
+    uint32_t reserved[2];
+} FfToolParamsV2;
+
 // Every right, in numeric order.
 #define Cap_ALL { DocumentReadSelection, DocumentReadPage, DocumentReadAll, DocumentWriteOwnLayer, DocumentWriteScene, DocumentResourcesRead, StorageOwn, Network, ClipboardRead, AiInvoke, InteropOtherPlugin, EmbeddedMedia, }
 
@@ -640,7 +722,7 @@ typedef struct FfSelection {
 // and in [`Self::key`], and the tests reject a duplicate key or number.
 #define ErrorCode_ALL { Ok, Denied, InvalidArgument, Unsupported, LimitExceeded, Internal, Cancelled, Poisoned, NotFound, Conflict, Malformed, BufferFull, FormatTooNew, Protocol, AlreadyApplied, }
 
-// Returns the C ABI version; always `2` ([`FF_API_VERSION`]) in this build.
+// Returns the C ABI version; always `3` ([`FF_API_VERSION`]) in this build.
 uint32_t ff_api_version(void);
 
 // Returns the static NUL-terminated i18n key of `status`.
@@ -814,6 +896,22 @@ FfStatus ff_brush_defaults(const struct FfBrushId *id, uint8_t *buf, size_t cap,
 // `id` must point to a readable [`FfBrushId`] and `out` must be writable.
 FfStatus ff_brush_params_new(const struct FfBrushId *id, struct FfBrushParamsBuilder **out);
 
+// Loads a parameter builder seeded from existing canonical `extra` bytes.
+//
+// `extra == NULL && extra_len == 0` starts an explicit empty map; otherwise
+// the bytes must be one canonical CBOR map accepted by the brush's
+// `params_schema`. `*out` is set to null on any failure.
+//
+// # Safety
+//
+// `id` must point to a readable [`FfBrushId`]; `extra` must point to
+// `extra_len` readable bytes (or be null when the length is zero); `out`
+// must be writable.
+FfStatus ff_brush_params_load(const struct FfBrushId *id,
+                              const uint8_t *extra,
+                              size_t extra_len,
+                              struct FfBrushParamsBuilder **out);
+
 // Sets the common stroke width; the value must be finite and positive.
 //
 // # Safety
@@ -972,6 +1070,24 @@ FfStatus ff_edit_group(struct FfDoc *doc,
 // `doc` must be a live handle; `out` must be writable.
 FfStatus ff_edit_ungroup(struct FfDoc *doc, struct FfObjId group, struct FfEdit **out);
 
+// Creates one stroke restyle edit.
+//
+// The raw `FfStrokeStyle` is validated and converted into a
+// [`StrokeStyleUpdate`]; each target is replayed through its brush to
+// recompute the parent-space bounds. On success `*out` holds the new edit
+// handle; on any failure it stays null.
+//
+// # Safety
+//
+// `doc` must be null or a live handle; `ids` must point to `count` readable
+// ids; `style` must point to a readable [`crate::FfStrokeStyle`]; `out` must
+// be writable.
+FfStatus ff_edit_restyle(struct FfDoc *doc,
+                         const struct FfObjId *ids,
+                         size_t count,
+                         const struct FfStrokeStyle *style,
+                         struct FfEdit **out);
+
 // Writes the cached diagnostic bytes of `edit`.
 //
 // The size query is stable and never rebuilds the change set. The bytes are
@@ -1003,6 +1119,31 @@ FfStatus ff_edit_commit(struct FfEdit *edit);
 //
 // `edit` must be null or a live handle.
 void ff_edit_cancel(struct FfEdit *edit);
+
+// Creates one `Image` insert edit (`design/50 §8.3`).
+//
+// # Safety
+//
+// `doc` must be a live handle; the id and numeric pointers must be readable;
+// `out_id` may be null; `out` must be writable.
+FfStatus ff_edit_insert_image(struct FfDoc *doc,
+                              const uint8_t *resource_id,
+                              const uint32_t *natural_wh,
+                              const float *frame_xywh,
+                              uint32_t sampling,
+                              struct FfObjId *out_id,
+                              struct FfEdit **out);
+
+// Creates one `Embedded` insert edit (`design/50 §8.3`).
+//
+// # Safety
+//
+// `doc` must be a live handle; `spec` must point to a readable
+// [`FfEmbeddedInsert`]; `out_id` may be null; `out` must be writable.
+FfStatus ff_edit_insert_embedded(struct FfDoc *doc,
+                                 const struct FfEmbeddedInsert *spec,
+                                 struct FfObjId *out_id,
+                                 struct FfEdit **out);
 
 // Creates an empty document owned by `actor`.
 //
@@ -1203,6 +1344,41 @@ FfStatus ff_resource_read(const struct FfDoc *doc,
                           uint8_t *buf,
                           size_t cap,
                           size_t *written);
+
+// Starts one resource-add writer (`design/50 §8.2`).
+//
+// # Safety
+//
+// `doc` must be a live handle; `media_type` must point to `media_type_len`
+// readable bytes; `out` must be writable.
+FfStatus ff_resource_add_begin(struct FfDoc *doc,
+                               const uint8_t *media_type,
+                               size_t media_type_len,
+                               uint64_t expected_size,
+                               struct FfResourceAdd **out);
+
+// Appends bytes to a resource-add writer.
+//
+// # Safety
+//
+// `writer` must be a live handle; `bytes` must point to `len` readable bytes
+// (or be null when `len` is zero).
+FfStatus ff_resource_add_write(struct FfResourceAdd *writer, const uint8_t *bytes, size_t len);
+
+// Finishes a resource-add writer and writes the new resource id.
+//
+// # Safety
+//
+// `writer` must be a live handle; `out_id` must be null or point to 32
+// writable bytes.
+FfStatus ff_resource_add_finish(struct FfResourceAdd *writer, uint8_t *out_id);
+
+// Aborts a resource-add writer without adding a resource.
+//
+// # Safety
+//
+// `writer` must be null or a live handle.
+void ff_resource_add_abort(struct FfResourceAdd *writer);
 
 // Builds or returns the cached frame for the viewport `view_xywh`.
 //
@@ -1410,6 +1586,25 @@ void ff_stroke_abort(struct FfStroke *stroke);
 // freed yet.
 void ff_stroke_free(struct FfStroke *stroke);
 
+// Reads the stroke style of `id` with the size-query/retry contract.
+//
+// A non-empty `extra` returns [`ErrorCode::BufferFull`] when `extra_buf` is
+// null or smaller than `extra_len`; `*out` still carries the style and
+// `extra_len`, `*extra_written` reports the required size, and nothing is
+// written into `extra_buf`. An empty `extra` is always `Ok` with
+// `*extra_written = 0`.
+//
+// # Safety
+//
+// `doc` must be null or a live handle; `out` and `extra_written` must be
+// writable; `extra_buf` must be null or point to `extra_cap` writable bytes.
+FfStatus ff_doc_stroke_style(struct FfDoc *doc,
+                             struct FfObjId id,
+                             struct FfStrokeStyleView *out,
+                             uint8_t *extra_buf,
+                             size_t extra_cap,
+                             size_t *extra_written);
+
 // Starts one tool session on `doc`.
 //
 // The session borrows `doc` until `ff_tool_end` succeeds or `ff_tool_cancel`
@@ -1479,6 +1674,17 @@ void ff_tool_cancel(struct FfTool *tool);
 // `tool` must be a live handle and `out` must be writable.
 FfStatus ff_tool_geometry(const struct FfTool *tool, struct FfGeometryView *out);
 
+// Starts one M5 tool session (`design/50 §5.5`).
+//
+// # Safety
+//
+// `doc` must be a live handle, `params` must point to a readable
+// [`FfToolParamsV2`], and `out` must be writable.
+FfStatus ff_tool_begin_v2(struct FfDoc *doc,
+                          enum FfToolKind kind,
+                          const struct FfToolParamsV2 *params,
+                          struct FfTool **out);
+
 #endif  /* FASTFORM_FFI_H */
 
 /*
@@ -1504,3 +1710,11 @@ _Static_assert(sizeof(FfSceneItem) == 64, "FfSceneItem must be 64 bytes");
 _Static_assert(sizeof(FfResourceRef) == 108, "FfResourceRef must be 108 bytes");
 _Static_assert(sizeof(FfSceneView) == 112, "FfSceneView must be 112 bytes");
 _Static_assert(sizeof(FfResourceMeta) == 120, "FfResourceMeta must be 120 bytes");
+_Static_assert(sizeof(FfToolParamsV2) == 32, "FfToolParamsV2 must be 32 bytes");
+_Static_assert(_Alignof(FfToolParamsV2) == 4, "FfToolParamsV2 must be 4-byte aligned");
+_Static_assert(sizeof(FfStrokeStyle) == 40, "FfStrokeStyle must be 40 bytes");
+_Static_assert(_Alignof(FfStrokeStyle) == 8, "FfStrokeStyle must be 8-byte aligned");
+_Static_assert(sizeof(FfStrokeStyleView) == 24, "FfStrokeStyleView must be 24 bytes");
+_Static_assert(_Alignof(FfStrokeStyleView) == 4, "FfStrokeStyleView must be 4-byte aligned");
+_Static_assert(sizeof(FfEmbeddedInsert) == 172, "FfEmbeddedInsert must be 172 bytes");
+_Static_assert(_Alignof(FfEmbeddedInsert) == 4, "FfEmbeddedInsert must be 4-byte aligned");

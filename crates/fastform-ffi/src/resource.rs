@@ -160,8 +160,8 @@ pub unsafe extern "C" fn ff_resource_read(
 /// The opaque resource-add writer handle (`design/50 §8.2`).
 ///
 /// Like `FfEdit` and `FfDoc` it has no `#[repr(C)]`: it only crosses the ABI
-/// behind a pointer, so cbindgen emits a forward declaration when promoted.
-pub(crate) struct FfResourceAdd {
+/// behind a pointer, so cbindgen emits a forward declaration.
+pub struct FfResourceAdd {
     /// Keeps the type zero-sized and non-constructible from C.
     _private: [u8; 0],
 }
@@ -218,18 +218,12 @@ impl ResourceWriterHandle {
 
 /// Starts one resource-add writer (`design/50 §8.2`).
 ///
-/// M5a-04 keeps the symbol crate-private without the exported C attribute
-/// until M5a-05 promotes it.
-///
 /// # Safety
 ///
 /// `doc` must be a live handle; `media_type` must point to `media_type_len`
 /// readable bytes; `out` must be writable.
-#[allow(
-    dead_code,
-    reason = "M5a-04 keeps the private resource-add ABI symbols until M5a-05 promotes and exports them"
-)]
-pub(crate) unsafe extern "C" fn ff_resource_add_begin(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_resource_add_begin(
     doc: *mut FfDoc,
     media_type: *const u8,
     media_type_len: usize,
@@ -282,11 +276,8 @@ pub(crate) unsafe extern "C" fn ff_resource_add_begin(
 ///
 /// `writer` must be a live handle; `bytes` must point to `len` readable bytes
 /// (or be null when `len` is zero).
-#[allow(
-    dead_code,
-    reason = "M5a-04 keeps the private resource-add ABI symbols until M5a-05 promotes and exports them"
-)]
-pub(crate) unsafe extern "C" fn ff_resource_add_write(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_resource_add_write(
     writer: *mut FfResourceAdd,
     bytes: *const u8,
     len: usize,
@@ -342,11 +333,8 @@ pub(crate) unsafe extern "C" fn ff_resource_add_write(
 ///
 /// `writer` must be a live handle; `out_id` must be null or point to 32
 /// writable bytes.
-#[allow(
-    dead_code,
-    reason = "M5a-04 keeps the private resource-add ABI symbols until M5a-05 promotes and exports them"
-)]
-pub(crate) unsafe extern "C" fn ff_resource_add_finish(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_resource_add_finish(
     writer: *mut FfResourceAdd,
     out_id: *mut u8,
 ) -> FfStatus {
@@ -431,11 +419,8 @@ pub(crate) unsafe extern "C" fn ff_resource_add_finish(
 /// # Safety
 ///
 /// `writer` must be null or a live handle.
-#[allow(
-    dead_code,
-    reason = "M5a-04 keeps the private resource-add ABI symbols until M5a-05 promotes and exports them"
-)]
-pub(crate) unsafe extern "C" fn ff_resource_add_abort(writer: *mut FfResourceAdd) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_resource_add_abort(writer: *mut FfResourceAdd) {
     let result = catch_unwind(AssertUnwindSafe(|| -> bool {
         // SAFETY: `writer` is null or a live handle by the contract above.
         let Some(handle) = (unsafe { writer_mut(writer) }) else {

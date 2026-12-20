@@ -18,6 +18,7 @@
 
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
+use std::fmt::Write as _;
 use std::mem::{align_of, size_of};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -759,9 +760,10 @@ fn every_new_pod_matches_design_49_size() {
     // generated header: the C compiler checks the cbindgen types against the
     // pinned sizes and alignments.
     for (name, size, align) in M5_LAYOUTS {
-        c_source.push_str(&format!(
-            "_Static_assert(sizeof({name}) == {size} && _Alignof({name}) == {align}, \"{name} layout\");\n"
-        ));
+        let _ = writeln!(
+            c_source,
+            "_Static_assert(sizeof({name}) == {size} && _Alignof({name}) == {align}, \"{name} layout\");"
+        );
     }
     c_source.push_str("int main(void) { return 0; }\n");
 

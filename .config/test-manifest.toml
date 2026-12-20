@@ -407,7 +407,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-ffi/src/brush.rs"
-sha256 = "54d691b5f70a80c6d1018067ed7d98df1a82ee43e8c3c31ef651eac43adb22ea"
+sha256 = "24fa1e5ccde3f6dc1d4f77817766151c0de9233437c58cc38058e170de22e0f9"
 kind = "unit"
 invariant = "brush"
 red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
@@ -416,7 +416,7 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-ffi/src/edit.rs"
-sha256 = "b99b2b15e38ec74f661806c56f45255669bd942d7345f0a31f5ebe6ca2daec5a"
+sha256 = "cc9e32d1775d5e158544fdb40fdbd3de9a80d33e7e583f8e609e690db68eea28"
 kind = "unit"
 invariant = "edit"
 red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
@@ -425,7 +425,7 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-ffi/src/lib.rs"
-sha256 = "08afdfb44366ba4f0bc92536d51157d9a1ad5a4ecebc425192f5ef8a933b1cf2"
+sha256 = "a73cbb241709a602458d66cb67272ecef58929f4dcf6a498178738f55985d5d7"
 kind = "unit"
 invariant = "lib"
 red_commit = ""
@@ -443,7 +443,7 @@ reason = "greenfield: M2 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/src/resource.rs"
-sha256 = "f76ed58a2a7cdfae7ab25c24729afc758cff59be179cac4747da2cf188047bd6"
+sha256 = "e5731527b35ffcb39c92b3dc58fade7eeec1687b59d618be7688ab3cca7edca8"
 kind = "unit"
 invariant = "resource"
 red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
@@ -470,7 +470,7 @@ reason = "greenfield: M2 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/src/style.rs"
-sha256 = "10a06def1a27c700a45e65d79e3bbbba4843d8e4670ff8cefb842bdd008d619b"
+sha256 = "83d4a1d635eeacf870a34b30be8059cf6cd4c87822a8d3186cae9d137fc8c0b4"
 kind = "unit"
 invariant = "style"
 red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
@@ -479,7 +479,7 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-ffi/src/tool.rs"
-sha256 = "7dc4ea02d2516acbf0175d55cdd98afa4c4f95bfe5cef2fde287a7370bc0d9ca"
+sha256 = "1f5a380323dc315924449d7937027422c57fa5df35f57a6bc36bc337ea76ecba"
 kind = "unit"
 invariant = "tool"
 red_commit = "ef44ef1698e356dc9ba514bd3801aed393357a3e"
@@ -515,7 +515,7 @@ reason = "greenfield: M4 brush ABI (Task 5)"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_conformance.rs"
-sha256 = "60332543f3e66f20db9933bbb60a3616c471d55f501b46d843ea74932886e8a3"
+sha256 = "096e8db58b6e4160cb2cbc896174c26747dcc82ce7e3c761798afcdde563fd2b"
 kind = "integration"
 invariant = "ffi_conformance"
 red_commit = ""

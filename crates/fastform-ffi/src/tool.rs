@@ -129,7 +129,7 @@ pub struct FfToolParams {
 /// The M5 tool session parameters, 32 bytes (`design/50 §5.5`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FfToolParamsV2 {
+pub struct FfToolParamsV2 {
     /// Structure version; must be `1`.
     pub struct_version: u32,
     /// `FfSelectMode`; eraser -> `0`.
@@ -1142,17 +1142,14 @@ fn convert_selection(selection: &Selection) -> Result<FfSelection, ErrorCode> {
     Ok(out)
 }
 
-/// Starts one M5 tool session (`ff_tool_begin_v2`, module-local until M5a-05).
+/// Starts one M5 tool session (`design/50 §5.5`).
 ///
 /// # Safety
 ///
 /// `doc` must be a live handle, `params` must point to a readable
 /// [`FfToolParamsV2`], and `out` must be writable.
-#[allow(
-    dead_code,
-    reason = "the M5 symbol stays module-local until the ABI promotion in M5a-05"
-)]
-pub(crate) unsafe extern "C" fn ff_tool_begin_v2(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ff_tool_begin_v2(
     doc: *mut FfDoc,
     kind: FfToolKind,
     params: *const FfToolParamsV2,
