@@ -338,6 +338,10 @@ fn repository_arch_check_is_clean() {
 /// ignored.
 #[test]
 #[allow(non_snake_case, reason = "named xtask test required by plan/60 Task 5")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one named test seeds the clean scene, the allowlist and every scoped FFI violation"
+)]
 fn testArchCheckAllowsNewFilesAndBlocksFeaturesFFI() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let root = directory.path();

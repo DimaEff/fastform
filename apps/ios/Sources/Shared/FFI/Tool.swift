@@ -11,9 +11,29 @@ import Foundation
 protocol EraserToolSession: AnyObject {
     var sessionActive: Bool { get }
     func begin(eraserMode: UInt32, tolerance: Float) throws
+    /// M5 tool ABI v2: pixel modes carry `radius` and hard-erase `strength`.
+    func begin(
+        eraserMode: UInt32,
+        radius: Float,
+        strength: Float,
+        tolerance: Float
+    ) throws
     func update(samples: [SlotSample]) throws -> [ObjIdRef]
     func end() throws -> (applied: Bool, generation: UInt64)
     func cancel()
+}
+
+extension EraserToolSession {
+    /// Default for M4 test doubles: delegates to the v1 begin signature.
+    func begin(
+        eraserMode: UInt32,
+        radius: Float,
+        strength: Float,
+        tolerance: Float
+    ) throws {
+        _ = (radius, strength)
+        try begin(eraserMode: eraserMode, tolerance: tolerance)
+    }
 }
 
 /// Production `EraserToolSession` over the Rust T0 `ff_tool_*` C ABI.
@@ -45,21 +65,47 @@ final class CFFEraserSession: EraserToolSession {
     var sessionActive: Bool { tool != nil }
 
     func begin(eraserMode: UInt32, tolerance: Float) throws {
+        if eraserMode == 0 {
+            try begin(
+                eraserMode: 0,
+                radius: 0,
+                strength: 0,
+                tolerance: tolerance
+            )
+        } else {
+            try begin(
+                eraserMode: eraserMode,
+                radius: 0,
+                strength: 1,
+                tolerance: 0
+            )
+        }
+    }
+
+    func begin(
+        eraserMode: UInt32,
+        radius: Float,
+        strength: Float,
+        tolerance: Float
+    ) throws {
         guard tool == nil else {
-            throw FastFormError(operation: "ff_tool_begin", status: Self.protocolViolation)
+            throw FastFormError(operation: "ff_tool_begin_v2", status: Self.protocolViolation)
         }
         guard let doc = bridge.doc else {
-            throw FastFormError(operation: "ff_tool_begin", status: FfCode.poisoned)
+            throw FastFormError(operation: "ff_tool_begin_v2", status: FfCode.poisoned)
         }
-        var params = FfToolParams()
+        var params = FfToolParamsV2()
+        params.struct_version = 1
         params.selection_mode = 0
         params.eraser_mode = eraserMode
+        params.eraser_strength = strength
+        params.eraser_radius = radius
         params.tolerance = tolerance
-        params.reserved = 0
+        params.reserved = (0, 0)
         var out: OpaquePointer?
-        let status = ff_tool_begin(doc, FF_TOOL_ERASER, &params, &out)
+        let status = ff_tool_begin_v2(doc, FF_TOOL_ERASER, &params, &out)
         guard status == FfCode.ok, let out else {
-            throw FastFormError(operation: "ff_tool_begin", status: status)
+            throw FastFormError(operation: "ff_tool_begin_v2", status: status)
         }
         tool = out
     }

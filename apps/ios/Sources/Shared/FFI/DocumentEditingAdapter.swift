@@ -59,10 +59,20 @@ final class DocumentEditingAdapter: DocumentEditing {
             try commit(edit, operation: "ff_edit_commit")
             return EditReceipt(generation: bridge.generation, ids: [id])
 
-        case .restyle, .insertImage, .insertEmbedded:
-            // Stub for the Task 5 red commit; the FFI mapping lands in the
-            // feature commit.
-            throw FastFormError(operation: "ff_edit_restyle", status: FfCode.unsupported)
+        case .restyle(let ids, let style):
+            let edit = try restyle(doc: doc, ids: ids, style: style)
+            try commit(edit, operation: "ff_edit_commit")
+            return EditReceipt(generation: bridge.generation, ids: ids)
+
+        case .insertImage(let spec):
+            let (edit, inserted) = try insertImage(doc: doc, spec: spec)
+            try commit(edit, operation: "ff_edit_commit")
+            return EditReceipt(generation: bridge.generation, ids: [inserted])
+
+        case .insertEmbedded(let spec):
+            let (edit, inserted) = try insertEmbedded(doc: doc, spec: spec)
+            try commit(edit, operation: "ff_edit_commit")
+            return EditReceipt(generation: bridge.generation, ids: [inserted])
         }
     }
 
@@ -139,6 +149,150 @@ final class DocumentEditingAdapter: DocumentEditing {
         var edit: OpaquePointer?
         let status = ff_edit_ungroup(doc, FfiMapping.ffObjId(id), &edit)
         return try requireEdit(status, edit, operation: "ff_edit_ungroup")
+    }
+
+    private func restyle(
+        doc: OpaquePointer,
+        ids: [ObjIdRef],
+        style: StrokeStylePatch
+    ) throws -> OpaquePointer {
+        let rawIds = ids.map(FfiMapping.ffObjId)
+        var rawStyle = FfStrokeStyle()
+        rawStyle.struct_version = 1
+        rawStyle.size = style.size
+        rawStyle.opacity = style.opacity
+        rawStyle.color = style.color
+        rawStyle.reserved = 0
+        var edit: OpaquePointer?
+        switch style.extra {
+        case .preserve:
+            rawStyle.extra = nil
+            rawStyle.extra_len = 0
+            let status = rawIds.withUnsafeBufferPointer { buffer in
+                ff_edit_restyle(
+                    doc,
+                    buffer.baseAddress,
+                    buffer.count,
+                    &rawStyle,
+                    &edit
+                )
+            }
+            return try requireEdit(status, edit, operation: "ff_edit_restyle")
+        case .clear:
+            var sentinel: UInt8 = 0
+            let status = withUnsafePointer(to: &sentinel) { pointer in
+                rawStyle.extra = pointer
+                rawStyle.extra_len = 0
+                return rawIds.withUnsafeBufferPointer { buffer in
+                    ff_edit_restyle(
+                        doc,
+                        buffer.baseAddress,
+                        buffer.count,
+                        &rawStyle,
+                        &edit
+                    )
+                }
+            }
+            return try requireEdit(status, edit, operation: "ff_edit_restyle")
+        case .bytes(let data):
+            let bytes = [UInt8](data)
+            guard bytes.count <= 4096 else {
+                throw FastFormError(operation: "ff_edit_restyle", status: FfCode.limitExceeded)
+            }
+            var sentinel: UInt8 = 0
+            let status: Int32
+            if bytes.isEmpty {
+                status = withUnsafePointer(to: &sentinel) { pointer in
+                    rawStyle.extra = pointer
+                    rawStyle.extra_len = 0
+                    return rawIds.withUnsafeBufferPointer { buffer in
+                        ff_edit_restyle(
+                            doc,
+                            buffer.baseAddress,
+                            buffer.count,
+                            &rawStyle,
+                            &edit
+                        )
+                    }
+                }
+            } else {
+                status = bytes.withUnsafeBufferPointer { extra in
+                    rawStyle.extra = extra.baseAddress
+                    rawStyle.extra_len = extra.count
+                    return rawIds.withUnsafeBufferPointer { buffer in
+                        ff_edit_restyle(
+                            doc,
+                            buffer.baseAddress,
+                            buffer.count,
+                            &rawStyle,
+                            &edit
+                        )
+                    }
+                }
+            }
+            return try requireEdit(status, edit, operation: "ff_edit_restyle")
+        }
+    }
+
+    private func insertImage(
+        doc: OpaquePointer,
+        spec: ImageInsertSpec
+    ) throws -> (OpaquePointer, ObjIdRef) {
+        let resource = try resourceBytes(spec.resourceId, operation: "ff_edit_insert_image")
+        guard spec.sampling >= 0, spec.sampling <= Int(UInt32.max) else {
+            throw FastFormError(
+                operation: "ff_edit_insert_image",
+                status: FfCode.invalidArgument
+            )
+        }
+        let natural: [UInt32] = [spec.naturalWidth, spec.naturalHeight]
+        let frame: [Float] = [spec.frame.x, spec.frame.y, spec.frame.w, spec.frame.h]
+        var outID = FfObjId()
+        var edit: OpaquePointer?
+        let status = resource.withUnsafeBufferPointer { resourceBuffer in
+            natural.withUnsafeBufferPointer { naturalBuffer in
+                frame.withUnsafeBufferPointer { frameBuffer in
+                    ff_edit_insert_image(
+                        doc,
+                        resourceBuffer.baseAddress,
+                        naturalBuffer.baseAddress,
+                        frameBuffer.baseAddress,
+                        UInt32(spec.sampling),
+                        &outID,
+                        &edit
+                    )
+                }
+            }
+        }
+        let handle = try requireEdit(status, edit, operation: "ff_edit_insert_image")
+        return (handle, FfiMapping.objIdRef(outID))
+    }
+
+    private func insertEmbedded(
+        doc: OpaquePointer,
+        spec: EmbeddedInsertSpec
+    ) throws -> (OpaquePointer, ObjIdRef) {
+        guard var rawSpec = FfiMapping.ffEmbeddedInsert(spec) else {
+            throw FastFormError(
+                operation: "ff_edit_insert_embedded",
+                status: FfCode.invalidArgument
+            )
+        }
+        var outID = FfObjId()
+        var edit: OpaquePointer?
+        let status = ff_edit_insert_embedded(doc, &rawSpec, &outID, &edit)
+        let handle = try requireEdit(status, edit, operation: "ff_edit_insert_embedded")
+        return (handle, FfiMapping.objIdRef(outID))
+    }
+
+    private func resourceBytes(
+        _ id: ResourceIdRef,
+        operation: String
+    ) throws -> [UInt8] {
+        guard let bytes = FfiMapping.ffResourceId(id) else {
+            throw FastFormError(operation: operation, status: FfCode.invalidArgument)
+        }
+        return bytes
     }
 
     // MARK: - Commit

@@ -1,24 +1,28 @@
 import Foundation
 
-/// The host-owned eraser mode (`design/48 §4.3`, `design/49 §4`).
+/// The host-owned eraser mode (`design/48 §4.3`, `design/50 §5.1`, `§10.3`).
 ///
-/// M4 is object/stroke-level only: `EraseMode::Object` (`eraser_mode = 0`).
-/// Pixel `Mask`/`Split` belong to M5 and deliberately have no case, wire
-/// value or control here, so the M4 UI cannot select them.
+/// M5 adds the pixel modes: `Object` deletes whole strokes, `Split` cuts the
+/// center line and `Mask` removes covered samples. Wire values are frozen:
+/// `0` object, `1` split, `2` mask.
 enum EraserMode: UInt32, CaseIterable, Equatable, Hashable, Sendable {
     /// Whole-object/stroke deletion (`EraseOp::Delete`).
     case object = 0
+    /// Pixel split at path intersections (`0 -> 1`).
+    case split = 1
+    /// Pixel mask of covered samples (`0 -> 2`).
+    case mask = 2
 
-    /// `FfToolParams.eraser_mode` wire value.
+    /// `FfToolParamsV2.eraser_mode` wire value.
     var wireValue: UInt32 { rawValue }
 
-    /// True for the M4 object/stroke-level mode.
+    /// True for the object/stroke-level mode.
     var isObjectLevel: Bool { self == .object }
 
-    /// Pixel `Mask` and `Split` are M5; M4 ships neither.
-    static let supportsPixelMask = false
-    static let supportsSplit = false
-    static let pixelModesAvailable = false
+    /// Pixel eraser modes are available in M5.
+    static let supportsPixelMask = true
+    static let supportsSplit = true
+    static let pixelModesAvailable = true
     static let m4Mode: EraserMode = .object
 }
 

@@ -205,15 +205,61 @@ final class EffectApplier {
             return isValid(ids: ids)
         case .ungroup:
             return true
-        case .restyle, .insertImage, .insertEmbedded:
-            // Stub for the Task 5 red commit; validation lands in the feature
-            // commit.
-            return false
+        case .restyle(let ids, let style):
+            return (1...256).contains(ids.count)
+                && style.size.isFinite && style.size > 0 && style.size <= 1024
+                && style.opacity.isFinite && (0...1).contains(style.opacity)
+                && extraPatchIsValid(style.extra)
+        case .insertImage(let spec):
+            return isValid(resourceId: spec.resourceId)
+                && isValid(naturalWidth: spec.naturalWidth, naturalHeight: spec.naturalHeight)
+                && isValid(frame: spec.frame)
+                && (0...2).contains(spec.sampling)
+        case .insertEmbedded(let spec):
+            return isValid(resourceId: spec.resourceId)
+                && (spec.posterId.map(isValid(resourceId:)) ?? true)
+                && isValid(mediaType: spec.mediaType)
+                && isValid(naturalWidth: spec.naturalWidth, naturalHeight: spec.naturalHeight)
+                && isValid(frame: spec.frame)
         }
     }
 
     private static func isValid(ids: [ObjIdRef]) -> Bool {
         (1...SlotContractLimits.maxEditIds).contains(ids.count)
+    }
+
+    private static func extraPatchIsValid(_ patch: ExtraPatch) -> Bool {
+        switch patch {
+        case .preserve, .clear:
+            return true
+        case .bytes(let data):
+            return data.count <= 4096
+        }
+    }
+
+    private static func isValid(resourceId: ResourceIdRef) -> Bool {
+        resourceId.bytes.count == 32
+    }
+
+    private static func isValid(naturalWidth: UInt32, naturalHeight: UInt32) -> Bool {
+        (1...65_535).contains(naturalWidth) && (1...65_535).contains(naturalHeight)
+    }
+
+    private static func isValid(mediaType: String) -> Bool {
+        let bytes = Array(mediaType.utf8)
+        return !bytes.isEmpty && bytes.count <= 64
+            && mediaType.contains("/")
+            && !mediaType.contains(where: { $0.isWhitespace || $0.isUppercase })
+    }
+
+    private static func isValid(frame: RectRef) -> Bool {
+        guard frame.x.isFinite, frame.y.isFinite,
+              frame.w.isFinite, frame.h.isFinite,
+              frame.w > 0, frame.h > 0
+        else { return false }
+        let maxSide: Float = 8192
+        let maxArea: Float = 16_777_216
+        return max(frame.w, frame.h) <= maxSide && frame.w * frame.h <= maxArea
     }
 
     private static func isValid(_ bounds: RectRef?) -> Bool {

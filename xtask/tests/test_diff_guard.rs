@@ -5,6 +5,7 @@
 //! the manifest at `--base`, the manifest in the working tree, and the test
 //! files `cargo metadata` reports.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command as StdCommand, Output};
 
@@ -1053,9 +1054,11 @@ fn write_swift_manifest(root: &Path, entries: &[(&str, &str, String)]) {
     std::fs::create_dir_all(root.join("apps/ios")).unwrap();
     let mut text = String::from("version = 1\n");
     for (file, name, sha) in entries {
-        text.push_str(&format!(
+        write!(
+            text,
             "\n[[test]]\ntarget = \"FastFormDemoTests\"\nfile = \"{file}\"\nname = \"{name}\"\nsha256 = \"{sha}\"\n"
-        ));
+        )
+        .unwrap();
     }
     std::fs::write(root.join(SWIFT_MANIFEST), text).unwrap();
 }
@@ -1080,6 +1083,10 @@ fn swift_repo() -> (Repo, String) {
 
 #[test]
 #[allow(non_snake_case, reason = "named xtask test required by plan/60 Task 5")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one named test covers every Swift manifest modification, deletion, new, weak and bootstrap case"
+)]
 fn testSwiftTestDiffGuardRequiresTestChange() {
     // 1. Modified entry without `test-change` is rejected.
     let (repo, base) = swift_repo();

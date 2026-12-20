@@ -11,6 +11,9 @@ struct ObjectInfo: Equatable, Sendable {
     var boundsWorld: RectRef
     /// `Mat2x3` in parent coordinates: `[a, b, tx, c, d, ty]`.
     var transformParent: [Float]
+    /// Stroke brush id and version (`major.minor.patch`), empty for non-strokes.
+    var brushId: String
+    var brushVersion: String
 }
 
 /// Undo/redo stack snapshot from `ff_doc_history` (`design/48 §1.3`).
@@ -38,6 +41,12 @@ extension FastForm {
                 Array(UnsafeBufferPointer(start: base, count: 6))
             }
         }
+        let brushLength = min(Int(raw.brush_id_len), 96)
+        let brushBytes = withUnsafeBytes(of: raw.brush_id) { bytes in
+            Array(bytes.prefix(brushLength))
+        }
+        let brushId = String(decoding: brushBytes, as: UTF8.self)
+        let brushVersion = "\(raw.brush_version.major).\(raw.brush_version.minor).\(raw.brush_version.patch)"
         return ObjectInfo(
             id: FfiMapping.objIdRef(raw.id),
             parent: FfiMapping.objIdRef(raw.parent),
@@ -55,7 +64,9 @@ extension FastForm {
                 w: raw.bounds_world.2,
                 h: raw.bounds_world.3
             ),
-            transformParent: transform
+            transformParent: transform,
+            brushId: brushId,
+            brushVersion: brushVersion
         )
     }
 

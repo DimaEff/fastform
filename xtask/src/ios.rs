@@ -489,6 +489,7 @@ struct SwiftSource {
     masked: String,
     code: String,
     line_starts: Vec<usize>,
+    scoped_ffi: bool,
 }
 
 /// Scans `apps/ios/Sources` for forbidden FSD-lite references
@@ -516,6 +517,10 @@ pub fn arch_check(root: &Path) -> Vec<Violation> {
         let Some(layer) = layer_for_file(&sources, &path) else {
             continue;
         };
+        let relative = path
+            .strip_prefix(&sources)
+            .map_or_default(|relative| relative.to_string_lossy().replace('\\', "/"));
+        let scoped_ffi = is_scoped_features_ffi_path(&relative);
         let Ok(text) = std::fs::read_to_string(&path) else {
             parsed.push(SwiftSource {
                 path,
@@ -523,6 +528,7 @@ pub fn arch_check(root: &Path) -> Vec<Violation> {
                 masked: String::new(),
                 code: String::new(),
                 line_starts: vec![0],
+                scoped_ffi,
             });
             continue;
         };
@@ -538,6 +544,7 @@ pub fn arch_check(root: &Path) -> Vec<Violation> {
             masked,
             code,
             line_starts,
+            scoped_ffi,
         });
     }
 
@@ -694,11 +701,84 @@ fn is_handler_or_plugin(file: &Path) -> bool {
         .is_some_and(|name| name.ends_with("Handler.swift") || name.ends_with("Plugin.swift"))
 }
 
+/// New M5 Swift files whose Features layer is scoped out of `Shared/FFI`
+/// (`design/50 §10.4`).
+const SCOPED_FEATURES_FFI_FILES: [&str; 4] = [
+    "Features/Tools/ImportPresenter.swift",
+    "Features/Export/ExportPresenter.swift",
+    "Features/Export/ExportFrameOverlay.swift",
+    "Features/Tools/ToolOptionsPresenter.swift",
+];
+
+/// Explicit M4 legacy allowlist of presenters with existing FFI references
+/// (`design/50 §10.4`). New M5 code in these files must use neutral protocols.
+const LEGACY_FEATURES_FFI_ALLOWLIST: [&str; 6] = [
+    "Features/Library/LibraryPresenter.swift",
+    "Features/Tools/BrushPanelPresenter.swift",
+    "Features/Recovery/RecoveryPresenter.swift",
+    "Features/Drawing/CanvasPresenter.swift",
+    "Features/Tools/EraserPresenter.swift",
+    "Features/Tools/SelectionPresenter.swift",
+];
+
+/// True for the M4 legacy presenter allowlist (`design/50 §10.4`).
+fn is_legacy_features_ffi_allowlist(relative: &str) -> bool {
+    LEGACY_FEATURES_FFI_ALLOWLIST.contains(&relative)
+        || relative.starts_with("Features/Drawing/Platform/")
+}
+
+/// True when a `Features/**` source is inside the scoped Features→FFI ban.
+fn is_scoped_features_ffi_path(relative: &str) -> bool {
+    if is_legacy_features_ffi_allowlist(relative) {
+        return false;
+    }
+    relative.starts_with("Features/Inspector/") || SCOPED_FEATURES_FFI_FILES.contains(&relative)
+}
+
+/// True when a masked Swift line names `FastForm`/`FastFormError`, an `Ff*`
+/// ABI type, or an `ff_*` ABI function (`design/50 §10.4`).
+fn features_ffi_token_violation(line: &str) -> bool {
+    line_identifiers(line).iter().any(|word| {
+        *word == "FastForm"
+            || *word == "FastFormError"
+            || is_ffi_type_identifier(word)
+            || is_ffi_function_identifier(word)
+    })
+}
+
+/// True for `Ff[A-Z][A-Za-z0-9_]*` identifiers, never `FastForm`.
+fn is_ffi_type_identifier(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    bytes.len() >= 3 && bytes[0] == b'F' && bytes[1] == b'f' && bytes[2].is_ascii_uppercase()
+}
+
+/// True for `ff_[a-z0-9_]+` ABI function identifiers.
+fn is_ffi_function_identifier(word: &str) -> bool {
+    word.strip_prefix("ff_").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    })
+}
+
 /// True when `source` may not target `target`; handlers/plugins never touch
-/// `Shared/FFI` (`design/48 §6.3`).
-fn target_forbidden(source: &Layer, target: &Layer, handler_or_plugin: bool) -> bool {
+/// `Shared/FFI` (`design/48 §6.3`), and the scoped Features files never touch
+/// it after the M5 move (`design/50 §10.4`).
+fn target_forbidden(
+    source: &Layer,
+    target: &Layer,
+    handler_or_plugin: bool,
+    scoped_ffi: bool,
+) -> bool {
     if source == target {
         return false;
+    }
+    if scoped_ffi
+        && matches!(source, Layer::Feature(_))
+        && target == &Layer::Shared(SharedLayer::Ffi)
+    {
+        return true;
     }
     if handler_or_plugin
         && target == &Layer::Shared(SharedLayer::Ffi)
@@ -826,7 +906,7 @@ fn collect_arch_violations(
     for (line_index, line) in source.masked.lines().enumerate() {
         let line_no = u32::try_from(line_index + 1).unwrap_or(u32::MAX);
         for target in imported_layers(line) {
-            if target_forbidden(&source.layer, &target, handler) {
+            if target_forbidden(&source.layer, &target, handler, source.scoped_ffi) {
                 violations.push(Violation {
                     path: source.path.clone(),
                     line: line_no,
@@ -858,6 +938,13 @@ fn collect_arch_violations(
                 rule: ARCH_RULE,
             });
         }
+        if source.scoped_ffi && features_ffi_token_violation(line) {
+            violations.push(Violation {
+                path: source.path.clone(),
+                line: line_no,
+                rule: ARCH_RULE,
+            });
+        }
     }
 
     let bytes = source.code.as_bytes();
@@ -876,7 +963,9 @@ fn collect_arch_violations(
             }
             if let Some(layers) = index.get(word) {
                 for target in layers {
-                    if target != &source.layer && target_forbidden(&source.layer, target, handler) {
+                    if target != &source.layer
+                        && target_forbidden(&source.layer, target, handler, source.scoped_ffi)
+                    {
                         let line = line_at(&source.line_starts, start);
                         if flagged_lines.insert(line) {
                             violations.push(Violation {
@@ -1506,6 +1595,17 @@ pub fn test_guard(root: &Path) -> Vec<Violation> {
 struct TestBody<'a> {
     body: &'a str,
     line: u32,
+}
+
+/// Returns the raw body substring of the Swift test `name` in `source`,
+/// matching the `xtask ios test-guard` pinning semantics.
+pub(crate) fn swift_test_body<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+    find_test_body(source, name).map(|body| body.body)
+}
+
+/// True when the Swift test `name` in `source` carries a test assertion.
+pub(crate) fn swift_test_body_has_assertion(source: &str, name: &str) -> Option<bool> {
+    swift_test_body(source, name).map(has_assertion)
 }
 
 /// Finds `func <name>` and returns the substring inside its braces.

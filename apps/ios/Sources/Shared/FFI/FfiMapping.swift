@@ -199,6 +199,100 @@ enum FfiMapping {
         }
     }
 
+    // MARK: - M5 resources, styles, samples
+
+    /// Converts a neutral brush reference to the C ABI id; `version` is
+    /// `major.minor.patch`.
+    static func ffBrushId(_ brush: BrushRef) -> FfBrushId? {
+        let idBytes = Array(brush.id.utf8)
+        let parts = brush.version.split(separator: ".").map { UInt16($0) }
+        guard !idBytes.isEmpty, idBytes.count <= 96,
+              parts.count == 3,
+              let major = parts[0], let minor = parts[1], let patch = parts[2]
+        else {
+            return nil
+        }
+        var raw = FfBrushId()
+        raw.id_len = UInt32(idBytes.count)
+        raw.version.major = major
+        raw.version.minor = minor
+        raw.version.patch = patch
+        raw.version._pad = 0
+        withUnsafeMutableBytes(of: &raw.id) { destination in
+            idBytes.withUnsafeBytes { source in
+                destination.copyMemory(from: source)
+            }
+        }
+        return raw
+    }
+
+    /// Validates a 32-byte content address for the C ABI.
+    static func ffResourceId(_ resource: ResourceIdRef) -> [UInt8]? {
+        resource.bytes.count == 32 ? resource.bytes : nil
+    }
+
+    /// Copies 32 ABI bytes into the neutral content address.
+    static func resourceIdRef(_ bytes: [UInt8]) -> ResourceIdRef {
+        ResourceIdRef(bytes: Array(bytes.prefix(32)))
+    }
+
+    /// Converts the neutral embedded insert spec to its C struct, 172 bytes.
+    static func ffEmbeddedInsert(_ spec: EmbeddedInsertSpec) -> FfEmbeddedInsert? {
+        guard let resource = ffResourceId(spec.resourceId) else { return nil }
+        let mediaBytes = Array(spec.mediaType.utf8)
+        guard !mediaBytes.isEmpty, mediaBytes.count <= 64 else { return nil }
+        let posterBytes: [UInt8]?
+        if let posterId = spec.posterId {
+            guard let bytes = ffResourceId(posterId) else { return nil }
+            posterBytes = bytes
+        } else {
+            posterBytes = nil
+        }
+        var value = FfEmbeddedInsert()
+        value.struct_version = 1
+        value.media_type_len = UInt32(mediaBytes.count)
+        value.has_resource = 1
+        value.has_poster = posterBytes == nil ? 0 : 1
+        value.natural_wh = (spec.naturalWidth, spec.naturalHeight)
+        value.frame_xywh = (spec.frame.x, spec.frame.y, spec.frame.w, spec.frame.h)
+        value.reserved = 0
+        withUnsafeMutableBytes(of: &value.media_type) { destination in
+            mediaBytes.withUnsafeBytes { source in
+                destination.baseAddress?.copyMemory(from: source.baseAddress!, byteCount: source.count)
+            }
+        }
+        withUnsafeMutableBytes(of: &value.resource_id) { destination in
+            resource.withUnsafeBytes { source in
+                destination.baseAddress?.copyMemory(from: source.baseAddress!, byteCount: 32)
+            }
+        }
+        if let posterBytes {
+            withUnsafeMutableBytes(of: &value.poster_id) { destination in
+                posterBytes.withUnsafeBytes { source in
+                    destination.baseAddress?.copyMemory(
+                        from: source.baseAddress!,
+                        byteCount: 32
+                    )
+                }
+            }
+        }
+        return value
+    }
+
+    /// Converts one neutral input sample to its 32-byte C layout; `_reserved`
+    /// is always zero.
+    static func ffSample(_ sample: SlotSample) -> FfSample {
+        var value = FfSample()
+        value.x = sample.x
+        value.y = sample.y
+        value.pressure = sample.pressure
+        value.tilt_x = sample.tiltX
+        value.tilt_y = sample.tiltY
+        value._reserved = 0
+        value.t_micros = sample.tMicros
+        return value
+    }
+
     // MARK: - Selection
 
     /// Copies one `FfSelection` into the neutral Contracts snapshot: ids,

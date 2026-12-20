@@ -10,9 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
 
 use crate::checks::Violation;
 use crate::git;
+use crate::ios::{swift_test_body, swift_test_body_has_assertion};
 use crate::manifest::{self, MANIFEST_PATH, Manifest, is_commit_sha, sha256_bytes};
 
 /// Base revision used by the L2 registry check.
@@ -23,6 +25,9 @@ const GUARDED_REVISION: &str = "HEAD";
 
 /// Directory that holds the gate's own tests.
 const TOOLING_DIR: &str = "xtask/tests";
+
+/// Repository-relative path of the Swift test manifest.
+const SWIFT_TEST_MANIFEST: &str = "apps/ios/test-manifest.toml";
 
 /// Source markers that make a changed line a test edit.
 ///
@@ -167,6 +172,157 @@ pub fn check(root: &Path, base: &str) -> Vec<Violation> {
         bootstrap,
     ));
     violations.extend(tooling_changes(root, &base_sha, test_change));
+    violations.extend(swift_manifest_changes(root, &base_sha, test_change));
+    violations
+}
+
+/// The subset of `apps/ios/test-manifest.toml` the Swift diff guard reads.
+#[derive(Debug, Deserialize)]
+struct SwiftManifest {
+    #[serde(default, rename = "test")]
+    tests: Vec<SwiftTestEntry>,
+}
+
+/// One declared Swift test entry.
+#[derive(Debug, Deserialize)]
+struct SwiftTestEntry {
+    file: String,
+    name: String,
+    #[serde(default)]
+    sha256: String,
+}
+
+/// Reads the Swift test manifest from a git revision; `None` when the file is
+/// absent at that revision (the bootstrap baseline).
+fn swift_manifest_at(root: &Path, revision: &str) -> Result<Option<SwiftManifest>> {
+    let output = git::output(
+        root,
+        &["show", &format!("{revision}:{SWIFT_TEST_MANIFEST}")],
+    )?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let manifest = toml::from_str::<SwiftManifest>(&String::from_utf8_lossy(&output.stdout))
+        .with_context(|| format!("failed to parse {SWIFT_TEST_MANIFEST} at {revision}"))?;
+    Ok(Some(manifest))
+}
+
+/// Reads one Swift test file from the guarded revision.
+fn swift_test_file_at(root: &Path, path: &str) -> Option<String> {
+    git::bytes(root, &["show", &format!("{GUARDED_REVISION}:{path}")])
+        .ok()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Protects the pinned Swift test entries in `apps/ios/test-manifest.toml`
+/// (`design/50 §10.6`).
+///
+/// A base commit without the Swift manifest is the bootstrap baseline and is
+/// skipped. A modified or deleted base entry requires `test-change` in the
+/// HEAD commit message; a new entry is allowed when its HEAD test body carries
+/// an `XCTest` assertion.
+fn swift_manifest_changes(root: &Path, base_sha: &str, test_change: bool) -> Vec<Violation> {
+    let base = match swift_manifest_at(root, base_sha) {
+        Ok(Some(manifest)) => manifest,
+        Ok(None) => return Vec::new(),
+        Err(error) => {
+            return vec![violation("ios-test-manifest-base", error.to_string())];
+        }
+    };
+    let head = match swift_manifest_at(root, GUARDED_REVISION) {
+        Ok(Some(manifest)) => manifest,
+        Ok(None) => SwiftManifest { tests: Vec::new() },
+        Err(error) => {
+            return vec![violation("ios-test-manifest", error.to_string())];
+        }
+    };
+
+    let base_keys: BTreeSet<(&str, &str)> = base
+        .tests
+        .iter()
+        .map(|entry| (entry.file.as_str(), entry.name.as_str()))
+        .collect();
+    let mut violations = Vec::new();
+
+    for reviewed in &base.tests {
+        let Some(recorded) = head
+            .tests
+            .iter()
+            .find(|entry| entry.file == reviewed.file && entry.name == reviewed.name)
+        else {
+            if !test_change {
+                violations.push(violation(
+                    "ios-test-deleted",
+                    format!(
+                        "{}: Swift test `{}` was removed from the manifest; use a `test-change` commit",
+                        reviewed.file, reviewed.name
+                    ),
+                ));
+            }
+            continue;
+        };
+        let body_sha = swift_test_file_at(root, &reviewed.file).and_then(|source| {
+            swift_test_body(&source, &reviewed.name)
+                .map(|body| sha256_bytes(body.trim().as_bytes()))
+        });
+        let Some(actual) = body_sha else {
+            if !test_change {
+                violations.push(violation(
+                    "ios-test-deleted",
+                    format!(
+                        "{}: Swift test `{}` is missing at HEAD; use a `test-change` commit",
+                        reviewed.file, reviewed.name
+                    ),
+                ));
+            }
+            continue;
+        };
+        if (actual != reviewed.sha256 || recorded.sha256 != reviewed.sha256) && !test_change {
+            violations.push(violation(
+                "ios-test-modified",
+                format!(
+                    "{}: Swift test `{}` changed; use a `test-change` commit",
+                    reviewed.file, reviewed.name
+                ),
+            ));
+        }
+    }
+
+    for entry in &head.tests {
+        if base_keys.contains(&(entry.file.as_str(), entry.name.as_str())) {
+            continue;
+        }
+        let Some(source) = swift_test_file_at(root, &entry.file) else {
+            violations.push(violation(
+                "ios-test-weak",
+                format!(
+                    "{}: new Swift test `{}` is not present at HEAD",
+                    entry.file, entry.name
+                ),
+            ));
+            continue;
+        };
+        if swift_test_body(&source, &entry.name).is_none() {
+            violations.push(violation(
+                "ios-test-weak",
+                format!(
+                    "{}: new Swift test `{}` is not declared in the file",
+                    entry.file, entry.name
+                ),
+            ));
+            continue;
+        }
+        if !swift_test_body_has_assertion(&source, &entry.name).unwrap_or(false) {
+            violations.push(violation(
+                "ios-test-weak",
+                format!(
+                    "{}: new Swift test `{}` has no XCTest assertion",
+                    entry.file, entry.name
+                ),
+            ));
+        }
+    }
+
     violations
 }
 
