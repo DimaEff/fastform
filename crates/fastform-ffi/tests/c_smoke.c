@@ -201,6 +201,11 @@ int main(int argc, char **argv) {
     if (status != FF_BUFFER_FULL || edit_needed == 0) {
         return fail("edit_change_set(size query)", status);
     }
+    size_t edit_needed_again = 0;
+    status = ff_edit_change_set(edit, NULL, 0, &edit_needed_again);
+    if (status != FF_BUFFER_FULL || edit_needed_again != edit_needed) {
+        return fail("edit_change_set(size query repeat)", status);
+    }
     uint8_t *edit_cs = malloc(edit_needed);
     if (edit_cs == NULL) {
         return 1;
@@ -456,6 +461,60 @@ int main(int argc, char **argv) {
     }
 
     /*
+     * Tool ABI success path: the eraser preview borrows hit ids, its end
+     * size query is stable and retries into one change set; apply + undo
+     * restores the stroke.
+     */
+    FfToolParams eraser_params = {0u, 0u, 0.0f, 0u};
+    FfTool *eraser = NULL;
+    status = ff_tool_begin(fresh, FF_TOOL_ERASER, &eraser_params, &eraser);
+    if (status != 0 || eraser == NULL) {
+        return fail("tool_begin(eraser success)", status);
+    }
+    FfSample erase_samples[1] = {
+        {10.0f, 10.0f, 1.0f, 0.0f, 0.0f, 0.0f, (uint64_t)3000},
+    };
+    FfToolPreview preview;
+    memset(&preview, 0, sizeof preview);
+    status = ff_tool_update(eraser, erase_samples, 1, &preview);
+    if (status != 0 || preview.valid != 1 || preview.hit_count == 0) {
+        ff_tool_cancel(eraser);
+        return fail("tool_update(eraser success)", status);
+    }
+    size_t erase_needed = 0;
+    status = ff_tool_end(eraser, NULL, 0, &erase_needed, NULL);
+    if (status != FF_BUFFER_FULL || erase_needed == 0) {
+        ff_tool_cancel(eraser);
+        return fail("tool_end(eraser size query)", status);
+    }
+    size_t erase_needed_again = 0;
+    status = ff_tool_end(eraser, NULL, 0, &erase_needed_again, NULL);
+    if (status != FF_BUFFER_FULL || erase_needed_again != erase_needed) {
+        ff_tool_cancel(eraser);
+        return fail("tool_end(eraser size query repeat)", status);
+    }
+    uint8_t *erase_cs = malloc(erase_needed);
+    if (erase_cs == NULL) {
+        ff_tool_cancel(eraser);
+        return 1;
+    }
+    size_t erase_written = 0;
+    status = ff_tool_end(eraser, erase_cs, erase_needed, &erase_written, NULL);
+    if (status != 0 || erase_written != erase_needed) {
+        free(erase_cs);
+        return fail("tool_end(eraser retry)", status);
+    }
+    status = ff_doc_apply(fresh, erase_cs, erase_written);
+    free(erase_cs);
+    if (status != 0 || ff_doc_object_count(fresh) != 0) {
+        return fail("doc_apply(eraser)", status);
+    }
+    status = ff_doc_undo(fresh);
+    if (status != 0 || ff_doc_object_count(fresh) != 1) {
+        return fail("doc_undo(eraser)", status);
+    }
+
+    /*
      * Brush ABI: list, metadata, name/schema/defaults size queries, unknown
      * brush NotFound and the typed builder (schema-validated keys, canonical
      * CBOR extra, BufferFull without writing out_common, defaults reset).
@@ -559,6 +618,12 @@ int main(int argc, char **argv) {
     if (status != FF_BUFFER_FULL || extra_needed == 0 ||
         memcmp(&brush_common, &brush_sentinel, sizeof brush_common) != 0) {
         return fail("brush_params_finish(size query)", status);
+    }
+    size_t extra_needed_again = 0;
+    status = ff_brush_params_finish(builder, &brush_common, NULL, 0, &extra_needed_again);
+    if (status != FF_BUFFER_FULL || extra_needed_again != extra_needed ||
+        memcmp(&brush_common, &brush_sentinel, sizeof brush_common) != 0) {
+        return fail("brush_params_finish(size query repeat)", status);
     }
     uint8_t small_extra[2] = {0xAAu, 0xAAu};
     status = ff_brush_params_finish(builder, &brush_common, small_extra, sizeof small_extra,

@@ -624,3 +624,47 @@ fn ast_grep_reports_seeded_unsafe() {
     assert_eq!(violations[0].line, 1);
     assert_eq!(violations[0].rule, "ast_grep");
 }
+
+#[test]
+fn swift_sources_do_not_contain_change_set_symbols() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives under the repository root");
+    let clean = ast_grep::check_swift_sources(repo);
+    assert!(
+        clean.is_empty(),
+        "Swift sources must not build ChangeSet/OrderKey/Op symbols: {clean:?}"
+    );
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ast_grep_swift");
+    let violations = ast_grep::check_swift_sources(&fixture);
+    let mut lines: Vec<u32> = violations
+        .iter()
+        .filter(|violation| {
+            violation
+                .path
+                .ends_with(Path::new("apps/ios/Sources/Seeded.swift"))
+        })
+        .map(|violation| violation.line)
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        vec![12, 13, 14, 15, 16, 17],
+        "the Swift guard must find each seeded symbol exactly once and ignore comments, strings and longer identifiers: {violations:?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .all(|violation| violation.rule == "ast_grep"),
+        "seeded Swift violations use the ast_grep rule: {violations:?}"
+    );
+    // The whole check wires the guard into the ast_grep check.
+    let checked = ast_grep::check(&fixture);
+    assert!(
+        checked
+            .iter()
+            .any(|violation| violation.path.ends_with("Seeded.swift")),
+        "ast_grep::check must include the Swift guard: {checked:?}"
+    );
+}

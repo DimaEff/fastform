@@ -190,6 +190,15 @@ red_status = "not-applicable"
 reason = "tooling: M3 two-process store lock driver"
 
 [[test]]
+path = "crates/fastform-conformance/tests/m4_abi.rs"
+sha256 = "e18bd1cb13e922c42033cf868100ccacfcb4d21c8d3cf4832893efd95265a865"
+kind = "integration"
+invariant = "m4_abi"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 ABI symbol cross-check (Task 8)"
+
+[[test]]
 path = "crates/fastform-conformance/tests/push_bench.rs"
 sha256 = "28ba4fe7e66a42fd26391c2b94d6851bdea78a3ba81b13bc88e031d8b1e4a3a8"
 kind = "integration"
@@ -377,6 +386,15 @@ invariant = "ffi_brush"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M4 brush ABI (Task 5)"
+
+[[test]]
+path = "crates/fastform-ffi/tests/ffi_conformance.rs"
+sha256 = "7b228ed9ccaa21011077e9ff706d7653135f5a6504ffdff1b08110f36e1e0ce2"
+kind = "integration"
+invariant = "ffi_conformance"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: M4 ABI conformance (Task 8)"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_edit.rs"
