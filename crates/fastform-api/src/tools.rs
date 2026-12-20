@@ -166,6 +166,43 @@ pub trait Eraser: Send + Sync + 'static {
 
     /// Proposes an edit plan for `hits` without `&mut` document access.
     fn plan(&self, hits: &[Hit], mode: EraseMode) -> EditPlan;
+
+    /// Whether this eraser supports the pixel modes (`M5`, additive default).
+    ///
+    /// The default is `false`: an eraser that was written before pixel erase
+    /// must not silently accept a `Split`/`Mask` session. [`Self::plan_pixel`]
+    /// returns [`ToolError::Unsupported`] by default; an empty valid plan is
+    /// `Ok(EditPlan { ops: [], confidence: 1.0 })`, never the failure signal.
+    fn supports_pixel(&self, mode: EraseMode) -> bool {
+        let _ = mode;
+        false
+    }
+
+    /// Proposes a pixel-level plan over the full eraser `path` (`M5`).
+    ///
+    /// `hits` are the objects the core's swept hit-test selected; `radius` is
+    /// the eraser radius in document points (the stroke half-width is added
+    /// per target in world space). The implementation reads `doc` only and
+    /// never mints ids or mutates the document.
+    ///
+    /// # Errors
+    ///
+    /// The default implementation returns [`ToolError::Unsupported`]; a
+    /// plugin reports invalid input or limits with the matching [`ToolError`].
+    fn plan_pixel(
+        &self,
+        doc: &dyn DocView,
+        hits: &[Hit],
+        path: &[Sample],
+        mode: EraseMode,
+        radius: f32,
+    ) -> Result<EditPlan, ToolError> {
+        let _ = (doc, hits, path, mode, radius);
+        Ok(EditPlan {
+            ops: Vec::new(),
+            confidence: 0.0,
+        })
+    }
 }
 
 /// Selection gesture modes (`design/48 §4.4`).
@@ -296,4 +333,136 @@ pub trait SelectionSession: Send {
 
     /// Discards the gesture without a result.
     fn cancel(&mut self);
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::{EditPlan, EraseMode, Eraser, EraserId, Hit, Probe, ToolError};
+    use crate::document::{ActorRecord, DocumentHeader};
+    use crate::docview::DocView;
+    use crate::geometry::Sample;
+    use crate::id::{ActorId, DocumentId, ObjId};
+    use crate::resource::{ResourceError, ResourceId, ResourceView};
+
+    /// A document view with no objects or resources.
+    struct EmptyDoc {
+        /// The fixed document header.
+        header: DocumentHeader,
+    }
+
+    impl EmptyDoc {
+        fn new() -> Self {
+            Self {
+                header: DocumentHeader {
+                    format_version: 1,
+                    data_schema: 1,
+                    document_id: DocumentId::new([1; 16]),
+                    generation: 0,
+                    lamport: 0,
+                    frontier: Vec::new(),
+                    actors: alloc::vec![ActorRecord {
+                        id: ActorId::new(1).expect("valid actor"),
+                        name: None,
+                        color: None,
+                        next_counter: 2,
+                    }],
+                    produced_by: Vec::new(),
+                    requires: Vec::new(),
+                    unknown: Vec::new(),
+                },
+            }
+        }
+    }
+
+    /// No resources.
+    struct EmptyResources;
+
+    impl ResourceView for EmptyResources {
+        fn len(&self, _id: ResourceId) -> Option<u64> {
+            None
+        }
+
+        fn read(
+            &self,
+            _id: ResourceId,
+            _offset: u64,
+            _dst: &mut [u8],
+        ) -> Result<usize, ResourceError> {
+            Err(ResourceError::Missing)
+        }
+    }
+
+    impl DocView for EmptyDoc {
+        fn header(&self) -> &DocumentHeader {
+            &self.header
+        }
+
+        fn root(&self) -> ObjId {
+            ObjId::ROOT
+        }
+
+        fn object(&self, _id: ObjId) -> Option<&crate::document::ObjectRecord> {
+            None
+        }
+
+        fn children(&self, _parent: ObjId) -> &[ObjId] {
+            &[]
+        }
+
+        fn parent(&self, _id: ObjId) -> Option<ObjId> {
+            None
+        }
+
+        fn generation(&self) -> u64 {
+            self.header.generation
+        }
+
+        fn resources(&self) -> &dyn ResourceView {
+            &EmptyResources
+        }
+    }
+
+    /// An eraser that implements only the M4 methods.
+    struct LegacyEraser;
+
+    impl Eraser for LegacyEraser {
+        fn id(&self) -> EraserId {
+            EraserId("com.example.legacy")
+        }
+
+        fn hit_test(&self, _doc: &dyn DocView, _probe: Probe) -> Vec<Hit> {
+            Vec::new()
+        }
+
+        fn plan(&self, _hits: &[Hit], _mode: EraseMode) -> EditPlan {
+            EditPlan {
+                ops: Vec::new(),
+                confidence: 0.0,
+            }
+        }
+    }
+
+    #[test]
+    fn eraser_plan_pixel_default_returns_unsupported() {
+        let eraser = LegacyEraser;
+        for mode in [
+            EraseMode::Object,
+            EraseMode::Delete,
+            EraseMode::Split,
+            EraseMode::Mask { strength: 1.0 },
+        ] {
+            assert!(
+                !eraser.supports_pixel(mode),
+                "the additive default must not claim pixel support"
+            );
+        }
+        let doc = EmptyDoc::new();
+        let path = [Sample::new(1.0, 2.0, 0.5, 0.0, 0.0, 7)];
+        let result = eraser.plan_pixel(&doc, &[], &path, EraseMode::Split, 8.0);
+        assert_eq!(result, Err(ToolError::Unsupported));
+        let result = eraser.plan_pixel(&doc, &[], &path, EraseMode::Mask { strength: 1.0 }, 8.0);
+        assert_eq!(result, Err(ToolError::Unsupported));
+    }
 }

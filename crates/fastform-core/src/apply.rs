@@ -799,15 +799,17 @@ fn commit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::eraser::plan_pixel_to_change_set;
     use alloc::vec;
     use alloc::vec::Vec;
     use fastform_api::{
-        ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, ChangeSet, Color, DocView, DocumentHeader,
-        DocumentId, EmbeddedPayload, FieldPatch, ImagePayload, MAX_STYLE_SIZE, Mat2x3, MediaType,
-        ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch,
-        PluginId, PluginRef, PrefixVersion, Rect, ResourceId, Sample, SampleMode, StrokePayload,
-        StrokeStyle, TxId, encode_document,
+        ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, ChangeSet, Color, Cut, DocView,
+        DocumentHeader, DocumentId, EditPlan, EmbeddedPayload, EraseMode, EraseOp, FieldPatch,
+        ImagePayload, MAX_STYLE_SIZE, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op,
+        OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, PrefixVersion, Rect,
+        ResourceId, Sample, SampleMode, StrokePayload, StrokeStyle, TxId, encode_document,
     };
+    use proptest::prelude::*;
 
     fn actor() -> ActorId {
         ActorId::new(1).expect("1 is a valid actor")
@@ -1200,5 +1202,226 @@ mod tests {
 
         // The alias `restyle_raw_apply_rejects_invalid_style` is the same set
         // of size/opacity/extra/bounds cases exercised above.
+    }
+    /// Canonical bytes of the object/tombstone state, ignoring dynamic header
+    /// counters so undo/redo can be compared byte for byte.
+    fn object_state(doc: &Document) -> Vec<u8> {
+        let mut decoded = doc.to_decoded().0;
+        let mut fixed = header();
+        fixed.actors[0].next_counter = 1_000_000_000;
+        decoded.header = fixed;
+        decoded.tombstones.clear();
+        encode_document(&decoded).expect("document state encodes")
+    }
+
+    fn pencil_resolver(candidate: &PluginRef) -> bool {
+        candidate.id == PluginId::new("com.fastform.brush.pencil").expect("valid id")
+            && candidate.version == PrefixVersion::new(0, 1, 0)
+    }
+
+    fn pixel_canonical_t(k: usize, n: usize) -> f32 {
+        (k as f32) / ((n - 1) as f32)
+    }
+
+    #[test]
+    fn pixel_eraser_undo_redo_restores_exact_bytes() {
+        let mut doc = document();
+        let samples = vec![
+            Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0),
+            Sample::new(10.0, 0.0, 0.5, 0.0, 0.0, 1),
+            Sample::new(20.0, 0.0, 0.5, 0.0, 0.0, 2),
+            Sample::new(30.0, 0.0, 0.5, 0.0, 0.0, 3),
+            Sample::new(40.0, 0.0, 0.5, 0.0, 0.0, 4),
+        ];
+        let original = stroke(
+            2,
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 40.0, 1.0),
+            style(2.0, 1.0, Vec::new()),
+            samples,
+        );
+        let add = change(&doc, add_ops(original.clone()));
+        doc.apply(&add).expect("stroke adds");
+        let before = object_state(&doc);
+
+        let plan = EditPlan {
+            ops: vec![EraseOp::Split {
+                id: ObjId::new(actor(), 2).expect("stroke id"),
+                cuts: vec![Cut {
+                    t: pixel_canonical_t(2, 5),
+                }],
+            }],
+            confidence: 1.0,
+        };
+        let pixel_change =
+            plan_pixel_to_change_set(&mut doc, &plan, EraseMode::Split, &pencil_resolver)
+                .expect("pixel change builds");
+        doc.apply(&pixel_change).expect("pixel change applies");
+        doc.debug_check().expect("document invariants hold");
+        let after = object_state(&doc);
+        assert_ne!(before, after);
+        let fragments_after = doc.to_decoded().0.objects.clone();
+
+        doc.undo().expect("undo runs").expect("undo available");
+        assert_eq!(
+            object_state(&doc),
+            before,
+            "undo restores the exact stroke bytes"
+        );
+        assert_eq!(doc.to_decoded().0.objects, vec![original.clone()]);
+
+        doc.redo().expect("redo runs").expect("redo available");
+        assert_eq!(object_state(&doc), after, "redo restores the same bytes");
+        assert_eq!(
+            doc.to_decoded().0.objects,
+            fragments_after,
+            "redo keeps the same fragment ids"
+        );
+
+        doc.undo()
+            .expect("second undo runs")
+            .expect("undo available");
+        assert_eq!(object_state(&doc), before);
+        doc.redo()
+            .expect("second redo runs")
+            .expect("redo available");
+        assert_eq!(object_state(&doc), after);
+    }
+
+    /// Builds one deterministic plan over the first live stroke, if any.
+    fn property_plan(doc: &Document, decision: u8, split: bool) -> Option<(EditPlan, EraseMode)> {
+        let decoded = doc.to_decoded().0;
+        let record = decoded
+            .objects
+            .into_iter()
+            .find(|record| matches!(&record.payload, Payload::Stroke(_)))?;
+        let Payload::Stroke(stroke) = &record.payload else {
+            return None;
+        };
+        let n = stroke.samples.len();
+        if split {
+            if n < 2 {
+                return None;
+            }
+            let k = 1 + usize::from(decision) % (n - 1);
+            Some((
+                EditPlan {
+                    ops: vec![EraseOp::Split {
+                        id: record.id,
+                        cuts: vec![Cut {
+                            t: pixel_canonical_t(k, n),
+                        }],
+                    }],
+                    confidence: 1.0,
+                },
+                EraseMode::Split,
+            ))
+        } else {
+            let start = usize::from(decision) % n;
+            Some((
+                EditPlan {
+                    ops: vec![EraseOp::Mask {
+                        id: record.id,
+                        ranges: vec![fastform_api::Range {
+                            start: u32::try_from(start).expect("fits"),
+                            end: u32::try_from(start + 1).expect("fits"),
+                        }],
+                    }],
+                    confidence: 1.0,
+                },
+                EraseMode::Mask { strength: 1.0 },
+            ))
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 16, ..ProptestConfig::default() })]
+
+        #[test]
+        fn pixel_eraser_undo_redo_property(decisions in proptest::collection::vec(any::<u8>(), 1..=24)) {
+            let mut doc = document();
+            let empty_state = object_state(&doc);
+            let samples = vec![
+                Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0),
+                Sample::new(10.0, 0.0, 0.5, 0.0, 0.0, 1),
+                Sample::new(20.0, 0.0, 0.5, 0.0, 0.0, 2),
+                Sample::new(30.0, 0.0, 0.5, 0.0, 0.0, 3),
+                Sample::new(40.0, 0.0, 0.5, 0.0, 0.0, 4),
+                Sample::new(50.0, 0.0, 0.5, 0.0, 0.0, 5),
+            ];
+            let initial = stroke(
+                2,
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 50.0, 1.0),
+                style(2.0, 1.0, Vec::new()),
+                samples,
+            );
+            let add = change(&doc, add_ops(initial));
+            doc.apply(&add).expect("initial stroke adds");
+            let mut states = vec![empty_state, object_state(&doc)];
+            let mut position = 1_usize;
+
+            for decision in decisions {
+                match decision % 5 {
+                    0 | 1 => {
+                        let split = decision % 5 == 0;
+                        let before = object_state(&doc);
+                        if let Some((plan, mode)) = property_plan(&doc, decision, split) {
+                            match plan_pixel_to_change_set(&mut doc, &plan, mode, &pencil_resolver) {
+                                Ok(change) if !change.ops.is_empty() => {
+                                    doc.apply(&change).expect("pixel change applies");
+                                    doc.debug_check().expect("invariants hold");
+                                    let after = object_state(&doc);
+                                    states.truncate(position + 1);
+                                    states.push(after);
+                                    position += 1;
+                                }
+                                Ok(_) => {
+                                    prop_assert_eq!(object_state(&doc), before);
+                                }
+                                Err(_) => {
+                                    prop_assert_eq!(object_state(&doc), before);
+                                }
+                            }
+                        } else {
+                            prop_assert_eq!(object_state(&doc), before);
+                        }
+                    }
+                    2 => {
+                        let undone = doc.undo().expect("undo runs");
+                        if position > 0 {
+                            prop_assert!(undone.is_some());
+                            position -= 1;
+                        } else {
+                            prop_assert!(undone.is_none());
+                        }
+                        prop_assert_eq!(object_state(&doc), states[position].clone());
+                    }
+                    3 => {
+                        let redone = doc.redo().expect("redo runs");
+                        if position + 1 < states.len() {
+                            prop_assert!(redone.is_some());
+                            position += 1;
+                        } else {
+                            prop_assert!(redone.is_none());
+                        }
+                        prop_assert_eq!(object_state(&doc), states[position].clone());
+                    }
+                    _ => {}
+                }
+            }
+
+            // Undo everything, then redo everything: deterministic convergence.
+            while position > 0 {
+                prop_assert!(doc.undo().expect("undo runs").is_some());
+                position -= 1;
+                prop_assert_eq!(object_state(&doc), states[position].clone());
+            }
+            while position + 1 < states.len() {
+                prop_assert!(doc.redo().expect("redo runs").is_some());
+                position += 1;
+                prop_assert_eq!(object_state(&doc), states[position].clone());
+            }
+        }
     }
 }

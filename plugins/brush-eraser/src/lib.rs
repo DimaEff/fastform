@@ -142,3 +142,111 @@ fn within(point: &Sample, aabb: [f32; 4], radius: f32) -> bool {
         && point.y >= aabb[1] - radius
         && point.y <= aabb[3] + radius
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::{Eraser, EraserTrait};
+    use fastform_api::{
+        ActorId, ActorRecord, DocView, DocumentHeader, DocumentId, EraseMode, ObjId, ObjectRecord,
+        ResourceError, ResourceId, ResourceView,
+    };
+
+    /// A document with no objects or resources.
+    struct EmptyDoc {
+        header: DocumentHeader,
+    }
+
+    impl EmptyDoc {
+        fn new() -> Self {
+            Self {
+                header: DocumentHeader {
+                    format_version: 1,
+                    data_schema: 1,
+                    document_id: DocumentId::new([3; 16]),
+                    generation: 0,
+                    lamport: 0,
+                    frontier: Vec::new(),
+                    actors: alloc::vec![ActorRecord {
+                        id: ActorId::new(1).expect("valid actor"),
+                        name: None,
+                        color: None,
+                        next_counter: 2,
+                    }],
+                    produced_by: Vec::new(),
+                    requires: Vec::new(),
+                    unknown: Vec::new(),
+                },
+            }
+        }
+    }
+
+    struct NoResources;
+
+    impl ResourceView for NoResources {
+        fn len(&self, _id: ResourceId) -> Option<u64> {
+            None
+        }
+
+        fn read(
+            &self,
+            _id: ResourceId,
+            _offset: u64,
+            _dst: &mut [u8],
+        ) -> Result<usize, ResourceError> {
+            Err(ResourceError::Missing)
+        }
+    }
+
+    impl DocView for EmptyDoc {
+        fn header(&self) -> &DocumentHeader {
+            &self.header
+        }
+
+        fn root(&self) -> ObjId {
+            ObjId::ROOT
+        }
+
+        fn object(&self, _id: ObjId) -> Option<&ObjectRecord> {
+            None
+        }
+
+        fn children(&self, _parent: ObjId) -> &[ObjId] {
+            &[]
+        }
+
+        fn parent(&self, _id: ObjId) -> Option<ObjId> {
+            None
+        }
+
+        fn generation(&self) -> u64 {
+            self.header.generation
+        }
+
+        fn resources(&self) -> &dyn ResourceView {
+            &NoResources
+        }
+    }
+
+    #[test]
+    fn eraser_empty_plan_confidence_is_one() {
+        let eraser = Eraser;
+        let doc = EmptyDoc::new();
+        assert!(eraser.supports_pixel(EraseMode::Split));
+        assert!(eraser.supports_pixel(EraseMode::Mask { strength: 1.0 }));
+        assert!(!eraser.supports_pixel(EraseMode::Object));
+        assert!(!eraser.supports_pixel(EraseMode::Delete));
+        assert!(!eraser.supports_pixel(EraseMode::Mask { strength: 0.5 }));
+        let plan = eraser
+            .plan_pixel(&doc, &[], &[], EraseMode::Split, 8.0)
+            .expect("valid no-op is not an error");
+        assert!(plan.ops.is_empty());
+        assert_eq!(plan.confidence, 1.0);
+        let masked = eraser
+            .plan_pixel(&doc, &[], &[], EraseMode::Mask { strength: 1.0 }, 8.0)
+            .expect("valid no-op is not an error");
+        assert!(masked.ops.is_empty());
+        assert_eq!(masked.confidence, 1.0);
+    }
+}

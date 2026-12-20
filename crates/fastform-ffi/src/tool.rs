@@ -125,6 +125,26 @@ pub struct FfToolParams {
     pub reserved: u32,
 }
 
+/// The M5 tool session parameters, 32 bytes (`design/50 §5.5`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FfToolParamsV2 {
+    /// Structure version; must be `1`.
+    pub struct_version: u32,
+    /// `FfSelectMode`; eraser -> `0`.
+    pub selection_mode: u32,
+    /// `0` object | `1` split | `2` mask.
+    pub eraser_mode: u32,
+    /// Pixel: `1.0±0.001`; object: `0.0`.
+    pub eraser_strength: f32,
+    /// Pixel: `0` -> `8.0`, else `[0.5, 128]` pt; object/selection: `0.0`.
+    pub eraser_radius: f32,
+    /// Selection/object: `0` -> `8.0`, `(0, 128]` pt; pixel: `0.0`.
+    pub tolerance: f32,
+    /// Reserved; must be `[0, 0]`.
+    pub reserved: [u32; 2],
+}
+
 /// A borrowed per-frame tool preview, 40 bytes (`design/49 §4`).
 ///
 /// The pointers borrow the tool handle's storage and are valid until the next
@@ -956,4 +976,1112 @@ fn convert_selection(selection: &Selection) -> Result<FfSelection, ErrorCode> {
     out.bounds_world = [x, y, w, h];
     out.transform = selection.transform.m;
     Ok(out)
+}
+
+/// Starts one M5 tool session (`ff_tool_begin_v2`, module-local until M5a-05).
+///
+/// # Safety
+///
+/// `doc` must be a live handle, `params` must point to a readable
+/// [`FfToolParamsV2`], and `out` must be writable.
+#[allow(
+    dead_code,
+    reason = "the M5 symbol stays module-local until the ABI promotion in M5a-05"
+)]
+pub(crate) unsafe extern "C" fn ff_tool_begin_v2(
+    doc: *mut FfDoc,
+    kind: FfToolKind,
+    params: *const FfToolParamsV2,
+    out: *mut *mut FfTool,
+) -> FfStatus {
+    if out.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    // SAFETY: `out` is non-null and writable by the contract above.
+    unsafe { *out = ptr::null_mut() };
+    if params.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    // SAFETY: `params` is readable by the contract above.
+    let raw = unsafe { *params };
+    begin_v2_inner(doc, kind, &raw, None, out)
+}
+
+/// Internal entry point shared by the C symbol and module tests.
+fn begin_v2_inner(
+    doc: *mut FfDoc,
+    kind: FfToolKind,
+    params: &FfToolParamsV2,
+    eraser_override: Option<&'static dyn fastform_api::Eraser>,
+    out: *mut *mut FfTool,
+) -> FfStatus {
+    let _ = (doc, kind, params, eraser_override);
+    if !out.is_null() {
+        // SAFETY: `out` is writable by the caller's contract.
+        unsafe { *out = ptr::null_mut() };
+    }
+    ErrorCode::InvalidArgument as FfStatus
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::mem::{align_of, size_of};
+    use std::ptr;
+
+    use super::*;
+    use fastform_api::{
+        ActorId, ActorRecord, Color, DecodedDocument, DocumentHeader, DocumentId, EditPlan,
+        EraseMode, Eraser as ApiEraser, EraserId, Hit, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op,
+        OrderKey, Payload, PluginId, PluginRef, PrefixVersion, Probe, Rect, Sample, StrokePayload,
+        StrokeStyle, decode_change_set,
+    };
+    use fastform_core::Document;
+
+    const OK: FfStatus = 0;
+    const INVALID_ARGUMENT: FfStatus = 2;
+    const UNSUPPORTED: FfStatus = 3;
+    const LIMIT_EXCEEDED: FfStatus = 4;
+    const BUFFER_FULL: FfStatus = 11;
+    const PROTOCOL: FfStatus = 13;
+
+    const BRUSH_ID: &str = "com.fastform.brush.pencil";
+
+    fn actor() -> ActorId {
+        ActorId::new(1).expect("1 is a valid actor")
+    }
+
+    fn id(counter: u64) -> ObjId {
+        ObjId::new(actor(), counter).expect("valid object id")
+    }
+
+    fn ff_id(counter: u64) -> FfObjId {
+        FfObjId { actor: 1, counter }
+    }
+
+    fn key(text: &str) -> OrderKey {
+        OrderKey::parse(text.as_bytes()).expect("valid order key")
+    }
+
+    fn header() -> DocumentHeader {
+        DocumentHeader {
+            format_version: 1,
+            data_schema: 1,
+            document_id: DocumentId::new([9; 16]),
+            generation: 0,
+            lamport: 0,
+            frontier: Vec::new(),
+            actors: vec![ActorRecord {
+                id: actor(),
+                name: None,
+                color: None,
+                next_counter: 1_000_000,
+            }],
+            produced_by: Vec::new(),
+            requires: Vec::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn sample(x: f32, y: f32, t_micros: u64) -> Sample {
+        Sample::new(x, y, 0.5, 0.0, 0.0, t_micros)
+    }
+
+    fn brush_ref() -> PluginRef {
+        PluginRef {
+            id: PluginId::new(BRUSH_ID).expect("valid brush id"),
+            version: PrefixVersion::new(0, 1, 0),
+        }
+    }
+
+    fn unknown_brush_ref() -> PluginRef {
+        PluginRef {
+            id: PluginId::new("com.example.unknown").expect("valid brush id"),
+            version: PrefixVersion::new(0, 1, 0),
+        }
+    }
+
+    fn bounds_for(samples: &[Sample]) -> Rect {
+        let mut left = f32::INFINITY;
+        let mut top = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        for point in samples {
+            left = left.min(point.x);
+            top = top.min(point.y);
+            right = right.max(point.x);
+            bottom = bottom.max(point.y);
+        }
+        Rect::new(left, top, right - left, bottom - top)
+    }
+
+    fn stroke_record(
+        counter: u64,
+        pos: &str,
+        samples: Vec<Sample>,
+        size: f32,
+        brush: PluginRef,
+    ) -> ObjectRecord {
+        let bounds = bounds_for(&samples);
+        ObjectRecord {
+            id: id(counter),
+            parent: ObjId::ROOT,
+            pos: key(pos),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform: Mat2x3::IDENTITY,
+            bounds,
+            payload: Payload::Stroke(StrokePayload {
+                brush,
+                seed: 7,
+                samples,
+                style: StrokeStyle {
+                    size,
+                    color: Color(0xff00_0000),
+                    opacity: 1.0,
+                    extra: Vec::new(),
+                },
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    /// An owned FFI document handle backed by a decoded fixture.
+    struct TestDoc(*mut FfDoc);
+
+    impl TestDoc {
+        fn open(objects: Vec<ObjectRecord>) -> Self {
+            let decoded = DecodedDocument {
+                header: header(),
+                objects,
+                tombstones: Vec::new(),
+                resources: Vec::new(),
+                unknown: Vec::new(),
+            };
+            let document = Document::from_decoded(decoded, Vec::new()).expect("fixture opens");
+            Self(crate::allocate_doc_handle(document))
+        }
+
+        fn as_mut(&self) -> *mut FfDoc {
+            self.0
+        }
+
+        fn generation(&self) -> u64 {
+            // SAFETY: the handle is live.
+            unsafe { crate::ff_doc_generation(self.0) }
+        }
+
+        fn object_count(&self) -> u64 {
+            // SAFETY: the handle is live.
+            unsafe { crate::ff_doc_object_count(self.0) }
+        }
+    }
+
+    impl Drop for TestDoc {
+        fn drop(&mut self) {
+            // SAFETY: the fixture owns one handle and frees it once.
+            unsafe { crate::ff_doc_free(self.0) };
+        }
+    }
+
+    fn pixel_params(mode: u32) -> FfToolParamsV2 {
+        FfToolParamsV2 {
+            struct_version: 1,
+            selection_mode: 0,
+            eraser_mode: mode,
+            eraser_strength: 1.0,
+            eraser_radius: 0.0,
+            tolerance: 0.0,
+            reserved: [0, 0],
+        }
+    }
+
+    fn selection_params(mode: u32, tolerance: f32) -> FfToolParamsV2 {
+        FfToolParamsV2 {
+            struct_version: 1,
+            selection_mode: mode,
+            eraser_mode: 0,
+            eraser_strength: 0.0,
+            eraser_radius: 0.0,
+            tolerance,
+            reserved: [0, 0],
+        }
+    }
+
+    fn object_params(tolerance: f32) -> FfToolParamsV2 {
+        FfToolParamsV2 {
+            struct_version: 1,
+            selection_mode: 0,
+            eraser_mode: 0,
+            eraser_strength: 0.0,
+            eraser_radius: 0.0,
+            tolerance,
+            reserved: [0, 0],
+        }
+    }
+
+    fn begin_v2_kind(
+        doc: &TestDoc,
+        kind: FfToolKind,
+        params: &FfToolParamsV2,
+        eraser: Option<&'static dyn ApiEraser>,
+    ) -> Result<*mut FfTool, FfStatus> {
+        let mut out = ptr::null_mut();
+        let status = begin_v2_inner(doc.as_mut(), kind, params, eraser, &raw mut out);
+        if status == OK {
+            assert!(!out.is_null());
+            Ok(out)
+        } else {
+            assert!(out.is_null(), "a failed begin must not return a handle");
+            Err(status)
+        }
+    }
+
+    fn begin_pixel(
+        doc: &TestDoc,
+        params: &FfToolParamsV2,
+        eraser: Option<&'static dyn ApiEraser>,
+    ) -> Result<*mut FfTool, FfStatus> {
+        begin_v2_kind(doc, FfToolKind::FF_TOOL_ERASER, params, eraser)
+    }
+
+    fn update_into(tool: *mut FfTool, samples: &[Sample], preview: &mut FfToolPreview) -> FfStatus {
+        // SAFETY: `tool` and `preview` are live and the slice is valid.
+        unsafe {
+            ff_tool_update(
+                tool,
+                if samples.is_empty() {
+                    ptr::null()
+                } else {
+                    samples.as_ptr()
+                },
+                samples.len(),
+                preview,
+            )
+        }
+    }
+
+    fn update(tool: *mut FfTool, samples: &[Sample]) -> (FfStatus, FfToolPreview) {
+        let mut preview = FfToolPreview::default();
+        let status = update_into(tool, samples, &mut preview);
+        (status, preview)
+    }
+
+    fn preview_hit_ids(preview: &FfToolPreview) -> Vec<FfObjId> {
+        if preview.hit_count == 0 {
+            return Vec::new();
+        }
+        assert!(!preview.hit_ids.is_null());
+        // SAFETY: `hit_ids` holds `hit_count` readable ids until the next call.
+        unsafe { std::slice::from_raw_parts(preview.hit_ids, preview.hit_count) }.to_vec()
+    }
+
+    fn end_raw(tool: *mut FfTool, cs: *mut u8, cap: usize) -> (FfStatus, usize) {
+        let mut written = 0_usize;
+        // SAFETY: `tool` is live; `written` and optional buffer are valid.
+        let status = unsafe { ff_tool_end(tool, cs, cap, &raw mut written, ptr::null_mut()) };
+        (status, written)
+    }
+
+    fn end_with_retry(tool: *mut FfTool) -> (FfStatus, Vec<u8>) {
+        let (status, needed) = end_raw(tool, ptr::null_mut(), 0);
+        if status != BUFFER_FULL {
+            return (status, Vec::new());
+        }
+        assert!(needed > 0);
+        let mut buffer = vec![0_u8; needed];
+        let mut written = 0_usize;
+        // SAFETY: the buffer is writable and large enough; `written` is writable.
+        let status = unsafe {
+            ff_tool_end(
+                tool,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &raw mut written,
+                ptr::null_mut(),
+            )
+        };
+        if status == OK {
+            assert_eq!(written, needed);
+            buffer.truncate(written);
+        }
+        (status, buffer)
+    }
+
+    struct NoPixelEraser;
+
+    impl ApiEraser for NoPixelEraser {
+        fn id(&self) -> EraserId {
+            EraserId("com.example.nopixel")
+        }
+
+        fn hit_test(&self, _doc: &dyn DocView, _probe: Probe) -> Vec<Hit> {
+            Vec::new()
+        }
+
+        fn plan(&self, _hits: &[Hit], _mode: EraseMode) -> EditPlan {
+            EditPlan {
+                ops: Vec::new(),
+                confidence: 0.0,
+            }
+        }
+    }
+
+    static NO_PIXEL_ERASER: NoPixelEraser = NoPixelEraser;
+
+    struct FailingEraser;
+
+    impl ApiEraser for FailingEraser {
+        fn id(&self) -> EraserId {
+            EraserId("com.example.failing")
+        }
+
+        fn hit_test(&self, _doc: &dyn DocView, _probe: Probe) -> Vec<Hit> {
+            Vec::new()
+        }
+
+        fn plan(&self, _hits: &[Hit], _mode: EraseMode) -> EditPlan {
+            EditPlan {
+                ops: Vec::new(),
+                confidence: 0.0,
+            }
+        }
+
+        fn supports_pixel(&self, mode: EraseMode) -> bool {
+            matches!(mode, EraseMode::Split | EraseMode::Mask { .. })
+        }
+
+        fn plan_pixel(
+            &self,
+            _doc: &dyn DocView,
+            _hits: &[Hit],
+            _path: &[Sample],
+            _mode: EraseMode,
+            _radius: f32,
+        ) -> Result<EditPlan, ToolError> {
+            Err(ToolError::Unsupported)
+        }
+    }
+
+    static FAILING_ERASER: FailingEraser = FailingEraser;
+
+    #[test]
+    fn eraser_begin_pixel_mode_requires_supports_pixel() {
+        let doc = TestDoc::open(Vec::new());
+        for mode in [1_u32, 2] {
+            let params = pixel_params(mode);
+            assert_eq!(
+                begin_pixel(&doc, &params, Some(&NO_PIXEL_ERASER)).unwrap_err(),
+                ErrorCode::Unsupported as FfStatus
+            );
+        }
+        // The same fake rejects pixel plan execution only through begin.
+        let mut out = ptr::null_mut();
+        let params = pixel_params(1);
+        let status = unsafe {
+            ff_tool_begin_v2(
+                doc.as_mut(),
+                FfToolKind::FF_TOOL_ERASER,
+                &raw const params,
+                &raw mut out,
+            )
+        };
+        assert_eq!(status, OK, "the real registry eraser supports pixel modes");
+        unsafe { ff_tool_cancel(out) };
+    }
+
+    #[test]
+    fn pixel_eraser_skips_missing_brush_in_ffi() {
+        let doc = TestDoc::open(vec![stroke_record(
+            2,
+            "A",
+            vec![
+                sample(5.0, -2.0, 0),
+                sample(5.0, 0.0, 1),
+                sample(5.0, 2.0, 2),
+            ],
+            2.0,
+            unknown_brush_ref(),
+        )]);
+        let tool = begin_pixel(&doc, &pixel_params(1), None).expect("pixel begin");
+        let (status, preview) = update(tool, &[sample(0.0, 0.0, 3), sample(10.0, 0.0, 4)]);
+        assert_eq!(status, OK);
+        assert_eq!(preview.valid, 1);
+        assert_eq!(preview.path_count, 0);
+        assert_eq!(preview_hit_ids(&preview), Vec::new());
+
+        let (status, bytes) = end_with_retry(tool);
+        assert_eq!(status, OK);
+        let change = decode_change_set(&bytes).expect("change set decodes");
+        assert!(
+            change.ops.is_empty(),
+            "missing-brush strokes are never planned"
+        );
+        // Applying the empty set leaves generation and objects untouched.
+        // SAFETY: doc and bytes are live.
+        assert_eq!(
+            unsafe { crate::ff_doc_apply(doc.as_mut(), bytes.as_ptr(), bytes.len()) },
+            OK
+        );
+        assert_eq!(doc.generation(), 0);
+        assert_eq!(doc.object_count(), 1);
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one table-driven test covers every validated v2 field"
+    )]
+    fn tool_begin_v2_rejects_invalid_eraser_values() {
+        assert_eq!(size_of::<FfToolParamsV2>(), 32);
+        assert_eq!(align_of::<FfToolParamsV2>(), 4);
+        let doc = TestDoc::open(Vec::new());
+
+        let check_ok = |kind: FfToolKind, params: FfToolParamsV2| {
+            let tool = begin_v2_kind(&doc, kind, &params, None).expect("valid params");
+            // SAFETY: the handle is live and cancelled once.
+            unsafe { ff_tool_cancel(tool) };
+        };
+        let check_err = |kind: FfToolKind, params: FfToolParamsV2, expected: FfStatus| {
+            assert_eq!(
+                begin_v2_kind(&doc, kind, &params, None).unwrap_err(),
+                expected,
+                "kind={kind:?} params={params:?}"
+            );
+        };
+
+        let mut out = ptr::null_mut();
+        // SAFETY: null pointers are the deliberate test input.
+        assert_eq!(
+            unsafe {
+                ff_tool_begin_v2(
+                    doc.as_mut(),
+                    FfToolKind::FF_TOOL_ERASER,
+                    ptr::null(),
+                    &raw mut out,
+                )
+            },
+            INVALID_ARGUMENT
+        );
+        assert!(out.is_null());
+        let params = pixel_params(1);
+        // SAFETY: null pointers are the deliberate test input.
+        assert_eq!(
+            unsafe {
+                ff_tool_begin_v2(
+                    doc.as_mut(),
+                    FfToolKind::FF_TOOL_ERASER,
+                    &raw const params,
+                    ptr::null_mut(),
+                )
+            },
+            INVALID_ARGUMENT
+        );
+
+        for mut params in [
+            pixel_params(1),
+            selection_params(0, 0.0),
+            object_params(0.0),
+        ] {
+            params.struct_version = 2;
+            check_err(FfToolKind::FF_TOOL_ERASER, params, INVALID_ARGUMENT);
+        }
+        for mut params in [
+            pixel_params(1),
+            selection_params(0, 0.0),
+            object_params(0.0),
+        ] {
+            params.reserved = [1, 0];
+            check_err(FfToolKind::FF_TOOL_ERASER, params, INVALID_ARGUMENT);
+        }
+        for mut params in [
+            pixel_params(1),
+            selection_params(0, 0.0),
+            object_params(0.0),
+        ] {
+            params.reserved = [0, 1];
+            check_err(FfToolKind::FF_TOOL_ERASER, params, INVALID_ARGUMENT);
+        }
+
+        // Invalid mode values.
+        for mode in [3_u32, 4, 99] {
+            check_err(
+                FfToolKind::FF_TOOL_ERASER,
+                pixel_params(mode),
+                INVALID_ARGUMENT,
+            );
+        }
+
+        // Selection validation.
+        for tolerance in [0.0_f32, 1.0, 128.0] {
+            check_ok(
+                FfToolKind::FF_TOOL_SELECTION,
+                selection_params(0, tolerance),
+            );
+        }
+        for tolerance in [-1.0_f32, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 129.0] {
+            check_err(
+                FfToolKind::FF_TOOL_SELECTION,
+                selection_params(0, tolerance),
+                INVALID_ARGUMENT,
+            );
+        }
+        for mode in [0_u32, 1, 2] {
+            check_ok(FfToolKind::FF_TOOL_SELECTION, selection_params(mode, 0.0));
+        }
+        check_err(
+            FfToolKind::FF_TOOL_SELECTION,
+            selection_params(3, 0.0),
+            INVALID_ARGUMENT,
+        );
+        let mut sel_with_eraser_mode = selection_params(0, 0.0);
+        sel_with_eraser_mode.eraser_mode = 1;
+        check_err(
+            FfToolKind::FF_TOOL_SELECTION,
+            sel_with_eraser_mode,
+            INVALID_ARGUMENT,
+        );
+        let mut sel_with_strength = selection_params(0, 0.0);
+        sel_with_strength.eraser_strength = 1.0;
+        check_err(
+            FfToolKind::FF_TOOL_SELECTION,
+            sel_with_strength,
+            INVALID_ARGUMENT,
+        );
+        let mut sel_with_radius = selection_params(0, 0.0);
+        sel_with_radius.eraser_radius = 8.0;
+        check_err(
+            FfToolKind::FF_TOOL_SELECTION,
+            sel_with_radius,
+            INVALID_ARGUMENT,
+        );
+
+        // Object eraser validation.
+        for tolerance in [0.0_f32, 1.0, 128.0] {
+            check_ok(FfToolKind::FF_TOOL_ERASER, object_params(tolerance));
+        }
+        for tolerance in [-0.5_f32, f32::NAN, f32::INFINITY, 129.0] {
+            check_err(
+                FfToolKind::FF_TOOL_ERASER,
+                object_params(tolerance),
+                INVALID_ARGUMENT,
+            );
+        }
+        let mut obj_selection_mode = object_params(0.0);
+        obj_selection_mode.selection_mode = 1;
+        check_err(
+            FfToolKind::FF_TOOL_ERASER,
+            obj_selection_mode,
+            INVALID_ARGUMENT,
+        );
+        let mut obj_strength = object_params(0.0);
+        obj_strength.eraser_strength = 1.0;
+        check_err(FfToolKind::FF_TOOL_ERASER, obj_strength, INVALID_ARGUMENT);
+        let mut obj_radius = object_params(0.0);
+        obj_radius.eraser_radius = 8.0;
+        check_err(FfToolKind::FF_TOOL_ERASER, obj_radius, INVALID_ARGUMENT);
+
+        // Pixel validation for Split and Mask.
+        for mode in [1_u32, 2] {
+            for mut params in [pixel_params(mode)] {
+                params.eraser_radius = 0.0;
+                check_ok(FfToolKind::FF_TOOL_ERASER, params);
+            }
+            for radius in [0.5_f32, 1.0, 128.0] {
+                let mut params = pixel_params(mode);
+                params.eraser_radius = radius;
+                check_ok(FfToolKind::FF_TOOL_ERASER, params);
+            }
+            for strength in [0.9995_f32, 1.0, 1.0005] {
+                let mut params = pixel_params(mode);
+                params.eraser_strength = strength;
+                check_ok(FfToolKind::FF_TOOL_ERASER, params);
+            }
+            let mut bad_selection = pixel_params(mode);
+            bad_selection.selection_mode = 1;
+            check_err(FfToolKind::FF_TOOL_ERASER, bad_selection, INVALID_ARGUMENT);
+            for tolerance in [8.0_f32, 0.0001, -1.0, f32::NAN] {
+                let mut params = pixel_params(mode);
+                params.tolerance = tolerance;
+                check_err(FfToolKind::FF_TOOL_ERASER, params, INVALID_ARGUMENT);
+            }
+            for radius in [0.4_f32, 128.1, -1.0, f32::NAN, f32::INFINITY] {
+                let mut params = pixel_params(mode);
+                params.eraser_radius = radius;
+                check_err(FfToolKind::FF_TOOL_ERASER, params, INVALID_ARGUMENT);
+            }
+            for strength in [-0.1_f32, 1.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let mut params = pixel_params(mode);
+                params.eraser_strength = strength;
+                check_err(FfToolKind::FF_TOOL_ERASER, params, INVALID_ARGUMENT);
+            }
+            for strength in [0.0_f32, 0.5, 0.99, 1.01] {
+                let mut params = pixel_params(mode);
+                params.eraser_strength = strength;
+                check_err(FfToolKind::FF_TOOL_ERASER, params, UNSUPPORTED);
+            }
+        }
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one guard-matrix test exercises every session-blocked API"
+    )]
+    fn tool_begin_v2_borrows_document_and_blocks_mutations() {
+        let doc = TestDoc::open(vec![
+            stroke_record(
+                2,
+                "A",
+                vec![sample(0.0, 0.0, 0), sample(10.0, 0.0, 1)],
+                2.0,
+                brush_ref(),
+            ),
+            stroke_record(
+                3,
+                "B",
+                vec![sample(20.0, 0.0, 0), sample(30.0, 0.0, 1)],
+                2.0,
+                brush_ref(),
+            ),
+        ]);
+        let generation = doc.generation();
+
+        let delete_id = ff_id(2);
+        let mut edit: *mut crate::FfEdit = ptr::null_mut();
+        // SAFETY: doc and id are live; edit pointer is writable.
+        assert_eq!(
+            unsafe {
+                crate::ff_edit_delete(
+                    doc.as_mut(),
+                    (&raw const delete_id).cast(),
+                    1,
+                    &raw mut edit,
+                )
+            },
+            OK
+        );
+        assert!(!edit.is_null());
+
+        let brush = crate::FfBrushParams {
+            size: 4.0,
+            opacity: 1.0,
+            color: 0xff00_0000,
+            reserved: 0,
+        };
+        let mut stroke: *mut crate::FfStroke = ptr::null_mut();
+        // SAFETY: params and out are valid.
+        assert_eq!(
+            unsafe { crate::ff_stroke_begin(&raw const brush, ptr::null(), 0, 7, &raw mut stroke) },
+            OK
+        );
+        let pushed = [sample(1.0, 1.0, 1_000), sample(2.0, 2.0, 2_000)];
+        // SAFETY: stroke and sample slice are live.
+        assert_eq!(
+            unsafe { crate::ff_stroke_push(stroke, pushed.as_ptr(), pushed.len()) },
+            OK
+        );
+
+        let tool = begin_pixel(&doc, &pixel_params(1), None).expect("pixel v2 session starts");
+
+        let empty = crate::empty_change_set();
+        // SAFETY: the handle and byte slice are valid.
+        assert_eq!(
+            unsafe { crate::ff_doc_apply(doc.as_mut(), empty.as_ptr(), empty.len()) },
+            PROTOCOL
+        );
+        // SAFETY: the handle is live.
+        assert_eq!(unsafe { crate::ff_doc_undo(doc.as_mut()) }, PROTOCOL);
+        // SAFETY: the handle is live.
+        assert_eq!(unsafe { crate::ff_doc_redo(doc.as_mut()) }, PROTOCOL);
+
+        let mut refused: *mut crate::FfEdit = ptr::null_mut();
+        let refused_id = ff_id(3);
+        // SAFETY: doc and id are live; refused pointer is writable.
+        assert_eq!(
+            unsafe {
+                crate::ff_edit_delete(
+                    doc.as_mut(),
+                    (&raw const refused_id).cast(),
+                    1,
+                    &raw mut refused,
+                )
+            },
+            PROTOCOL
+        );
+        assert!(refused.is_null());
+        // SAFETY: the pre-existing edit handle is live.
+        assert_eq!(unsafe { crate::ff_edit_commit(edit) }, PROTOCOL);
+
+        let mut written = 0_usize;
+        // SAFETY: doc and stroke are live; written is writable.
+        assert_eq!(
+            unsafe {
+                crate::ff_stroke_finish(doc.as_mut(), stroke, ptr::null_mut(), 0, &raw mut written)
+            },
+            PROTOCOL
+        );
+        // SAFETY: doc and written are live.
+        assert_eq!(
+            unsafe { crate::ff_doc_save(doc.as_mut(), ptr::null_mut(), 0, &raw mut written) },
+            PROTOCOL
+        );
+
+        let viewport = [0.0_f32, 0.0, 100.0, 100.0];
+        let mut scene: crate::FfSceneView = unsafe { std::mem::zeroed() };
+        // SAFETY: doc, viewport and scene are valid.
+        assert_eq!(
+            unsafe { crate::ff_scene_build_v2(doc.as_mut(), viewport.as_ptr(), &raw mut scene) },
+            PROTOCOL
+        );
+        let mut hits = [ff_id(2); 1];
+        let mut hit_count = 0_usize;
+        // SAFETY: doc and outputs are valid.
+        assert_eq!(
+            unsafe {
+                crate::ff_doc_hit_test(
+                    doc.as_mut(),
+                    5.0,
+                    5.0,
+                    8.0,
+                    hits.as_mut_ptr(),
+                    hits.len(),
+                    &raw mut hit_count,
+                )
+            },
+            PROTOCOL
+        );
+        let new_id = [9_u8; 16];
+        let mut cloned: *mut FfDoc = ptr::null_mut();
+        // SAFETY: doc, id and out are valid.
+        assert_eq!(
+            unsafe { crate::ff_doc_clone(doc.as_mut(), new_id.as_ptr(), &raw mut cloned) },
+            PROTOCOL
+        );
+        assert!(cloned.is_null());
+        let resource = [0_u8; 32];
+        let mut buffer = [0_u8; 8];
+        let mut resource_written = 0_usize;
+        // SAFETY: doc, id, buffer and output are valid.
+        assert_eq!(
+            unsafe {
+                crate::ff_resource_read(
+                    doc.as_mut(),
+                    resource.as_ptr(),
+                    0,
+                    buffer.as_mut_ptr(),
+                    buffer.len(),
+                    &raw mut resource_written,
+                )
+            },
+            PROTOCOL
+        );
+
+        // Pure reads stay available and do not mutate the document.
+        assert_eq!(doc.generation(), generation);
+        assert_eq!(doc.object_count(), 2);
+        let mut bounds = [0.0_f32; 4];
+        // SAFETY: doc and out are valid.
+        assert_eq!(
+            unsafe { crate::ff_doc_bounds(doc.as_mut(), bounds.as_mut_ptr()) },
+            OK
+        );
+        let mut history: crate::FfHistoryView = unsafe { std::mem::zeroed() };
+        // SAFETY: doc and out are valid.
+        assert_eq!(
+            unsafe { crate::ff_doc_history(doc.as_mut(), &raw mut history) },
+            OK
+        );
+        assert_eq!(history.generation, generation);
+        let mut info: crate::FfObjInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: doc and out are valid.
+        assert_eq!(
+            unsafe { crate::ff_doc_object_info(doc.as_mut(), ff_id(2), &raw mut info) },
+            OK
+        );
+        let zero_info = unsafe { std::mem::zeroed::<crate::FfObjInfo>() };
+        let mut infos = [zero_info; 2];
+        let ids = [ff_id(2), ff_id(3)];
+        let mut infos_written = 0_usize;
+        let mut missing = 0_usize;
+        // SAFETY: doc, ids and outputs are valid.
+        assert_eq!(
+            unsafe {
+                crate::ff_doc_object_infos(
+                    doc.as_mut(),
+                    ids.as_ptr(),
+                    ids.len(),
+                    infos.as_mut_ptr(),
+                    infos.len(),
+                    &raw mut infos_written,
+                    &raw mut missing,
+                )
+            },
+            OK
+        );
+        assert_eq!(infos_written, 2);
+        let root = FfObjId {
+            actor: 0,
+            counter: 0,
+        };
+        let mut child_ids = [ff_id(0); 2];
+        let mut child_count = 0_usize;
+        // SAFETY: doc and outputs are valid.
+        assert_eq!(
+            unsafe {
+                crate::ff_doc_children(
+                    doc.as_mut(),
+                    root,
+                    child_ids.as_mut_ptr(),
+                    child_ids.len(),
+                    &raw mut child_count,
+                )
+            },
+            OK
+        );
+        assert_eq!(child_count, 2);
+        let mut selection_bounds = [0.0_f32; 4];
+        // SAFETY: doc, ids and out are valid.
+        assert_eq!(
+            unsafe {
+                crate::ff_doc_selection_bounds(
+                    doc.as_mut(),
+                    ids.as_ptr(),
+                    ids.len(),
+                    selection_bounds.as_mut_ptr(),
+                )
+            },
+            OK
+        );
+        let mut query_ids = [ff_id(0); 2];
+        let mut query_count = 0_usize;
+        // SAFETY: doc, viewport and outputs are valid.
+        assert_eq!(
+            unsafe {
+                crate::ff_doc_query(
+                    doc.as_mut(),
+                    viewport.as_ptr(),
+                    query_ids.as_mut_ptr(),
+                    query_ids.len(),
+                    &raw mut query_count,
+                )
+            },
+            OK
+        );
+        let mut replica: crate::FfReplica = unsafe { std::mem::zeroed() };
+        // SAFETY: doc and out are valid.
+        assert_eq!(
+            unsafe { crate::ff_doc_replica(doc.as_mut(), &raw mut replica) },
+            OK
+        );
+        assert_eq!(doc.generation(), generation);
+        assert_eq!(doc.object_count(), 2);
+
+        // Cancel releases the guard; the pre-existing edit is still usable.
+        // SAFETY: the session handle is live and cancelled once.
+        unsafe { crate::ff_tool_cancel(tool) };
+        assert_eq!(unsafe { crate::ff_edit_commit(edit) }, OK);
+        assert_eq!(doc.object_count(), 1);
+        // SAFETY: the stroke handle is still live after the refused finish.
+        unsafe { crate::ff_stroke_abort(stroke) };
+        // SAFETY: the stroke handle is freed once.
+        unsafe { crate::ff_stroke_free(stroke) };
+    }
+
+    #[test]
+    fn tool_end_v2_size_query_does_not_consume() {
+        let doc = TestDoc::open(vec![stroke_record(
+            2,
+            "A",
+            vec![
+                sample(5.0, -2.0, 0),
+                sample(5.0, 0.0, 1),
+                sample(5.0, 2.0, 2),
+            ],
+            2.0,
+            brush_ref(),
+        )]);
+        let tool = begin_pixel(&doc, &pixel_params(1), None).expect("pixel begin");
+        let (status, preview) = update(tool, &[sample(0.0, 0.0, 3), sample(10.0, 0.0, 4)]);
+        assert_eq!(status, OK);
+        assert_eq!(preview.valid, 1);
+        assert_eq!(preview.path_count, 0, "eraser preview carries no path");
+        assert!(preview.path.is_null());
+        assert_eq!(preview_hit_ids(&preview), vec![ff_id(2)]);
+
+        let mut first = 0_usize;
+        let mut second = 0_usize;
+        // SAFETY: the handle is live and both counters are writable.
+        assert_eq!(
+            unsafe { ff_tool_end(tool, ptr::null_mut(), 0, &raw mut first, ptr::null_mut()) },
+            BUFFER_FULL
+        );
+        assert!(first > 0);
+        // SAFETY: the handle is live and both counters are writable.
+        assert_eq!(
+            unsafe { ff_tool_end(tool, ptr::null_mut(), 0, &raw mut second, ptr::null_mut()) },
+            BUFFER_FULL
+        );
+        assert_eq!(
+            first, second,
+            "the size query is stable and keeps the handle"
+        );
+
+        let mut tiny = [0xAA_u8; 4];
+        let mut small = 0_usize;
+        // SAFETY: the small buffer is writable and must stay untouched.
+        assert_eq!(
+            unsafe {
+                ff_tool_end(
+                    tool,
+                    tiny.as_mut_ptr(),
+                    tiny.len(),
+                    &raw mut small,
+                    ptr::null_mut(),
+                )
+            },
+            BUFFER_FULL
+        );
+        assert_eq!(small, first);
+        assert_eq!(tiny, [0xAA_u8; 4]);
+
+        let mut buffer = vec![0_u8; first];
+        let mut written = 0_usize;
+        // SAFETY: the buffer is large enough; written is writable.
+        assert_eq!(
+            unsafe {
+                ff_tool_end(
+                    tool,
+                    buffer.as_mut_ptr(),
+                    buffer.len(),
+                    &raw mut written,
+                    ptr::null_mut(),
+                )
+            },
+            OK
+        );
+        assert_eq!(written, first);
+        buffer.truncate(written);
+        let change = decode_change_set(&buffer).expect("change set decodes");
+        assert_eq!(change.ops.len(), 4, "one Remove and three Add fragments");
+        assert!(matches!(change.ops[0], Op::Remove { id: removed } if removed == id(2)));
+        let adds = change
+            .ops
+            .iter()
+            .filter(|op| matches!(op, Op::Add { .. }))
+            .count();
+        assert_eq!(adds, 3);
+
+        // The handle is consumed.
+        let (status, _) = update(tool, &[sample(0.0, 0.0, 9)]);
+        assert_eq!(status, PROTOCOL);
+        let (status, _) = end_raw(tool, ptr::null_mut(), 0);
+        assert_eq!(status, PROTOCOL);
+
+        // SAFETY: doc and bytes are live; the session released the guard.
+        assert_eq!(
+            unsafe { crate::ff_doc_apply(doc.as_mut(), buffer.as_ptr(), buffer.len()) },
+            OK
+        );
+        assert_eq!(doc.object_count(), 3);
+        assert_eq!(doc.generation(), 1);
+    }
+
+    #[test]
+    fn tool_end_v2_error_sets_end_failed_blocks_update() {
+        let doc = TestDoc::open(Vec::new());
+        let tool = begin_pixel(&doc, &pixel_params(1), Some(&FAILING_ERASER)).expect("begin");
+        let (status, preview) = update(tool, &[sample(1.0, 1.0, 0)]);
+        assert_eq!(status, OK);
+        assert_eq!(preview.valid, 1);
+
+        let (status, written) = end_raw(tool, ptr::null_mut(), 0);
+        assert_eq!(status, UNSUPPORTED);
+        assert_eq!(written, 0);
+
+        let (status, preview) = update(tool, &[sample(2.0, 2.0, 1)]);
+        assert_eq!(status, PROTOCOL);
+        assert_eq!(preview.valid, 0);
+        let mut geometry: crate::FfGeometryView = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle is live and geometry is writable.
+        assert_eq!(
+            unsafe { ff_tool_geometry(tool, &raw mut geometry) },
+            PROTOCOL
+        );
+        let (status, written) = end_raw(tool, ptr::null_mut(), 0);
+        assert_eq!(status, PROTOCOL);
+        assert_eq!(written, 0);
+
+        // Cancel consumes the failed handle; a repeat cancel is a no-op.
+        // SAFETY: the handle is live and cancelled once.
+        unsafe { ff_tool_cancel(tool) };
+        // SAFETY: repeated cancel is documented as a no-op.
+        unsafe { ff_tool_cancel(tool) };
+        let (status, _) = update(tool, &[sample(3.0, 3.0, 2)]);
+        assert_eq!(status, PROTOCOL);
+        assert_eq!(doc.generation(), 0);
+        assert_eq!(doc.object_count(), 0);
+    }
+
+    #[test]
+    fn tool_update_path_limit_is_atomic() {
+        let doc = TestDoc::open(vec![stroke_record(
+            2,
+            "A",
+            vec![sample(0.0, 0.0, 0), sample(10.0, 0.0, 1)],
+            2.0,
+            brush_ref(),
+        )]);
+        let tool = begin_pixel(&doc, &pixel_params(1), None).expect("pixel begin");
+        let batch: Vec<Sample> = (0..fastform_core::tools::eraser::MAX_PIXEL_PATH)
+            .map(|index| sample(0.0, 0.0, u64::try_from(index).expect("fits")))
+            .collect();
+        let mut preview = FfToolPreview::default();
+        assert_eq!(update_into(tool, &batch, &mut preview), OK);
+        assert_eq!(preview.valid, 1);
+        assert_eq!(preview.path_count, 0);
+        {
+            // SAFETY: the tool handle is live.
+            let handle = unsafe { tool_handle_mut(tool) }.expect("tool handle");
+            match &handle.session {
+                ToolSession::Eraser { state, .. } => {
+                    assert_eq!(
+                        state.path().len(),
+                        fastform_core::tools::eraser::MAX_PIXEL_PATH
+                    );
+                }
+                ToolSession::Selection { .. } => panic!("pixel session is an eraser"),
+            }
+        }
+
+        let extra = [sample(1.0, 1.0, 9_999)];
+        assert_eq!(
+            update_into(tool, &extra, &mut preview),
+            LIMIT_EXCEEDED,
+            "the 4097th sample is rejected"
+        );
+        assert_eq!(preview.valid, 0, "the previous preview is invalidated");
+        {
+            // SAFETY: the tool handle is live.
+            let handle = unsafe { tool_handle_mut(tool) }.expect("tool handle");
+            match &handle.session {
+                ToolSession::Eraser { state, .. } => {
+                    assert_eq!(
+                        state.path().len(),
+                        fastform_core::tools::eraser::MAX_PIXEL_PATH,
+                        "the rejected batch does not grow the path"
+                    );
+                }
+                ToolSession::Selection { .. } => panic!("pixel session is an eraser"),
+            }
+        }
+        assert_eq!(doc.generation(), 0);
+        assert_eq!(doc.object_count(), 1);
+        // SAFETY: the session handle is live and cancelled once.
+        unsafe { ff_tool_cancel(tool) };
+    }
 }
