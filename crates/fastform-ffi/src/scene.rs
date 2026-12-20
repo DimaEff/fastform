@@ -934,7 +934,277 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use fastform_api::{
+        ActorRecord, DecodedDocument, DocumentHeader, DocumentId, EmbeddedPayload, ImagePayload,
+        MediaType, OrderKey, ResourceBytes, ResourceMeta, Sampling,
+    };
+
     use super::*;
+
+    fn test_actor() -> ActorId {
+        ActorId::new(1).expect("valid actor")
+    }
+
+    fn test_id(counter: u64) -> ObjId {
+        ObjId::new(test_actor(), counter).expect("valid id")
+    }
+
+    fn test_key(text: &str) -> OrderKey {
+        OrderKey::parse(text.as_bytes()).expect("valid order key")
+    }
+
+    fn test_header() -> DocumentHeader {
+        DocumentHeader {
+            format_version: 1,
+            data_schema: 1,
+            document_id: DocumentId::new([5; 16]),
+            generation: 0,
+            lamport: 0,
+            frontier: Vec::new(),
+            actors: vec![ActorRecord {
+                id: test_actor(),
+                name: None,
+                color: None,
+                next_counter: 1_000,
+            }],
+            produced_by: Vec::new(),
+            requires: Vec::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn test_resource(media: &str, bytes: &[u8]) -> (ResourceMeta, ResourceBytes) {
+        let id = ResourceId::new(*blake3::hash(bytes).as_bytes());
+        let meta = ResourceMeta {
+            id,
+            media_type: MediaType::new(media).expect("valid media type"),
+            size: u64::try_from(bytes.len()).expect("fits"),
+            unknown: Vec::new(),
+        };
+        (
+            meta,
+            ResourceBytes {
+                id,
+                bytes: bytes.to_vec(),
+            },
+        )
+    }
+
+    fn test_object(counter: u64, pos: &str, payload: Payload) -> ObjectRecord {
+        ObjectRecord {
+            id: test_id(counter),
+            parent: ObjId::ROOT,
+            pos: test_key(pos),
+            at: fastform_api::ObjStamp {
+                lamport: 0,
+                actor: test_actor(),
+            },
+            transform: Mat2x3::IDENTITY,
+            bounds: Rect::new(0.0, 0.0, 100.0, 100.0),
+            payload,
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    struct OwnedDoc(*mut FfDoc);
+
+    impl OwnedDoc {
+        fn open(objects: Vec<ObjectRecord>, resources: Vec<(ResourceMeta, ResourceBytes)>) -> Self {
+            let (metas, blobs): (Vec<_>, Vec<_>) = resources.into_iter().unzip();
+            let decoded = DecodedDocument {
+                header: test_header(),
+                objects,
+                tombstones: Vec::new(),
+                resources: metas,
+                unknown: Vec::new(),
+            };
+            let document = Document::from_decoded(decoded, blobs).expect("document opens");
+            Self(crate::allocate_doc_handle(document))
+        }
+    }
+
+    impl Drop for OwnedDoc {
+        fn drop(&mut self) {
+            // SAFETY: the fixture owns the handle and frees it once.
+            unsafe { crate::ff_doc_free(self.0) };
+        }
+    }
+
+    fn build_scene(doc: &OwnedDoc) -> (Vec<FfSceneItem>, Vec<FfResourceRef>) {
+        let viewport = [0.0_f32, 0.0, 1_000.0, 1_000.0];
+        let mut view: FfSceneView = unsafe { std::mem::zeroed() };
+        // SAFETY: the document is live and the viewport/out are valid.
+        assert_eq!(
+            unsafe { crate::ff_scene_build_v2(doc.0, viewport.as_ptr(), &raw mut view) },
+            ErrorCode::Ok as FfStatus
+        );
+        let items = if view.item_count == 0 {
+            Vec::new()
+        } else {
+            // SAFETY: the view borrows `item_count` items from the document.
+            unsafe { slice::from_raw_parts(view.items, view.item_count) }.to_vec()
+        };
+        let textures = if view.texture_count == 0 {
+            Vec::new()
+        } else {
+            // SAFETY: the view borrows `texture_count` refs from the document.
+            unsafe { slice::from_raw_parts(view.textures, view.texture_count) }.to_vec()
+        };
+        (items, textures)
+    }
+
+    fn embedded_payload(resource: ResourceId, poster: Option<ResourceId>) -> Payload {
+        Payload::Embedded(EmbeddedPayload {
+            media_type: MediaType::new("image/png").expect("valid media type"),
+            provider: None,
+            resource,
+            natural: [10, 10],
+            poster,
+            settings: Vec::new(),
+            unknown: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn embedded_without_poster_renders_placeholder_not_texture() {
+        let (main_meta, main_blob) = test_resource("image/png", b"main-png-bytes");
+        let (poster_meta, poster_blob) = test_resource("image/png", b"poster-png-bytes");
+        let main_id = main_meta.id;
+        let poster_id = poster_meta.id;
+        let objects = vec![
+            test_object(2, "A", embedded_payload(main_id, None)),
+            test_object(3, "B", embedded_payload(main_id, Some(poster_id))),
+        ];
+        let doc = OwnedDoc::open(
+            objects,
+            vec![(main_meta, main_blob), (poster_meta, poster_blob)],
+        );
+        let (items, textures) = build_scene(&doc);
+        assert_eq!(items.len(), 2);
+
+        let without_poster = items
+            .iter()
+            .find(|item| item.object_id == FfObjId::from(test_id(2)))
+            .expect("embedded without poster has an item");
+        assert_eq!(without_poster.kind, 2, "placeholder, not a texture");
+        assert_eq!(without_poster.texture_index, u32::MAX);
+        assert_eq!(without_poster.vertex_count, 0);
+        assert_eq!(without_poster.index_count, 0);
+
+        let with_poster = items
+            .iter()
+            .find(|item| item.object_id == FfObjId::from(test_id(3)))
+            .expect("embedded with poster has an item");
+        assert_eq!(with_poster.kind, 0, "drawn");
+        assert_eq!(with_poster.texture_index, 0);
+
+        assert_eq!(textures.len(), 1);
+        assert_eq!(textures[0].id, *poster_id.as_bytes());
+        assert_ne!(
+            textures[0].id,
+            *main_id.as_bytes(),
+            "the main resource must not be used as a fallback texture"
+        );
+    }
+
+    #[test]
+    fn scene_textures_only_for_referenced_resources() {
+        let (image_meta, image_blob) = test_resource("image/png", b"image-a");
+        let (poster_meta, poster_blob) = test_resource("image/webp", b"poster-b");
+        let (main_meta, main_blob) = test_resource("application/pdf", b"main-c");
+        let (unused_main_meta, unused_main_blob) = test_resource("image/png", b"main-d");
+        let (orphan_meta, orphan_blob) = test_resource("image/png", b"orphan-e");
+        let image_id = image_meta.id;
+        let poster_id = poster_meta.id;
+        let main_id = main_meta.id;
+        let unused_main_id = unused_main_meta.id;
+        let orphan_id = orphan_meta.id;
+        let objects = vec![
+            test_object(
+                2,
+                "A",
+                Payload::Image(ImagePayload {
+                    resource: image_id,
+                    natural: [10, 10],
+                    sampling: Sampling::Linear,
+                    unknown: Vec::new(),
+                }),
+            ),
+            test_object(3, "B", embedded_payload(main_id, Some(poster_id))),
+            test_object(4, "C", embedded_payload(unused_main_id, None)),
+        ];
+        let doc = OwnedDoc::open(
+            objects,
+            vec![
+                (image_meta, image_blob),
+                (poster_meta, poster_blob),
+                (main_meta, main_blob),
+                (unused_main_meta, unused_main_blob),
+                (orphan_meta, orphan_blob),
+            ],
+        );
+        let (items, textures) = build_scene(&doc);
+        assert_eq!(items.len(), 3);
+        let image = items
+            .iter()
+            .find(|item| item.object_id == FfObjId::from(test_id(2)))
+            .expect("image item");
+        assert_eq!(image.texture_index, 0);
+        let with_poster = items
+            .iter()
+            .find(|item| item.object_id == FfObjId::from(test_id(3)))
+            .expect("embedded item");
+        assert_eq!(with_poster.kind, 0);
+        let without_poster = items
+            .iter()
+            .find(|item| item.object_id == FfObjId::from(test_id(4)))
+            .expect("embedded without poster item");
+        assert_eq!(without_poster.kind, 2);
+
+        let mut texture_ids: Vec<[u8; 32]> = textures.iter().map(|texture| texture.id).collect();
+        texture_ids.sort_unstable();
+        let mut expected = vec![*image_id.as_bytes(), *poster_id.as_bytes()];
+        expected.sort_unstable();
+        assert_eq!(texture_ids, expected);
+        assert!(
+            textures
+                .iter()
+                .all(|texture| texture.id != *orphan_id.as_bytes())
+        );
+
+        // The orphan resource stays available through meta/read.
+        let mut meta: crate::FfResourceMeta = unsafe { std::mem::zeroed() };
+        // SAFETY: the document, id and out are valid.
+        assert_eq!(
+            unsafe { crate::ff_resource_meta(doc.0, orphan_id.as_bytes().as_ptr(), &raw mut meta) },
+            ErrorCode::Ok as FfStatus
+        );
+        assert_eq!(
+            &meta.media_type[..meta.media_type_len as usize],
+            b"image/png"
+        );
+        assert_eq!(meta.size, 8);
+        let mut buffer = [0_u8; 16];
+        let mut written = 0_usize;
+        // SAFETY: the document, id, buffer and output are valid.
+        assert_eq!(
+            unsafe {
+                crate::ff_resource_read(
+                    doc.0,
+                    orphan_id.as_bytes().as_ptr(),
+                    0,
+                    buffer.as_mut_ptr(),
+                    buffer.len(),
+                    &raw mut written,
+                )
+            },
+            ErrorCode::Ok as FfStatus
+        );
+        assert_eq!(&buffer[..written], b"orphan-e");
+    }
 
     #[test]
     fn fnv1a_is_stable() {

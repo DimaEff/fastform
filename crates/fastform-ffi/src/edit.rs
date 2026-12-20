@@ -13,9 +13,9 @@ use std::thread::{self, ThreadId};
 
 use fastform_api::{
     BrushEngine, BrushError, BrushParams, BrushResolver, ChangeSet, Color, CommonBrushParams,
-    DocView, ErrorCode, GeometryBuf, MAX_CHANGESET_BYTES, MAX_OPAQUE_BYTES, MAX_STYLE_SIZE, ObjId,
-    ObjectRecord, PluginRef, Rect, Sample, StrokePayload, StrokeStyle, Vertex, encode_change_set,
-    replay_stroke,
+    DocView, ErrorCode, GeometryBuf, MAX_CHANGESET_BYTES, MAX_OPAQUE_BYTES, MAX_STYLE_SIZE,
+    MediaType, ObjId, ObjectRecord, PluginRef, Rect, ResourceId, Sample, Sampling, StrokePayload,
+    StrokeStyle, Vertex, encode_change_set, replay_stroke,
 };
 use fastform_compose::{RegistryBrushResolver, brush_engine, brush_version};
 use fastform_core::{
@@ -887,6 +887,107 @@ fn convert_arrange(op: FfArrange) -> Arrange {
     }
 }
 
+/// The `Embedded` insert spec (`design/50 §8.3`), 172 bytes, align 4.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(
+    dead_code,
+    reason = "M5a-04 keeps the private insert ABI types until M5a-05 promotes and exports them"
+)]
+pub(crate) struct FfEmbeddedInsert {
+    /// Structure version; must be `1`.
+    pub struct_version: u32,
+    /// UTF-8 media type bytes; `media_type_len` is authoritative.
+    pub media_type: [u8; 64],
+    /// The valid length of `media_type`, 1..=64.
+    pub media_type_len: u32,
+    /// The main resource content address.
+    pub resource_id: [u8; 32],
+    /// Must be `1`.
+    pub has_resource: u32,
+    /// The poster content address; used when `has_poster == 1`.
+    pub poster_id: [u8; 32],
+    /// `0` or `1`.
+    pub has_poster: u32,
+    /// Natural width and height in pixels.
+    pub natural_wh: [u32; 2],
+    /// Frame in root coordinates as `[x, y, w, h]`.
+    pub frame_xywh: [f32; 4],
+    /// Must be `0`.
+    pub reserved: u32,
+}
+
+/// The largest allowed insert frame side, in points.
+#[allow(
+    dead_code,
+    reason = "M5a-04 keeps the private insert ABI symbols until M5a-05 promotes and exports them"
+)]
+const MAX_INSERT_SIDE_PT: f32 = 8192.0;
+
+/// The largest allowed insert frame area, in square points.
+#[allow(
+    dead_code,
+    reason = "M5a-04 keeps the private insert ABI symbols until M5a-05 promotes and exports them"
+)]
+const MAX_INSERT_AREA_PT2: f32 = 16_777_216.0;
+
+/// Creates one `Image` insert edit (`design/50 §8.3`).
+///
+/// M5a-04 keeps the symbol crate-private without `#[unsafe(no_mangle)]` until
+/// M5a-05 promotes it.
+///
+/// # Safety
+///
+/// `doc` must be a live handle; the id and numeric pointers must be readable;
+/// `out_id` may be null; `out` must be writable.
+#[allow(
+    dead_code,
+    reason = "M5a-04 keeps the private insert ABI symbols until M5a-05 promotes and exports them"
+)]
+pub(crate) unsafe extern "C" fn ff_edit_insert_image(
+    doc: *mut FfDoc,
+    resource_id: *const u8,
+    natural_wh: *const u32,
+    frame_xywh: *const f32,
+    sampling: u32,
+    out_id: *mut FfObjId,
+    out: *mut *mut FfEdit,
+) -> FfStatus {
+    let _ = (doc, resource_id, natural_wh, frame_xywh, sampling, out_id);
+    if !out.is_null() {
+        // SAFETY: `out` is non-null and writable by the contract above.
+        unsafe { *out = ptr::null_mut() };
+    }
+    ErrorCode::Unsupported as FfStatus
+}
+
+/// Creates one `Embedded` insert edit (`design/50 §8.3`).
+///
+/// M5a-04 keeps the symbol crate-private without `#[unsafe(no_mangle)]` until
+/// M5a-05 promotes it.
+///
+/// # Safety
+///
+/// `doc` must be a live handle; `spec` must point to a readable
+/// [`FfEmbeddedInsert`]; `out_id` may be null; `out` must be writable.
+#[allow(
+    dead_code,
+    reason = "M5a-04 keeps the private insert ABI symbols until M5a-05 promotes and exports them"
+)]
+pub(crate) unsafe extern "C" fn ff_edit_insert_embedded(
+    doc: *mut FfDoc,
+    spec: *const FfEmbeddedInsert,
+    out_id: *mut FfObjId,
+    out: *mut *mut FfEdit,
+) -> FfStatus {
+    let _ = (doc, spec, out_id);
+    if !out.is_null() {
+        // SAFETY: `out` is non-null and writable by the contract above.
+        unsafe { *out = ptr::null_mut() };
+    }
+    ErrorCode::Unsupported as FfStatus
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -897,8 +998,9 @@ mod tests {
     use fastform_api::{
         ActorId, ActorRecord, BrushInfo, BrushParams, BrushResult, BrushStroke, Color,
         CommonBrushParams, CostHint, DocumentHeader, DocumentId, FrameStats, GeometryBuf,
-        MAX_OPAQUE_BYTES, Mat2x3, ObjId, ObjectRecord, Op, Payload, PluginId, Rect, Sample,
-        StrokeStyle, Vertex, encode_document, rect_under, replay_stroke,
+        MAX_OPAQUE_BYTES, Mat2x3, MediaType, ObjId, ObjectRecord, Op, Payload, PluginId, Rect,
+        ResourceId, Sample, Sampling, StrokeStyle, Vertex, encode_document, rect_under,
+        replay_stroke,
     };
     use fastform_compose::{RegistryBrushResolver, brush_engine};
     use fastform_core::{Document, StrokeCommit, StrokeExtra};
@@ -907,8 +1009,11 @@ mod tests {
 
     const OK: FfStatus = 0;
     const INVALID_ARGUMENT: FfStatus = 2;
+    const UNSUPPORTED: FfStatus = 3;
     const LIMIT_EXCEEDED: FfStatus = 4;
     const NOT_FOUND: FfStatus = 8;
+    const BUFFER_FULL: FfStatus = 11;
+    const PROTOCOL: FfStatus = 13;
     const PENCIL_ID: &str = "com.fastform.brush.pencil";
     const PENCIL_VERSION: (u16, u16, u16) = (0, 1, 0);
 
@@ -1560,5 +1665,486 @@ mod tests {
         assert_eq!(new_style.size, 6.0);
         assert_eq!(new_style.opacity, 0.5);
         assert_eq!(new_style.color, Color(0x0102_0304));
+    }
+
+    fn resource_document(specs: &[(&str, Vec<u8>)]) -> (OwnedDoc, Vec<ResourceId>) {
+        let mut document = Document::new(header(), actor(), 1, 2).expect("document opens");
+        let mut ids = Vec::with_capacity(specs.len());
+        for (media, bytes) in specs {
+            let media = MediaType::new(media).expect("valid media type");
+            let id = document
+                .add_resource(media, bytes.clone())
+                .expect("resource adds");
+            ids.push(id);
+        }
+        (OwnedDoc::open(document), ids)
+    }
+
+    fn open_bytes(bytes: &[u8]) -> OwnedDoc {
+        let mut pointer = ptr::null_mut();
+        // SAFETY: the buffer is valid for the duration of the call.
+        let status = unsafe { crate::ff_doc_create(bytes.as_ptr(), bytes.len(), &raw mut pointer) };
+        assert_eq!(status, OK);
+        assert!(!pointer.is_null());
+        OwnedDoc(pointer)
+    }
+
+    fn save_doc(doc: &OwnedDoc) -> Vec<u8> {
+        let mut written = 0_usize;
+        // SAFETY: doc and written are valid; the size query allows a null buffer.
+        assert_eq!(
+            unsafe { crate::ff_doc_save(doc.0, ptr::null_mut(), 0, &raw mut written) },
+            BUFFER_FULL
+        );
+        let mut buffer = vec![0_u8; written];
+        // SAFETY: buffer has `written` writable bytes.
+        assert_eq!(
+            unsafe {
+                crate::ff_doc_save(doc.0, buffer.as_mut_ptr(), buffer.len(), &raw mut written)
+            },
+            OK
+        );
+        buffer.truncate(written);
+        buffer
+    }
+
+    fn insert_image(
+        doc: &OwnedDoc,
+        resource: &[u8; 32],
+        natural: [u32; 2],
+        frame: [f32; 4],
+        sampling: u32,
+    ) -> (FfStatus, *mut FfEdit, FfObjId) {
+        let mut out_id = FfObjId {
+            actor: 0,
+            counter: 0xBAD,
+        };
+        let mut out: *mut FfEdit = ptr::null_mut();
+        // SAFETY: doc and all pointers are valid.
+        let status = unsafe {
+            ff_edit_insert_image(
+                doc.0,
+                resource.as_ptr(),
+                natural.as_ptr(),
+                frame.as_ptr(),
+                sampling,
+                &raw mut out_id,
+                &raw mut out,
+            )
+        };
+        if status == OK {
+            assert!(!out.is_null());
+        } else {
+            assert!(out.is_null(), "failed insert leaves *out null");
+            assert_eq!(
+                out_id,
+                FfObjId {
+                    actor: 0,
+                    counter: 0xBAD,
+                },
+                "failed insert does not write out_id"
+            );
+        }
+        (status, out, out_id)
+    }
+
+    fn embedded_spec(
+        media: &str,
+        resource: &ResourceId,
+        natural: [u32; 2],
+        frame: [f32; 4],
+    ) -> FfEmbeddedInsert {
+        let mut spec = FfEmbeddedInsert {
+            struct_version: 1,
+            media_type: [0; 64],
+            media_type_len: u32::try_from(media.len()).expect("fits"),
+            resource_id: *resource.as_bytes(),
+            has_resource: 1,
+            poster_id: [0; 32],
+            has_poster: 0,
+            natural_wh: natural,
+            frame_xywh: frame,
+            reserved: 0,
+        };
+        spec.media_type[..media.len()].copy_from_slice(media.as_bytes());
+        spec
+    }
+
+    fn insert_embedded(
+        doc: &OwnedDoc,
+        spec: &FfEmbeddedInsert,
+    ) -> (FfStatus, *mut FfEdit, FfObjId) {
+        let mut out_id = FfObjId {
+            actor: 0,
+            counter: 0xBAD,
+        };
+        let mut out: *mut FfEdit = ptr::null_mut();
+        // SAFETY: doc and all pointers are valid.
+        let status = unsafe { ff_edit_insert_embedded(doc.0, spec, &raw mut out_id, &raw mut out) };
+        if status == OK {
+            assert!(!out.is_null());
+        } else {
+            assert!(out.is_null(), "failed insert leaves *out null");
+            assert_eq!(
+                out_id,
+                FfObjId {
+                    actor: 0,
+                    counter: 0xBAD,
+                },
+                "failed insert does not write out_id"
+            );
+        }
+        (status, out, out_id)
+    }
+
+    #[test]
+    fn insert_image_undo_removes_object_keeps_resource_and_redo_restores_id() {
+        let (doc, resources) = resource_document(&[("image/png", b"png-image".to_vec())]);
+        let resource = resources[0];
+        let generation = doc.handle().document.generation();
+        let frame = [10.0_f32, 20.0, 100.0, 50.0];
+        let (status, edit, out_id) = insert_image(&doc, resource.as_bytes(), [64, 32], frame, 1);
+        assert_eq!(status, OK);
+        assert_eq!(
+            doc.handle().document.generation(),
+            generation,
+            "constructor does not mutate the document"
+        );
+        assert_eq!(doc.objects().len(), 0);
+
+        // SAFETY: the edit handle came from a successful constructor.
+        assert_eq!(unsafe { crate::ff_edit_commit(edit) }, OK);
+        assert_eq!(doc.handle().document.generation(), generation + 1);
+        let objects = doc.objects();
+        assert_eq!(objects.len(), 1);
+        assert_eq!(FfObjId::from(objects[0].id), out_id);
+        assert_eq!(objects[0].parent, ObjId::ROOT);
+        assert_eq!(objects[0].transform, Mat2x3::IDENTITY);
+        assert_eq!(objects[0].bounds, Rect::new(10.0, 20.0, 100.0, 50.0));
+        assert!(objects[0].ext.is_empty());
+        let Payload::Image(image) = &objects[0].payload else {
+            panic!("image payload expected");
+        };
+        assert_eq!(image.resource, resource);
+        assert_eq!(image.natural, [64, 32]);
+        assert_eq!(image.sampling, Sampling::Linear);
+        // SAFETY: the consumed edit handle is still live.
+        assert_eq!(unsafe { crate::ff_edit_commit(edit) }, PROTOCOL);
+
+        // Undo removes the object; the resource remains as an orphan.
+        // SAFETY: the document is live.
+        assert_eq!(unsafe { crate::ff_doc_undo(doc.0) }, OK);
+        assert_eq!(doc.objects().len(), 0);
+        assert!(
+            doc.handle().document.resource_meta(resource).is_some(),
+            "undo keeps the resource"
+        );
+        assert_eq!(doc.handle().document.to_decoded().0.resources.len(), 1);
+
+        // Redo restores the same id and keeps a single resource.
+        // SAFETY: the document is live.
+        assert_eq!(unsafe { crate::ff_doc_redo(doc.0) }, OK);
+        let objects = doc.objects();
+        assert_eq!(objects.len(), 1);
+        assert_eq!(FfObjId::from(objects[0].id), out_id);
+        assert_eq!(objects[0].bounds, Rect::new(10.0, 20.0, 100.0, 50.0));
+        assert_eq!(doc.handle().document.to_decoded().0.resources.len(), 1);
+        let Payload::Image(image) = &objects[0].payload else {
+            panic!("image payload expected");
+        };
+        assert_eq!(image.resource, resource);
+        assert_eq!(image.sampling, Sampling::Linear);
+    }
+
+    #[test]
+    fn insert_image_rejects_missing_resource_and_bad_inputs() {
+        let (doc, resources) = resource_document(&[
+            ("application/pdf", b"%PDF-main".to_vec()),
+            ("image/png", b"png-image".to_vec()),
+        ]);
+        let pdf = resources[0];
+        let png = resources[1];
+        let missing = ResourceId::new([0x55; 32]);
+        let before = doc.snapshot();
+        let natural = [64_u32, 32];
+        let frame = [0.0_f32, 0.0, 100.0, 100.0];
+
+        let mut out_id = FfObjId {
+            actor: 0,
+            counter: 0xBAD,
+        };
+        let mut out: *mut FfEdit = ptr::null_mut();
+        // SAFETY: null out is rejected.
+        assert_eq!(
+            unsafe {
+                ff_edit_insert_image(
+                    doc.0,
+                    png.as_bytes().as_ptr(),
+                    natural.as_ptr(),
+                    frame.as_ptr(),
+                    1,
+                    &raw mut out_id,
+                    ptr::null_mut(),
+                )
+            },
+            INVALID_ARGUMENT
+        );
+        for (resource_id, natural_ptr, frame_ptr) in [
+            (ptr::null(), natural.as_ptr(), frame.as_ptr()),
+            (png.as_bytes().as_ptr(), ptr::null(), frame.as_ptr()),
+            (png.as_bytes().as_ptr(), natural.as_ptr(), ptr::null()),
+        ] {
+            // SAFETY: each pointer is null or valid for the documented length.
+            let status = unsafe {
+                ff_edit_insert_image(
+                    doc.0,
+                    resource_id,
+                    natural_ptr,
+                    frame_ptr,
+                    1,
+                    &raw mut out_id,
+                    &raw mut out,
+                )
+            };
+            assert_eq!(status, INVALID_ARGUMENT);
+            assert!(out.is_null());
+            assert_eq!(
+                out_id,
+                FfObjId {
+                    actor: 0,
+                    counter: 0xBAD
+                }
+            );
+        }
+
+        assert_eq!(
+            insert_image(&doc, missing.as_bytes(), natural, frame, 1).0,
+            NOT_FOUND
+        );
+        assert_eq!(
+            insert_image(&doc, pdf.as_bytes(), natural, frame, 1).0,
+            UNSUPPORTED
+        );
+        for bad_natural in [[0, 10], [10, 0], [65_536, 10], [10, 65_536]] {
+            assert_eq!(
+                insert_image(&doc, png.as_bytes(), bad_natural, frame, 1).0,
+                INVALID_ARGUMENT
+            );
+        }
+        for bad_frame in [
+            [f32::NAN, 0.0, 10.0, 10.0],
+            [0.0, f32::INFINITY, 10.0, 10.0],
+            [0.0, 0.0, 0.0, 10.0],
+            [0.0, 0.0, 10.0, 0.0],
+            [0.0, 0.0, -1.0, 10.0],
+            [0.0, 0.0, 8192.5, 10.0],
+            [0.0, 0.0, 10.0, 8192.5],
+            [0.0, 0.0, 5000.0, 4000.0],
+        ] {
+            assert_eq!(
+                insert_image(&doc, png.as_bytes(), natural, bad_frame, 1).0,
+                INVALID_ARGUMENT
+            );
+        }
+        assert_eq!(
+            insert_image(&doc, png.as_bytes(), natural, frame, 3).0,
+            INVALID_ARGUMENT
+        );
+        assert_eq!(doc.snapshot(), before, "failed inserts do not mutate");
+        assert_eq!(doc.objects().len(), 0);
+    }
+
+    #[test]
+    fn insert_embedded_flags_reserved_and_media_validation() {
+        assert_eq!(std::mem::size_of::<FfEmbeddedInsert>(), 172);
+        assert_eq!(std::mem::align_of::<FfEmbeddedInsert>(), 4);
+
+        let (doc, resources) = resource_document(&[
+            ("application/pdf", b"%PDF-main".to_vec()),
+            ("image/webp", b"webp-poster".to_vec()),
+            ("application/octet-stream", b"no".to_vec()),
+            ("image/png", vec![0_u8; 1_048_577]),
+        ]);
+        let main = resources[0];
+        let poster = resources[1];
+        let non_image = resources[2];
+        let big_poster = resources[3];
+        let missing = ResourceId::new([0x44; 32]);
+        let before = doc.snapshot();
+        let base = embedded_spec(
+            "application/pdf",
+            &main,
+            [100, 50],
+            [0.0, 0.0, 200.0, 100.0],
+        );
+
+        let mut out_id = FfObjId {
+            actor: 0,
+            counter: 0xBAD,
+        };
+        let mut out: *mut FfEdit = ptr::null_mut();
+        // SAFETY: null spec is rejected.
+        assert_eq!(
+            unsafe { ff_edit_insert_embedded(doc.0, ptr::null(), &raw mut out_id, &raw mut out) },
+            INVALID_ARGUMENT
+        );
+        assert!(out.is_null());
+        // SAFETY: null out is rejected.
+        assert_eq!(
+            unsafe {
+                ff_edit_insert_embedded(doc.0, &raw const base, &raw mut out_id, ptr::null_mut())
+            },
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
+            out_id,
+            FfObjId {
+                actor: 0,
+                counter: 0xBAD
+            }
+        );
+
+        let mut bad_version = base;
+        bad_version.struct_version = 2;
+        let mut bad_resource_flag = base;
+        bad_resource_flag.has_resource = 0;
+        let mut missing_resource_flag = base;
+        missing_resource_flag.has_resource = 2;
+        let mut bad_poster_flag = base;
+        bad_poster_flag.has_poster = 2;
+        let mut bad_reserved = base;
+        bad_reserved.reserved = 1;
+        let mut empty_media = base;
+        empty_media.media_type_len = 0;
+        let mut long_media = base;
+        long_media.media_type_len = 65;
+        let mut invalid_utf8 = base;
+        invalid_utf8.media_type[0] = 0xff;
+        let mut bad_media = base;
+        let bad_text = b"Application/PDF";
+        bad_media.media_type = [0; 64];
+        bad_media.media_type[..bad_text.len()].copy_from_slice(bad_text);
+        bad_media.media_type_len = bad_text.len() as u32;
+        let mut missing_main = base;
+        missing_main.resource_id = *missing.as_bytes();
+
+        for (index, spec) in [
+            bad_version,
+            bad_resource_flag,
+            missing_resource_flag,
+            bad_poster_flag,
+            bad_reserved,
+            empty_media,
+            long_media,
+            invalid_utf8,
+            bad_media,
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(
+                insert_embedded(&doc, spec).0,
+                INVALID_ARGUMENT,
+                "flags/media case {index}"
+            );
+        }
+        assert_eq!(insert_embedded(&doc, &missing_main).0, NOT_FOUND);
+
+        let mut poster_missing = base;
+        poster_missing.has_poster = 1;
+        poster_missing.poster_id = *missing.as_bytes();
+        assert_eq!(insert_embedded(&doc, &poster_missing).0, NOT_FOUND);
+
+        let mut poster_non_image = base;
+        poster_non_image.has_poster = 1;
+        poster_non_image.poster_id = *non_image.as_bytes();
+        assert_eq!(insert_embedded(&doc, &poster_non_image).0, UNSUPPORTED);
+
+        let mut poster_oversize = base;
+        poster_oversize.has_poster = 1;
+        poster_oversize.poster_id = *big_poster.as_bytes();
+        assert_eq!(insert_embedded(&doc, &poster_oversize).0, LIMIT_EXCEEDED);
+
+        let mut valid_poster = base;
+        valid_poster.has_poster = 1;
+        valid_poster.poster_id = *poster.as_bytes();
+        let mut bad_natural = valid_poster;
+        bad_natural.natural_wh = [0, 10];
+        assert_eq!(insert_embedded(&doc, &bad_natural).0, INVALID_ARGUMENT);
+        let mut bad_frame = valid_poster;
+        bad_frame.frame_xywh = [0.0, 0.0, 9000.0, 10.0];
+        assert_eq!(insert_embedded(&doc, &bad_frame).0, INVALID_ARGUMENT);
+
+        assert_eq!(doc.snapshot(), before, "failed inserts do not mutate");
+        assert_eq!(doc.objects().len(), 0);
+    }
+
+    #[test]
+    fn insert_embedded_with_poster_and_roundtrip() {
+        let (doc, resources) = resource_document(&[
+            ("application/pdf", b"%PDF-main".to_vec()),
+            ("image/webp", b"webp-poster".to_vec()),
+        ]);
+        let main = resources[0];
+        let poster = resources[1];
+        let frame = [5.0_f32, 6.0, 300.0, 200.0];
+        let mut spec = embedded_spec("application/pdf", &main, [120, 80], frame);
+        spec.has_poster = 1;
+        spec.poster_id = *poster.as_bytes();
+        let (status, edit, out_id) = insert_embedded(&doc, &spec);
+        assert_eq!(status, OK);
+        // SAFETY: the edit handle came from a successful constructor.
+        assert_eq!(unsafe { crate::ff_edit_commit(edit) }, OK);
+
+        let objects = doc.objects();
+        assert_eq!(objects.len(), 1);
+        assert_eq!(FfObjId::from(objects[0].id), out_id);
+        assert_eq!(objects[0].bounds, Rect::new(5.0, 6.0, 300.0, 200.0));
+        let Payload::Embedded(embedded) = &objects[0].payload else {
+            panic!("embedded payload expected");
+        };
+        assert_eq!(embedded.media_type.as_str(), "application/pdf");
+        assert_eq!(embedded.resource, main);
+        assert_eq!(embedded.poster, Some(poster));
+        assert!(embedded.provider.is_none());
+        assert!(embedded.settings.is_empty());
+        assert_eq!(embedded.natural, [120, 80]);
+
+        let mut info: crate::FfObjInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: doc and out are valid.
+        assert_eq!(
+            unsafe { crate::ff_doc_object_info(doc.0, out_id, &raw mut info) },
+            OK
+        );
+        assert_eq!(info.kind, 3, "embedded");
+        assert_eq!(info.has_resource, 1);
+        assert_eq!(info.resource_id, *main.as_bytes());
+        assert_eq!(info.has_poster, 1);
+        assert_eq!(info.poster_id, *poster.as_bytes());
+        assert_eq!(info.natural_wh, [120, 80]);
+        assert_eq!(
+            &info.media_type[..info.media_type_len as usize],
+            b"application/pdf"
+        );
+
+        let saved = save_doc(&doc);
+        let reopened = open_bytes(&saved);
+        let mut reopened_info: crate::FfObjInfo = unsafe { std::mem::zeroed() };
+        // SAFETY: the reopened doc and out are valid.
+        assert_eq!(
+            unsafe { crate::ff_doc_object_info(reopened.0, out_id, &raw mut reopened_info) },
+            OK
+        );
+        assert_eq!(reopened_info.kind, 3);
+        assert_eq!(reopened_info.has_resource, 1);
+        assert_eq!(reopened_info.resource_id, *main.as_bytes());
+        assert_eq!(reopened_info.has_poster, 1);
+        assert_eq!(reopened_info.poster_id, *poster.as_bytes());
+        assert_eq!(reopened_info.natural_wh, [120, 80]);
+        assert_eq!(
+            save_doc(&reopened),
+            saved,
+            "save-open-save is byte-identical"
+        );
     }
 }

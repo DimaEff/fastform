@@ -10,10 +10,11 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use fastform_api::{
-    BrushResolver, CborError, ChangeSet, Color, FieldPatch, GroupPayload, MAX_CHANGESET_BYTES,
-    MAX_OPAQUE_BYTES, MAX_OPS, MAX_STYLE_SIZE, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
-    Origin, Patch, Payload, Precondition, Rect, Sample, StrokePayload, StrokeStyle,
-    encode_change_set, is_canonical_cbor,
+    BrushResolver, CborError, ChangeSet, Color, EmbeddedPayload, FieldPatch, GroupPayload,
+    ImagePayload, MAX_CHANGESET_BYTES, MAX_OPAQUE_BYTES, MAX_OPS, MAX_STYLE_SIZE, Mat2x3,
+    MediaType, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, Precondition,
+    Rect, ResourceId, Sample, Sampling, StrokePayload, StrokeStyle, encode_change_set,
+    is_canonical_cbor,
 };
 use fastform_math::{Vec2, cos, rect_under, sin};
 
@@ -644,6 +645,64 @@ impl Document {
         self.finish_edit(ops)
     }
 
+    /// Builds one `Image` insert change set and returns the new object id.
+    ///
+    /// The object is a top-level `Add` with identity transform and the
+    /// supplied frame as parent-space bounds. The resource must already exist
+    /// in the document and carry an image media type.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError::NotFound`] for a missing resource,
+    /// [`ApplyError::Unsupported`] for a non-image resource,
+    /// [`ApplyError::InvalidArgument`] for invalid natural or frame values,
+    /// and [`ApplyError::LimitExceeded`] when the insert or change-set limit
+    /// is exceeded.
+    #[allow(
+        dead_code,
+        reason = "M5a-04 stub until the insert implementation lands in the same task"
+    )]
+    pub fn edit_insert_image(
+        &mut self,
+        resource: ResourceId,
+        natural: [u32; 2],
+        frame: Rect,
+        sampling: Sampling,
+    ) -> Result<(ChangeSet, ObjId), ApplyError> {
+        let _ = (resource, natural, frame, sampling);
+        Err(ApplyError::Unsupported)
+    }
+
+    /// Builds one `Embedded` insert change set and returns the new object id.
+    ///
+    /// The object is a top-level `Add` with identity transform and the
+    /// supplied frame as parent-space bounds. The main resource must exist;
+    /// an optional poster must exist, be an image and stay within the poster
+    /// size cap.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError::NotFound`] for a missing resource or poster,
+    /// [`ApplyError::Unsupported`] for a non-image poster,
+    /// [`ApplyError::LimitExceeded`] for an oversized poster or change-set
+    /// limit, and [`ApplyError::InvalidArgument`] for invalid natural or frame
+    /// values.
+    #[allow(
+        dead_code,
+        reason = "M5a-04 stub until the insert implementation lands in the same task"
+    )]
+    pub fn edit_insert_embedded(
+        &mut self,
+        media_type: MediaType,
+        resource: ResourceId,
+        natural: [u32; 2],
+        poster: Option<ResourceId>,
+        frame: Rect,
+    ) -> Result<(ChangeSet, ObjId), ApplyError> {
+        let _ = (media_type, resource, natural, poster, frame);
+        Err(ApplyError::Unsupported)
+    }
+
     /// Rejects edits on a poisoned document.
     fn ensure_editable(&self) -> Result<(), ApplyError> {
         if self.poisoned {
@@ -920,9 +979,9 @@ mod tests {
 
     use fastform_api::{
         ActorId, ActorRecord, Color, DecodedDocument, DocView, DocumentHeader, DocumentId,
-        GroupPayload, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Payload, PluginId,
-        PluginRef, PrefixVersion, Rect, Sample, StrokePayload, StrokeStyle, encode_document,
-        is_canonical_cbor, parent_world_for, rect_under,
+        GroupPayload, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Payload,
+        PluginId, PluginRef, PrefixVersion, Rect, Sample, Sampling, StrokePayload, StrokeStyle,
+        encode_document, is_canonical_cbor, parent_world_for, rect_under,
     };
     use fastform_math::{Vec2, cos, sin};
     use proptest::prelude::*;
@@ -1137,6 +1196,53 @@ mod tests {
             color: Color(0x1122_3344),
             extra: StrokeExtra::Preserve,
         }
+    }
+
+    #[test]
+    fn insert_image_creates_one_add_change_set() {
+        let mut doc = Document::new(header(), actor(), 1, 2).expect("document");
+        let media = MediaType::new("image/png").expect("valid media type");
+        let resource = doc
+            .add_resource(media, b"png-image-bytes".to_vec())
+            .expect("resource adds");
+        let frame = Rect::new(10.0, 20.0, 100.0, 50.0);
+        let before_generation = doc.generation();
+        let (change, object_id) = doc
+            .edit_insert_image(resource, [64, 32], frame, Sampling::Linear)
+            .expect("image insert builds");
+        assert_eq!(
+            doc.generation(),
+            before_generation,
+            "builder does not mutate"
+        );
+        assert_eq!(change.ops.len(), 1);
+        let object = match &change.ops[0] {
+            Op::Add { object } => object,
+            other => panic!("expected one Add, got {other:?}"),
+        };
+        assert_eq!(object.id, object_id);
+        assert_eq!(object.parent, ObjId::ROOT);
+        assert_eq!(
+            object.pos,
+            doc.next_pos_after(ObjId::ROOT).expect("next pos")
+        );
+        assert_eq!(object.transform, Mat2x3::IDENTITY);
+        assert_eq!(object.bounds, frame);
+        assert!(object.ext.is_empty());
+        let Payload::Image(image) = &object.payload else {
+            panic!("image payload expected");
+        };
+        assert_eq!(image.resource, resource);
+        assert_eq!(image.natural, [64, 32]);
+        assert_eq!(image.sampling, Sampling::Linear);
+        doc.apply(&change).expect("image insert applies");
+        assert_eq!(doc.generation(), before_generation + 1);
+        let info = doc.object_info(object_id).expect("object info");
+        assert_eq!(info.kind, crate::ObjectKind::Image);
+        assert_eq!(info.bounds_parent, frame);
+        assert_eq!(info.resource_id, Some(resource));
+        assert_eq!(info.natural_wh, [64, 32]);
+        assert_eq!(doc.resource_meta(resource).map(|meta| meta.size), Some(16));
     }
 
     #[test]

@@ -1467,7 +1467,8 @@ mod tests {
         ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, ChangeSet, Color, DecodedDocument,
         DocView, DocumentHeader, DocumentId, GroupPayload, Mat2x3, MediaType, ObjId, ObjStamp,
         ObjectRecord, Op, OrderKey, Origin, Payload, PluginId, PluginRef, PrefixVersion, Rect,
-        ResourceId, Sample, StrokePayload, StrokeStyle, TxId, decode_container, encode_container,
+        ResourceId, Sample, Sampling, StrokePayload, StrokeStyle, TxId, decode_container,
+        encode_container,
     };
     use std::sync::Mutex;
 
@@ -1749,6 +1750,66 @@ mod tests {
             panic!("stroke payload preserved");
         };
         assert_eq!(stroke.samples.len(), 1);
+    }
+
+    #[test]
+    fn resource_add_path_hashes_once() {
+        let _guard = HOOK_LOCK.lock().expect("hook mutex");
+        fastform_api::test_hooks::reset_hash_count();
+        let mut doc = Document::new(header(), actor(), 1, 2).expect("document");
+        doc.add_resource(
+            MediaType::new("image/png").expect("valid media type"),
+            b"single-hash-core".to_vec(),
+        )
+        .expect("resource adds");
+        assert_eq!(
+            fastform_api::test_hooks::hash_count(),
+            1,
+            "Document::add_resource hashes the bytes exactly once"
+        );
+    }
+
+    #[test]
+    fn m5_document_with_imported_image_roundtrips_bytes() {
+        let mut doc = Document::new(header(), actor(), 1, 2).expect("document");
+        let bytes = vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02, 0x03, 0x04,
+        ];
+        let resource = doc
+            .add_resource(
+                MediaType::new("image/png").expect("valid media type"),
+                bytes.clone(),
+            )
+            .expect("resource adds");
+        let frame = Rect::new(12.0, -4.0, 120.0, 60.0);
+        let (change, object_id) = doc
+            .edit_insert_image(resource, [64, 32], frame, Sampling::Mipmap)
+            .expect("image insert builds");
+        doc.apply(&change).expect("image insert applies");
+
+        let (decoded, resources) = doc.to_decoded();
+        let saved = encode_container(&decoded, &resources).expect("saves");
+        let reopened = decode_container(&saved).expect("opens");
+        assert_eq!(reopened.resources.len(), 1);
+        assert_eq!(reopened.resources[0].id, resource);
+        assert_eq!(reopened.resources[0].bytes, bytes);
+        let reopened_doc =
+            Document::from_decoded(reopened.document, reopened.resources).expect("reopens");
+        let (decoded_again, resources_again) = reopened_doc.to_decoded();
+        let saved_again = encode_container(&decoded_again, &resources_again).expect("saves again");
+        assert_eq!(saved, saved_again, "save-open-save is byte-identical");
+        let record = decoded_again
+            .objects
+            .iter()
+            .find(|record| record.id == object_id)
+            .expect("image object preserved");
+        let Payload::Image(image) = &record.payload else {
+            panic!("image payload expected");
+        };
+        assert_eq!(image.resource, resource);
+        assert_eq!(image.natural, [64, 32]);
+        assert_eq!(image.sampling, Sampling::Mipmap);
+        assert_eq!(record.bounds, frame);
     }
 
     #[test]

@@ -501,11 +501,26 @@ fn image_resource() -> (ResourceMeta, ResourceBytes) {
     (meta, ResourceBytes { id, bytes })
 }
 
+/// An unreferenced resource: stored in the document but not referenced by any
+/// live object, so it must not appear in scene textures.
+fn orphan_resource() -> (ResourceMeta, ResourceBytes) {
+    let bytes = b"ORPHAN".to_vec();
+    let id = ResourceId::new(*blake3::hash(&bytes).as_bytes());
+    let meta = ResourceMeta {
+        id,
+        media_type: MediaType::new("application/octet-stream").expect("valid media type"),
+        size: bytes.len() as u64,
+        unknown: Vec::new(),
+    };
+    (meta, ResourceBytes { id, bytes })
+}
+
 /// The mixed fixture: missing brush, pencil stroke, group with a pencil child
 /// and an image-backed resource.
 fn mixed_fixture() -> Vec<u8> {
     let group = id(4);
     let (meta, blob) = image_resource();
+    let (orphan_meta, orphan_blob) = orphan_resource();
     let objects = vec![
         stroke_record(
             id(2),
@@ -570,7 +585,7 @@ fn mixed_fixture() -> Vec<u8> {
             unknown: Vec::new(),
         },
     ];
-    container_with(objects, vec![meta], &[blob])
+    container_with(objects, vec![meta, orphan_meta], &[blob, orphan_blob])
 }
 
 #[test]

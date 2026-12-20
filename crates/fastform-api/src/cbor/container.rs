@@ -493,4 +493,50 @@ mod tests {
         let crafted = manual_container(&document(metadata), &[(id, bytes), (id, bytes)]);
         assert_eq!(decode_container(&crafted), Err(ContainerError::Malformed));
     }
+
+    #[test]
+    fn resource_id_matches_container_hash_check() {
+        let bytes = b"hash-check-resource";
+        let good = ResourceId::of_bytes(bytes);
+        let wrong = ResourceId::new([0xab_u8; 32]);
+        let size = u64::try_from(bytes.len()).expect("fits");
+
+        // A matching document metadata entry and blob round-trip.
+        let encoded = encode_container(
+            &document(alloc::vec![meta(good, size)]),
+            &[blob(good, bytes)],
+        )
+        .expect("valid container encodes");
+        let decoded = decode_container(&encoded).expect("valid container decodes");
+        assert_eq!(decoded.resources[0].id, good);
+        assert_eq!(decoded.resources[0].bytes, bytes);
+
+        // The encoder rejects a blob whose id is not BLAKE3(bytes).
+        assert_eq!(
+            encode_container(
+                &document(alloc::vec![meta(wrong, size)]),
+                &[blob(wrong, bytes)],
+            ),
+            Err(ContainerError::HashMismatch)
+        );
+        // The encoder rejects metadata whose id matches no content-addressed bytes.
+        assert_eq!(
+            encode_container(
+                &document(alloc::vec![meta(wrong, size)]),
+                &[blob(good, bytes)],
+            ),
+            Err(ContainerError::Malformed)
+        );
+
+        // The decoder rejects a chunk whose id is not BLAKE3(bytes).
+        let crafted =
+            manual_container(&document(alloc::vec![meta(wrong, size)]), &[(wrong, bytes)]);
+        assert_eq!(
+            decode_container(&crafted),
+            Err(ContainerError::HashMismatch)
+        );
+        // The decoder rejects metadata whose id has no matching chunk.
+        let crafted = manual_container(&document(alloc::vec![meta(wrong, size)]), &[(good, bytes)]);
+        assert_eq!(decode_container(&crafted), Err(ContainerError::Malformed));
+    }
 }
