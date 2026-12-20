@@ -16,7 +16,7 @@ use std::time::Instant;
 use fastform_api::{
     BrushEngine, BrushError, BrushParams, BrushStroke, ChangeSet, Color, CommonBrushParams,
     ErrorCode, GeometryBuf, MAX_OPAQUE_BYTES, PluginId, PluginIdRef, PluginRef, PrefixVersion,
-    Rect, Sample, StrokeStyle, Vertex, encode_change_set,
+    Rect, Sample, StrokeStyle, Vertex, encode_change_set, replay_chunk_size,
 };
 use fastform_compose::brush_engine;
 use fastform_core::{ApplyError, StrokeCommit};
@@ -303,6 +303,11 @@ pub unsafe extern "C" fn ff_stroke_push(
         if count > MAX_STROKE_SAMPLES.saturating_sub(handle.samples.len()) {
             handle.spoiled = Some(ErrorCode::LimitExceeded);
             return Err(ErrorCode::LimitExceeded);
+        }
+        // Red-phase stub: chunking is not implemented yet, so a batch above
+        // the brush limit is refused instead of being sent in one push.
+        if count > replay_chunk_size(handle.engine.cost_hint()) {
+            return Err(ErrorCode::Unsupported);
         }
         // SAFETY: the caller guarantees `count` readable samples.
         let input: &[Sample] = if count == 0 {
@@ -862,5 +867,185 @@ mod tests {
                 version: PENCIL_VERSION,
             }
         );
+    }
+    static RECORDED_CHUNKS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+    struct RecordingStroke;
+
+    impl BrushStroke for RecordingStroke {
+        fn push(
+            &mut self,
+            samples: &[Sample],
+            _out: &mut GeometryBuf<'_>,
+        ) -> Result<FrameStats, BrushError> {
+            RECORDED_CHUNKS
+                .lock()
+                .expect("recording mutex")
+                .push(samples.len());
+            Ok(FrameStats {
+                vertices_appended: 0,
+                cpu_micros: 0,
+            })
+        }
+
+        fn restyle(&mut self, _out: &mut GeometryBuf<'_>) -> Result<(), BrushError> {
+            Err(BrushError::Unsupported)
+        }
+
+        fn finish(self: Box<Self>) -> Result<BrushResult, BrushError> {
+            Ok(BrushResult {
+                bounds: Rect::new(0.0, 0.0, 1.0, 1.0),
+                sample_count: 1000,
+                vertex_count: 0,
+            })
+        }
+
+        fn abort(&mut self) {}
+    }
+
+    struct RecordingEngine;
+
+    impl BrushEngine for RecordingEngine {
+        fn id(&self) -> PluginIdRef<'_> {
+            PluginIdRef(PENCIL_ID)
+        }
+
+        fn info(&self) -> BrushInfo<'_> {
+            BrushInfo {
+                name: "Recording",
+                icon: &[],
+                params_schema: "{}",
+            }
+        }
+
+        fn cost_hint(&self) -> CostHint {
+            CostHint {
+                ns_per_sample: 1,
+                max_samples_per_call: 480,
+                restyle_is_cheap: false,
+                allocates_in_push: false,
+            }
+        }
+
+        fn create(
+            &self,
+            _params: &BrushParams<'_>,
+            _seed: u64,
+        ) -> Result<Box<dyn BrushStroke>, BrushError> {
+            Ok(Box::new(RecordingStroke))
+        }
+    }
+
+    static RECORDING_ENGINE: RecordingEngine = RecordingEngine;
+
+    fn geometry_view(stroke: *mut FfStroke) -> FfGeometryView {
+        let mut view = FfGeometryView {
+            vertices: ptr::null(),
+            vertex_count: 0,
+            indices: ptr::null(),
+            index_count: 0,
+            batches: ptr::null(),
+            batch_count: 0,
+            bounds_xywh: [0.0; 4],
+        };
+        // SAFETY: the handle is live and the view is writable.
+        let status = unsafe { ff_stroke_geometry(stroke, &raw mut view) };
+        assert_eq!(status, ErrorCode::Ok as FfStatus);
+        view
+    }
+
+    #[test]
+    fn stroke_push_chunks_at_max_samples_per_call() {
+        RECORDED_CHUNKS.lock().expect("recording mutex").clear();
+        let handle = Box::new(StrokeHandle::new(
+            Box::new(RecordingStroke),
+            &RECORDING_ENGINE,
+            7,
+            style(),
+        ));
+        let pointer = Box::into_raw(handle).cast::<FfStroke>();
+        let samples: Vec<Sample> = (0..1000_u64)
+            .map(|index| {
+                Sample::new(
+                    f32::from(u16::try_from(index % 500).expect("fits")),
+                    0.0,
+                    0.5,
+                    0.0,
+                    0.0,
+                    index,
+                )
+            })
+            .collect();
+        // SAFETY: the handle is live and the sample array is valid.
+        let status = unsafe { ff_stroke_push(pointer, samples.as_ptr(), samples.len()) };
+        assert_eq!(status, ErrorCode::Ok as FfStatus);
+        assert_eq!(
+            *RECORDED_CHUNKS.lock().expect("recording mutex"),
+            vec![480, 480, 40]
+        );
+        // SAFETY: the handle is live.
+        assert_eq!(
+            unsafe { ff_stroke_flush(pointer) },
+            ErrorCode::Ok as FfStatus
+        );
+        assert_eq!(
+            *RECORDED_CHUNKS.lock().expect("recording mutex"),
+            vec![480, 480, 40, 0]
+        );
+        // SAFETY: the handle came from `Box::into_raw` and is freed once.
+        unsafe { ff_stroke_free(pointer) };
+
+        // Geometry from one 1000-sample FFI call equals a manual 480-chunked
+        // pencil replay with a separate flush.
+        let real = begin();
+        let samples: Vec<Sample> = (0..1000_u64)
+            .map(|index| {
+                Sample::new(
+                    f32::from(u16::try_from(index % 500).expect("fits")) * 0.25,
+                    f32::from(u16::try_from(index / 500).expect("fits")) * 0.25,
+                    0.5,
+                    0.0,
+                    0.0,
+                    index,
+                )
+            })
+            .collect();
+        // SAFETY: the handle is live and the sample array is valid.
+        assert_eq!(
+            unsafe { ff_stroke_push(real, samples.as_ptr(), samples.len()) },
+            ErrorCode::Ok as FfStatus
+        );
+        // SAFETY: the handle is live.
+        assert_eq!(unsafe { ff_stroke_flush(real) }, ErrorCode::Ok as FfStatus);
+        let view = geometry_view(real);
+        // SAFETY: the view borrows live stroke buffers for this handle.
+        let ffi_vertices =
+            unsafe { slice::from_raw_parts(view.vertices, view.vertex_count) }.to_vec();
+        // SAFETY: the view borrows live stroke buffers for this handle.
+        let ffi_indices = unsafe { slice::from_raw_parts(view.indices, view.index_count) }.to_vec();
+
+        let mut plain_vertices = vec![EMPTY_VERTEX; MAX_VERTICES];
+        let mut plain_indices = vec![0_u32; MAX_INDICES];
+        let mut buffer = GeometryBuf::new(&mut plain_vertices, &mut plain_indices);
+        let engine = pencil();
+        let params = BrushParams {
+            common: CommonBrushParams {
+                size: 4.0,
+                opacity: 1.0,
+                color: 0xff00_0000,
+                _reserved: 0,
+            },
+            extra: &[],
+        };
+        let mut brush = engine.create(&params, 7).expect("pencil creates");
+        for chunk in samples.chunks(480) {
+            brush.push(chunk, &mut buffer).expect("chunk push");
+        }
+        brush.push(&[], &mut buffer).expect("flush push");
+        brush.finish().expect("pencil finishes");
+        assert_eq!(ffi_vertices, buffer.vertices());
+        assert_eq!(ffi_indices, buffer.indices());
+        // SAFETY: the handle came from `ff_stroke_begin` and is freed once.
+        unsafe { ff_stroke_free(real) };
     }
 }

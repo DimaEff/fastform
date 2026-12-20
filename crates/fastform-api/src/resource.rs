@@ -7,6 +7,15 @@
 use crate::Unknown;
 use crate::version::MediaType;
 
+/// The largest resource blob, 2 GiB (`design/50 §4.3`).
+pub const MAX_RESOURCE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The largest total resource payload of one document, 8 GiB.
+pub const MAX_DOCUMENT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// The largest single `ff_resource_add` upload, 64 MiB.
+pub const MAX_RESOURCE_ADD_BYTES: u64 = 64 * 1024 * 1024;
+
 /// The `BLAKE3` content address of a resource, 32 bytes.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -23,6 +32,17 @@ impl ResourceId {
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
+    }
+
+    /// Returns the content address of `bytes`: `BLAKE3(bytes)`.
+    ///
+    /// This is the single hashing path for resources; under the dev-only
+    /// `test-hooks` feature it also counts the call.
+    #[must_use]
+    pub fn of_bytes(bytes: &[u8]) -> Self {
+        #[cfg(feature = "test-hooks")]
+        crate::test_hooks::record_hash();
+        Self::new(*blake3::hash(bytes).as_bytes())
     }
 }
 

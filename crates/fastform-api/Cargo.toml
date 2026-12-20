@@ -6,6 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Dev-only test seam: enables the no_std hash counter used to prove a single
+# `ResourceId::of_bytes` call per resource-add. Never enabled in product builds.
+test-hooks = []
+
 [dependencies]
 fastform-math = { version = "0.1.0", path = "../fastform-math" }
 blake3 = { version = "1.8", default-features = false }

@@ -85,6 +85,33 @@ pub fn round(x: f32) -> f32 {
     libm::roundf(x)
 }
 
+/// Maps a parent-space rectangle through `matrix` into its axis-aligned bounds.
+///
+/// The four corners are transformed and the minimum/maximum extents are taken,
+/// so rotation and non-uniform scale are handled without division or `fma`.
+#[must_use]
+pub fn rect_under(_matrix: Mat2x3, _rect: Rect) -> Rect {
+    Rect::new(0.0, 0.0, 0.0, 0.0)
+}
+
+/// The Euclidean distance from `p` to the segment `a`–`b`.
+///
+/// A zero-length segment is the point test `|p - a|`; the projection clamps
+/// to the segment ends and no division by zero happens.
+#[must_use]
+pub fn point_segment_distance(_p: Vec2, _a: Vec2, _b: Vec2) -> f32 {
+    0.0
+}
+
+/// The Euclidean distance between the segments `a`–`b` and `c`–`d`.
+///
+/// Crossing or touching segments return `0.0`; otherwise the minimum of the
+/// four endpoint-to-segment distances is returned.
+#[must_use]
+pub fn segment_segment_distance(_a: Vec2, _b: Vec2, _c: Vec2, _d: Vec2) -> f32 {
+    0.0
+}
+
 /// A two-dimensional vector.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -240,8 +267,14 @@ impl Mat2x3 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mat2x3, PI, Rect, Vec2, abs, ceil, cos, floor, max, min, pow, round, sin, sqrt};
+    extern crate std;
+
+    use super::{
+        Mat2x3, PI, Rect, Vec2, abs, ceil, cos, floor, max, min, point_segment_distance, pow,
+        rect_under, round, segment_segment_distance, sin, sqrt,
+    };
     use core::mem::{align_of, size_of};
+    use proptest::prelude::*;
 
     #[test]
     fn sizes_match_the_contract() {
@@ -346,5 +379,122 @@ mod tests {
         assert!(Rect::new(1.0, 2.0, 0.0, 5.0).is_empty());
         assert!(Rect::new(1.0, 2.0, 5.0, 0.0).is_empty());
         assert!(!Rect::new(1.0, 2.0, 5.0, 5.0).is_empty());
+    }
+    #[test]
+    fn rect_under_and_segment_distance_are_deterministic() {
+        let rect = Rect::new(1.0, 2.0, 3.0, 4.0);
+        assert_eq!(rect_under(Mat2x3::IDENTITY, rect), rect);
+        let translate = Mat2x3::new([1.0, 0.0, 10.0, 0.0, 1.0, 20.0]);
+        let moved = rect_under(translate, rect);
+        assert_eq!(moved, Rect::new(11.0, 22.0, 3.0, 4.0));
+        assert_eq!(moved.x.to_bits(), 11.0_f32.to_bits());
+        assert_eq!(moved.w.to_bits(), 3.0_f32.to_bits());
+        let rotate90 = Mat2x3::new([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]);
+        let rotated = rect_under(rotate90, Rect::new(0.0, 0.0, 10.0, 20.0));
+        assert_eq!(rotated, Rect::new(-20.0, 0.0, 20.0, 10.0));
+        assert_eq!(rotated.x.to_bits(), (-20.0_f32).to_bits());
+
+        let a = Vec2::new(0.0, 0.0);
+        let b = Vec2::new(10.0, 0.0);
+        assert_eq!(
+            point_segment_distance(Vec2::new(5.0, 3.0), a, b).to_bits(),
+            3.0_f32.to_bits()
+        );
+        assert_eq!(
+            point_segment_distance(Vec2::new(-2.0, 0.0), a, b).to_bits(),
+            2.0_f32.to_bits()
+        );
+        assert_eq!(
+            point_segment_distance(Vec2::new(13.0, 4.0), a, b).to_bits(),
+            5.0_f32.to_bits()
+        );
+        // A zero-length segment is a point test.
+        assert_eq!(
+            point_segment_distance(Vec2::new(3.0, 4.0), a, a).to_bits(),
+            (Vec2::new(3.0, 4.0) - a).length().to_bits()
+        );
+        assert_eq!(
+            point_segment_distance(Vec2::new(3.0, 4.0), a, a).to_bits(),
+            5.0_f32.to_bits()
+        );
+
+        // Zero-length segments, crossing segments, parallel segments, symmetry.
+        assert_eq!(
+            segment_segment_distance(a, a, b, b).to_bits(),
+            10.0_f32.to_bits()
+        );
+        assert_eq!(
+            segment_segment_distance(
+                Vec2::new(0.0, 0.0),
+                Vec2::new(10.0, 10.0),
+                Vec2::new(0.0, 10.0),
+                Vec2::new(10.0, 0.0),
+            )
+            .to_bits(),
+            0.0_f32.to_bits()
+        );
+        let c = Vec2::new(0.0, 5.0);
+        let d = Vec2::new(10.0, 5.0);
+        assert_eq!(
+            segment_segment_distance(a, b, c, d).to_bits(),
+            5.0_f32.to_bits()
+        );
+        assert_eq!(
+            segment_segment_distance(a, b, c, d).to_bits(),
+            segment_segment_distance(c, d, a, b).to_bits()
+        );
+
+        // The single shared helper is the only definition left in the tree.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let duplicates: [(&str, &str); 6] = [
+            ("fastform-core/src/edit.rs", "fn rect_under("),
+            ("fastform-core/src/tools/selection.rs", "fn rect_under("),
+            ("fastform-core/src/index.rs", "fn rect_aabb("),
+            ("fastform-core/src/document.rs", "fn world_aabb("),
+            ("fastform-ffi/src/scene.rs", "fn transform_rect("),
+            ("fastform-ffi/src/scene.rs", "fn world_transform("),
+        ];
+        for (relative, needle) in duplicates {
+            let bytes = std::fs::read(root.join(relative)).expect("source file is readable");
+            let text = std::str::from_utf8(&bytes).expect("source is utf-8");
+            assert!(
+                !text.contains(needle),
+                "{relative} still defines `{needle}`"
+            );
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn distances_are_symmetric_and_non_negative(
+            ax in -1000.0_f32..1000.0,
+            ay in -1000.0_f32..1000.0,
+            bx in -1000.0_f32..1000.0,
+            by in -1000.0_f32..1000.0,
+            cx in -1000.0_f32..1000.0,
+            cy in -1000.0_f32..1000.0,
+            dx in -1000.0_f32..1000.0,
+            dy in -1000.0_f32..1000.0,
+            px in -1000.0_f32..1000.0,
+            py in -1000.0_f32..1000.0,
+        ) {
+            let a = Vec2::new(ax, ay);
+            let b = Vec2::new(bx, by);
+            let c = Vec2::new(cx, cy);
+            let d = Vec2::new(dx, dy);
+            let p = Vec2::new(px, py);
+            let point = point_segment_distance(p, a, b);
+            prop_assert!(point >= 0.0);
+            prop_assert_eq!(point.to_bits(), point_segment_distance(p, b, a).to_bits());
+            let segment = segment_segment_distance(a, b, c, d);
+            prop_assert!(segment >= 0.0);
+            prop_assert_eq!(segment.to_bits(), segment_segment_distance(c, d, a, b).to_bits());
+            prop_assert_eq!(segment.to_bits(), segment_segment_distance(b, a, d, c).to_bits());
+            let moved = rect_under(Mat2x3::new([1.0, 0.0, px, 0.0, 1.0, py]), Rect::new(ax, ay, 1.0, 2.0));
+            prop_assert_eq!(moved.x.to_bits(), (ax + px).to_bits());
+            prop_assert_eq!(moved.y.to_bits(), (ay + py).to_bits());
+            prop_assert_eq!(moved.w.to_bits(), 1.0_f32.to_bits());
+            prop_assert_eq!(moved.h.to_bits(), 2.0_f32.to_bits());
+        }
     }
 }

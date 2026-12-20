@@ -1051,3 +1051,58 @@ fn scene_build_v2_budget_16_7ms_10k() {
         "ff_scene_build_v2 p95 {p95}ns exceeds the {BUDGET_NS}ns budget on the host proxy"
     );
 }
+
+#[test]
+fn scene_item_bounds_world_uses_parent_transform_only() {
+    let objects = vec![
+        ObjectRecord {
+            id: id(2),
+            parent: ObjId::ROOT,
+            pos: key("A"),
+            at: ObjStamp {
+                lamport: 1,
+                actor: actor(),
+            },
+            transform: Mat2x3::new([1.0, 0.0, 100.0, 0.0, 1.0, 50.0]),
+            bounds: Rect::new(0.0, 0.0, 100.0, 100.0),
+            payload: Payload::Group(GroupPayload {
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        },
+        stroke_record(
+            id(3),
+            id(2),
+            "A",
+            Mat2x3::new([2.0, 0.0, 0.0, 0.0, 2.0, 0.0]),
+            Rect::new(0.0, 0.0, 20.0, 20.0),
+            "com.fastform.brush.pencil",
+            vec![sample(10.0, 10.0)],
+        ),
+        stroke_record(
+            id(4),
+            ObjId::ROOT,
+            "B",
+            Mat2x3::new([2.0, 0.0, 5.0, 0.0, 3.0, 7.0]),
+            Rect::new(0.0, 0.0, 20.0, 20.0),
+            "com.fastform.brush.pencil",
+            vec![sample(10.0, 10.0)],
+        ),
+    ];
+    let doc = Doc::from_bytes(&container_with(objects, Vec::new(), &[]));
+    let view = build_v2(&doc, &VIEWPORT);
+    let items = items_of(&view);
+
+    let grouped = items
+        .iter()
+        .find(|item| item.object_id == ff_id(3))
+        .expect("child item");
+    assert_eq!(grouped.bounds_world, [100.0, 50.0, 20.0, 20.0]);
+
+    let rooted = items
+        .iter()
+        .find(|item| item.object_id == ff_id(4))
+        .expect("root item");
+    assert_eq!(rooted.bounds_world, [0.0, 0.0, 20.0, 20.0]);
+}

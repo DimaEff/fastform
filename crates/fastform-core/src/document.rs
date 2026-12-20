@@ -12,8 +12,8 @@ use alloc::vec::Vec;
 
 use fastform_api::{
     ActorId, ChangeSet, DecodedDocument, DocView, DocumentHeader, DocumentId, MAX_OPAQUE_BYTES,
-    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
-    Origin, Payload, PluginId, PluginRef, Precondition, PrefixVersion, ResourceBytes,
+    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op,
+    OrderKey, Origin, Payload, PluginId, PluginRef, Precondition, PrefixVersion, ResourceBytes,
     ResourceError, ResourceId, ResourceMeta, ResourceView, Sample, StrokePayload, StrokeStyle,
     Tombstone, TxId, Unknown, unknown_encoded_cost,
 };
@@ -447,6 +447,26 @@ impl Document {
     #[must_use]
     pub fn resource_meta(&self, id: ResourceId) -> Option<&ResourceMeta> {
         self.resources.iter().find(|meta| meta.id == id)
+    }
+
+    /// Adds one immutable resource, returning its content address.
+    ///
+    /// `bytes` is moved into the document without a copy, hashed once through
+    /// [`ResourceId::of_bytes`], and checked against the resource count,
+    /// per-resource and total-document limits. A duplicate id with the same
+    /// media type is idempotent; a different media type is rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApplyError::InvalidArgument`] for empty bytes or a media
+    /// conflict, [`ApplyError::LimitExceeded`] for count or size limits, and
+    /// [`ApplyError::Poisoned`] for a poisoned document.
+    pub fn add_resource(
+        &mut self,
+        _media_type: MediaType,
+        _bytes: Vec<u8>,
+    ) -> Result<ResourceId, ApplyError> {
+        Err(ApplyError::Unsupported)
     }
 
     /// Records the dirty set of one committed generation.
@@ -1381,4 +1401,443 @@ fn build_children(
         *list = keyed.into_iter().map(|(_, _, _, id)| id).collect();
     }
     Ok(children)
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::Document;
+    use alloc::collections::BTreeMap;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use fastform_api::{
+        ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, ChangeSet, Color, DecodedDocument,
+        DocView, DocumentHeader, DocumentId, GroupPayload, Mat2x3, MediaType, ObjId, ObjStamp,
+        ObjectRecord, Op, OrderKey, Origin, Payload, PluginId, PluginRef, PrefixVersion, Rect,
+        ResourceId, Sample, StrokePayload, StrokeStyle, TxId, decode_container, encode_container,
+    };
+    use std::sync::Mutex;
+
+    static HOOK_LOCK: Mutex<()> = Mutex::new(());
+
+    fn actor() -> ActorId {
+        ActorId::new(1).expect("1 is a valid actor")
+    }
+
+    fn id(counter: u64) -> ObjId {
+        ObjId::new(actor(), counter).expect("valid object id")
+    }
+
+    fn key(text: &str) -> OrderKey {
+        OrderKey::parse(text.as_bytes()).expect("valid order key")
+    }
+
+    fn header() -> DocumentHeader {
+        DocumentHeader {
+            format_version: 1,
+            data_schema: 1,
+            document_id: DocumentId::new([3; 16]),
+            generation: 0,
+            lamport: 0,
+            frontier: Vec::new(),
+            actors: vec![ActorRecord {
+                id: actor(),
+                name: None,
+                color: None,
+                next_counter: 1000,
+            }],
+            produced_by: Vec::new(),
+            requires: Vec::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn open(objects: Vec<ObjectRecord>) -> Document {
+        let decoded = DecodedDocument {
+            header: header(),
+            objects,
+            tombstones: Vec::new(),
+            resources: Vec::new(),
+            unknown: Vec::new(),
+        };
+        Document::from_decoded(decoded, Vec::new()).expect("fixture opens")
+    }
+
+    fn group(
+        counter: u64,
+        parent: ObjId,
+        pos: &str,
+        transform: Mat2x3,
+        bounds: Rect,
+    ) -> ObjectRecord {
+        ObjectRecord {
+            id: id(counter),
+            parent,
+            pos: key(pos),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform,
+            bounds,
+            payload: Payload::Group(GroupPayload {
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn stroke_record(
+        counter: u64,
+        parent: ObjId,
+        pos: &str,
+        transform: Mat2x3,
+        bounds: Rect,
+        samples: Vec<Sample>,
+    ) -> ObjectRecord {
+        ObjectRecord {
+            id: id(counter),
+            parent,
+            pos: key(pos),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform,
+            bounds,
+            payload: Payload::Stroke(StrokePayload {
+                brush: PluginRef {
+                    id: PluginId::new("com.fastform.brush.pencil").expect("valid brush id"),
+                    version: PrefixVersion::new(0, 1, 0),
+                },
+                seed: 7,
+                samples,
+                style: StrokeStyle {
+                    size: 2.0,
+                    color: Color(0xff00_0000),
+                    opacity: 1.0,
+                    extra: Vec::new(),
+                },
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn assert_rect(actual: Rect, expected: Rect) {
+        let eps = 1e-4;
+        assert!(
+            (actual.x - expected.x).abs() <= eps
+                && (actual.y - expected.y).abs() <= eps
+                && (actual.w - expected.w).abs() <= eps
+                && (actual.h - expected.h).abs() <= eps,
+            "expected {expected:?}, got {actual:?}"
+        );
+    }
+
+    #[test]
+    fn document_bounds_composes_parent_transforms() {
+        let translate = Mat2x3::new([1.0, 0.0, 100.0, 0.0, 1.0, 50.0]);
+        let rotate90 = Mat2x3::new([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]);
+        let scale = Mat2x3::new([2.0, 0.0, 3.0, 0.0, 3.0, 4.0]);
+        let doc = open(vec![
+            group(
+                2,
+                ObjId::ROOT,
+                "A",
+                translate,
+                Rect::new(0.0, 0.0, 10.0, 20.0),
+            ),
+            group(3, id(2), "A", rotate90, Rect::new(0.0, 0.0, 10.0, 20.0)),
+            group(4, id(3), "A", scale, Rect::new(0.0, 0.0, 4.0, 6.0)),
+            group(
+                5,
+                id(2),
+                "B",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+        ]);
+
+        // Expected world AABBs computed from the parent-only chain.
+        assert_rect(
+            doc.object_info(id(2)).expect("info").bounds_world,
+            Rect::new(100.0, 50.0, 10.0, 20.0),
+        );
+        assert_rect(
+            doc.object_info(id(3)).expect("info").bounds_world,
+            Rect::new(100.0, 50.0, 10.0, 20.0),
+        );
+        assert_rect(
+            doc.object_info(id(4)).expect("info").bounds_world,
+            Rect::new(94.0, 50.0, 6.0, 4.0),
+        );
+        assert_rect(
+            doc.object_info(id(5)).expect("info").bounds_world,
+            Rect::new(100.0, 50.0, 1.0, 1.0),
+        );
+
+        let bounds = doc.bounds().expect("non-empty");
+        assert_rect(bounds, Rect::new(94.0, 50.0, 16.0, 20.0));
+
+        let mut union = doc.object_info(id(2)).expect("info").bounds_world;
+        for counter in [3_u64, 4, 5] {
+            let world = doc.object_info(id(counter)).expect("info").bounds_world;
+            let left = union.x.min(world.x);
+            let top = union.y.min(world.y);
+            let right = (union.x + union.w).max(world.x + world.w);
+            let bottom = (union.y + union.h).max(world.y + world.h);
+            union = Rect::new(left, top, right - left, bottom - top);
+        }
+        assert_rect(bounds, union);
+    }
+
+    #[test]
+    fn document_bounds_does_not_double_apply_child_transform() {
+        // Identity parent: the child's own transform must not touch bounds.
+        let child_transform = Mat2x3::new([2.0, 0.0, 5.0, 0.0, 3.0, 7.0]);
+        let identity_parent = open(vec![
+            group(
+                2,
+                ObjId::ROOT,
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 10.0, 20.0),
+            ),
+            group(
+                3,
+                id(2),
+                "A",
+                child_transform,
+                Rect::new(0.0, 0.0, 10.0, 20.0),
+            ),
+        ]);
+        assert_rect(
+            identity_parent
+                .object_info(id(3))
+                .expect("info")
+                .bounds_world,
+            Rect::new(0.0, 0.0, 10.0, 20.0),
+        );
+        assert_rect(
+            identity_parent.bounds().expect("bounds"),
+            Rect::new(0.0, 0.0, 10.0, 20.0),
+        );
+
+        // Rotated parent: bounds are mapped by the parent chain only.
+        let rotate90 = Mat2x3::new([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]);
+        let child_translate = Mat2x3::new([1.0, 0.0, 100.0, 0.0, 1.0, 0.0]);
+        let rotated_parent = open(vec![
+            group(
+                4,
+                ObjId::ROOT,
+                "A",
+                rotate90,
+                Rect::new(0.0, 0.0, 10.0, 20.0),
+            ),
+            group(
+                5,
+                id(4),
+                "A",
+                child_translate,
+                Rect::new(0.0, 0.0, 10.0, 20.0),
+            ),
+        ]);
+        assert_rect(
+            rotated_parent
+                .object_info(id(5))
+                .expect("info")
+                .bounds_world,
+            Rect::new(-20.0, 0.0, 20.0, 10.0),
+        );
+        assert_rect(
+            rotated_parent.bounds().expect("bounds"),
+            Rect::new(-20.0, 0.0, 30.0, 20.0),
+        );
+        // The double-transformed result would be (-20, 100, 20, 10).
+        assert_ne!(
+            rotated_parent
+                .object_info(id(5))
+                .expect("info")
+                .bounds_world,
+            Rect::new(-20.0, 100.0, 20.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn legacy_document_with_loose_bounds_still_roundtrips() {
+        let decoded = DecodedDocument {
+            header: header(),
+            objects: vec![stroke_record(
+                2,
+                ObjId::ROOT,
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+                vec![Sample::new(5.0, 5.0, 0.5, 0.0, 0.0, 10)],
+            )],
+            tombstones: Vec::new(),
+            resources: Vec::new(),
+            unknown: Vec::new(),
+        };
+        let first = encode_container(&decoded, &[]).expect("legacy container encodes");
+        let container = decode_container(&first).expect("legacy container decodes");
+        let document =
+            Document::from_decoded(container.document, container.resources).expect("legacy opens");
+        let (saved, resources) = document.to_decoded();
+        let second = encode_container(&saved, &resources).expect("save after open encodes");
+        assert_eq!(first, second);
+        assert_eq!(saved.objects.len(), 1);
+        let Payload::Stroke(stroke) = &saved.objects[0].payload else {
+            panic!("stroke payload preserved");
+        };
+        assert_eq!(stroke.samples.len(), 1);
+    }
+
+    #[test]
+    fn resource_add_single_hash_moves_and_is_idempotent() {
+        let _guard = HOOK_LOCK.lock().expect("hook mutex");
+        fastform_api::test_hooks::reset_hash_count();
+        let content: Vec<u8> = (0..1024_u32)
+            .map(|index| u8::try_from(index % 251).expect("fits"))
+            .collect();
+        let expected = ResourceId::of_bytes(&content);
+        let pointer = content.as_ptr();
+        let capacity = content.capacity();
+        let len = content.len();
+        fastform_api::test_hooks::reset_hash_count();
+
+        let mut doc = Document::new(header(), actor(), 1, 2).expect("document");
+        let id = doc
+            .add_resource(
+                MediaType::new("image/png").expect("valid media type"),
+                content,
+            )
+            .expect("resource adds");
+        assert_eq!(fastform_api::test_hooks::hash_count(), 1);
+        assert_eq!(id, expected);
+        assert_eq!(doc.resources.len(), 1);
+        let stored = doc.resource_bytes.get(&id).expect("bytes stored");
+        assert_eq!(
+            stored.as_ptr(),
+            pointer,
+            "the input Vec is moved, not copied"
+        );
+        assert_eq!(stored.capacity(), capacity);
+        assert_eq!(stored.len(), len);
+
+        // Same content again: same id, no duplicate, one hash per call.
+        let duplicate: Vec<u8> = (0..1024_u32)
+            .map(|index| u8::try_from(index % 251).expect("fits"))
+            .collect();
+        let duplicate_pointer = duplicate.as_ptr();
+        fastform_api::test_hooks::reset_hash_count();
+        let same = doc
+            .add_resource(
+                MediaType::new("image/png").expect("valid media type"),
+                duplicate,
+            )
+            .expect("duplicate is idempotent");
+        assert_eq!(same, id);
+        assert_eq!(fastform_api::test_hooks::hash_count(), 1);
+        assert_eq!(doc.resources.len(), 1);
+        assert_eq!(doc.resource_bytes.len(), 1);
+        let stored = doc.resource_bytes.get(&id).expect("bytes stored");
+        assert_eq!(stored.as_ptr(), pointer);
+        assert_ne!(stored.as_ptr(), duplicate_pointer);
+    }
+
+    #[test]
+    fn resource_add_rejects_media_conflict_and_limits() {
+        let _guard = HOOK_LOCK.lock().expect("hook mutex");
+        let mut doc = Document::new(header(), actor(), 1, 2).expect("document");
+        let png = MediaType::new("image/png").expect("valid media type");
+        let pdf = MediaType::new("application/pdf").expect("valid media type");
+
+        assert_eq!(
+            doc.add_resource(png.clone(), Vec::new()),
+            Err(crate::ApplyError::InvalidArgument)
+        );
+        let id = doc
+            .add_resource(png.clone(), b"same".to_vec())
+            .expect("first add");
+        assert_eq!(
+            doc.add_resource(pdf, b"same".to_vec()),
+            Err(crate::ApplyError::InvalidArgument)
+        );
+
+        for seed in 0..4095_u32 {
+            let mut bytes = [0_u8; 8];
+            bytes[..4].copy_from_slice(&seed.to_le_bytes());
+            doc.add_resource(png.clone(), bytes.to_vec())
+                .expect("resource below the cap");
+        }
+        assert_eq!(doc.resources.len(), 4096);
+        // 4097th distinct resource is rejected.
+        assert!(matches!(
+            doc.add_resource(png, b"one-more".to_vec()),
+            Err(crate::ApplyError::LimitExceeded { .. })
+        ));
+        assert_eq!(doc.resource_meta(id).map(|meta| meta.size), Some(4));
+    }
+
+    #[test]
+    fn resource_add_does_not_change_generation_or_history() {
+        let _guard = HOOK_LOCK.lock().expect("hook mutex");
+        let mut doc = Document::new(header(), actor(), 1, 2).expect("document");
+        let change = ChangeSet {
+            schema: CHANGESET_SCHEMA_V1,
+            doc: DocumentId::new([3; 16]),
+            tx: TxId {
+                actor: actor(),
+                seq: 1,
+            },
+            lamport: 1,
+            base: Base {
+                rev: 0,
+                deps: Vec::new(),
+            },
+            start_op: 2,
+            origin: Origin::User,
+            gesture: None,
+            pre: Vec::new(),
+            ops: vec![Op::Add {
+                object: group(
+                    2,
+                    ObjId::ROOT,
+                    "A",
+                    Mat2x3::IDENTITY,
+                    Rect::new(0.0, 0.0, 10.0, 10.0),
+                ),
+            }],
+            unknown: Vec::new(),
+        };
+        doc.apply(&change).expect("seed change applies");
+
+        let generation = doc.generation();
+        let lamport = doc.header().lamport;
+        let frontier = doc.header().frontier.clone();
+        let history = doc.history_state();
+        let next_seq = doc.next_seq;
+        let next_op = doc.next_op;
+        let id = doc
+            .add_resource(
+                MediaType::new("image/png").expect("valid media type"),
+                b"bytes".to_vec(),
+            )
+            .expect("resource adds");
+        assert_eq!(doc.generation(), generation);
+        assert_eq!(doc.header().lamport, lamport);
+        assert_eq!(doc.header().frontier, frontier);
+        assert_eq!(doc.history_state(), history);
+        assert_eq!(doc.next_seq, next_seq);
+        assert_eq!(doc.next_op, next_op);
+        assert_eq!(doc.resource_meta(id).map(|meta| meta.size), Some(5));
+        let (decoded, resources) = doc.to_decoded();
+        assert_eq!(decoded.resources.len(), 1);
+        assert_eq!(resources.len(), 1);
+    }
 }

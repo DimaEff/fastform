@@ -304,3 +304,136 @@ pub fn decode_container(bytes: &[u8]) -> Result<DecodedContainer, ContainerError
         resources,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CHUNK_DOCUMENT, CHUNK_RESOURCE, CODEC_STORE, CONTAINER_VERSION, ContainerError, MAGIC,
+        decode_container, encode_container, write_chunk,
+    };
+    use crate::{
+        CborError, DecodedDocument, DocumentHeader, DocumentId, MediaType, ResourceBytes,
+        ResourceId, ResourceMeta, encode_document,
+    };
+
+    fn header() -> DocumentHeader {
+        DocumentHeader {
+            format_version: 1,
+            data_schema: 1,
+            document_id: DocumentId::new([3; 16]),
+            generation: 0,
+            lamport: 0,
+            frontier: alloc::vec::Vec::new(),
+            actors: alloc::vec::Vec::new(),
+            produced_by: alloc::vec::Vec::new(),
+            requires: alloc::vec::Vec::new(),
+            unknown: alloc::vec::Vec::new(),
+        }
+    }
+
+    fn document(resources: alloc::vec::Vec<ResourceMeta>) -> DecodedDocument {
+        DecodedDocument {
+            header: header(),
+            objects: alloc::vec::Vec::new(),
+            tombstones: alloc::vec::Vec::new(),
+            resources,
+            unknown: alloc::vec::Vec::new(),
+        }
+    }
+
+    fn meta(id: ResourceId, size: u64) -> ResourceMeta {
+        ResourceMeta {
+            id,
+            media_type: MediaType::new("application/octet-stream").expect("valid media type"),
+            size,
+            unknown: alloc::vec::Vec::new(),
+        }
+    }
+
+    fn blob(id: ResourceId, bytes: &[u8]) -> ResourceBytes {
+        ResourceBytes {
+            id,
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    fn manual_container(
+        document: &DecodedDocument,
+        chunks: &[(ResourceId, &[u8])],
+    ) -> alloc::vec::Vec<u8> {
+        let document_cbor = encode_document(document).expect("document encodes");
+        let mut file = alloc::vec::Vec::new();
+        file.extend_from_slice(MAGIC);
+        file.extend_from_slice(&CONTAINER_VERSION.to_le_bytes());
+        file.extend_from_slice(&0_u16.to_le_bytes());
+        file.extend_from_slice(&0_u64.to_le_bytes());
+        write_chunk(
+            &mut file,
+            CHUNK_DOCUMENT,
+            CODEC_STORE,
+            &[0_u8; 32],
+            &document_cbor,
+        )
+        .expect("document chunk writes");
+        for (id, bytes) in chunks {
+            write_chunk(&mut file, CHUNK_RESOURCE, CODEC_STORE, id.as_bytes(), bytes)
+                .expect("resource chunk writes");
+        }
+        let length = u64::try_from(file.len()).expect("file length fits");
+        file[8..16].copy_from_slice(&length.to_le_bytes());
+        file
+    }
+
+    #[test]
+    fn resource_codec_validates_id_and_size() {
+        let bytes = b"resource-payload";
+        let id = ResourceId::of_bytes(bytes);
+        let size = u64::try_from(bytes.len()).expect("fits");
+        let metadata = alloc::vec![meta(id, size)];
+
+        // A matching document and blob round-trip.
+        let encoded = encode_container(&document(metadata.clone()), &[blob(id, bytes)])
+            .expect("matching container encodes");
+        let decoded = decode_container(&encoded).expect("matching container decodes");
+        assert_eq!(decoded.resources.len(), 1);
+        assert_eq!(decoded.resources[0].id, id);
+        assert_eq!(decoded.resources[0].bytes, bytes);
+
+        // A wrong content address is rejected by the encoder (HashMismatch maps
+        // to Malformed at the FFI boundary).
+        let wrong = ResourceId::new([9_u8; 32]);
+        assert_eq!(
+            encode_container(&document(alloc::vec::Vec::new()), &[blob(wrong, bytes)]),
+            Err(ContainerError::HashMismatch)
+        );
+
+        // meta.size must equal the chunk length on encode.
+        let mismatched = alloc::vec![meta(id, size + 1)];
+        assert_eq!(
+            encode_container(&document(mismatched), &[blob(id, bytes)]),
+            Err(ContainerError::Malformed)
+        );
+
+        // And on decode, even for a hand-built container.
+        let crafted = manual_container(&document(alloc::vec![meta(id, size + 1)]), &[(id, bytes)]);
+        assert_eq!(decode_container(&crafted), Err(ContainerError::Malformed));
+
+        // A wrong chunk id is rejected when decoding.
+        let crafted = manual_container(&document(alloc::vec::Vec::new()), &[(wrong, bytes)]);
+        assert_eq!(
+            decode_container(&crafted),
+            Err(ContainerError::HashMismatch)
+        );
+
+        // Duplicate metadata ids are rejected on encode.
+        let duplicate_meta = alloc::vec![meta(id, size), meta(id, size)];
+        assert_eq!(
+            encode_container(&document(duplicate_meta), &[blob(id, bytes)]),
+            Err(ContainerError::Document(CborError::Malformed))
+        );
+
+        // Duplicate resource chunks are rejected on decode.
+        let crafted = manual_container(&document(metadata), &[(id, bytes), (id, bytes)]);
+        assert_eq!(decode_container(&crafted), Err(ContainerError::Malformed));
+    }
+}

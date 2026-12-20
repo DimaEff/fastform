@@ -2,6 +2,9 @@
 
 use alloc::vec::Vec;
 
+/// The largest valid stroke width in document units (`design/50 §4.2`).
+pub const MAX_STYLE_SIZE: f32 = 1024.0;
+
 /// A packed color: eight bits per channel in `R`, `G`, `B`, `A` order.
 ///
 /// The bytes are the little-endian bytes of the `u32`, so the value is

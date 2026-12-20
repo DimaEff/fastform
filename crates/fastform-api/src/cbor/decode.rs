@@ -1472,6 +1472,11 @@ fn decode_payload_patch(reader: &mut Reader<'_>) -> Result<PayloadPatch, CborErr
 #[cfg(test)]
 mod tests {
     use super::{CborError, Reader, entries, f16_to_f32, read_unknown_map};
+    use crate::MAX_RESOURCE_BYTES;
+    use crate::{
+        DecodedDocument, DocumentHeader, DocumentId, MediaType, ResourceId, decode_document,
+        encode_document,
+    };
 
     #[test]
     fn shortest_integer_forms_decode() {
@@ -1576,5 +1581,171 @@ mod tests {
         let mut reader = Reader::new(&[0x01, 0x02]);
         assert_eq!(reader.uint().expect("1"), 1);
         assert!(!reader.done());
+    }
+    fn cbor_head(major: u8, value: u64) -> alloc::vec::Vec<u8> {
+        let prefix = major << 5;
+        let mut out = alloc::vec::Vec::new();
+        if value < 24 {
+            out.push(prefix | u8::try_from(value).expect("small value"));
+        } else if value <= 0xff {
+            out.push(prefix | 24);
+            out.push(u8::try_from(value).expect("u8"));
+        } else if value <= 0xffff {
+            out.push(prefix | 25);
+            out.extend_from_slice(&u16::try_from(value).expect("u16").to_be_bytes());
+        } else {
+            out.push(prefix | 26);
+            out.extend_from_slice(&u32::try_from(value).expect("u32").to_be_bytes());
+        }
+        out
+    }
+
+    fn cbor_text(text: &str) -> alloc::vec::Vec<u8> {
+        let mut out = cbor_head(3, text.len() as u64);
+        out.extend_from_slice(text.as_bytes());
+        out
+    }
+
+    fn cbor_bytes32(bytes: &[u8; 32]) -> alloc::vec::Vec<u8> {
+        let mut out = cbor_head(2, 32);
+        out.extend_from_slice(bytes);
+        out
+    }
+
+    fn resource_entry(id: &[u8; 32], media: &str, size: u64) -> alloc::vec::Vec<u8> {
+        // Canonical key order by encoded key bytes: id, size, media_type.
+        let mut out = cbor_head(5, 3);
+        out.extend_from_slice(&cbor_text("id"));
+        out.extend_from_slice(&cbor_bytes32(id));
+        out.extend_from_slice(&cbor_text("size"));
+        out.extend_from_slice(&cbor_head(0, size));
+        out.extend_from_slice(&cbor_text("media_type"));
+        out.extend_from_slice(&cbor_text(media));
+        out
+    }
+
+    fn resource_array(entries: &[alloc::vec::Vec<u8>]) -> alloc::vec::Vec<u8> {
+        let mut out = cbor_head(4, entries.len() as u64);
+        for entry in entries {
+            out.extend_from_slice(entry);
+        }
+        out
+    }
+
+    fn baseline_document() -> alloc::vec::Vec<u8> {
+        let document = DecodedDocument {
+            header: DocumentHeader {
+                format_version: 1,
+                data_schema: 1,
+                document_id: DocumentId::new([3; 16]),
+                generation: 0,
+                lamport: 0,
+                frontier: alloc::vec::Vec::new(),
+                actors: alloc::vec::Vec::new(),
+                produced_by: alloc::vec::Vec::new(),
+                requires: alloc::vec::Vec::new(),
+                unknown: alloc::vec::Vec::new(),
+            },
+            objects: alloc::vec::Vec::new(),
+            tombstones: alloc::vec::Vec::new(),
+            resources: alloc::vec::Vec::new(),
+            unknown: alloc::vec::Vec::new(),
+        };
+        encode_document(&document).expect("empty document encodes")
+    }
+
+    fn with_resources(array: &[u8]) -> alloc::vec::Vec<u8> {
+        let baseline = baseline_document();
+        let key = [0x69, b'r', b'e', b's', b'o', b'u', b'r', b'c', b'e', b's'];
+        let index = baseline
+            .windows(key.len())
+            .position(|window| window == key)
+            .expect("resources key");
+        let value = index + key.len();
+        assert_eq!(baseline[value], 0x80, "empty resources array");
+        let mut out = baseline[..value].to_vec();
+        out.extend_from_slice(array);
+        out.extend_from_slice(&baseline[value + 1..]);
+        out
+    }
+
+    fn id(seed: u32) -> [u8; 32] {
+        let mut bytes = [0_u8; 32];
+        bytes[..4].copy_from_slice(&seed.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn resource_format_limits_enforced_in_codec() {
+        let baseline = baseline_document();
+        decode_document(&baseline).expect("baseline decodes");
+
+        let oversized = with_resources(&resource_array(&[resource_entry(
+            &id(1),
+            "image/png",
+            MAX_RESOURCE_BYTES + 1,
+        )]));
+        assert_eq!(decode_document(&oversized), Err(CborError::LimitExceeded));
+
+        let zero = with_resources(&resource_array(&[resource_entry(&id(1), "image/png", 0)]));
+        assert_eq!(decode_document(&zero), Err(CborError::Malformed));
+
+        let huge_entries: alloc::vec::Vec<alloc::vec::Vec<u8>> = (1..=5)
+            .map(|seed| resource_entry(&id(seed), "image/png", MAX_RESOURCE_BYTES))
+            .collect();
+        assert_eq!(
+            decode_document(&with_resources(&resource_array(&huge_entries))),
+            Err(CborError::LimitExceeded)
+        );
+
+        // 4097 declared entries are rejected before reading an element.
+        let many = with_resources(&cbor_head(4, 4097));
+        assert_eq!(decode_document(&many), Err(CborError::LimitExceeded));
+
+        // Duplicate metadata ids are malformed.
+        let duplicate = with_resources(&resource_array(&[
+            resource_entry(&id(1), "image/png", 4),
+            resource_entry(&id(1), "image/png", 4),
+        ]));
+        assert_eq!(decode_document(&duplicate), Err(CborError::Malformed));
+
+        // An invalid media type is malformed.
+        let bad_media = with_resources(&resource_array(&[resource_entry(&id(1), "Bad/Type", 4)]));
+        assert_eq!(decode_document(&bad_media), Err(CborError::Malformed));
+
+        // Exactly 8 GiB across four resources is inside the cap.
+        let exact_entries: alloc::vec::Vec<alloc::vec::Vec<u8>> = (1..=4)
+            .map(|seed| resource_entry(&id(seed), "image/png", MAX_RESOURCE_BYTES))
+            .collect();
+        assert!(decode_document(&with_resources(&resource_array(&exact_entries))).is_ok());
+    }
+
+    #[test]
+    fn resource_codec_validates_id_and_size() {
+        let valid = with_resources(&resource_array(&[resource_entry(&id(1), "image/png", 7)]));
+        let decoded = decode_document(&valid).expect("valid metadata decodes");
+        assert_eq!(decoded.resources.len(), 1);
+        assert_eq!(decoded.resources[0].id, ResourceId::new(id(1)));
+        assert_eq!(
+            decoded.resources[0].media_type,
+            MediaType::new("image/png").expect("valid")
+        );
+        assert_eq!(decoded.resources[0].size, 7);
+
+        let duplicate = with_resources(&resource_array(&[
+            resource_entry(&id(2), "image/png", 4),
+            resource_entry(&id(2), "image/png", 4),
+        ]));
+        assert_eq!(decode_document(&duplicate), Err(CborError::Malformed));
+
+        let zero = with_resources(&resource_array(&[resource_entry(&id(3), "image/png", 0)]));
+        assert_eq!(decode_document(&zero), Err(CborError::Malformed));
+
+        let oversized = with_resources(&resource_array(&[resource_entry(
+            &id(4),
+            "image/png",
+            MAX_RESOURCE_BYTES + 1,
+        )]));
+        assert_eq!(decode_document(&oversized), Err(CborError::LimitExceeded));
     }
 }

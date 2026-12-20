@@ -11,6 +11,7 @@ fastform-api = { version = "0.1.0", path = "../fastform-api" }
 fastform-math = { version = "0.1.0", path = "../fastform-math" }
 
 [dev-dependencies]
+fastform-api = { version = "0.1.0", path = "../fastform-api", features = ["test-hooks"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]

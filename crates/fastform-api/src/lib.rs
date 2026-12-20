@@ -70,6 +70,8 @@ mod patch;
     reason = "the module owns the `Resource*` view types; the prefix is the contract name"
 )]
 mod resource;
+#[cfg(feature = "test-hooks")]
+pub mod test_hooks;
 #[allow(
     clippy::module_name_repetitions,
     reason = "the module owns the `Eraser`/`SelectionTool` contracts; the names are the contract names"
@@ -81,11 +83,12 @@ mod tools;
 )]
 mod version;
 
-pub use fastform_math::{Mat2x3, Rect, Vec2};
+pub use fastform_math::{Mat2x3, Rect, Vec2, rect_under};
 
 pub use brush::{
-    BrushEngine, BrushError, BrushInfo, BrushParams, BrushResult, BrushStroke, BufferFull,
-    CommonBrushParams, CostHint, FrameStats, GeometryBuf,
+    BrushEngine, BrushError, BrushInfo, BrushParams, BrushResolver, BrushResult, BrushStroke,
+    BufferFull, CommonBrushParams, CostHint, FrameStats, GeometryBuf, replay_chunk_size,
+    replay_stroke,
 };
 pub use capability::{Cap, CapToken, Denied, GrantTable, check_cap};
 pub use cbor::{
@@ -102,16 +105,19 @@ pub use document::{
     MAX_PLUGIN_TYPE_NAME_LEN, ObjStamp, ObjectRecord, Payload, PluginPayload, PluginTypeId,
     StrokePayload, Tombstone, UnavailablePayload, UnavailableReason,
 };
-pub use docview::DocView;
+pub use docview::{DocView, parent_world_for, world_transform_for};
 pub use error::ErrorCode;
-pub use geometry::{Color, Sample, Sampling, StrokeStyle, Vertex};
+pub use geometry::{Color, MAX_STYLE_SIZE, Sample, Sampling, StrokeStyle, Vertex};
 pub use id::{ActorId, DocumentId, ObjId, TxId};
 pub use order::{OrderKey, OrderKeyError};
 pub use patch::{
     FieldPatch, MAX_OPAQUE_BYTES, MAX_PATCH_FIELDS, MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Patch,
     PayloadPatch, SampleMode, unknown_encoded_cost,
 };
-pub use resource::{ResourceError, ResourceId, ResourceMeta, ResourceView};
+pub use resource::{
+    MAX_DOCUMENT_BYTES, MAX_RESOURCE_ADD_BYTES, MAX_RESOURCE_BYTES, ResourceError, ResourceId,
+    ResourceMeta, ResourceView,
+};
 pub use tools::{
     Cut, EditPlan, EraseMode, EraseOp, Eraser, EraserId, Handle, HandleKind, Hit, Probe, Range,
     SelectMode, Selection, SelectionPreview, SelectionSession, SelectionTool, ToolCtx, ToolError,

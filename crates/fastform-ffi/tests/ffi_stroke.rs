@@ -12,7 +12,10 @@
 
 use std::ptr;
 
-use fastform_api::Sample;
+use fastform_api::{
+    BrushEngine, BrushParams, CommonBrushParams, GeometryBuf, PluginIdRef, Sample, Vertex,
+};
+use fastform_compose::brush_engine;
 use fastform_ffi as ffi;
 use ffi::{FfBrushParams, FfGeometryView};
 
@@ -294,4 +297,64 @@ fn last_push_ns_is_measured() {
     unsafe { ffi::ff_stroke_push(stroke.0, samples.as_ptr(), samples.len()) };
     // SAFETY: the handle is live.
     assert!(unsafe { ffi::ff_stroke_last_push_ns(stroke.0) } > 0);
+}
+
+#[test]
+fn stroke_push_accepts_large_batch_and_matches_chunked() {
+    let stroke = begin_stroke();
+    let samples: Vec<Sample> = (0..2000_u64)
+        .map(|index| {
+            Sample::new(
+                f32::from(u16::try_from(index % 1000).expect("fits")) * 0.25,
+                f32::from(u16::try_from(index / 1000).expect("fits")) * 0.25,
+                0.5,
+                0.0,
+                0.0,
+                index,
+            )
+        })
+        .collect();
+    // SAFETY: the handle is live and the sample array is valid.
+    assert_eq!(
+        unsafe { ffi::ff_stroke_push(stroke.0, samples.as_ptr(), samples.len()) },
+        OK
+    );
+    // SAFETY: the handle is live.
+    assert_eq!(unsafe { ffi::ff_stroke_flush(stroke.0) }, OK);
+    let view = geometry(&stroke);
+    // SAFETY: the view borrows the live stroke buffers.
+    let ffi_vertices =
+        unsafe { std::slice::from_raw_parts(view.vertices, view.vertex_count) }.to_vec();
+    // SAFETY: the view borrows the live stroke buffers.
+    let ffi_indices =
+        unsafe { std::slice::from_raw_parts(view.indices, view.index_count) }.to_vec();
+
+    let empty = Vertex {
+        pos: [0.0; 2],
+        width: 0.0,
+        uv: [0.0; 2],
+        color: 0,
+    };
+    let mut vertices = vec![empty; 65_536];
+    let mut indices = vec![0_u32; 196_656];
+    let mut buffer = GeometryBuf::new(&mut vertices, &mut indices);
+    let engine: &'static dyn BrushEngine =
+        brush_engine(PluginIdRef("com.fastform.brush.pencil")).expect("pencil registered");
+    let params = BrushParams {
+        common: CommonBrushParams {
+            size: 4.0,
+            opacity: 1.0,
+            color: 0xff00_0000,
+            _reserved: 0,
+        },
+        extra: &[],
+    };
+    let mut brush = engine.create(&params, 7).expect("pencil creates");
+    for chunk in samples.chunks(480) {
+        brush.push(chunk, &mut buffer).expect("chunk push");
+    }
+    brush.push(&[], &mut buffer).expect("flush push");
+    brush.finish().expect("pencil finishes");
+    assert_eq!(ffi_vertices, buffer.vertices());
+    assert_eq!(ffi_indices, buffer.indices());
 }

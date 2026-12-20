@@ -10,7 +10,7 @@ use alloc::boxed::Box;
 use fastform_math::Rect;
 
 use crate::geometry::{Sample, Vertex};
-use crate::version::PluginIdRef;
+use crate::version::{PluginIdRef, PluginRef};
 
 /// The common appearance parameters passed to a brush.
 #[repr(C)]
@@ -254,4 +254,267 @@ pub enum BrushError {
     BadParams(&'static str),
     /// An internal brush invariant failed; the value is a brush-defined code.
     Internal(u32),
+}
+
+/// Resolves whether a stroke's brush is available to the core.
+///
+/// The core depends only on `api`/`math`, so it cannot read the brush
+/// registry. Hosts pass a resolver (`RegistryBrushResolver` in `compose`, or
+/// a closure in tests) where a tool or restyle needs it.
+pub trait BrushResolver {
+    /// True iff `brush` matches a registered brush id and exact version.
+    fn resolves(&self, brush: &PluginRef) -> bool;
+}
+
+impl<F: Fn(&PluginRef) -> bool> BrushResolver for F {
+    fn resolves(&self, brush: &PluginRef) -> bool {
+        self(brush)
+    }
+}
+
+/// The batch size for one brush `push`: `max_samples_per_call.max(1)`.
+///
+/// There is no separate `480` fallback: `0` yields one sample per call, while
+/// the pencil advertises `480` itself.
+#[must_use]
+pub fn replay_chunk_size(cost_hint: CostHint) -> usize {
+    usize::try_from(cost_hint.max_samples_per_call)
+        .unwrap_or(usize::MAX)
+        .max(1)
+}
+
+/// Replays a stroke through `engine`: create, chunked pushes, flush, finish.
+///
+/// The chunks follow [`replay_chunk_size`], the final `push(&[])` is the
+/// flush, and any push error aborts the stroke and is returned unchanged
+/// (including [`BrushError::BufferFull`] for a host retry).
+///
+/// # Errors
+///
+/// Returns the brush's create, push, flush or finish error.
+pub fn replay_stroke(
+    _engine: &dyn BrushEngine,
+    _params: BrushParams<'_>,
+    _seed: u64,
+    _samples: &[Sample],
+    _vertices: &mut GeometryBuf<'_>,
+) -> Result<BrushResult, BrushError> {
+    Err(BrushError::Unsupported)
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use alloc::boxed::Box;
+    use std::sync::{Arc, Mutex};
+
+    use super::{
+        BrushEngine, BrushError, BrushInfo, BrushParams, BrushResult, BrushStroke, CostHint,
+        FrameStats, GeometryBuf, replay_chunk_size, replay_stroke,
+    };
+    use crate::geometry::{Sample, Vertex};
+    use crate::version::PluginIdRef;
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct CallLog {
+        pushes: alloc::vec::Vec<usize>,
+        finished: bool,
+        aborted: bool,
+    }
+
+    struct FakeStroke {
+        log: Arc<Mutex<CallLog>>,
+        fail_on_call: Option<usize>,
+        calls: usize,
+        bounds: fastform_math::Rect,
+    }
+
+    impl BrushStroke for FakeStroke {
+        fn push(
+            &mut self,
+            samples: &[Sample],
+            _out: &mut GeometryBuf<'_>,
+        ) -> Result<FrameStats, BrushError> {
+            let call = self.calls;
+            self.calls += 1;
+            self.log
+                .lock()
+                .expect("log mutex")
+                .pushes
+                .push(samples.len());
+            if self.fail_on_call == Some(call) {
+                return Err(BrushError::BufferFull(7));
+            }
+            Ok(FrameStats {
+                vertices_appended: 0,
+                cpu_micros: 0,
+            })
+        }
+
+        fn restyle(&mut self, _out: &mut GeometryBuf<'_>) -> Result<(), BrushError> {
+            Err(BrushError::Unsupported)
+        }
+
+        fn finish(self: Box<Self>) -> Result<BrushResult, BrushError> {
+            self.log.lock().expect("log mutex").finished = true;
+            Ok(BrushResult {
+                bounds: self.bounds,
+                sample_count: 0,
+                vertex_count: 0,
+            })
+        }
+
+        fn abort(&mut self) {
+            self.log.lock().expect("log mutex").aborted = true;
+        }
+    }
+
+    struct FakeEngine {
+        max_samples_per_call: u32,
+        log: Arc<Mutex<CallLog>>,
+        fail_on_call: Option<usize>,
+    }
+
+    impl BrushEngine for FakeEngine {
+        fn id(&self) -> PluginIdRef<'_> {
+            PluginIdRef("com.example.fake")
+        }
+
+        fn info(&self) -> BrushInfo<'_> {
+            BrushInfo {
+                name: "Fake",
+                icon: &[],
+                params_schema: "{}",
+            }
+        }
+
+        fn cost_hint(&self) -> CostHint {
+            CostHint {
+                ns_per_sample: 1,
+                max_samples_per_call: self.max_samples_per_call,
+                restyle_is_cheap: false,
+                allocates_in_push: false,
+            }
+        }
+
+        fn create(
+            &self,
+            _params: &BrushParams<'_>,
+            _seed: u64,
+        ) -> Result<Box<dyn BrushStroke>, BrushError> {
+            Ok(Box::new(FakeStroke {
+                log: Arc::clone(&self.log),
+                fail_on_call: self.fail_on_call,
+                calls: 0,
+                bounds: fastform_math::Rect::new(1.0, 2.0, 3.0, 4.0),
+            }))
+        }
+    }
+
+    fn samples(count: usize) -> alloc::vec::Vec<Sample> {
+        (0..count)
+            .map(|index| Sample::new(index as f32, 0.0, 0.5, 0.0, 0.0, 0))
+            .collect()
+    }
+
+    fn params() -> BrushParams<'static> {
+        BrushParams {
+            common: super::CommonBrushParams {
+                size: 4.0,
+                opacity: 1.0,
+                color: 0,
+                _reserved: 0,
+            },
+            extra: &[],
+        }
+    }
+
+    fn run(engine: &FakeEngine, sample_count: usize) -> (CallLog, Result<BrushResult, BrushError>) {
+        let mut vertices = [Vertex {
+            pos: [0.0; 2],
+            width: 0.0,
+            uv: [0.0; 2],
+            color: 0,
+        }; 8];
+        let mut indices = [0_u32; 16];
+        let mut buffer = GeometryBuf::new(&mut vertices, &mut indices);
+        let result = replay_stroke(engine, params(), 7, &samples(sample_count), &mut buffer);
+        (engine.log.lock().expect("log mutex").clone(), result)
+    }
+
+    #[test]
+    fn replay_stroke_chunks_by_max_samples_per_call() {
+        let log = Arc::new(Mutex::new(CallLog {
+            pushes: alloc::vec::Vec::new(),
+            finished: false,
+            aborted: false,
+        }));
+        let engine = FakeEngine {
+            max_samples_per_call: 2,
+            log: Arc::clone(&log),
+            fail_on_call: None,
+        };
+        let (calls, result) = run(&engine, 5);
+        assert_eq!(calls.pushes, alloc::vec![2, 2, 1, 0]);
+        assert!(calls.finished);
+        assert!(!calls.aborted);
+        let bounds = result.expect("replay succeeds").bounds;
+        assert_eq!(bounds, fastform_math::Rect::new(1.0, 2.0, 3.0, 4.0));
+    }
+
+    #[test]
+    fn replay_stroke_zero_max_samples_per_call_chunks_by_one() {
+        let log = Arc::new(Mutex::new(CallLog {
+            pushes: alloc::vec::Vec::new(),
+            finished: false,
+            aborted: false,
+        }));
+        let engine = FakeEngine {
+            max_samples_per_call: 0,
+            log: Arc::clone(&log),
+            fail_on_call: None,
+        };
+        assert_eq!(replay_chunk_size(engine.cost_hint()), 1);
+        let (calls, result) = run(&engine, 3);
+        assert_eq!(calls.pushes, alloc::vec![1, 1, 1, 0]);
+        assert!(result.is_ok());
+        assert!(calls.pushes.iter().all(|&len| len <= 1));
+    }
+
+    #[test]
+    fn replay_stroke_flushes_and_aborts_on_error() {
+        let log = Arc::new(Mutex::new(CallLog {
+            pushes: alloc::vec::Vec::new(),
+            finished: false,
+            aborted: false,
+        }));
+        let engine = FakeEngine {
+            max_samples_per_call: 2,
+            log: Arc::clone(&log),
+            fail_on_call: Some(1),
+        };
+        let (calls, result) = run(&engine, 4);
+        assert_eq!(result, Err(BrushError::BufferFull(7)));
+        assert_eq!(calls.pushes, alloc::vec![2, 2]);
+        assert!(calls.aborted);
+        assert!(!calls.finished);
+
+        // A failure during the flush aborts as well and does not finish.
+        let log = Arc::new(Mutex::new(CallLog {
+            pushes: alloc::vec::Vec::new(),
+            finished: false,
+            aborted: false,
+        }));
+        let engine = FakeEngine {
+            max_samples_per_call: 2,
+            log: Arc::clone(&log),
+            fail_on_call: Some(1),
+        };
+        let (calls, result) = run(&engine, 2);
+        assert_eq!(result, Err(BrushError::BufferFull(7)));
+        assert_eq!(calls.pushes, alloc::vec![2, 0]);
+        assert!(calls.aborted);
+        assert!(!calls.finished);
+    }
 }

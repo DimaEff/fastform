@@ -45,7 +45,9 @@ pub mod ui;
 
 use std::path::Path;
 
-use fastform_api::{BrushEngine, BrushInfo, Eraser, PluginIdRef, PrefixVersion, ToolId};
+use fastform_api::{
+    BrushEngine, BrushInfo, BrushResolver, Eraser, PluginIdRef, PluginRef, PrefixVersion, ToolId,
+};
 use fastform_plugin_brush_eraser::Eraser as EraserTool;
 use fastform_plugin_brush_pencil::Pencil;
 
@@ -161,6 +163,19 @@ pub fn brush_api_level(id: PluginIdRef<'_>) -> Option<u32> {
 pub fn brush_capabilities(id: PluginIdRef<'_>) -> Option<u32> {
     (id == PENCIL.id())
         .then_some(BRUSH_CAPABILITY_SIZE | BRUSH_CAPABILITY_OPACITY | BRUSH_CAPABILITY_COLOR)
+}
+
+/// Resolves strokes against the static brush registry by exact id and version.
+///
+/// The core receives this resolver as `&dyn BrushResolver`; it never reads the
+/// registry directly.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RegistryBrushResolver;
+
+impl BrushResolver for RegistryBrushResolver {
+    fn resolves(&self, _brush: &PluginRef) -> bool {
+        false
+    }
 }
 
 /// Returns the brush's default common parameters.
@@ -310,4 +325,36 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         write!(&mut text, "{byte:02x}").expect("writing into a String cannot fail");
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RegistryBrushResolver;
+    use fastform_api::{BrushResolver, PluginId, PluginRef, PrefixVersion};
+
+    fn plugin(id: &str, version: PrefixVersion) -> PluginRef {
+        PluginRef {
+            id: PluginId::new(id).expect("valid plugin id"),
+            version,
+        }
+    }
+
+    #[test]
+    fn brush_resolver_matches_exact_id_and_version() {
+        let resolver = RegistryBrushResolver;
+        let pencil_id = "com.fastform.brush.pencil";
+        assert!(resolver.resolves(&plugin(pencil_id, PrefixVersion::new(0, 1, 0))));
+        assert!(!resolver.resolves(&plugin(pencil_id, PrefixVersion::new(0, 2, 0))));
+        assert!(!resolver.resolves(&plugin("com.example.unknown", PrefixVersion::new(0, 1, 0))));
+
+        // A closure resolver works through the blanket impl in core paths.
+        let only_pencil = |brush: &PluginRef| {
+            brush.id == PluginId::new(pencil_id).expect("valid id")
+                && brush.version == PrefixVersion::new(0, 1, 0)
+        };
+        assert!(only_pencil.resolves(&plugin(pencil_id, PrefixVersion::new(0, 1, 0))));
+        assert!(!only_pencil.resolves(&plugin(pencil_id, PrefixVersion::new(1, 0, 0))));
+        let none = |_: &PluginRef| false;
+        assert!(!none.resolves(&plugin(pencil_id, PrefixVersion::new(0, 1, 0))));
+    }
 }

@@ -714,3 +714,406 @@ fn commit(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use fastform_api::{
+        ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, ChangeSet, Color, DocView, DocumentHeader,
+        DocumentId, EmbeddedPayload, FieldPatch, ImagePayload, MAX_STYLE_SIZE, Mat2x3, MediaType,
+        ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch,
+        PluginId, PluginRef, PrefixVersion, Rect, ResourceId, Sample, SampleMode, StrokePayload,
+        StrokeStyle, TxId, encode_document,
+    };
+
+    fn actor() -> ActorId {
+        ActorId::new(1).expect("1 is a valid actor")
+    }
+
+    fn key(text: &str) -> OrderKey {
+        OrderKey::parse(text.as_bytes()).expect("valid order key")
+    }
+
+    fn header() -> DocumentHeader {
+        DocumentHeader {
+            format_version: 1,
+            data_schema: 1,
+            document_id: DocumentId::new([7; 16]),
+            generation: 0,
+            lamport: 0,
+            frontier: Vec::new(),
+            actors: vec![ActorRecord {
+                id: actor(),
+                name: None,
+                color: None,
+                next_counter: 1_000,
+            }],
+            produced_by: Vec::new(),
+            requires: Vec::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn document() -> Document {
+        Document::new(header(), actor(), 1, 2).expect("document")
+    }
+
+    fn change(doc: &Document, ops: Vec<Op>) -> ChangeSet {
+        ChangeSet {
+            schema: CHANGESET_SCHEMA_V1,
+            doc: doc.header().document_id,
+            tx: TxId {
+                actor: actor(),
+                seq: doc.next_seq,
+            },
+            lamport: doc.header().lamport.saturating_add(1),
+            base: Base {
+                rev: doc.generation(),
+                deps: doc.header().frontier.clone(),
+            },
+            start_op: doc.next_op,
+            origin: Origin::User,
+            gesture: None,
+            pre: Vec::new(),
+            ops,
+            unknown: Vec::new(),
+        }
+    }
+
+    fn style(size: f32, opacity: f32, extra: Vec<u8>) -> StrokeStyle {
+        StrokeStyle {
+            size,
+            color: Color(0xff00_0000),
+            opacity,
+            extra,
+        }
+    }
+
+    fn stroke(
+        counter: u64,
+        transform: Mat2x3,
+        bounds: Rect,
+        style: StrokeStyle,
+        samples: Vec<Sample>,
+    ) -> ObjectRecord {
+        ObjectRecord {
+            id: ObjId::new(actor(), counter).expect("valid object id"),
+            parent: ObjId::ROOT,
+            pos: key("A"),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform,
+            bounds,
+            payload: Payload::Stroke(StrokePayload {
+                brush: PluginRef {
+                    id: PluginId::new("com.fastform.brush.pencil").expect("valid brush id"),
+                    version: PrefixVersion::new(0, 1, 0),
+                },
+                seed: 7,
+                samples,
+                style,
+                unknown: Vec::new(),
+            }),
+            ext: alloc::collections::BTreeMap::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn snapshot(doc: &Document) -> (Vec<u8>, u64) {
+        let (decoded, _) = doc.to_decoded();
+        (
+            encode_document(&decoded).expect("document encodes"),
+            doc.generation(),
+        )
+    }
+
+    fn assert_unchanged(doc: &Document, before: &(Vec<u8>, u64)) {
+        assert_eq!(&snapshot(doc), before);
+    }
+
+    fn add_ops(object: ObjectRecord) -> Vec<Op> {
+        vec![Op::Add { object }]
+    }
+
+    fn modify_ops(id: ObjId, fields: Vec<FieldPatch>) -> Vec<Op> {
+        vec![Op::Modify {
+            id,
+            patch: Patch { fields },
+        }]
+    }
+
+    #[test]
+    fn raw_apply_rejects_invalid_style_and_bounds() {
+        let valid_bounds = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let sample = vec![Sample::new(5.0, 5.0, 0.5, 0.0, 0.0, 1)];
+        let identity = Mat2x3::IDENTITY;
+
+        // Add cases: each invalid record is rejected before any mutation.
+        let mut doc = document();
+        let before = snapshot(&doc);
+        let rejected_adds: Vec<(ObjectRecord, ApplyError)> = vec![
+            (
+                stroke(
+                    2,
+                    identity,
+                    valid_bounds,
+                    style(0.0, 1.0, Vec::new()),
+                    sample.clone(),
+                ),
+                ApplyError::InvalidArgument,
+            ),
+            (
+                stroke(
+                    2,
+                    identity,
+                    valid_bounds,
+                    style(MAX_STYLE_SIZE + 1.0, 1.0, Vec::new()),
+                    sample.clone(),
+                ),
+                ApplyError::InvalidArgument,
+            ),
+            (
+                stroke(
+                    2,
+                    identity,
+                    valid_bounds,
+                    style(f32::NAN, 1.0, Vec::new()),
+                    sample.clone(),
+                ),
+                ApplyError::Malformed,
+            ),
+            (
+                stroke(
+                    2,
+                    identity,
+                    valid_bounds,
+                    style(2.0, 1.5, Vec::new()),
+                    sample.clone(),
+                ),
+                ApplyError::InvalidArgument,
+            ),
+            (
+                stroke(
+                    2,
+                    identity,
+                    valid_bounds,
+                    style(2.0, -0.1, Vec::new()),
+                    sample.clone(),
+                ),
+                ApplyError::InvalidArgument,
+            ),
+            (
+                stroke(
+                    2,
+                    identity,
+                    valid_bounds,
+                    style(2.0, 1.0, vec![0xa2, 0x61, b'b', 0x01, 0x61, b'a', 0x02]),
+                    sample.clone(),
+                ),
+                ApplyError::InvalidArgument,
+            ),
+            (
+                stroke(
+                    2,
+                    identity,
+                    valid_bounds,
+                    style(2.0, 1.0, vec![0xff]),
+                    sample.clone(),
+                ),
+                ApplyError::InvalidArgument,
+            ),
+            (
+                stroke(
+                    2,
+                    identity,
+                    valid_bounds,
+                    style(2.0, 1.0, vec![0_u8; MAX_OPAQUE_BYTES + 1]),
+                    sample.clone(),
+                ),
+                ApplyError::LimitExceeded { limit: "style" },
+            ),
+            (
+                stroke(
+                    2,
+                    identity,
+                    Rect::new(0.0, 0.0, 1.0, 1.0),
+                    style(2.0, 1.0, Vec::new()),
+                    sample.clone(),
+                ),
+                ApplyError::InvalidArgument,
+            ),
+            (
+                stroke(
+                    2,
+                    Mat2x3::new([1.0, 0.0, 20.0, 0.0, 1.0, 0.0]),
+                    valid_bounds,
+                    style(2.0, 1.0, Vec::new()),
+                    vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 1)],
+                ),
+                ApplyError::InvalidArgument,
+            ),
+        ];
+        for (object, expected) in rejected_adds {
+            let set = change(&doc, add_ops(object));
+            assert_eq!(doc.apply(&set), Err(expected));
+            assert_unchanged(&doc, &before);
+        }
+
+        // Image and Embedded invariants are validated on Add too.
+        let image_zero = ObjectRecord {
+            id: ObjId::new(actor(), 2).expect("valid id"),
+            parent: ObjId::ROOT,
+            pos: key("A"),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform: identity,
+            bounds: Rect::new(0.0, 0.0, 0.0, 10.0),
+            payload: Payload::Image(ImagePayload {
+                resource: ResourceId::new([1; 32]),
+                natural: [10, 10],
+                sampling: fastform_api::Sampling::Linear,
+                unknown: Vec::new(),
+            }),
+            ext: alloc::collections::BTreeMap::new(),
+            unknown: Vec::new(),
+        };
+        let set = change(&doc, add_ops(image_zero));
+        assert_eq!(doc.apply(&set), Err(ApplyError::InvalidArgument));
+        assert_unchanged(&doc, &before);
+
+        let image_bad_natural = ObjectRecord {
+            id: ObjId::new(actor(), 2).expect("valid id"),
+            parent: ObjId::ROOT,
+            pos: key("A"),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform: identity,
+            bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+            payload: Payload::Image(ImagePayload {
+                resource: ResourceId::new([1; 32]),
+                natural: [0, 10],
+                sampling: fastform_api::Sampling::Linear,
+                unknown: Vec::new(),
+            }),
+            ext: alloc::collections::BTreeMap::new(),
+            unknown: Vec::new(),
+        };
+        let set = change(&doc, add_ops(image_bad_natural));
+        assert_eq!(doc.apply(&set), Err(ApplyError::InvalidArgument));
+        assert_unchanged(&doc, &before);
+
+        let embedded_zero = ObjectRecord {
+            id: ObjId::new(actor(), 2).expect("valid id"),
+            parent: ObjId::ROOT,
+            pos: key("A"),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform: identity,
+            bounds: Rect::new(0.0, 0.0, 10.0, 0.0),
+            payload: Payload::Embedded(EmbeddedPayload {
+                media_type: MediaType::new("application/pdf").expect("valid media type"),
+                provider: None,
+                resource: ResourceId::new([1; 32]),
+                natural: [10, 10],
+                poster: None,
+                settings: Vec::new(),
+                unknown: Vec::new(),
+            }),
+            ext: alloc::collections::BTreeMap::new(),
+            unknown: Vec::new(),
+        };
+        let set = change(&doc, add_ops(embedded_zero));
+        assert_eq!(doc.apply(&set), Err(ApplyError::InvalidArgument));
+        assert_unchanged(&doc, &before);
+
+        // A valid stroke adds, then the same invariants apply to Modify.
+        let baseline = stroke(
+            3,
+            identity,
+            valid_bounds,
+            style(2.0, 1.0, Vec::new()),
+            sample.clone(),
+        );
+        let seed = change(&doc, add_ops(baseline));
+        doc.apply(&seed).expect("valid stroke adds");
+        let stroke_id = ObjId::new(actor(), 3).expect("valid id");
+        let before = snapshot(&doc);
+
+        let rejected_modifies: Vec<(Vec<FieldPatch>, ApplyError)> = vec![
+            (
+                vec![FieldPatch::Bounds(Rect::new(0.0, 0.0, 1.0, 1.0))],
+                ApplyError::InvalidArgument,
+            ),
+            (
+                vec![FieldPatch::StrokeStyle(style(0.0, 1.0, Vec::new()))],
+                ApplyError::InvalidArgument,
+            ),
+            (
+                vec![FieldPatch::StrokeStyle(style(2.0, 1.5, Vec::new()))],
+                ApplyError::InvalidArgument,
+            ),
+            (
+                vec![FieldPatch::StrokeStyle(style(
+                    2.0,
+                    1.0,
+                    vec![0xa2, 0x61, b'b', 0x01, 0x61, b'a', 0x02],
+                ))],
+                ApplyError::InvalidArgument,
+            ),
+            (
+                vec![FieldPatch::StrokeStyle(style(
+                    2.0,
+                    1.0,
+                    vec![0_u8; MAX_OPAQUE_BYTES + 1],
+                ))],
+                ApplyError::LimitExceeded { limit: "style" },
+            ),
+            (
+                vec![FieldPatch::Transform(Mat2x3::new([
+                    1.0, 0.0, 20.0, 0.0, 1.0, 0.0,
+                ]))],
+                ApplyError::InvalidArgument,
+            ),
+            (
+                vec![FieldPatch::Payload(PayloadPatch::StrokeSamples {
+                    samples: vec![Sample::new(50.0, 50.0, 0.5, 0.0, 0.0, 2)],
+                    mode: SampleMode::Replace,
+                })],
+                ApplyError::InvalidArgument,
+            ),
+        ];
+        for (fields, expected) in rejected_modifies {
+            let set = change(&doc, modify_ops(stroke_id, fields));
+            assert_eq!(doc.apply(&set), Err(expected));
+            assert_unchanged(&doc, &before);
+        }
+
+        // A canonical extra map and a transform that keeps samples in bounds
+        // are still accepted.
+        let valid_modify = change(
+            &doc,
+            modify_ops(
+                stroke_id,
+                vec![
+                    FieldPatch::StrokeStyle(style(2.0, 1.0, vec![0xa1, 0x61, b'a', 0x01])),
+                    FieldPatch::Transform(Mat2x3::new([1.0, 0.0, 2.0, 0.0, 1.0, 2.0])),
+                ],
+            ),
+        );
+        doc.apply(&valid_modify)
+            .expect("valid restyle modify applies");
+
+        // The alias `restyle_raw_apply_rejects_invalid_style` is the same set
+        // of size/opacity/extra/bounds cases exercised above.
+    }
+}

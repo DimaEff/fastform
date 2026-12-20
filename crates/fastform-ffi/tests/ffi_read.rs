@@ -1406,3 +1406,72 @@ fn read_types_have_the_documented_sizes() {
     assert_eq!(size_of::<FfObjInfo>(), 744);
     assert_eq!(size_of::<FfObjId>(), 16);
 }
+
+#[test]
+fn ff_doc_bounds_matches_object_info_bounds_world() {
+    let doc = open(vec![
+        record(
+            id(2),
+            ObjId::ROOT,
+            "A",
+            Mat2x3::new([1.0, 0.0, 100.0, 0.0, 1.0, 50.0]),
+            Rect::new(0.0, 0.0, 10.0, 20.0),
+            group_payload(),
+        ),
+        record(
+            id(3),
+            id(2),
+            "A",
+            Mat2x3::new([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]),
+            Rect::new(0.0, 0.0, 10.0, 20.0),
+            group_payload(),
+        ),
+        record(
+            id(4),
+            id(3),
+            "A",
+            Mat2x3::new([2.0, 0.0, 3.0, 0.0, 3.0, 4.0]),
+            Rect::new(0.0, 0.0, 4.0, 6.0),
+            group_payload(),
+        ),
+    ]);
+
+    let mut bounds = [0.0_f32; 4];
+    // SAFETY: the handle and output are valid.
+    assert_eq!(
+        unsafe { ffi::ff_doc_bounds(doc.as_mut(), bounds.as_mut_ptr()) },
+        OK
+    );
+
+    let mut union = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for counter in 2..=4_u64 {
+        let mut info = zero_info();
+        // SAFETY: the handle and output are valid.
+        assert_eq!(
+            unsafe { ffi::ff_doc_object_info(doc.as_mut(), ff_id(counter), &raw mut info) },
+            OK
+        );
+        let world = info.bounds_world;
+        union[0] = union[0].min(world[0]);
+        union[1] = union[1].min(world[1]);
+        union[2] = union[2].max(world[0] + world[2]);
+        union[3] = union[3].max(world[1] + world[3]);
+    }
+    let expected = [union[0], union[1], union[2] - union[0], union[3] - union[1]];
+    let eps = 1e-4;
+    for (left, right) in bounds.iter().zip(expected.iter()) {
+        assert!(
+            (left - right).abs() <= eps,
+            "bounds {bounds:?} vs union {expected:?}"
+        );
+    }
+    assert!((bounds[0] - 94.0).abs() <= eps);
+    assert!((bounds[1] - 50.0).abs() <= eps);
+    assert!((bounds[2] - 16.0).abs() <= eps);
+    assert!((bounds[3] - 20.0).abs() <= eps);
+}

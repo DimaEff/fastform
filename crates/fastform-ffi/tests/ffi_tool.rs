@@ -27,7 +27,8 @@ use fastform_api::{
 };
 use fastform_ffi as ffi;
 use ffi::{
-    FfBrushParams, FfObjId, FfSelectMode, FfSelection, FfStatus, FfTool, FfToolKind, FfToolParams,
+    FfBrushParams, FfGeometryView, FfHistoryView, FfObjId, FfObjInfo, FfReplica, FfResourceMeta,
+    FfSceneView, FfSelectMode, FfSelection, FfStatus, FfTool, FfToolKind, FfToolParams,
     FfToolPreview,
 };
 
@@ -830,4 +831,241 @@ fn tool_update_p95_under_two_ms() {
         "ff_tool_update p95 {p95}ns exceeds the {BUDGET_NS}ns budget on the host proxy"
     );
     unsafe { ffi::ff_tool_cancel(tool) };
+}
+
+#[test]
+fn active_tool_session_blocks_mutations_save_scene_and_reads_but_allows_pure_reads() {
+    let doc = two_objects();
+    let generation = doc.generation();
+    let tool = begin(&doc, FfToolKind::FF_TOOL_ERASER, &params()).expect("tool session starts");
+
+    // Mutations, save, scene, hit-test, clone and resource reads are refused.
+    let empty = ffi::empty_change_set();
+    // SAFETY: the handle and byte slice are valid.
+    assert_eq!(
+        unsafe { ffi::ff_doc_apply(doc.as_mut(), empty.as_ptr(), empty.len()) },
+        PROTOCOL
+    );
+    assert_eq!(unsafe { ffi::ff_doc_undo(doc.as_mut()) }, PROTOCOL);
+    assert_eq!(unsafe { ffi::ff_doc_redo(doc.as_mut()) }, PROTOCOL);
+    let mut written = 0_usize;
+    // SAFETY: `written` is writable; a null buffer is the size query.
+    assert_eq!(
+        unsafe { ffi::ff_doc_save(doc.as_mut(), ptr::null_mut(), 0, &raw mut written) },
+        PROTOCOL
+    );
+
+    let viewport = [0.0_f32, 0.0, 1_000.0, 1_000.0];
+    let mut geometry: FfGeometryView = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle, viewport and output are valid.
+    assert_eq!(
+        unsafe { ffi::ff_scene_build(doc.as_mut(), viewport.as_ptr(), &raw mut geometry) },
+        PROTOCOL
+    );
+    let mut scene: FfSceneView = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle, viewport and output are valid.
+    assert_eq!(
+        unsafe { ffi::ff_scene_build_v2(doc.as_mut(), viewport.as_ptr(), &raw mut scene) },
+        PROTOCOL
+    );
+    let selected = [ff_id(2)];
+    // SAFETY: the handle, id array and output are valid.
+    assert_eq!(
+        unsafe {
+            ffi::ff_scene_build_selection(
+                doc.as_mut(),
+                selected.as_ptr(),
+                selected.len(),
+                &raw mut scene,
+            )
+        },
+        PROTOCOL
+    );
+    let mut dirty_out = [ff_id(2); 1];
+    let mut count = 0_usize;
+    let mut full_rebuild = 0_u32;
+    // SAFETY: the handle and all outputs are valid.
+    assert_eq!(
+        unsafe {
+            ffi::ff_scene_dirty(
+                doc.as_mut(),
+                0,
+                dirty_out.as_mut_ptr(),
+                dirty_out.len(),
+                &raw mut count,
+                &raw mut full_rebuild,
+            )
+        },
+        PROTOCOL
+    );
+    // `ff_scene_invalidate` is void; it must be a safe no-op during a session.
+    // SAFETY: the handle is live.
+    unsafe { ffi::ff_scene_invalidate(doc.as_mut()) };
+
+    let mut hits = [ff_id(2); 1];
+    let mut hit_count = 0_usize;
+    // SAFETY: the handle and outputs are valid.
+    assert_eq!(
+        unsafe {
+            ffi::ff_doc_hit_test(
+                doc.as_mut(),
+                5.0,
+                5.0,
+                8.0,
+                hits.as_mut_ptr(),
+                hits.len(),
+                &raw mut hit_count,
+            )
+        },
+        PROTOCOL
+    );
+
+    let new_id = [9_u8; 16];
+    let mut cloned = ptr::null_mut();
+    // SAFETY: the handle, id and output are valid.
+    assert_eq!(
+        unsafe { ffi::ff_doc_clone(doc.as_mut(), new_id.as_ptr(), &raw mut cloned) },
+        PROTOCOL
+    );
+    assert!(cloned.is_null());
+
+    let resource = [0_u8; 32];
+    let mut meta: FfResourceMeta = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle, id and output are valid.
+    assert_eq!(
+        unsafe { ffi::ff_resource_meta(doc.as_mut(), resource.as_ptr(), &raw mut meta) },
+        PROTOCOL
+    );
+    let mut buffer = [0_u8; 8];
+    let mut written = 0_usize;
+    // SAFETY: the handle, id, buffer and output are valid.
+    assert_eq!(
+        unsafe {
+            ffi::ff_resource_read(
+                doc.as_mut(),
+                resource.as_ptr(),
+                0,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &raw mut written,
+            )
+        },
+        PROTOCOL
+    );
+
+    // Pure reads stay available and do not mutate the document.
+    assert_eq!(doc.generation(), generation);
+    assert_eq!(doc.object_count(), 2);
+    let mut bounds = [0.0_f32; 4];
+    // SAFETY: the handle and output are valid.
+    assert_eq!(
+        unsafe { ffi::ff_doc_bounds(doc.as_mut(), bounds.as_mut_ptr()) },
+        OK
+    );
+    assert_eq!(bounds, [0.0, 0.0, 110.0, 10.0]);
+
+    let mut history: FfHistoryView = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle and output are valid.
+    assert_eq!(
+        unsafe { ffi::ff_doc_history(doc.as_mut(), &raw mut history) },
+        OK
+    );
+    assert_eq!(history.generation, generation);
+
+    let mut info = unsafe { std::mem::zeroed::<FfObjInfo>() };
+    // SAFETY: the handle and output are valid.
+    assert_eq!(
+        unsafe { ffi::ff_doc_object_info(doc.as_mut(), ff_id(2), &raw mut info) },
+        OK
+    );
+    let zero_info = unsafe { std::mem::zeroed::<FfObjInfo>() };
+    let mut infos = [zero_info; 2];
+    let ids = [ff_id(2), ff_id(3)];
+    let mut written_infos = 0_usize;
+    let mut missing = 0_usize;
+    // SAFETY: the handle, ids and outputs are valid.
+    assert_eq!(
+        unsafe {
+            ffi::ff_doc_object_infos(
+                doc.as_mut(),
+                ids.as_ptr(),
+                ids.len(),
+                infos.as_mut_ptr(),
+                infos.len(),
+                &raw mut written_infos,
+                &raw mut missing,
+            )
+        },
+        OK
+    );
+    assert_eq!(written_infos, 2);
+    assert_eq!(missing, 0);
+
+    let root = FfObjId {
+        actor: 0,
+        counter: 0,
+    };
+    let mut child_ids = [ff_id(0); 2];
+    let mut child_count = 0_usize;
+    // SAFETY: the handle and outputs are valid.
+    assert_eq!(
+        unsafe {
+            ffi::ff_doc_children(
+                doc.as_mut(),
+                root,
+                child_ids.as_mut_ptr(),
+                child_ids.len(),
+                &raw mut child_count,
+            )
+        },
+        OK
+    );
+    assert_eq!(child_count, 2);
+
+    let mut selection_bounds = [0.0_f32; 4];
+    // SAFETY: the handle, ids and output are valid.
+    assert_eq!(
+        unsafe {
+            ffi::ff_doc_selection_bounds(
+                doc.as_mut(),
+                ids.as_ptr(),
+                ids.len(),
+                selection_bounds.as_mut_ptr(),
+            )
+        },
+        OK
+    );
+    assert_eq!(selection_bounds, [0.0, 0.0, 110.0, 10.0]);
+
+    let mut query_ids = [ff_id(0); 2];
+    let mut query_count = 0_usize;
+    // SAFETY: the handle, viewport and outputs are valid.
+    assert_eq!(
+        unsafe {
+            ffi::ff_doc_query(
+                doc.as_mut(),
+                viewport.as_ptr(),
+                query_ids.as_mut_ptr(),
+                query_ids.len(),
+                &raw mut query_count,
+            )
+        },
+        OK
+    );
+    assert_eq!(query_count, 2);
+
+    let mut replica: FfReplica = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle and output are valid.
+    assert_eq!(
+        unsafe { ffi::ff_doc_replica(doc.as_mut(), &raw mut replica) },
+        OK
+    );
+    assert_eq!(replica.actor, 1);
+
+    assert_eq!(doc.generation(), generation);
+    assert_eq!(doc.object_count(), 2);
+    // SAFETY: the session handle is live and cancelled once.
+    unsafe { ffi::ff_tool_cancel(tool) };
+    assert_eq!(doc.generation(), generation);
+    assert_eq!(doc.object_count(), 2);
 }

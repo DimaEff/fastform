@@ -1189,6 +1189,11 @@ fn unavailable_reason_str(reason: UnavailableReason) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{MapBuilder, Writer, f16_exact};
+    use crate::MAX_RESOURCE_BYTES;
+    use crate::{
+        CborError, DecodedDocument, DocumentHeader, DocumentId, MediaType, ResourceId,
+        ResourceMeta, encode_document,
+    };
 
     fn hex(bytes: &[u8]) -> alloc::string::String {
         use core::fmt::Write as _;
@@ -1296,5 +1301,80 @@ mod tests {
         let mut writer = Writer::new();
         assert!(writer.float32(f32::NAN).is_err());
         assert!(writer.float32(f32::INFINITY).is_err());
+    }
+    fn resource_id(seed: u32) -> ResourceId {
+        let mut bytes = [0_u8; 32];
+        bytes[..4].copy_from_slice(&seed.to_le_bytes());
+        ResourceId::new(bytes)
+    }
+
+    fn resource_meta(seed: u32, size: u64) -> ResourceMeta {
+        ResourceMeta {
+            id: resource_id(seed),
+            media_type: MediaType::new("application/octet-stream").expect("valid media type"),
+            size,
+            unknown: alloc::vec::Vec::new(),
+        }
+    }
+
+    fn document_with_resources(resources: alloc::vec::Vec<ResourceMeta>) -> DecodedDocument {
+        DecodedDocument {
+            header: DocumentHeader {
+                format_version: 1,
+                data_schema: 1,
+                document_id: DocumentId::new([3; 16]),
+                generation: 0,
+                lamport: 0,
+                frontier: alloc::vec::Vec::new(),
+                actors: alloc::vec::Vec::new(),
+                produced_by: alloc::vec::Vec::new(),
+                requires: alloc::vec::Vec::new(),
+                unknown: alloc::vec::Vec::new(),
+            },
+            objects: alloc::vec::Vec::new(),
+            tombstones: alloc::vec::Vec::new(),
+            resources,
+            unknown: alloc::vec::Vec::new(),
+        }
+    }
+
+    #[test]
+    fn resource_format_limits_enforced_in_codec() {
+        // A single resource above 2 GiB is rejected from metadata alone, with
+        // no allocation of the declared size.
+        let oversized =
+            document_with_resources(alloc::vec![resource_meta(1, MAX_RESOURCE_BYTES + 1)]);
+        assert_eq!(encode_document(&oversized), Err(CborError::LimitExceeded));
+
+        // Exactly 2 GiB is allowed; zero is malformed.
+        let at_limit = document_with_resources(alloc::vec![resource_meta(1, MAX_RESOURCE_BYTES)]);
+        assert!(encode_document(&at_limit).is_ok());
+        let empty = document_with_resources(alloc::vec![resource_meta(1, 0)]);
+        assert_eq!(encode_document(&empty), Err(CborError::Malformed));
+
+        // Five 2 GiB resources total 10 GiB, above the 8 GiB document cap.
+        let too_large = document_with_resources(
+            (1..=5)
+                .map(|seed| resource_meta(seed, MAX_RESOURCE_BYTES))
+                .collect(),
+        );
+        assert_eq!(encode_document(&too_large), Err(CborError::LimitExceeded));
+        // Four 2 GiB resources are exactly the 8 GiB cap and still encode.
+        let exact_total = document_with_resources(
+            (1..=4)
+                .map(|seed| resource_meta(seed, MAX_RESOURCE_BYTES))
+                .collect(),
+        );
+        assert!(encode_document(&exact_total).is_ok());
+
+        // More than 4096 resource records is rejected.
+        let too_many =
+            document_with_resources((0..4097_u32).map(|seed| resource_meta(seed, 1)).collect());
+        assert_eq!(encode_document(&too_many), Err(CborError::LimitExceeded));
+
+        // Duplicate resource ids are malformed in the document metadata.
+        let duplicate =
+            document_with_resources(alloc::vec![resource_meta(1, 1), resource_meta(1, 1),]);
+        assert_eq!(encode_document(&duplicate), Err(CborError::Malformed));
     }
 }
