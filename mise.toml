@@ -110,6 +110,29 @@ run = "cargo run -q -p xtask -- ios build"
 description = "Run the iOS unit and UI tests on the iPad Air 11-inch (M3) simulator, then the Swift test guard"
 run = "cargo run -q -p xtask -- ios test && cargo run -q -p xtask -- ios test-guard"
 
+# M4 acceptance fixture (`plan/59` Task 22, `design/48 §7.3`): the deterministic
+# 10k-stroke (and 1k save-budget) `.fastform` document. Seed 7 and sizes
+# 1000/10000 are the only accepted values; anything else is an explicit error.
+# Extra arguments (`--strokes 10000 --seed 7 --out <path>`) are appended.
+[tasks.ios-fixture]
+description = "Generate a deterministic 10k/1k-stroke .fastform acceptance fixture (seed 7)"
+run = "cargo run -q -p xtask -- ios fixture"
+
+# Simulator acceptance (`plan/59` Task 22): regenerate both fixtures, run the
+# unit/XCUITest targets, then the FSD and test-guard gates. Device-only p95
+# tests skip on the simulator with an explicit message (the device trace and
+# checklist live in `reports/ios/` and are a human acceptance item).
+[tasks.ios-accept]
+description = "Run simulator acceptance: fixtures, iOS tests (device p95 skipped), arch-check, test-guard"
+run = """
+set -eu
+cargo run -q -p xtask -- ios fixture --strokes 1000 --seed 7 --out target/ios-fixture-1000-seed7.fastform
+cargo run -q -p xtask -- ios fixture --strokes 10000 --seed 7 --out target/ios-fixture-10000-seed7.fastform
+cargo run -q -p xtask -- ios test
+cargo run -q -p xtask -- ios arch-check
+cargo run -q -p xtask -- ios test-guard
+"""
+
 # M4 FSD-lite boundary gate (`plan/59` Task 10, `design/48 §6.3`): a pure
 # source scan over `apps/ios/Sources`, so it also runs on Linux CI.
 [tasks.ios-arch-check]

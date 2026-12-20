@@ -11,6 +11,11 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args as ClapArgs, Subcommand, ValueEnum};
+use fastform_api::{
+    ActorId, ActorRecord, Color, DecodedDocument, DocumentHeader, DocumentId, Mat2x3, ObjId,
+    ObjStamp, ObjectRecord, OrderKey, Payload, PluginId, PluginRef, PrefixVersion, Rect, Sample,
+    StrokePayload, StrokeStyle, encode_container,
+};
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
@@ -19,6 +24,22 @@ use crate::manifest::sha256_bytes;
 
 /// The simulator chosen for Task 9/10 test runs.
 const SIMULATOR_NAME: &str = "iPad Air 11-inch (M3)";
+
+/// The only supported deterministic fixture seed (`plan/59` Task 22).
+pub const FIXTURE_SEED: u64 = 7;
+
+/// The supported fixture sizes: 1k for the save budget and 10k for the p95
+/// acceptance gates (`design/48 §1.3`, `§1.8`, `§7.3`).
+pub const FIXTURE_SIZES: [u32; 2] = [1_000, 10_000];
+
+/// The bundled T0 pencil identity recorded in each fixture stroke.
+const FIXTURE_BRUSH_ID: &str = "com.fastform.brush.pencil";
+/// The bundled T0 pencil version from `plugins/brush-pencil/plugin.toml`.
+const FIXTURE_BRUSH_VERSION: PrefixVersion = PrefixVersion::new(0, 1, 0);
+/// Samples per fixture stroke.
+const FIXTURE_SAMPLES_PER_STROKE: usize = 4;
+/// Fixture grid column count (100 columns × 20 pt).
+const FIXTURE_COLUMNS: u64 = 100;
 
 /// Arguments of `xtask ios`.
 #[derive(Debug, ClapArgs)]
@@ -39,6 +60,8 @@ enum IosCommand {
     ArchCheck(ArchCheckArgs),
     /// Verify the declared Swift tests are present, pinned, and assert.
     TestGuard(TestGuardArgs),
+    /// Generate the deterministic 1k/10k acceptance `.fastform` fixture.
+    Fixture(FixtureArgs),
 }
 
 /// Arguments of `xtask ios build`.
@@ -77,6 +100,23 @@ pub struct TestGuardArgs {
     /// Rewrite the pinned `sha256` fields for the declared tests.
     #[arg(long)]
     record: bool,
+}
+
+/// Arguments of `xtask ios fixture`.
+#[derive(Debug, ClapArgs)]
+pub struct FixtureArgs {
+    /// Number of strokes: 1000 (save budget) or 10000 (10k p95 gates).
+    #[arg(long, default_value_t = 10_000)]
+    strokes: u32,
+    /// Deterministic seed: 7 is the only supported acceptance seed.
+    #[arg(long, default_value_t = 7)]
+    seed: u64,
+    /// Output path; defaults to `target/ios-fixture-<strokes>-seed<seed>.fastform`.
+    #[arg(long, value_name = "PATH")]
+    out: Option<PathBuf>,
+    /// Repository root used for the default output path.
+    #[arg(long, value_name = "PATH", default_value = ".")]
+    root: PathBuf,
 }
 
 /// The two target SDK slices supported by `xtask ios build`.
@@ -118,7 +158,197 @@ pub fn run(args: &Args) -> Result<()> {
         IosCommand::Test(args) => test(&args.root),
         IosCommand::ArchCheck(args) => run_arch_check(&args.root),
         IosCommand::TestGuard(args) => run_test_guard(&args.root, args.record),
+        IosCommand::Fixture(args) => run_fixture(args),
     }
+}
+
+// MARK: - Deterministic acceptance fixture
+
+/// Generates the deterministic `.fastform` acceptance fixture bytes.
+///
+/// Only the documented seed `7` and sizes `1000`/`10000` are accepted; an
+/// unknown seed or size is an explicit error rather than a silently
+/// different fixture (`plan/59` Task 22).
+///
+/// # Errors
+///
+/// Returns an error for an unsupported seed/size, an invalid order key, or
+/// when the container cannot be encoded.
+pub fn generate_fixture(strokes: u32, seed: u64) -> Result<Vec<u8>> {
+    ensure!(
+        seed == FIXTURE_SEED,
+        "unsupported fixture seed {seed}; supported seeds: {FIXTURE_SEED}"
+    );
+    ensure!(
+        FIXTURE_SIZES.contains(&strokes),
+        "unsupported fixture size {strokes} strokes; supported sizes: 1000, 10000"
+    );
+
+    let actor = ActorId::new(1).context("actor 1 is valid")?;
+    let header = DocumentHeader {
+        format_version: 1,
+        data_schema: 1,
+        document_id: DocumentId::new([7; 16]),
+        generation: 0,
+        lamport: 0,
+        frontier: Vec::new(),
+        actors: vec![ActorRecord {
+            id: actor,
+            name: None,
+            color: None,
+            next_counter: u64::from(strokes) + 2,
+        }],
+        produced_by: Vec::new(),
+        requires: Vec::new(),
+        unknown: Vec::new(),
+    };
+    let brush = PluginRef {
+        id: PluginId::new(FIXTURE_BRUSH_ID).context("fixture brush id is valid")?,
+        version: FIXTURE_BRUSH_VERSION,
+    };
+    let mut objects = Vec::with_capacity(strokes as usize);
+    for index in 0..strokes {
+        let object_id = u64::from(index) + 2;
+        let id = ObjId::new(actor, object_id).context("fixture object id is valid")?;
+        let pos = fixture_order_key(index)?;
+        let position = fixture_position(index);
+        let samples = fixture_samples(index, seed, position);
+        let bounds = Rect::new(position.x - 2.0, position.y - 2.0, 14.0, 12.0);
+        objects.push(ObjectRecord {
+            id,
+            parent: ObjId::ROOT,
+            pos,
+            at: ObjStamp { lamport: 0, actor },
+            transform: Mat2x3::IDENTITY,
+            bounds,
+            payload: Payload::Stroke(StrokePayload {
+                brush: brush.clone(),
+                seed: seed.wrapping_add(object_id),
+                samples,
+                style: StrokeStyle {
+                    size: 3.0,
+                    color: Color(0xFF1C_1815),
+                    opacity: 1.0,
+                    extra: Vec::new(),
+                },
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        });
+    }
+
+    let decoded = DecodedDocument {
+        header,
+        objects,
+        tombstones: Vec::new(),
+        resources: Vec::new(),
+        unknown: Vec::new(),
+    };
+    encode_container(&decoded, &[])
+        .map_err(|error| anyhow::anyhow!("fixture container encodes: {error:?}"))
+}
+
+/// Writes the deterministic fixture to `out`, creating parent directories.
+///
+/// # Errors
+///
+/// Returns an error for an unsupported seed/size or when the file cannot be
+/// created or written. A rejected fixture never creates the output file.
+pub fn write_fixture(out: &Path, strokes: u32, seed: u64) -> Result<usize> {
+    let bytes = generate_fixture(strokes, seed)?;
+    if let Some(parent) = out.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create {}", parent.display()))?;
+    }
+    std::fs::write(out, &bytes).with_context(|| format!("failed to write {}", out.display()))?;
+    Ok(bytes.len())
+}
+
+/// Runs `xtask ios fixture`, writing the deterministic document.
+fn run_fixture(args: &FixtureArgs) -> Result<()> {
+    let out = args.out.clone().unwrap_or_else(|| {
+        args.root.join(format!(
+            "target/ios-fixture-{}-seed{}.fastform",
+            args.strokes, args.seed
+        ))
+    });
+    let bytes = write_fixture(&out, args.strokes, args.seed)?;
+    println!(
+        "ios fixture: wrote {} ({} strokes, seed {}, {} bytes)",
+        out.display(),
+        args.strokes,
+        args.seed,
+        bytes
+    );
+    Ok(())
+}
+
+/// Grid origin of one fixture stroke.
+#[derive(Clone, Copy)]
+struct FixturePosition {
+    x: f32,
+    y: f32,
+}
+
+/// Base grid placement of stroke `index` (100 columns × 20 pt).
+fn fixture_position(index: u32) -> FixturePosition {
+    let index = u64::from(index);
+    let column = index % FIXTURE_COLUMNS;
+    let row = index / FIXTURE_COLUMNS;
+    FixturePosition {
+        x: f32::from(u16::try_from(column).unwrap_or(u16::MAX)) * 20.0,
+        y: f32::from(u16::try_from(row).unwrap_or(u16::MAX)) * 20.0,
+    }
+}
+
+/// Four deterministic raw samples per stroke, jittered from `(seed, index)`.
+fn fixture_samples(index: u32, seed: u64, position: FixturePosition) -> Vec<Sample> {
+    let index_u64 = u64::from(index);
+    let per_stroke = u64::try_from(FIXTURE_SAMPLES_PER_STROKE).unwrap_or(4);
+    let jitter_x = fixture_jitter(seed, index_u64, 1);
+    let jitter_y = fixture_jitter(seed, index_u64, 2);
+    let mut samples = Vec::with_capacity(FIXTURE_SAMPLES_PER_STROKE);
+    for step in 0..FIXTURE_SAMPLES_PER_STROKE {
+        let step_time = u64::try_from(step).unwrap_or(0);
+        let step_offset = f32::from(u16::try_from(step).unwrap_or(0));
+        let x = position.x + step_offset * 1.5 + jitter_x;
+        let y = position.y + step_offset * 1.0 + jitter_y;
+        let t_micros = (index_u64 * per_stroke + step_time + 1) * 1_000;
+        samples.push(Sample::new(x, y, 0.5, 0.0, 0.0, t_micros));
+    }
+    samples
+}
+
+/// Small deterministic jitter in `0.0..5.0` derived from seed and index.
+fn fixture_jitter(seed: u64, index: u64, salt: u64) -> f32 {
+    let value = fixture_mix(seed, index, salt) % 500;
+    f32::from(u16::try_from(value).unwrap_or(0)) / 100.0
+}
+
+/// SplitMix64-style mix used only for deterministic fixture geometry.
+fn fixture_mix(seed: u64, index: u64, salt: u64) -> u64 {
+    let mut value =
+        seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ salt.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
+}
+
+/// Four base-62 digits uniquely order every fixture stroke.
+fn fixture_order_key(index: u32) -> Result<OrderKey> {
+    const ALPHABET: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let mut value = usize::try_from(index).unwrap_or(0);
+    let mut bytes = [b'0'; 4];
+    for slot in bytes.iter_mut().rev() {
+        *slot = ALPHABET[value % ALPHABET.len()];
+        value /= ALPHABET.len();
+    }
+    OrderKey::parse(&bytes).with_context(|| format!("invalid fixture order key for stroke {index}"))
 }
 
 /// Builds the Rust slice, regenerates the project, then runs `xcodebuild build`.

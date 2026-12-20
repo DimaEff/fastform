@@ -1115,3 +1115,51 @@ target = "FastFormDemoUITests"
 file = "apps/ios/UITests/FastFormDemoUITests.swift"
 name = "testXcuitestDrawSelectMoveGroupArrangeUndoRedoSaveReopenExport"
 sha256 = "ddc4036e7ac29bddd3f5e8c0e64d554ef4ccd8bed16f7d802e81e7c28536385c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testCanvasRebuildP95Under16_7msAt10k"
+sha256 = "a93252c6cb451e88d4f9a44e30d385245f8a05d8d8a70f5a3bc9803543f1165b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testIncrementalEditP95Under16_7msAt10k"
+sha256 = "53c5f5fd64d4a3d867fefd36f69b33321b7db0ee5496746bce2e8aee245c03f6"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testSelectionPreviewP95Under16_7msAt10k"
+sha256 = "503e2e45afaee3a668754e1fba5a704c51c79888e11987697dffb2f3dc8ff794"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testHitTestP95Under1msAt10k"
+sha256 = "0b012635df23ae029f5ac7c72bbcb855ab2fa0e10ba4317f4b90956dada4c520"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testToolUpdateP95Under2ms"
+sha256 = "0b5c43590d2ac4192bba38e040beddb723ebad37ac14345a10361ae720f61783"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testSaveP95Under16_7msAt1kAnd100msAt10k"
+sha256 = "20f8f71af5e665fbc9655936c726084cb4550429f340de1c24c35f11e1e5fcff"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/PerformanceTests.swift"
+name = "testOpenParseP95Under100msAt10k"
+sha256 = "027e3575ed0c9d21d1950176df9ee971897313b88ae51a76d65a4793efc999e0"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportAcceptanceTests.swift"
+name = "testExportFileSpecsMatchContract"
+sha256 = "2dbeb68d9c73cc4eada12c88648319a5c6ab81ba9f9ae5be09ac03c9b8f14703"

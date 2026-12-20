@@ -892,6 +892,15 @@ red_status = "not-applicable"
 reason = "greenfield: M2 brush"
 
 [[test]]
+path = "xtask/tests/capability_manifest.rs"
+sha256 = "07650af2e4b74ee7d337f87b33ab4095ebea82f883be8b894f4d9152e2f0a9f5"
+kind = "integration"
+invariant = "capability_manifest"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 D6 capability manifest acceptance gate"
+
+[[test]]
 path = "xtask/tests/codegen_ui.rs"
 sha256 = "034f3339931ab3aa5ce89e47059153ee6731c0f863f6da093a32c98ecf8c7e03"
 kind = "integration"
@@ -935,6 +944,15 @@ invariant = "ios_arch"
 red_commit = ""
 red_status = "not-applicable"
 reason = "tooling: M4 iOS arch-check gate"
+
+[[test]]
+path = "xtask/tests/ios_fixture.rs"
+sha256 = "c51586236cf18dec152379b098fba7f60bf0b51aaa9cf0598ccb6b7bacbd575c"
+kind = "integration"
+invariant = "ios_fixture"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M4 iOS 10k fixture generator gate"
 
 [[test]]
 path = "xtask/tests/ios_test_guard.rs"

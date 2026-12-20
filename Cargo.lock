@@ -1465,6 +1465,7 @@ dependencies = [
  "assert_cmd",
  "blake3",
  "clap",
+ "fastform-api",
  "fastform-compose",
  "predicates",
  "serde",
