@@ -13,7 +13,7 @@ use std::slice;
 use std::thread::{self, ThreadId};
 
 use fastform_api::{
-    ErrorCode, MAX_RESOURCE_ADD_BYTES, MediaType, ResourceError, ResourceId, ResourceView,
+    DocView, ErrorCode, MAX_RESOURCE_ADD_BYTES, MediaType, ResourceError, ResourceId, ResourceView,
 };
 
 use crate::scene::copy_fixed_string;
@@ -161,10 +161,6 @@ pub unsafe extern "C" fn ff_resource_read(
 ///
 /// Like `FfEdit` and `FfDoc` it has no `#[repr(C)]`: it only crosses the ABI
 /// behind a pointer, so cbindgen emits a forward declaration when promoted.
-#[allow(
-    dead_code,
-    reason = "M5a-04 stub handle until the writer implementation lands in the same task"
-)]
 pub(crate) struct FfResourceAdd {
     /// Keeps the type zero-sized and non-constructible from C.
     _private: [u8; 0],
@@ -178,10 +174,6 @@ impl std::fmt::Debug for FfResourceAdd {
 
 /// The state of one resource writer (`design/50 §8.2`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(
-    dead_code,
-    reason = "M5a-04 stub handle until the writer implementation lands in the same task"
-)]
 enum WriterState {
     /// Accepting writes.
     Active,
@@ -192,10 +184,6 @@ enum WriterState {
 }
 
 /// The state behind one `FfResourceAdd` handle.
-#[allow(
-    dead_code,
-    reason = "M5a-04 stub handle until the writer implementation lands in the same task"
-)]
 struct ResourceWriterHandle {
     /// The borrowed document handle.
     doc: *mut FfDoc,
@@ -215,10 +203,23 @@ struct ResourceWriterHandle {
     poisoned: bool,
 }
 
+impl ResourceWriterHandle {
+    /// Rejects a call from a thread other than the creating one.
+    ///
+    /// This is intentionally a panic: the thread contract is a programming
+    /// error, and the boundary turns it into a poisoned document.
+    fn ensure_thread(&self) {
+        assert!(
+            self.owner == thread::current().id(),
+            "FfResourceAdd called from a different thread"
+        );
+    }
+}
+
 /// Starts one resource-add writer (`design/50 §8.2`).
 ///
-/// M5a-04 keeps the symbol crate-private without `#[unsafe(no_mangle)]` until
-/// M5a-05 promotes it.
+/// M5a-04 keeps the symbol crate-private without the exported C attribute
+/// until M5a-05 promotes it.
 ///
 /// # Safety
 ///
@@ -235,12 +236,44 @@ pub(crate) unsafe extern "C" fn ff_resource_add_begin(
     expected_size: u64,
     out: *mut *mut FfResourceAdd,
 ) -> FfStatus {
-    let _ = (doc, media_type, media_type_len, expected_size);
-    if !out.is_null() {
-        // SAFETY: `out` is non-null and writable by the contract above.
-        unsafe { *out = ptr::null_mut() };
+    if out.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
     }
-    ErrorCode::Unsupported as FfStatus
+    // SAFETY: `out` is non-null and writable by the contract above.
+    unsafe { *out = ptr::null_mut() };
+    let media = match read_media_type(media_type, media_type_len) {
+        Ok(media) => media,
+        Err(code) => return code as FfStatus,
+    };
+    if expected_size == 0 {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    if expected_size > MAX_RESOURCE_ADD_BYTES {
+        return ErrorCode::LimitExceeded as FfStatus;
+    }
+    let Ok(expected_size) = usize::try_from(expected_size) else {
+        return ErrorCode::LimitExceeded as FfStatus;
+    };
+    with_doc(doc, false, |handle| {
+        let mut buffer = Vec::new();
+        if buffer.try_reserve_exact(expected_size).is_err() {
+            return Err(ErrorCode::LimitExceeded);
+        }
+        let writer = Box::new(ResourceWriterHandle {
+            doc,
+            media_type: media,
+            expected_size,
+            buffer,
+            base_generation: handle.document.generation(),
+            owner: thread::current().id(),
+            state: WriterState::Active,
+            poisoned: false,
+        });
+        handle.resource_active = true;
+        // SAFETY: `out` is non-null and writable by the contract above.
+        unsafe { *out = Box::into_raw(writer).cast::<FfResourceAdd>() };
+        Ok(())
+    })
 }
 
 /// Appends bytes to a resource-add writer.
@@ -258,8 +291,49 @@ pub(crate) unsafe extern "C" fn ff_resource_add_write(
     bytes: *const u8,
     len: usize,
 ) -> FfStatus {
-    let _ = (writer, bytes, len);
-    ErrorCode::Unsupported as FfStatus
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<(), ErrorCode> {
+        // SAFETY: `writer` is a live handle by the contract above.
+        let Some(handle) = (unsafe { writer_mut(writer) }) else {
+            return Err(ErrorCode::InvalidArgument);
+        };
+        handle.ensure_thread();
+        if handle.state == WriterState::Retired {
+            return Err(ErrorCode::Protocol);
+        }
+        if handle.poisoned {
+            return Err(ErrorCode::Poisoned);
+        }
+        if handle.state == WriterState::Failed {
+            return Err(ErrorCode::Protocol);
+        }
+        if len == 0 {
+            return Ok(());
+        }
+        if bytes.is_null() {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        let cap = usize::try_from(MAX_RESOURCE_ADD_BYTES).unwrap_or(usize::MAX);
+        let Some(next) = handle.buffer.len().checked_add(len) else {
+            handle.state = WriterState::Failed;
+            return Err(ErrorCode::LimitExceeded);
+        };
+        if next > handle.expected_size || next > cap {
+            handle.state = WriterState::Failed;
+            return Err(ErrorCode::LimitExceeded);
+        }
+        // SAFETY: the caller guarantees `len` readable bytes behind `bytes`.
+        let input = unsafe { slice::from_raw_parts(bytes, len) };
+        handle.buffer.extend_from_slice(input);
+        Ok(())
+    }));
+    match result {
+        Ok(Ok(())) => ErrorCode::Ok as FfStatus,
+        Ok(Err(code)) => code as FfStatus,
+        Err(_) => {
+            poison_resource_writer(writer);
+            ErrorCode::Poisoned as FfStatus
+        }
+    }
 }
 
 /// Finishes a resource-add writer and writes the new resource id.
@@ -276,8 +350,80 @@ pub(crate) unsafe extern "C" fn ff_resource_add_finish(
     writer: *mut FfResourceAdd,
     out_id: *mut u8,
 ) -> FfStatus {
-    let _ = (writer, out_id);
-    ErrorCode::Unsupported as FfStatus
+    let mut retire = false;
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<(), ErrorCode> {
+        // SAFETY: `writer` is a live handle by the contract above.
+        let Some(handle) = (unsafe { writer_mut(writer) }) else {
+            return Err(ErrorCode::InvalidArgument);
+        };
+        handle.ensure_thread();
+        if handle.state == WriterState::Retired {
+            return Err(ErrorCode::Protocol);
+        }
+        if handle.poisoned {
+            return Err(ErrorCode::Poisoned);
+        }
+        if handle.state == WriterState::Failed {
+            if out_id.is_null() {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            retire = true;
+            return Err(ErrorCode::Protocol);
+        }
+        if out_id.is_null() {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        retire = true;
+        if handle.buffer.len() < handle.expected_size {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        let doc = handle.doc;
+        if doc.is_null() {
+            return Err(ErrorCode::Protocol);
+        }
+        // SAFETY: the document outlives the borrowed writer by contract.
+        let doc_handle = unsafe { &mut *doc.cast::<DocHandle>() };
+        doc_handle.ensure_thread();
+        if doc_handle.poisoned {
+            return Err(ErrorCode::Poisoned);
+        }
+        if doc_handle.tool_active {
+            return Err(ErrorCode::Protocol);
+        }
+        if doc_handle.document.generation() != handle.base_generation {
+            return Err(ErrorCode::Conflict);
+        }
+        let media_type = handle.media_type.clone();
+        let bytes = mem::take(&mut handle.buffer);
+        match doc_handle.document.add_resource(media_type, bytes) {
+            Ok(id) => {
+                // SAFETY: `out_id` points to 32 writable bytes by the contract.
+                unsafe { ptr::copy_nonoverlapping(id.as_bytes().as_ptr(), out_id, 32) };
+                Ok(())
+            }
+            Err(error) => Err(error.code()),
+        }
+    }));
+    match result {
+        Ok(Ok(())) => {
+            if retire {
+                // SAFETY: the writer is still a live handle owned by `doc`.
+                unsafe { retire_writer(writer) };
+            }
+            ErrorCode::Ok as FfStatus
+        }
+        Ok(Err(code)) => {
+            if retire {
+                // SAFETY: the writer is still a live handle owned by `doc`.
+                unsafe { retire_writer(writer) };
+            }
+            code as FfStatus
+        }
+        Err(_) => {
+            poison_resource_writer(writer);
+            ErrorCode::Poisoned as FfStatus
+        }
+    }
 }
 
 /// Aborts a resource-add writer without adding a resource.
@@ -290,7 +436,86 @@ pub(crate) unsafe extern "C" fn ff_resource_add_finish(
     reason = "M5a-04 keeps the private resource-add ABI symbols until M5a-05 promotes and exports them"
 )]
 pub(crate) unsafe extern "C" fn ff_resource_add_abort(writer: *mut FfResourceAdd) {
-    let _ = writer;
+    let result = catch_unwind(AssertUnwindSafe(|| -> bool {
+        // SAFETY: `writer` is null or a live handle by the contract above.
+        let Some(handle) = (unsafe { writer_mut(writer) }) else {
+            return false;
+        };
+        if handle.state == WriterState::Retired {
+            return false;
+        }
+        handle.ensure_thread();
+        true
+    }));
+    match result {
+        Ok(true) => {
+            // SAFETY: the writer was live and not retired above.
+            unsafe { retire_writer(writer) };
+        }
+        Ok(false) => {}
+        Err(_) => poison_resource_writer(writer),
+    }
+}
+
+/// Parses the media type bytes of `begin`.
+fn read_media_type(pointer: *const u8, len: usize) -> Result<MediaType, ErrorCode> {
+    if pointer.is_null() || len == 0 || len > 64 {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    // SAFETY: the caller guarantees `len` readable bytes behind `pointer`.
+    let bytes = unsafe { slice::from_raw_parts(pointer, len) };
+    let text = core::str::from_utf8(bytes).map_err(|_| ErrorCode::InvalidArgument)?;
+    MediaType::new(text).ok_or(ErrorCode::InvalidArgument)
+}
+
+/// Returns the writer handle behind `writer`, or `None` for null.
+///
+/// # Safety
+///
+/// `writer` must be null or a live handle.
+unsafe fn writer_mut<'a>(writer: *mut FfResourceAdd) -> Option<&'a mut ResourceWriterHandle> {
+    // SAFETY: the caller guarantees a live handle when non-null.
+    unsafe { writer.cast::<ResourceWriterHandle>().as_mut() }
+}
+
+/// Marks a writer handle and its document poisoned after a boundary panic.
+fn poison_resource_writer(writer: *mut FfResourceAdd) {
+    if writer.is_null() {
+        return;
+    }
+    // SAFETY: the pointer is a live handle while the boundary unwinds.
+    unsafe {
+        let handle = &mut *writer.cast::<ResourceWriterHandle>();
+        handle.poisoned = true;
+        if !handle.doc.is_null() {
+            (*handle.doc.cast::<DocHandle>()).poisoned = true;
+        }
+    }
+}
+
+/// Retires a writer into the document's retired list and releases its buffer.
+///
+/// # Safety
+///
+/// `writer` must be a live non-retired handle that is not borrowed elsewhere.
+unsafe fn retire_writer(writer: *mut FfResourceAdd) {
+    if writer.is_null() {
+        return;
+    }
+    // SAFETY: the pointer came from `Box::into_raw(ResourceWriterHandle)`.
+    let mut boxed = unsafe { Box::from_raw(writer.cast::<ResourceWriterHandle>()) };
+    boxed.state = WriterState::Retired;
+    boxed.buffer = Vec::new();
+    let doc = boxed.doc;
+    if doc.is_null() {
+        return;
+    }
+    // SAFETY: the document outlives the borrowed writer by contract.
+    let doc_handle = unsafe { &mut *doc.cast::<DocHandle>() };
+    doc_handle.resource_active = false;
+    doc_handle
+        .retired_resource_writers
+        .push(boxed as Box<dyn Any>);
 }
 
 #[cfg(test)]
@@ -469,6 +694,7 @@ mod tests {
 
     #[test]
     fn resource_add_writes_meta_and_bytes_and_is_idempotent() {
+        let _guard = HOOK_LOCK.lock().expect("hook mutex");
         let doc = OwnedDoc::new();
         let bytes = b"small-png-content";
         let writer = begin(&doc, "image/png", bytes.len() as u64).expect("begin succeeds");
@@ -539,6 +765,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the guard matrix keeps every blocked and allowed call in one flow"
+    )]
     fn resource_add_blocks_doc_calls_while_active() {
         let _guard = HOOK_LOCK.lock().expect("hook mutex");
         let doc = OwnedDoc::with_group();
@@ -944,7 +1174,6 @@ mod tests {
     #[test]
     fn resource_add_rejects_bad_args_and_limits() {
         let doc = OwnedDoc::new();
-        let mut out: *mut FfResourceAdd = ptr::null_mut();
 
         // SAFETY: null out is rejected before any handle is touched.
         assert_eq!(
@@ -966,7 +1195,7 @@ mod tests {
                 LIMIT_EXCEEDED,
             ),
         ] {
-            out = ptr::null_mut();
+            let mut out: *mut FfResourceAdd = ptr::null_mut();
             // SAFETY: each pointer is either null or valid for `len` bytes.
             let status =
                 unsafe { ff_resource_add_begin(doc.as_mut(), media, len, expected, &raw mut out) };
@@ -975,7 +1204,7 @@ mod tests {
         }
         let long_media = format!("image/{}", "a".repeat(59));
         assert_eq!(long_media.len(), 65);
-        out = ptr::null_mut();
+        let mut out: *mut FfResourceAdd = ptr::null_mut();
         // SAFETY: the string bytes are valid for its length.
         assert_eq!(
             unsafe {
@@ -993,6 +1222,7 @@ mod tests {
 
         let writer = begin(&doc, "image/png", 4).expect("begin succeeds");
         // SAFETY: a zero-length write allows a null pointer.
+        assert_eq!(unsafe { ff_resource_add_write(writer, ptr::null(), 0) }, OK);
         assert_eq!(write(writer, &[]), OK);
         // SAFETY: bytes null with len > 0 is invalid and leaves state alone.
         assert_eq!(
@@ -1003,6 +1233,7 @@ mod tests {
         assert_eq!(write(writer, b"abcd"), OK);
         assert_eq!(finish_null(writer), INVALID_ARGUMENT);
         assert_eq!(writer_handle(writer).state, WriterState::Active);
+        abort(writer);
 
         let short = begin(&doc, "image/png", 4).expect("begin succeeds");
         assert_eq!(write(short, b"ab"), OK);
@@ -1022,7 +1253,6 @@ mod tests {
         assert_eq!(doc.resource_count(), 0);
         assert_eq!(doc.generation(), 0);
         assert_eq!(doc.object_count(), 0);
-        abort(writer);
     }
 
     #[test]

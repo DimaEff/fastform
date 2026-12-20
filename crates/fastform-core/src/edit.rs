@@ -173,6 +173,46 @@ fn cover_samples(transform: Mat2x3, bounds: Rect, samples: &[Sample]) -> Rect {
     rect
 }
 
+/// The largest allowed insert frame side, in points (`design/50 §14`).
+const MAX_INSERT_SIDE_PT: f32 = 8192.0;
+
+/// The largest allowed insert frame area, in square points (`design/50 §14`).
+const MAX_INSERT_AREA_PT2: f32 = 16_777_216.0;
+
+/// The largest allowed embedded poster resource, 1 MiB (`design/50 §14`).
+const MAX_POSTER_BYTES: u64 = 1_048_576;
+
+/// True for the two image media types accepted by `Image` and poster inserts.
+fn is_image_media(media: &MediaType) -> bool {
+    matches!(media.as_str(), "image/png" | "image/webp")
+}
+
+/// Validates the natural pixel dimensions of an insert payload.
+fn validate_insert_natural(natural: [u32; 2]) -> Result<(), ApplyError> {
+    if (1..=65_535).contains(&natural[0]) && (1..=65_535).contains(&natural[1]) {
+        Ok(())
+    } else {
+        Err(ApplyError::InvalidArgument)
+    }
+}
+
+/// Validates the insertion frame: finite, positive, and within side/area caps.
+fn validate_insert_frame(frame: Rect) -> Result<(), ApplyError> {
+    let finite = [frame.x, frame.y, frame.w, frame.h]
+        .iter()
+        .all(|value| value.is_finite());
+    if !finite
+        || frame.w <= 0.0
+        || frame.h <= 0.0
+        || frame.w > MAX_INSERT_SIDE_PT
+        || frame.h > MAX_INSERT_SIDE_PT
+        || frame.w * frame.h > MAX_INSERT_AREA_PT2
+    {
+        return Err(ApplyError::InvalidArgument);
+    }
+    Ok(())
+}
+
 /// Validates the style update against the strict stroke invariants and the
 /// core canonical-`extra` rule (`design/50 §4.2`, §6.2).
 fn validate_restyle_update(update: &StrokeStyleUpdate) -> Result<(), ApplyError> {
@@ -658,10 +698,6 @@ impl Document {
     /// [`ApplyError::InvalidArgument`] for invalid natural or frame values,
     /// and [`ApplyError::LimitExceeded`] when the insert or change-set limit
     /// is exceeded.
-    #[allow(
-        dead_code,
-        reason = "M5a-04 stub until the insert implementation lands in the same task"
-    )]
     pub fn edit_insert_image(
         &mut self,
         resource: ResourceId,
@@ -669,8 +705,24 @@ impl Document {
         frame: Rect,
         sampling: Sampling,
     ) -> Result<(ChangeSet, ObjId), ApplyError> {
-        let _ = (resource, natural, frame, sampling);
-        Err(ApplyError::Unsupported)
+        self.ensure_editable()?;
+        validate_insert_natural(natural)?;
+        validate_insert_frame(frame)?;
+        {
+            let meta = self.resource_meta(resource).ok_or(ApplyError::NotFound)?;
+            if !is_image_media(&meta.media_type) {
+                return Err(ApplyError::Unsupported);
+            }
+        }
+        self.insert_top_level(
+            Payload::Image(ImagePayload {
+                resource,
+                natural,
+                sampling,
+                unknown: Vec::new(),
+            }),
+            frame,
+        )
     }
 
     /// Builds one `Embedded` insert change set and returns the new object id.
@@ -687,10 +739,6 @@ impl Document {
     /// [`ApplyError::LimitExceeded`] for an oversized poster or change-set
     /// limit, and [`ApplyError::InvalidArgument`] for invalid natural or frame
     /// values.
-    #[allow(
-        dead_code,
-        reason = "M5a-04 stub until the insert implementation lands in the same task"
-    )]
     pub fn edit_insert_embedded(
         &mut self,
         media_type: MediaType,
@@ -699,8 +747,66 @@ impl Document {
         poster: Option<ResourceId>,
         frame: Rect,
     ) -> Result<(ChangeSet, ObjId), ApplyError> {
-        let _ = (media_type, resource, natural, poster, frame);
-        Err(ApplyError::Unsupported)
+        self.ensure_editable()?;
+        validate_insert_natural(natural)?;
+        validate_insert_frame(frame)?;
+        {
+            self.resource_meta(resource).ok_or(ApplyError::NotFound)?;
+            if let Some(poster_id) = poster {
+                let poster_meta = self.resource_meta(poster_id).ok_or(ApplyError::NotFound)?;
+                if !is_image_media(&poster_meta.media_type) {
+                    return Err(ApplyError::Unsupported);
+                }
+                if poster_meta.size > MAX_POSTER_BYTES {
+                    return Err(ApplyError::LimitExceeded { limit: "poster" });
+                }
+            }
+        }
+        self.insert_top_level(
+            Payload::Embedded(EmbeddedPayload {
+                media_type,
+                provider: None,
+                resource,
+                natural,
+                poster,
+                settings: Vec::new(),
+                unknown: Vec::new(),
+            }),
+            frame,
+        )
+    }
+
+    /// Builds one top-level `Add` for an `Image` or `Embedded` insert.
+    fn insert_top_level(
+        &mut self,
+        payload: Payload,
+        frame: Rect,
+    ) -> Result<(ChangeSet, ObjId), ApplyError> {
+        let pos = self.next_pos_after(ObjId::ROOT)?;
+        let saved_counter = self.local_actor_counter()?;
+        let id = self.alloc_id()?;
+        let lamport = self.next_lamport();
+        let record = ObjectRecord {
+            id,
+            parent: ObjId::ROOT,
+            pos,
+            at: ObjStamp {
+                lamport,
+                actor: self.local_actor,
+            },
+            transform: Mat2x3::IDENTITY,
+            bounds: frame,
+            payload,
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        };
+        match self.finish_edit(alloc::vec![Op::Add { object: record }]) {
+            Ok(change) => Ok((change, id)),
+            Err(error) => {
+                self.restore_local_actor_counter(saved_counter);
+                Err(error)
+            }
+        }
     }
 
     /// Rejects edits on a poisoned document.
@@ -1242,7 +1348,7 @@ mod tests {
         assert_eq!(info.bounds_parent, frame);
         assert_eq!(info.resource_id, Some(resource));
         assert_eq!(info.natural_wh, [64, 32]);
-        assert_eq!(doc.resource_meta(resource).map(|meta| meta.size), Some(16));
+        assert_eq!(doc.resource_meta(resource).map(|meta| meta.size), Some(15));
     }
 
     #[test]

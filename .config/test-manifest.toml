@@ -11,10 +11,10 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-api/src/cbor/container.rs"
-sha256 = "2e7cbd86f4b99f10de8b1a1d4a3aa2bf9d8759b06778701a0d0c19b0fa161d7b"
+sha256 = "5bd8abda19f6e7ea405694b6bced17d03a7e45e3ce2653adea0d6845e990a0a9"
 kind = "unit"
 invariant = "container"
-red_commit = "d6f55c5eda3e4a64137c7a4fcddf4c1dc57722cd"
+red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
 red_status = "commit"
 reason = ""
 
@@ -290,19 +290,19 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-core/src/document.rs"
-sha256 = "7342d9990cf470dd8be4fab9df61c507aadbbf4b5031a0a7a574f8d0ca82099b"
+sha256 = "9d65289c3acdb3bf38b8c95d2aed252f0dc682adbd4a80c3a81bcc86af3b3dfc"
 kind = "unit"
 invariant = "document"
-red_commit = "d6f55c5eda3e4a64137c7a4fcddf4c1dc57722cd"
+red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
 red_status = "commit"
 reason = ""
 
 [[test]]
 path = "crates/fastform-core/src/edit.rs"
-sha256 = "324884b4edbf6251349f694f1c575dd507746248a88d7a98c10b568f0a916079"
+sha256 = "7ef619f41c9a3a4ed1ede91e16db39e8a02c96ba405b9fa193a4f2e9f52d829a"
 kind = "unit"
 invariant = "edit"
-red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
+red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
 red_status = "commit"
 reason = ""
 
@@ -416,10 +416,10 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-ffi/src/edit.rs"
-sha256 = "b48f735b953c910d8183d500e49c884a1e43f4c6a573618dbce13233799e0c1f"
+sha256 = "b99b2b15e38ec74f661806c56f45255669bd942d7345f0a31f5ebe6ca2daec5a"
 kind = "unit"
 invariant = "edit"
-red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
+red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
 red_status = "commit"
 reason = ""
 
@@ -442,8 +442,17 @@ red_status = "not-applicable"
 reason = "greenfield: M2 ffi"
 
 [[test]]
+path = "crates/fastform-ffi/src/resource.rs"
+sha256 = "f76ed58a2a7cdfae7ab25c24729afc758cff59be179cac4747da2cf188047bd6"
+kind = "unit"
+invariant = "resource"
+red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
+red_status = "commit"
+reason = ""
+
+[[test]]
 path = "crates/fastform-ffi/src/scene.rs"
-sha256 = "68e1f03d6095f14b3af4fea1def262aed8e0406a5028c59ed0ddd3741fef380d"
+sha256 = "a58ea015d5f953a87a1b2175c3104cd708dfe95587da0257c96f30b613b604cc"
 kind = "unit"
 invariant = "scene"
 red_commit = ""
@@ -560,7 +569,7 @@ reason = "greenfield: M2 ffi"
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_scene_v2.rs"
-sha256 = "5166af4ff8ba20d9e0e8bb522a1e065aa5973f1274b7f8ab43570bc95b316109"
+sha256 = "29c148ae82a1e968fa14f2882bcf4fa1b3e142bf1cccd02bd7958eeff0036fd1"
 kind = "integration"
 invariant = "ffi_scene_v2"
 red_commit = ""

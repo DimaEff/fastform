@@ -558,11 +558,10 @@ fn classify(document: &Document, record: &ObjectRecord) -> ItemClass {
             }
         }
         Payload::Embedded(embedded) => {
-            let has_poster = embedded
+            if embedded
                 .poster
-                .is_some_and(|poster| document.resource_meta(poster).is_some());
-            let has_resource = document.resource_meta(embedded.resource).is_some();
-            if has_poster || has_resource {
+                .is_some_and(|poster| is_poster_texture(document, poster))
+            {
                 ItemClass::Drawn
             } else {
                 ItemClass::Placeholder
@@ -574,26 +573,25 @@ fn classify(document: &Document, record: &ObjectRecord) -> ItemClass {
     }
 }
 
-/// Returns the texture resource a drawn payload references, if any.
+/// True when `poster` is a stored `image/png` or `image/webp` resource.
 ///
-/// An embedded object prefers its persisted poster; without one it falls back
-/// to its main resource.
+/// An `Embedded` without a valid poster always renders as a placeholder; its
+/// main resource is never used as a texture fallback (`design/50 §8.1`).
+fn is_poster_texture(document: &Document, poster: ResourceId) -> bool {
+    document
+        .resource_meta(poster)
+        .is_some_and(|meta| matches!(meta.media_type.as_str(), "image/png" | "image/webp"))
+}
+
+/// Returns the texture resource a drawn payload references, if any.
 fn item_texture(document: &Document, payload: &Payload) -> Option<ResourceId> {
     match payload {
         Payload::Image(image) if document.resource_meta(image.resource).is_some() => {
             Some(image.resource)
         }
-        Payload::Embedded(embedded) => {
-            if let Some(poster) = embedded.poster
-                && document.resource_meta(poster).is_some()
-            {
-                Some(poster)
-            } else if document.resource_meta(embedded.resource).is_some() {
-                Some(embedded.resource)
-            } else {
-                None
-            }
-        }
+        Payload::Embedded(embedded) => embedded
+            .poster
+            .filter(|poster| is_poster_texture(document, *poster)),
         _ => None,
     }
 }

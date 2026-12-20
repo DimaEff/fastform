@@ -618,6 +618,14 @@ pub unsafe extern "C" fn ff_edit_change_set(
         if handle.consumed {
             return Err(ErrorCode::Protocol);
         }
+        if !handle.doc.is_null() {
+            // SAFETY: `doc` is a live handle because the edit borrows it.
+            let doc_handle = unsafe { &*handle.doc.cast::<DocHandle>() };
+            doc_handle.ensure_thread();
+            if doc_handle.tool_active || doc_handle.resource_active {
+                return Err(ErrorCode::Protocol);
+            }
+        }
         let required = handle.encoded.len();
         // SAFETY: `written` is non-null and writable by the contract above.
         unsafe { *written = required };
@@ -671,7 +679,7 @@ pub unsafe extern "C" fn ff_edit_commit(edit: *mut FfEdit) -> FfStatus {
             handle.commit_failed = true;
             return Err(ErrorCode::Poisoned);
         }
-        if doc_handle.tool_active {
+        if doc_handle.tool_active || doc_handle.resource_active {
             return Err(ErrorCode::Protocol);
         }
         let generation = doc_handle.document.generation();
@@ -890,10 +898,6 @@ fn convert_arrange(op: FfArrange) -> Arrange {
 /// The `Embedded` insert spec (`design/50 §8.3`), 172 bytes, align 4.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(
-    dead_code,
-    reason = "M5a-04 keeps the private insert ABI types until M5a-05 promotes and exports them"
-)]
 pub(crate) struct FfEmbeddedInsert {
     /// Structure version; must be `1`.
     pub struct_version: u32,
@@ -918,23 +922,15 @@ pub(crate) struct FfEmbeddedInsert {
 }
 
 /// The largest allowed insert frame side, in points.
-#[allow(
-    dead_code,
-    reason = "M5a-04 keeps the private insert ABI symbols until M5a-05 promotes and exports them"
-)]
 const MAX_INSERT_SIDE_PT: f32 = 8192.0;
 
 /// The largest allowed insert frame area, in square points.
-#[allow(
-    dead_code,
-    reason = "M5a-04 keeps the private insert ABI symbols until M5a-05 promotes and exports them"
-)]
 const MAX_INSERT_AREA_PT2: f32 = 16_777_216.0;
 
 /// Creates one `Image` insert edit (`design/50 §8.3`).
 ///
-/// M5a-04 keeps the symbol crate-private without `#[unsafe(no_mangle)]` until
-/// M5a-05 promotes it.
+/// M5a-04 keeps the symbol crate-private without the exported C attribute
+/// until M5a-05 promotes it.
 ///
 /// # Safety
 ///
@@ -953,18 +949,62 @@ pub(crate) unsafe extern "C" fn ff_edit_insert_image(
     out_id: *mut FfObjId,
     out: *mut *mut FfEdit,
 ) -> FfStatus {
-    let _ = (doc, resource_id, natural_wh, frame_xywh, sampling, out_id);
-    if !out.is_null() {
-        // SAFETY: `out` is non-null and writable by the contract above.
-        unsafe { *out = ptr::null_mut() };
+    if out.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
     }
-    ErrorCode::Unsupported as FfStatus
+    // SAFETY: `out` is non-null and writable by the contract above.
+    unsafe { *out = ptr::null_mut() };
+    if resource_id.is_null() || natural_wh.is_null() || frame_xywh.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    let mut raw_id = [0_u8; 32];
+    // SAFETY: the caller guarantees 32 readable bytes behind `resource_id`.
+    unsafe { ptr::copy_nonoverlapping(resource_id, raw_id.as_mut_ptr(), raw_id.len()) };
+    let resource = ResourceId::new(raw_id);
+    // SAFETY: the caller guarantees two readable `u32`s.
+    let natural_slice = unsafe { slice::from_raw_parts(natural_wh, 2) };
+    let natural = [natural_slice[0], natural_slice[1]];
+    // SAFETY: the caller guarantees four readable `f32`s.
+    let frame_slice = unsafe { slice::from_raw_parts(frame_xywh, 4) };
+    let frame = match validate_insert_common(
+        natural,
+        [
+            frame_slice[0],
+            frame_slice[1],
+            frame_slice[2],
+            frame_slice[3],
+        ],
+    ) {
+        Ok(frame) => frame,
+        Err(code) => return code as FfStatus,
+    };
+    let sampling = match sampling {
+        0 => Sampling::Nearest,
+        1 => Sampling::Linear,
+        2 => Sampling::Mipmap,
+        _ => return ErrorCode::InvalidArgument as FfStatus,
+    };
+    with_doc(doc, false, |handle| {
+        let (change, object_id) = handle
+            .document
+            .edit_insert_image(resource, natural, frame, sampling)
+            .map_err(ApplyError::code)?;
+        let base = handle.document.generation();
+        let edit = allocate_edit(doc, base, change)?;
+        if !out_id.is_null() {
+            // SAFETY: `out_id` is writable by the contract above.
+            unsafe { *out_id = FfObjId::from(object_id) };
+        }
+        // SAFETY: `out` is non-null and writable by the contract above.
+        unsafe { *out = edit };
+        Ok(())
+    })
 }
 
 /// Creates one `Embedded` insert edit (`design/50 §8.3`).
 ///
-/// M5a-04 keeps the symbol crate-private without `#[unsafe(no_mangle)]` until
-/// M5a-05 promotes it.
+/// M5a-04 keeps the symbol crate-private without the exported C attribute
+/// until M5a-05 promotes it.
 ///
 /// # Safety
 ///
@@ -980,12 +1020,74 @@ pub(crate) unsafe extern "C" fn ff_edit_insert_embedded(
     out_id: *mut FfObjId,
     out: *mut *mut FfEdit,
 ) -> FfStatus {
-    let _ = (doc, spec, out_id);
-    if !out.is_null() {
-        // SAFETY: `out` is non-null and writable by the contract above.
-        unsafe { *out = ptr::null_mut() };
+    if out.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
     }
-    ErrorCode::Unsupported as FfStatus
+    // SAFETY: `out` is non-null and writable by the contract above.
+    unsafe { *out = ptr::null_mut() };
+    if spec.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    // SAFETY: `spec` is readable by the contract above.
+    let raw = unsafe { *spec };
+    if raw.struct_version != 1 || raw.has_resource != 1 || raw.has_poster > 1 || raw.reserved != 0 {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    let Ok(media_len) = usize::try_from(raw.media_type_len) else {
+        return ErrorCode::InvalidArgument as FfStatus;
+    };
+    if media_len == 0 || media_len > 64 {
+        return ErrorCode::InvalidArgument as FfStatus;
+    }
+    let Ok(media_text) = core::str::from_utf8(&raw.media_type[..media_len]) else {
+        return ErrorCode::InvalidArgument as FfStatus;
+    };
+    let Some(media_type) = MediaType::new(media_text) else {
+        return ErrorCode::InvalidArgument as FfStatus;
+    };
+    let frame = match validate_insert_common(raw.natural_wh, raw.frame_xywh) {
+        Ok(frame) => frame,
+        Err(code) => return code as FfStatus,
+    };
+    let resource = ResourceId::new(raw.resource_id);
+    let poster = (raw.has_poster == 1).then(|| ResourceId::new(raw.poster_id));
+    let natural = raw.natural_wh;
+    with_doc(doc, false, |handle| {
+        let (change, object_id) = handle
+            .document
+            .edit_insert_embedded(media_type, resource, natural, poster, frame)
+            .map_err(ApplyError::code)?;
+        let base = handle.document.generation();
+        let edit = allocate_edit(doc, base, change)?;
+        if !out_id.is_null() {
+            // SAFETY: `out_id` is writable by the contract above.
+            unsafe { *out_id = FfObjId::from(object_id) };
+        }
+        // SAFETY: `out` is non-null and writable by the contract above.
+        unsafe { *out = edit };
+        Ok(())
+    })
+}
+
+/// Validates the common insert natural/frame values and builds the frame.
+fn validate_insert_common(natural: [u32; 2], frame: [f32; 4]) -> Result<Rect, ErrorCode> {
+    if !(1..=65_535).contains(&natural[0]) || !(1..=65_535).contains(&natural[1]) {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    if frame.iter().any(|value| !value.is_finite()) {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    let width = frame[2];
+    let height = frame[3];
+    if width <= 0.0
+        || height <= 0.0
+        || width > MAX_INSERT_SIDE_PT
+        || height > MAX_INSERT_SIDE_PT
+        || width * height > MAX_INSERT_AREA_PT2
+    {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    Ok(Rect::new(frame[0], frame[1], width, height))
 }
 
 #[cfg(test)]
@@ -1955,6 +2057,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the validation table keeps all flag, media and poster cases together"
+    )]
     fn insert_embedded_flags_reserved_and_media_validation() {
         assert_eq!(std::mem::size_of::<FfEmbeddedInsert>(), 172);
         assert_eq!(std::mem::align_of::<FfEmbeddedInsert>(), 4);
@@ -2024,7 +2130,7 @@ mod tests {
         let bad_text = b"Application/PDF";
         bad_media.media_type = [0; 64];
         bad_media.media_type[..bad_text.len()].copy_from_slice(bad_text);
-        bad_media.media_type_len = bad_text.len() as u32;
+        bad_media.media_type_len = u32::try_from(bad_text.len()).expect("fits");
         let mut missing_main = base;
         missing_main.resource_id = *missing.as_bytes();
 
@@ -2107,7 +2213,7 @@ mod tests {
         assert_eq!(embedded.resource, main);
         assert_eq!(embedded.poster, Some(poster));
         assert!(embedded.provider.is_none());
-        assert!(embedded.settings.is_empty());
+        assert_eq!(embedded.settings.len(), 0);
         assert_eq!(embedded.natural, [120, 80]);
 
         let mut info: crate::FfObjInfo = unsafe { std::mem::zeroed() };

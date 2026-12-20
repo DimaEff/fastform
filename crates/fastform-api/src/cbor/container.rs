@@ -95,6 +95,14 @@ pub fn encode_container(
             return Err(ContainerError::Malformed);
         }
     }
+    for meta in &document.resources {
+        if resources
+            .binary_search_by_key(&meta.id, |resource| resource.id)
+            .is_err()
+        {
+            return Err(ContainerError::Malformed);
+        }
+    }
     let chunk_header =
         u64::try_from(CHUNK_HEADER_LEN).map_err(|_| ContainerError::LengthMismatch)?;
     let document_len =
@@ -356,8 +364,17 @@ pub fn decode_container(bytes: &[u8]) -> Result<DecodedContainer, ContainerError
             _ => return Err(ContainerError::Unsupported),
         }
     }
+    let document = document.ok_or(ContainerError::Malformed)?;
+    for meta in &document.resources {
+        if resources
+            .binary_search_by_key(&meta.id, |resource| resource.id)
+            .is_err()
+        {
+            return Err(ContainerError::Malformed);
+        }
+    }
     Ok(DecodedContainer {
-        document: document.ok_or(ContainerError::Malformed)?,
+        document,
         resources,
     })
 }
