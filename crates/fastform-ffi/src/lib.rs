@@ -69,6 +69,7 @@ mod read;
 mod replica;
 mod resource;
 mod scene;
+mod store;
 mod stroke;
 mod tool;
 
@@ -96,6 +97,7 @@ pub use scene::{
     FfDrawBatch, FfGeometryView, FfResourceRef, FfSceneItem, FfSceneView, ff_scene_build,
     ff_scene_build_selection, ff_scene_build_v2, ff_scene_dirty, ff_scene_invalidate,
 };
+pub use store::{FfStore, ff_boot_report, ff_boot_report_schema, ff_store_close, ff_store_open};
 pub use stroke::{
     FfBrushParams, FfStroke, ff_stroke_abort, ff_stroke_begin, ff_stroke_finish, ff_stroke_flush,
     ff_stroke_free, ff_stroke_geometry, ff_stroke_last_push_ns, ff_stroke_push,

@@ -625,6 +625,64 @@ int main(int argc, char **argv) {
     }
     ff_brush_params_free(empty_builder);
 
+    /*
+     * Read-only boot report: the directory holding the fixture is an empty
+     * store root, so the report is a normal first run. The size query writes
+     * nothing and the retry emits the pinned schema identifier.
+     */
+    if (ff_boot_report_schema() != 1) {
+        fprintf(stderr, "unexpected boot report schema %u\n", ff_boot_report_schema());
+        return 1;
+    }
+    char store_root[4096];
+    snprintf(store_root, sizeof store_root, "%s", argv[1]);
+    char *slash = strrchr(store_root, '/');
+    if (slash == NULL) {
+        snprintf(store_root, sizeof store_root, ".");
+    } else if (slash == store_root) {
+        slash[1] = '\0';
+    } else {
+        *slash = '\0';
+    }
+    FfStore *store = NULL;
+    status = ff_store_open(NULL, &store);
+    if (status != FF_INVALID_ARGUMENT || store != NULL) {
+        return fail("store_open(null)", status);
+    }
+    status = ff_store_open(store_root, &store);
+    if (status != 0 || store == NULL) {
+        return fail("store_open", status);
+    }
+    size_t report_needed = 0;
+    status = ff_boot_report(store, NULL, 0, &report_needed);
+    if (status != FF_BUFFER_FULL || report_needed == 0 || report_needed > 65536u) {
+        return fail("boot_report(size query)", status);
+    }
+    uint8_t *report = malloc(report_needed + 1);
+    if (report == NULL) {
+        ff_store_close(store);
+        return 1;
+    }
+    size_t report_written = 0;
+    status = ff_boot_report(store, report, report_needed, &report_written);
+    if (status != 0 || report_written != report_needed) {
+        free(report);
+        ff_store_close(store);
+        return fail("boot_report", status);
+    }
+    report[report_written] = '\0';
+    if (strstr((const char *)report, "\"schema\":\"fastform.boot-report/1\"") == NULL ||
+        strstr((const char *)report, "\"outcome\":\"normal\"") == NULL ||
+        strstr((const char *)report, "\"truncated\":false") == NULL) {
+        free(report);
+        ff_store_close(store);
+        fprintf(stderr, "boot_report JSON shape mismatch\n");
+        return 1;
+    }
+    free(report);
+    ff_store_close(store);
+    ff_store_close(NULL);
+
     free(active_vertices);
     free(active_indices);
     ff_stroke_abort(stroke);

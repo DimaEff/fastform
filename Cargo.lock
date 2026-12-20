@@ -404,6 +404,8 @@ dependencies = [
  "fastform-compose",
  "fastform-core",
  "fastform-render",
+ "fastform-store",
+ "serde",
  "serde_json",
  "tempfile",
 ]

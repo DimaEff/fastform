@@ -17,6 +17,11 @@ fastform-api = { version = "0.1.0", path = "../fastform-api" }
 fastform-compose = { version = "0.1.0", path = "../fastform-compose" }
 fastform-core = { version = "0.1.0", path = "../fastform-core" }
 fastform-render = { version = "0.1.0", path = "../fastform-render" }
+fastform-store = { version = "0.1.0", path = "../fastform-store" }
+serde = { version = "1", default-features = false, features = [
+  "derive",
+  "std",
+] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 
 [dev-dependencies]

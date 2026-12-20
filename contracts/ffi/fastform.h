@@ -184,6 +184,12 @@ typedef struct FfDoc FfDoc;
 // behind a pointer, so cbindgen emits a forward declaration.
 typedef struct FfEdit FfEdit;
 
+// The opaque read-only store handle.
+//
+// Like [`crate::FfDoc`] it has no `#[repr(C)]`: it only crosses the ABI
+// behind a pointer, so cbindgen emits a forward declaration.
+typedef struct FfStore FfStore;
+
 // The opaque stroke handle.
 //
 // Like [`FfDoc`] it has no `#[repr(C)]`: it only crosses the ABI behind a
@@ -1268,6 +1274,48 @@ FfStatus ff_scene_build_selection(struct FfDoc *doc,
                                   const struct FfObjId *ids,
                                   size_t count,
                                   struct FfSceneView *out);
+
+// Opens a store root read-only.
+//
+// `root_utf8` must be a NUL-terminated, non-empty, valid UTF-8 path of at
+// most 4096 bytes including the terminator; otherwise `InvalidArgument` and
+// `*out = null`. Opening never locks or writes the store and never activates
+// a generation. The caller owns the handle and releases it with
+// [`ff_store_close`].
+//
+// # Safety
+//
+// `root_utf8` must be null or point to a NUL-terminated string with at most
+// 4096 readable bytes including the NUL, and `out` must be null or point to a
+// writable pointer.
+FfStatus ff_store_open(const char *root_utf8, struct FfStore **out);
+
+// Closes a read-only store handle.
+//
+// Passing null is a no-op. The handle must not be used after this call.
+//
+// # Safety
+//
+// `store` must be null or a handle returned by [`ff_store_open`] that has
+// not been closed yet.
+void ff_store_close(struct FfStore *store);
+
+// Returns the `fastform.boot-report/1` schema version; always `1`.
+uint32_t ff_boot_report_schema(void);
+
+// Renders the read-only boot report as `fastform.boot-report/1` JSON.
+//
+// `*written` receives the required byte length, including on `BufferFull`.
+// When `buf` is null or `cap` is smaller, nothing is written to `buf` and
+// `BufferFull` is returned so the caller can retry with the reported size.
+// A null handle or null `written` returns `InvalidArgument`. A panic or a
+// foreign-thread call poisons the handle and returns `Poisoned`.
+//
+// # Safety
+//
+// `store` must be a live handle, `buf` must be null or point to `cap`
+// writable bytes, and `written` must be null or writable.
+FfStatus ff_boot_report(struct FfStore *store, uint8_t *buf, size_t cap, size_t *written);
 
 // Starts one stroke.
 //
