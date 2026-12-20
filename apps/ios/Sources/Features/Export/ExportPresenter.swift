@@ -113,24 +113,6 @@ enum ExportError: Error, Equatable, Sendable, CustomStringConvertible {
     }
 }
 
-/// Neutral document source consumed by the export presenter; `FastForm`
-/// conforms through the FFI, tests can supply a fake.
-protocol ExportDocumentSource: AnyObject {
-    var objectCount: Int { get }
-    func exportBounds() throws -> RectRef
-    func exportSceneFrame(viewport: RectRef) throws -> CanvasFrame
-}
-
-extension FastForm: ExportDocumentSource {
-    func exportBounds() throws -> RectRef {
-        try bounds()
-    }
-
-    func exportSceneFrame(viewport: RectRef) throws -> CanvasFrame {
-        try buildScene(viewport: viewport)
-    }
-}
-
 /// PNG/PDF export presenter (`plan/59` Task 18, `design/48 §2.7`, `§2.9`, D3).
 ///
 /// M4 export area is content bounds + 24 pt on every side (48 pt total):

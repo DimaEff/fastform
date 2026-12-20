@@ -13,4 +13,8 @@ enum UiAction: Equatable, Sendable {
     case setInspectorPresented(Bool)
     case updateStroke(StrokeSummary?)
     case replaceState(UiState)
+    case setControlValue(ref: ValueRef, value: ControlValue)
+    case controlEnded(ref: ValueRef)
+    case setExportFrameEditing(Bool)
+    case updateObjectCount(Int)
 }

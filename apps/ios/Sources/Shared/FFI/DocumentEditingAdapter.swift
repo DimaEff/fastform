@@ -58,6 +58,11 @@ final class DocumentEditingAdapter: DocumentEditing {
             let edit = try ungroup(doc: doc, id: id)
             try commit(edit, operation: "ff_edit_commit")
             return EditReceipt(generation: bridge.generation, ids: [id])
+
+        case .restyle, .insertImage, .insertEmbedded:
+            // Stub for the Task 5 red commit; the FFI mapping lands in the
+            // feature commit.
+            throw FastFormError(operation: "ff_edit_restyle", status: FfCode.unsupported)
         }
     }
 

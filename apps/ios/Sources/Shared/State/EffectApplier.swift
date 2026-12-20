@@ -205,6 +205,10 @@ final class EffectApplier {
             return isValid(ids: ids)
         case .ungroup:
             return true
+        case .restyle, .insertImage, .insertEmbedded:
+            // Stub for the Task 5 red commit; validation lands in the feature
+            // commit.
+            return false
         }
     }
 

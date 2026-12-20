@@ -40,6 +40,8 @@ final class FakeDocumentEditing: DocumentEditing {
         case .reorder(let ids, _): return ids
         case .group(let ids): return ids
         case .ungroup(let id): return [id]
+        case .restyle(let ids, _): return ids
+        case .insertImage, .insertEmbedded: return []
         }
     }
 }

@@ -1073,7 +1073,7 @@ reason = "tooling: M4 host requirements and capability filtering gate"
 
 [[test]]
 path = "xtask/tests/ios_arch.rs"
-sha256 = "3d22b334f3bdf5738b68aca4f2fe156d87c4edbaaae638ed7a9f0291690e5ddc"
+sha256 = "448b0cc59b51b3a93039dc0fd1536dbf4110a6ced1227b092d76afd825b0c95f"
 kind = "integration"
 invariant = "ios_arch"
 red_commit = ""

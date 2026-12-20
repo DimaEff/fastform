@@ -16,7 +16,7 @@ enum CommandRegistryError: Error, Equatable, Sendable, CustomStringConvertible {
 /// Validation view of the closed `CommandId` registry (`design/48 §3.4`).
 ///
 /// `CommandId` itself lives in `Shared/Contracts/DTOs.swift`; this is a
-/// consumer, not a second enum. Built-ins are the 46 declared cases; plugin
+/// consumer, not a second enum. Built-ins are the 48 declared cases; plugin
 /// commands require `CommandRouter.registerPluginCommand`.
 enum CommandRegistry {
     static var builtIns: [CommandId] { CommandId.builtInCases }

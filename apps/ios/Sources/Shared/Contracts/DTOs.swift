@@ -126,7 +126,7 @@ extension SegmentedValue: Codable {
 
 /// Closed M4 command registry (`design/48 §3.4`).
 ///
-/// The 46 host commands mirror the `CommandId` enum in
+/// The 48 host commands mirror the `CommandId` enum in
 /// `contracts/ui/ui-node.schema.json`. Plugin commands are namespaced as
 /// `plugin.<plugin-id>` and never appear in a `UiNode` descriptor leaf.
 enum CommandId: Equatable, Hashable, Sendable, CaseIterable, RawRepresentable {
@@ -171,6 +171,8 @@ enum CommandId: Equatable, Hashable, Sendable, CaseIterable, RawRepresentable {
     case libraryDelete
     case exportConfirm
     case exportCancel
+    case exportFrameEdit
+    case exportFrameReset
     case confirmAccept
     case uiLibrary
     case uiSettings
@@ -187,7 +189,7 @@ enum CommandId: Equatable, Hashable, Sendable, CaseIterable, RawRepresentable {
         .selectionModeTap, .selectionModeMarquee, .selectionModeLasso,
         .viewFit, .viewZoomReset, .viewZoom50, .viewZoom100, .viewZoom200, .viewZoomIn, .viewZoomOut,
         .libraryNew, .libraryOpen, .libraryRename, .libraryDuplicate, .libraryDelete,
-        .exportConfirm, .exportCancel, .confirmAccept,
+        .exportConfirm, .exportCancel, .exportFrameEdit, .exportFrameReset, .confirmAccept,
         .uiLibrary, .uiSettings, .uiRecovery, .uiCollaborate,
     ]
 
@@ -244,6 +246,8 @@ enum CommandId: Equatable, Hashable, Sendable, CaseIterable, RawRepresentable {
         case .libraryDelete: "library.delete"
         case .exportConfirm: "export.confirm"
         case .exportCancel: "export.cancel"
+        case .exportFrameEdit: "export.frame.edit"
+        case .exportFrameReset: "export.frame.reset"
         case .confirmAccept: "confirm.accept"
         case .uiLibrary: "ui.library"
         case .uiSettings: "ui.settings"

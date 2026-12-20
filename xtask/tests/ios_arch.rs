@@ -331,3 +331,172 @@ fn repository_arch_check_is_clean() {
         "the repository must satisfy the FSD-lite rules: {violations:?}"
     );
 }
+
+/// Seeds the M5 scoped Features→FFI rule (`design/50 §10.4`, `plan/60` Task 5):
+/// Inspector and new M5 files never touch FFI, M4 legacy presenters stay
+/// allowlisted, and masked comments/strings plus neutral Contract types are
+/// ignored.
+#[test]
+#[allow(non_snake_case, reason = "named xtask test required by plan/60 Task 5")]
+fn testArchCheckAllowsNewFilesAndBlocksFeaturesFFI() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let root = directory.path();
+
+    write_source(
+        root,
+        "Shared/Contracts/ExportDocumentSource.swift",
+        "protocol ExportDocumentSource: AnyObject {\n    var objectCount: Int { get }\n}\n",
+    );
+    write_source(
+        root,
+        "Shared/Contracts/ChangeSetProposal.swift",
+        "struct ChangeSetProposal {\n    var summary: String\n}\n",
+    );
+    write_source(
+        root,
+        "Shared/FFI/FastForm.swift",
+        "final class FastForm {\n    var objectCount: Int { 0 }\n}\n\nstruct FastFormError: Error {}\n",
+    );
+    write_source(
+        root,
+        "Shared/FFI/ExportDocumentSourceAdapter.swift",
+        "extension FastForm: ExportDocumentSource {\n    func exportBounds() throws -> RectRef { RectRef(x: 0, y: 0, w: 1, h: 1) }\n}\n",
+    );
+
+    // Allowed: contract references, masked comments/strings and ChangeSetProposal.
+    write_source(
+        root,
+        "Features/Export/ExportPresenter.swift",
+        "import Foundation\n\n// history: ff_edit_restyle and FastForm must stay masked comments\nstruct ExportPresenter {\n    let source: ExportDocumentSource?\n    let proposal = ChangeSetProposal(summary: \"FastForm\")\n    let creator = \"kCGPDFContextCreator: \\\"FastForm\\\"\"\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Inspector/InspectorPresenter.swift",
+        "struct InspectorPresenter {\n    let title = \"inspector\"\n}\n",
+    );
+
+    // Legacy allowlist: M4 presenters with existing FFI references remain ok.
+    write_source(
+        root,
+        "Features/Library/LibraryPresenter.swift",
+        "import Shared.FFI\n\nstruct LibraryPresenter {\n    let bridge: FastForm?\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Tools/BrushPanelPresenter.swift",
+        "struct BrushPanelPresenter {\n    let catalog: FfBrushCatalog?\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Recovery/RecoveryPresenter.swift",
+        "struct RecoveryPresenter {\n    let failure: FastFormError?\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Drawing/CanvasPresenter.swift",
+        "struct CanvasPresenter {\n    let bridge: FastForm?\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Tools/EraserPresenter.swift",
+        "struct EraserPresenter {\n    let failure: FastFormError?\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Tools/SelectionPresenter.swift",
+        "struct SelectionPresenter {\n    let failure: FastFormError?\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Drawing/Platform/MetalCanvasView.swift",
+        "import Shared.FFI\n\nstruct MetalCanvasView {\n    let bridge: FastForm?\n    let name = \"FastForm\"\n}\n",
+    );
+
+    // Scoped seeded violations.
+    write_source(
+        root,
+        "Features/Inspector/InspectorStyle.swift",
+        "struct InspectorStyle {\n    let form = FastForm()\n    let error = FastFormError.self\n    let calls = ff_doc_stroke_style\n    let style = FfStrokeStyle.self\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Tools/ImportPresenter.swift",
+        "struct ImportPresenter {\n    func load() { _ = ff_resource_add_begin }\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Tools/ToolOptionsPresenter.swift",
+        "struct ToolOptionsPresenter {\n    let params = FfToolParamsV2.self\n}\n",
+    );
+    write_source(
+        root,
+        "Features/Export/ExportFrameOverlay.swift",
+        "struct ExportFrameOverlay {\n    let error: FastFormError?\n}\n",
+    );
+    write_source(
+        root,
+        "Shared/Contracts/Leak.swift",
+        "import Shared.FFI\n\nstruct Leak {\n    let bridge: FastForm?\n}\n",
+    );
+
+    let violations = xtask::ios::arch_check(root);
+
+    let inspector = violation_at(&violations, "Features/Inspector/InspectorStyle.swift");
+    assert_eq!(inspector.rule, "ios-arch");
+    for line in [2_u32, 3, 4, 5] {
+        assert!(
+            violations.iter().any(|violation| {
+                violation
+                    .path
+                    .to_string_lossy()
+                    .contains("InspectorStyle.swift")
+                    && violation.line == line
+            }),
+            "scoped Inspector line {line} must be flagged: {violations:?}"
+        );
+    }
+    assert!(
+        points_at(&violations, "Features/Tools/ImportPresenter.swift"),
+        "new ImportPresenter referencing ff_* must be flagged: {violations:?}"
+    );
+    assert!(
+        points_at(&violations, "Features/Tools/ToolOptionsPresenter.swift"),
+        "ToolOptionsPresenter referencing Ff* must be flagged: {violations:?}"
+    );
+    assert!(
+        points_at(&violations, "Features/Export/ExportFrameOverlay.swift"),
+        "ExportFrameOverlay referencing FastFormError must be flagged: {violations:?}"
+    );
+    let leak = violation_at(&violations, "Shared/Contracts/Leak.swift");
+    assert_eq!(leak.line, 1, "Shared/Contracts may not import Shared/FFI");
+
+    for allowed in [
+        "Features/Export/ExportPresenter.swift",
+        "Features/Inspector/InspectorPresenter.swift",
+        "Shared/FFI/ExportDocumentSourceAdapter.swift",
+        "Features/Library/LibraryPresenter.swift",
+        "Features/Tools/BrushPanelPresenter.swift",
+        "Features/Recovery/RecoveryPresenter.swift",
+        "Features/Drawing/CanvasPresenter.swift",
+        "Features/Tools/EraserPresenter.swift",
+        "Features/Tools/SelectionPresenter.swift",
+        "Features/Drawing/Platform/MetalCanvasView.swift",
+    ] {
+        assert!(
+            !points_at(&violations, allowed),
+            "`{allowed}` must stay clean: {violations:?}"
+        );
+    }
+
+    // Seeding an FFI token into ExportPresenter turns it into a violation.
+    write_source(
+        root,
+        "Features/Export/ExportPresenter.swift",
+        "import Foundation\n\nstruct ExportPresenter {\n    let bridge = FastForm()\n}\n",
+    );
+    let seeded = xtask::ios::arch_check(root);
+    assert!(
+        points_at(&seeded, "Features/Export/ExportPresenter.swift"),
+        "seeded FFI reference in ExportPresenter must be flagged: {seeded:?}"
+    );
+}

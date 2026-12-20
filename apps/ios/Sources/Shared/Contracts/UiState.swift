@@ -11,6 +11,14 @@ struct UiState: Equatable, Sendable {
     var presence: PresenceView
     /// Summary of the selected stroke for the read-only inspector section.
     var stroke: StrokeSummary?
+    /// Live `ff_doc_object_count`; `documentEmpty == (objectCount == 0)`.
+    var objectCount: Int
+    var exportFrame: ExportFrameState
+    var exportDialog: ExportDialogState
+    var exportFrameEditing: Bool
+    var restyleDraft: RestyleDraftState?
+    var importing: Bool
+    var pencil: PencilPresentationState
 
     init(
         generation: UInt64 = 0,
@@ -20,7 +28,14 @@ struct UiState: Equatable, Sendable {
         saveState: SaveState = .clean,
         history: HistoryState = .empty,
         presence: PresenceView = .empty,
-        stroke: StrokeSummary? = nil
+        stroke: StrokeSummary? = nil,
+        objectCount: Int = 0,
+        exportFrame: ExportFrameState = ExportFrameState(),
+        exportDialog: ExportDialogState = ExportDialogState(),
+        exportFrameEditing: Bool = false,
+        restyleDraft: RestyleDraftState? = nil,
+        importing: Bool = false,
+        pencil: PencilPresentationState = PencilPresentationState()
     ) {
         self.generation = generation
         self.tool = tool
@@ -30,11 +45,20 @@ struct UiState: Equatable, Sendable {
         self.history = history
         self.presence = presence
         self.stroke = stroke
+        self.objectCount = objectCount
+        self.exportFrame = exportFrame
+        self.exportDialog = exportDialog
+        self.exportFrameEditing = exportFrameEditing
+        self.restyleDraft = restyleDraft
+        self.importing = importing
+        self.pencil = pencil
     }
 
     var canUndo: Bool { history.canUndo }
 
     var canRedo: Bool { history.canRedo }
 
-    var documentEmpty: Bool { generation == 0 && selection.isEmpty }
+    /// Empty document is a live object count, not generation/selection
+    /// (`design/50 §10.1`).
+    var documentEmpty: Bool { objectCount == 0 }
 }

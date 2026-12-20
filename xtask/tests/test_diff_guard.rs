@@ -1033,3 +1033,195 @@ fn verify_wires_the_guard() {
         .code(1)
         .stderr(contains("test-modified").and(contains(KEEP)));
 }
+
+/// Swift test manifest protection (`design/50 §10.6`, `plan/60` Task 5):
+/// modified/deleted entries require `test-change` in the HEAD commit message;
+/// new entries with assertions are allowed; a base without the Swift manifest
+/// is bootstrap and skipped.
+const SWIFT_MANIFEST: &str = "apps/ios/test-manifest.toml";
+const SWIFT_TEST_FILE: &str = "apps/ios/Tests/DemoTests.swift";
+
+/// Writes a Swift test file and returns its source.
+fn swift_source(keep_body: &str, extra: &str) -> String {
+    format!(
+        "import XCTest\n@testable import FastFormDemo\n\nfinal class DemoTests: XCTestCase {{\n    func testKeep() {{\n        {keep_body}\n    }}\n{extra}}}\n"
+    )
+}
+
+/// Writes a Swift test manifest with `(file, name, sha256)` entries.
+fn write_swift_manifest(root: &Path, entries: &[(&str, &str, String)]) {
+    std::fs::create_dir_all(root.join("apps/ios")).unwrap();
+    let mut text = String::from("version = 1\n");
+    for (file, name, sha) in entries {
+        text.push_str(&format!(
+            "\n[[test]]\ntarget = \"FastFormDemoTests\"\nfile = \"{file}\"\nname = \"{name}\"\nsha256 = \"{sha}\"\n"
+        ));
+    }
+    std::fs::write(root.join(SWIFT_MANIFEST), text).unwrap();
+}
+
+/// SHA-256 of a trimmed Swift test body, matching `xtask ios test-guard`.
+fn body_sha(body: &str) -> String {
+    xtask::manifest::sha256_bytes(body.trim().as_bytes())
+}
+
+/// A throwaway workspace with one Swift test recorded at the base commit.
+fn swift_repo() -> (Repo, String) {
+    let repo = Repo::plain();
+    let root = repo.path();
+    let body = "XCTAssertTrue(true)";
+    let source = swift_source(body, "");
+    std::fs::create_dir_all(root.join("apps/ios/Tests")).unwrap();
+    std::fs::write(root.join(SWIFT_TEST_FILE), source).unwrap();
+    write_swift_manifest(root, &[(SWIFT_TEST_FILE, "testKeep", body_sha(body))]);
+    let base = repo.commit("seed the Swift test manifest");
+    (repo, base)
+}
+
+#[test]
+#[allow(non_snake_case, reason = "named xtask test required by plan/60 Task 5")]
+fn testSwiftTestDiffGuardRequiresTestChange() {
+    // 1. Modified entry without `test-change` is rejected.
+    let (repo, base) = swift_repo();
+    let new_body = "XCTAssertEqual(1, 1)";
+    let new_source = swift_source(new_body, "");
+    std::fs::write(repo.path().join(SWIFT_TEST_FILE), &new_source).unwrap();
+    write_swift_manifest(
+        repo.path(),
+        &[(SWIFT_TEST_FILE, "testKeep", body_sha(new_body))],
+    );
+    repo.commit("fix: rewrite the Swift test");
+
+    let output = run_guard(&repo, &base);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a modified Swift entry without test-change must fail:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("ios-test-modified") && stderr.contains(SWIFT_TEST_FILE),
+        "the violation must name the modified Swift entry: {stderr}"
+    );
+
+    // 2. The same modification passes with `test-change` in HEAD.
+    let (repo, base) = swift_repo();
+    std::fs::write(repo.path().join(SWIFT_TEST_FILE), &new_source).unwrap();
+    write_swift_manifest(
+        repo.path(),
+        &[(SWIFT_TEST_FILE, "testKeep", body_sha(new_body))],
+    );
+    repo.commit("fix: rewrite the Swift test (test-change)");
+    let output = run_guard(&repo, &base);
+    assert!(
+        output.status.success(),
+        "a `test-change` HEAD allows the Swift modification:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // 3. Deleted entry without `test-change` is rejected.
+    let (repo, base) = swift_repo();
+    std::fs::write(
+        repo.path().join(SWIFT_TEST_FILE),
+        swift_source("XCTAssertTrue(true)", ""),
+    )
+    .unwrap();
+    write_swift_manifest(repo.path(), &[]);
+    repo.commit("fix: drop the Swift test");
+    let output = run_guard(&repo, &base);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a deleted Swift entry without test-change must fail:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("ios-test-deleted") && stderr.contains(SWIFT_TEST_FILE),
+        "the violation must name the deleted Swift entry: {stderr}"
+    );
+
+    // 4. New entry with an assertion is allowed without `test-change`.
+    let (repo, base) = swift_repo();
+    let extra = "\n    func testAdded() {\n        XCTAssertEqual(2, 2)\n    }\n";
+    std::fs::write(
+        repo.path().join(SWIFT_TEST_FILE),
+        swift_source("XCTAssertTrue(true)", extra),
+    )
+    .unwrap();
+    write_swift_manifest(
+        repo.path(),
+        &[
+            (SWIFT_TEST_FILE, "testKeep", body_sha("XCTAssertTrue(true)")),
+            (
+                SWIFT_TEST_FILE,
+                "testAdded",
+                body_sha("XCTAssertEqual(2, 2)"),
+            ),
+        ],
+    );
+    repo.commit("test: add a Swift test");
+    let output = run_guard(&repo, &base);
+    assert!(
+        output.status.success(),
+        "a new asserted Swift entry is allowed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // 5. New entry without an assertion is rejected.
+    let (repo, base) = swift_repo();
+    let weak_extra = "\n    func testWeak() {\n        _ = 1 + 1\n    }\n";
+    std::fs::write(
+        repo.path().join(SWIFT_TEST_FILE),
+        swift_source("XCTAssertTrue(true)", weak_extra),
+    )
+    .unwrap();
+    write_swift_manifest(
+        repo.path(),
+        &[
+            (SWIFT_TEST_FILE, "testKeep", body_sha("XCTAssertTrue(true)")),
+            (SWIFT_TEST_FILE, "testWeak", body_sha("_ = 1 + 1")),
+        ],
+    );
+    repo.commit("test: add an unasserted Swift test");
+    let output = run_guard(&repo, &base);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a new Swift entry without assertion must fail:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("ios-test-weak") && stderr.contains("testWeak"),
+        "the violation must name the weak Swift entry: {stderr}"
+    );
+
+    // 6. Bootstrap: base without the Swift manifest is skipped.
+    let repo = Repo::plain();
+    std::fs::create_dir_all(repo.path().join("apps/ios/Tests")).unwrap();
+    std::fs::write(
+        repo.path().join(SWIFT_TEST_FILE),
+        swift_source("XCTAssertTrue(true)", ""),
+    )
+    .unwrap();
+    let base = repo.commit("seed without a Swift manifest");
+    let new_body = "XCTAssertEqual(3, 3)";
+    std::fs::write(
+        repo.path().join(SWIFT_TEST_FILE),
+        swift_source(new_body, ""),
+    )
+    .unwrap();
+    write_swift_manifest(
+        repo.path(),
+        &[(SWIFT_TEST_FILE, "testKeep", body_sha(new_body))],
+    );
+    repo.commit("test: introduce the Swift manifest");
+    let output = run_guard(&repo, &base);
+    assert!(
+        output.status.success(),
+        "a base without the Swift manifest must bootstrap-skip:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

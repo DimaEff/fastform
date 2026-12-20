@@ -34,7 +34,8 @@ final class CommandDispatcher {
             return try dispatch(command, host: host, slotInvoker: slotInvoker)
         case .selectTool(let tool):
             return try dispatch(tool.command, host: host, slotInvoker: slotInvoker)
-        case .setToolOptionsPresented, .setInspectorPresented, .updateStroke, .replaceState:
+        case .setToolOptionsPresented, .setInspectorPresented, .updateStroke, .replaceState,
+             .setControlValue, .controlEnded, .setExportFrameEditing, .updateObjectCount:
             return nil
         }
     }
