@@ -526,6 +526,26 @@ pub unsafe extern "C" fn ff_brush_params_new(
     })
 }
 
+/// Loads a parameter builder seeded from existing canonical `extra` bytes.
+///
+/// `extra == NULL && extra_len == 0` starts an explicit empty map; otherwise
+/// the bytes must be one canonical CBOR map accepted by the brush's
+/// `params_schema`. `*out` is set to null on any failure.
+///
+/// # Safety
+///
+/// `id` must point to a readable [`FfBrushId`]; `extra` must point to
+/// `extra_len` readable bytes (or be null when the length is zero); `out`
+/// must be writable.
+pub(crate) unsafe extern "C" fn ff_brush_params_load(
+    _id: *const FfBrushId,
+    _extra: *const u8,
+    _extra_len: usize,
+    _out: *mut *mut FfBrushParamsBuilder,
+) -> FfStatus {
+    ErrorCode::Unsupported as FfStatus
+}
+
 /// Sets the common stroke width; the value must be finite and positive.
 ///
 /// # Safety
@@ -917,4 +937,211 @@ unsafe fn builder_handle_mut<'a>(
 ) -> Option<&'a mut BuilderHandle> {
     // SAFETY: the caller guarantees a live handle when non-null.
     unsafe { builder.cast::<BuilderHandle>().as_mut() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        FfBrushId, FfBrushParamsBuilder, ff_brush_params_free, ff_brush_params_load,
+        ff_brush_params_set_f32,
+    };
+    use crate::{FfBrushParams, FfStatus, FfVersion};
+    use fastform_api::{ErrorCode, MAX_OPAQUE_BYTES, PluginIdRef};
+    use std::ptr;
+
+    const OK: FfStatus = 0;
+    const INVALID_ARGUMENT: FfStatus = 2;
+    const LIMIT_EXCEEDED: FfStatus = 4;
+    const NOT_FOUND: FfStatus = 8;
+    const PENCIL_ID: &str = "com.fastform.brush.pencil";
+
+    fn pencil_id() -> FfBrushId {
+        let mut id = FfBrushId {
+            id: [0; 96],
+            id_len: PENCIL_ID.len() as u32,
+            version: FfVersion {
+                major: 0,
+                minor: 1,
+                patch: 0,
+                _pad: 0,
+            },
+        };
+        id.id[..PENCIL_ID.len()].copy_from_slice(PENCIL_ID.as_bytes());
+        id
+    }
+
+    fn canonical_map(entries: &[(&str, cbor2::Value)]) -> Vec<u8> {
+        let map = cbor2::Value::Map(
+            entries
+                .iter()
+                .map(|(key, value)| (cbor2::Value::Text((*key).to_owned()), value.clone()))
+                .collect(),
+        );
+        cbor2::to_canonical_vec(&map).expect("canonical map encodes")
+    }
+
+    fn decode_map(bytes: &[u8]) -> cbor2::Value {
+        cbor2::from_slice(bytes).expect("extra decodes")
+    }
+
+    fn finish(builder: *mut FfBrushParamsBuilder) -> (FfBrushParams, Vec<u8>) {
+        let mut common = FfBrushParams {
+            size: -1.0,
+            opacity: -2.0,
+            color: 0xDEAD_BEEF,
+            reserved: 0xABCD,
+        };
+        let mut needed = 0_usize;
+        // SAFETY: the builder is live and all pointers are valid.
+        let status = unsafe {
+            super::ff_brush_params_finish(
+                builder,
+                &raw mut common,
+                ptr::null_mut(),
+                0,
+                &raw mut needed,
+            )
+        };
+        if needed == 0 {
+            assert_eq!(status, OK);
+            return (common, Vec::new());
+        }
+        assert_eq!(status, ErrorCode::BufferFull as FfStatus);
+        let mut extra = vec![0_u8; needed];
+        let mut written = 0_usize;
+        // SAFETY: the builder is live and the buffer has `needed` bytes.
+        let status = unsafe {
+            super::ff_brush_params_finish(
+                builder,
+                &raw mut common,
+                extra.as_mut_ptr(),
+                extra.len(),
+                &raw mut written,
+            )
+        };
+        assert_eq!(status, OK);
+        extra.truncate(written);
+        (common, extra)
+    }
+
+    #[test]
+    fn brush_params_load_preserves_extra_and_rejects_bad_schema() {
+        let id = pencil_id();
+        let defaults = fastform_compose::brush_default_common(PluginIdRef(PENCIL_ID))
+            .expect("pencil defaults exist");
+        let expected_common = FfBrushParams {
+            size: defaults.size,
+            opacity: defaults.opacity,
+            color: defaults.color,
+            reserved: 0,
+        };
+        let extra = canonical_map(&[
+            ("w_min_ratio", cbor2::Value::from(0.5_f32)),
+            ("spacing_ratio", cbor2::Value::from(0.2_f32)),
+        ]);
+
+        // Existing extra loads, one key changes, and the other key survives.
+        let mut builder = ptr::null_mut();
+        // SAFETY: the id, extra and out pointers are valid.
+        let status = unsafe {
+            ff_brush_params_load(&raw const id, extra.as_ptr(), extra.len(), &raw mut builder)
+        };
+        assert_eq!(status, OK);
+        assert!(!builder.is_null());
+        let key = b"w_min_ratio";
+        // SAFETY: the builder is live and the key is readable.
+        assert_eq!(
+            unsafe { ff_brush_params_set_f32(builder, key.as_ptr(), key.len(), 0.25) },
+            OK
+        );
+        let (common, out) = finish(builder);
+        assert_eq!(common, expected_common);
+        let decoded = decode_map(&out);
+        let cbor2::Value::Map(entries) = decoded else {
+            panic!("extra map expected");
+        };
+        assert_eq!(entries.len(), 2);
+        let find = |name: &str| {
+            entries
+                .iter()
+                .find(|(key, _)| key.as_text() == Some(name))
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(find("w_min_ratio"), Some(cbor2::Value::Float(0.25)));
+        assert_eq!(find("spacing_ratio"), Some(cbor2::Value::from(0.2_f32)));
+        let canonical = cbor2::to_canonical_vec(&cbor2::Value::Map(entries)).expect("canonical");
+        assert_eq!(out, canonical);
+        // SAFETY: the builder is freed once.
+        unsafe { ff_brush_params_free(builder) };
+
+        // Empty extra is an explicit empty map with default common values.
+        let mut builder = ptr::null_mut();
+        // SAFETY: null extra with zero length is valid.
+        assert_eq!(
+            unsafe { ff_brush_params_load(&raw const id, ptr::null(), 0, &raw mut builder) },
+            OK
+        );
+        let (common, out) = finish(builder);
+        assert_eq!(common, expected_common);
+        assert!(out.is_empty());
+        // SAFETY: the builder is freed once.
+        unsafe { ff_brush_params_free(builder) };
+
+        // Malformed CBOR, non-canonical bytes and schema violations.
+        let bad_schema = canonical_map(&[("w_min_ratio", cbor2::Value::from(2.0_f32))]);
+        let unknown_key = canonical_map(&[("not_a_pencil_param", cbor2::Value::from(1.0_f32))]);
+        let non_canonical = vec![0xa2, 0x61, b'b', 0x01, 0x61, b'a', 0x02];
+        for bad in [vec![0xff_u8], bad_schema, unknown_key, non_canonical] {
+            let mut builder = ptr::null_mut();
+            // SAFETY: the id and out pointers are valid; bad bytes are readable.
+            let status = unsafe {
+                ff_brush_params_load(&raw const id, bad.as_ptr(), bad.len(), &raw mut builder)
+            };
+            assert_eq!(status, INVALID_ARGUMENT);
+            assert!(builder.is_null(), "failed load leaves *out null");
+        }
+        let mut builder = ptr::null_mut();
+        // SAFETY: null extra with positive length is invalid.
+        assert_eq!(
+            unsafe { ff_brush_params_load(&raw const id, ptr::null(), 1, &raw mut builder) },
+            INVALID_ARGUMENT
+        );
+        assert!(builder.is_null());
+        let mut wrong = pencil_id();
+        wrong.version.patch = wrong.version.patch.saturating_add(1);
+        let mut builder = ptr::null_mut();
+        // SAFETY: valid pointers with an unregistered version.
+        assert_eq!(
+            unsafe {
+                ff_brush_params_load(
+                    &raw const wrong,
+                    extra.as_ptr(),
+                    extra.len(),
+                    &raw mut builder,
+                )
+            },
+            NOT_FOUND
+        );
+        assert!(builder.is_null());
+        // SAFETY: null out is invalid.
+        assert_eq!(
+            unsafe { ff_brush_params_load(&raw const id, ptr::null(), 0, ptr::null_mut()) },
+            INVALID_ARGUMENT
+        );
+        let oversize = vec![0_u8; MAX_OPAQUE_BYTES + 1];
+        let mut builder = ptr::null_mut();
+        // SAFETY: valid pointers and an oversized buffer.
+        assert_eq!(
+            unsafe {
+                ff_brush_params_load(
+                    &raw const id,
+                    oversize.as_ptr(),
+                    oversize.len(),
+                    &raw mut builder,
+                )
+            },
+            LIMIT_EXCEEDED
+        );
+        assert!(builder.is_null());
+    }
 }

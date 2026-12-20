@@ -800,6 +800,7 @@ fn commit(
 mod tests {
     use super::*;
     use crate::tools::eraser::plan_pixel_to_change_set;
+    use crate::{StrokeExtra, StrokeStyleUpdate};
     use alloc::vec;
     use alloc::vec::Vec;
     use fastform_api::{
@@ -808,6 +809,7 @@ mod tests {
         FieldPatch, ImagePayload, MAX_STYLE_SIZE, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord,
         Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, PrefixVersion,
         Rect, ResourceId, Sample, SampleMode, StrokePayload, StrokeStyle, TxId, encode_document,
+        rect_under,
     };
     use proptest::prelude::*;
 
@@ -1431,5 +1433,70 @@ mod tests {
                 prop_assert_eq!(object_state(&doc), states[position].clone());
             }
         }
+    }
+
+    #[test]
+    fn restyle_undo_restores_style_and_bounds() {
+        let extra = vec![0xa1, 0x61, b'a', 0x01];
+        let samples = vec![
+            Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0),
+            Sample::new(10.0, 0.0, 0.5, 0.0, 0.0, 1),
+        ];
+        let original = stroke(
+            2,
+            Mat2x3::IDENTITY,
+            Rect::new(-1.0, -1.0, 12.0, 2.0),
+            style(2.0, 1.0, extra.clone()),
+            samples,
+        );
+        let mut doc = seeded_document(original.clone());
+        let before = object_state(&doc);
+        let before_generation = doc.generation();
+        let original_objects = doc.to_decoded().0.objects.clone();
+        let stroke_id = ObjId::new(actor(), 2).expect("stroke id");
+        let update = StrokeStyleUpdate {
+            size: 8.0,
+            opacity: 0.4,
+            color: Color(0x5566_7788),
+            extra: StrokeExtra::Preserve,
+        };
+        let local = Rect::new(-3.0, -3.0, 17.0, 7.0);
+        let change = doc
+            .edit_restyle(
+                &[stroke_id],
+                &update,
+                &pencil_resolver,
+                &mut |_record, _payload, _style| Ok(local),
+            )
+            .expect("restyle builds");
+        doc.apply(&change).expect("restyle applies");
+        assert_eq!(doc.generation(), before_generation + 1);
+        let after = object_state(&doc);
+        assert_ne!(before, after);
+        let after_objects = doc.to_decoded().0.objects.clone();
+        let Payload::Stroke(stroke) = &after_objects[0].payload else {
+            panic!("stroke expected");
+        };
+        assert_eq!(stroke.style.size, 8.0);
+        assert_eq!(stroke.style.opacity, 0.4);
+        assert_eq!(stroke.style.color, Color(0x5566_7788));
+        assert_eq!(stroke.style.extra, extra);
+        assert_eq!(after_objects[0].bounds, rect_under(Mat2x3::IDENTITY, local));
+
+        doc.undo().expect("undo runs").expect("undo available");
+        assert_eq!(
+            object_state(&doc),
+            before,
+            "undo restores style and bounds byte-for-byte"
+        );
+        assert_eq!(doc.to_decoded().0.objects, original_objects);
+
+        doc.redo().expect("redo runs").expect("redo available");
+        assert_eq!(
+            object_state(&doc),
+            after,
+            "redo restores the restyled state"
+        );
+        assert_eq!(doc.to_decoded().0.objects, after_objects);
     }
 }

@@ -10,14 +10,36 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use fastform_api::{
-    CborError, ChangeSet, FieldPatch, GroupPayload, MAX_CHANGESET_BYTES, MAX_OPS, Mat2x3, ObjId,
-    ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, Precondition, Rect,
-    encode_change_set,
+    BrushResolver, CborError, ChangeSet, Color, FieldPatch, GroupPayload, MAX_CHANGESET_BYTES,
+    MAX_OPS, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload,
+    Precondition, Rect, StrokePayload, StrokeStyle, encode_change_set,
 };
 use fastform_math::{Vec2, cos, rect_under, sin};
 
 use crate::document::Document;
 use crate::error::ApplyError;
+
+/// What a restyle does with the existing `extra` bytes of a stroke.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StrokeExtra {
+    /// Keep the existing `extra` bytes unchanged.
+    Preserve,
+    /// Replace `extra` with the supplied bytes.
+    Replace(Vec<u8>),
+}
+
+/// The stroke appearance update of one restyle edit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StrokeStyleUpdate {
+    /// The new stroke width.
+    pub size: f32,
+    /// The new opacity in `0.0..=1.0`.
+    pub opacity: f32,
+    /// The new `RGBA8` color.
+    pub color: Color,
+    /// How the opaque brush parameters change.
+    pub extra: StrokeExtra,
+}
 
 /// The four semantic transform kinds (`design/48 §1.4`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -471,6 +493,26 @@ impl Document {
         self.finish_edit(ops)
     }
 
+    /// Builds one restyle change set for the given stroke targets.
+    ///
+    /// # Errors
+    ///
+    /// Returns the selection, style, brush or replay error.
+    pub fn edit_restyle(
+        &mut self,
+        ids: &[ObjId],
+        update: &StrokeStyleUpdate,
+        brushes: &dyn BrushResolver,
+        replay_bounds: &mut dyn FnMut(
+            &ObjectRecord,
+            &StrokePayload,
+            &StrokeStyle,
+        ) -> Result<Rect, ApplyError>,
+    ) -> Result<ChangeSet, ApplyError> {
+        let _ = (ids, update, brushes, replay_bounds);
+        Err(ApplyError::Unsupported)
+    }
+
     /// Rejects edits on a poisoned document.
     fn ensure_editable(&self) -> Result<(), ApplyError> {
         if self.poisoned {
@@ -736,4 +778,833 @@ fn finite_rect(rect: Rect) -> bool {
         && rect.h.is_finite()
         && rect.w >= 0.0
         && rect.h >= 0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::collections::BTreeMap;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use core::cell::Cell;
+
+    use fastform_api::{
+        ActorId, ActorRecord, Color, DecodedDocument, DocView, DocumentHeader, DocumentId,
+        GroupPayload, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Payload, PluginId,
+        PluginRef, PrefixVersion, Rect, Sample, StrokePayload, StrokeStyle, encode_document,
+        is_canonical_cbor, parent_world_for, rect_under,
+    };
+    use fastform_math::{Vec2, cos, sin};
+    use proptest::prelude::*;
+
+    use super::{StrokeExtra, StrokeStyleUpdate};
+    use crate::document::Document;
+    use crate::error::ApplyError;
+
+    const PENCIL_ID: &str = "com.fastform.brush.pencil";
+    const OTHER_ID: &str = "com.example.other";
+
+    fn actor() -> ActorId {
+        ActorId::new(1).expect("1 is a valid actor")
+    }
+
+    fn id(counter: u64) -> ObjId {
+        ObjId::new(actor(), counter).expect("valid object id")
+    }
+
+    fn key(text: &str) -> OrderKey {
+        OrderKey::parse(text.as_bytes()).expect("valid order key")
+    }
+
+    fn pencil() -> PluginRef {
+        PluginRef {
+            id: PluginId::new(PENCIL_ID).expect("valid brush id"),
+            version: PrefixVersion::new(0, 1, 0),
+        }
+    }
+
+    fn other_brush(version: PrefixVersion) -> PluginRef {
+        PluginRef {
+            id: PluginId::new(OTHER_ID).expect("valid brush id"),
+            version,
+        }
+    }
+
+    fn pencil_v2() -> PluginRef {
+        PluginRef {
+            id: PluginId::new(PENCIL_ID).expect("valid brush id"),
+            version: PrefixVersion::new(0, 2, 0),
+        }
+    }
+
+    fn resolve_pencil(brush: &PluginRef) -> bool {
+        *brush == pencil()
+    }
+
+    fn header() -> DocumentHeader {
+        DocumentHeader {
+            format_version: 1,
+            data_schema: 1,
+            document_id: DocumentId::new([7; 16]),
+            generation: 0,
+            lamport: 0,
+            frontier: Vec::new(),
+            actors: vec![ActorRecord {
+                id: actor(),
+                name: None,
+                color: None,
+                next_counter: 1_000,
+            }],
+            produced_by: Vec::new(),
+            requires: Vec::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn sample(x: f32, y: f32, t: u64) -> Sample {
+        Sample::new(x, y, 0.5, 0.0, 0.0, t)
+    }
+
+    fn style(size: f32, opacity: f32, extra: Vec<u8>) -> StrokeStyle {
+        StrokeStyle {
+            size,
+            color: Color(0xff00_0000),
+            opacity,
+            extra,
+        }
+    }
+
+    fn aabb(samples: &[Sample]) -> Rect {
+        let mut left = f32::INFINITY;
+        let mut top = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        for sample in samples {
+            left = left.min(sample.x);
+            top = top.min(sample.y);
+            right = right.max(sample.x);
+            bottom = bottom.max(sample.y);
+        }
+        Rect::new(left, top, right - left, bottom - top)
+    }
+
+    fn padded_local(samples: &[Sample]) -> Rect {
+        let bounds = aabb(samples);
+        Rect::new(
+            bounds.x - 2.0,
+            bounds.y - 2.0,
+            bounds.w + 4.0,
+            bounds.h + 4.0,
+        )
+    }
+
+    fn stroke_with_brush(
+        counter: u64,
+        parent: ObjId,
+        pos: &str,
+        transform: Mat2x3,
+        samples: Vec<Sample>,
+        brush: PluginRef,
+        style: StrokeStyle,
+    ) -> ObjectRecord {
+        let local = padded_local(&samples);
+        ObjectRecord {
+            id: id(counter),
+            parent,
+            pos: key(pos),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform,
+            bounds: rect_under(transform, local),
+            payload: Payload::Stroke(StrokePayload {
+                brush,
+                seed: 7,
+                samples,
+                style,
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn stroke(
+        counter: u64,
+        transform: Mat2x3,
+        samples: Vec<Sample>,
+        style: StrokeStyle,
+    ) -> ObjectRecord {
+        stroke_with_brush(
+            counter,
+            ObjId::ROOT,
+            "A",
+            transform,
+            samples,
+            pencil(),
+            style,
+        )
+    }
+
+    fn group(counter: u64, transform: Mat2x3) -> ObjectRecord {
+        ObjectRecord {
+            id: id(counter),
+            parent: ObjId::ROOT,
+            pos: key("A"),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform,
+            bounds: Rect::new(-1000.0, -1000.0, 2000.0, 2000.0),
+            payload: Payload::Group(GroupPayload {
+                unknown: Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn seeded(records: Vec<ObjectRecord>) -> Document {
+        let decoded = DecodedDocument {
+            header: header(),
+            objects: records,
+            tombstones: Vec::new(),
+            resources: Vec::new(),
+            unknown: Vec::new(),
+        };
+        Document::from_decoded(decoded, Vec::new()).expect("seeded document opens")
+    }
+
+    fn object_state(doc: &Document) -> Vec<u8> {
+        let mut decoded = doc.to_decoded().0;
+        let mut fixed = header();
+        fixed.actors[0].next_counter = 1_000_000_000;
+        decoded.header = fixed;
+        decoded.tombstones.clear();
+        encode_document(&decoded).expect("document state encodes")
+    }
+
+    fn snapshot(doc: &Document) -> (Vec<u8>, u64, crate::HistoryState) {
+        (object_state(doc), doc.generation(), doc.history_state())
+    }
+
+    fn assert_unchanged(doc: &Document, before: &(Vec<u8>, u64, crate::HistoryState)) {
+        assert_eq!(&snapshot(doc), before);
+    }
+
+    fn update(size: f32) -> StrokeStyleUpdate {
+        StrokeStyleUpdate {
+            size,
+            opacity: 0.8,
+            color: Color(0x1122_3344),
+            extra: StrokeExtra::Preserve,
+        }
+    }
+
+    #[test]
+    fn restyle_changes_style_and_bounds_in_one_modify() {
+        let samples = vec![sample(0.0, 0.0, 0), sample(10.0, 0.0, 1)];
+        let original = stroke(
+            2,
+            Mat2x3::IDENTITY,
+            samples.clone(),
+            style(2.0, 1.0, Vec::new()),
+        );
+        let mut doc = seeded(vec![original.clone()]);
+        let before_generation = doc.generation();
+        let local = Rect::new(-2.0, -3.0, 16.0, 10.0);
+        let update = StrokeStyleUpdate {
+            size: 6.0,
+            opacity: 0.5,
+            color: Color(0x1122_3344),
+            extra: StrokeExtra::Preserve,
+        };
+        let calls = Cell::new(0_u32);
+        let change = doc
+            .edit_restyle(
+                &[id(2), id(2)],
+                &update,
+                &resolve_pencil,
+                &mut |record, payload, new_style| {
+                    calls.set(calls.get() + 1);
+                    assert_eq!(record.id, id(2));
+                    assert_eq!(payload.brush, pencil());
+                    assert_eq!(payload.seed, 7);
+                    assert_eq!(new_style.size, 6.0);
+                    assert_eq!(new_style.opacity, 0.5);
+                    assert_eq!(new_style.color, Color(0x1122_3344));
+                    Ok(local)
+                },
+            )
+            .expect("restyle builds");
+        assert_eq!(calls.get(), 1, "duplicate ids are deduplicated by order");
+        assert_eq!(change.ops.len(), 1);
+        let expected_style = StrokeStyle {
+            size: 6.0,
+            color: Color(0x1122_3344),
+            opacity: 0.5,
+            extra: Vec::new(),
+        };
+        match &change.ops[0] {
+            Op::Modify { id: target, patch } => {
+                assert_eq!(*target, id(2));
+                assert_eq!(
+                    patch.fields,
+                    vec![
+                        fastform_api::FieldPatch::StrokeStyle(expected_style.clone()),
+                        fastform_api::FieldPatch::Bounds(rect_under(Mat2x3::IDENTITY, local)),
+                    ]
+                );
+            }
+            other => panic!("expected one Modify, got {other:?}"),
+        }
+        assert_eq!(
+            doc.generation(),
+            before_generation,
+            "builder does not mutate"
+        );
+        doc.apply(&change).expect("restyle applies");
+        assert_eq!(
+            doc.generation(),
+            before_generation + 1,
+            "generation grows once"
+        );
+
+        let decoded = doc.to_decoded().0;
+        assert_eq!(decoded.objects.len(), 1);
+        let record = &decoded.objects[0];
+        assert_eq!(record.id, id(2));
+        assert_eq!(record.parent, ObjId::ROOT);
+        assert_eq!(record.pos, key("A"));
+        assert_eq!(record.transform, Mat2x3::IDENTITY);
+        assert_eq!(record.bounds, rect_under(Mat2x3::IDENTITY, local));
+        let Payload::Stroke(stroke) = &record.payload else {
+            panic!("stroke payload expected");
+        };
+        assert_eq!(stroke.brush, pencil());
+        assert_eq!(stroke.seed, 7);
+        assert_eq!(stroke.samples, samples);
+        assert_eq!(stroke.style, expected_style);
+        assert_eq!(decoded.header.actors[0].next_counter, 1_000);
+    }
+
+    #[test]
+    fn restyle_bounds_parent_space_under_transform() {
+        let samples = vec![sample(0.0, 0.0, 0), sample(10.0, 0.0, 1)];
+        let local = Rect::new(-2.0, -3.0, 14.0, 6.0);
+        let cases: Vec<(Mat2x3, Option<Mat2x3>)> = vec![
+            (Mat2x3::new([1.0, 0.0, 10.0, 0.0, 1.0, 20.0]), None),
+            (Mat2x3::new([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]), None),
+            (Mat2x3::new([2.0, 0.0, 0.0, 0.0, 3.0, 0.0]), None),
+            (
+                Mat2x3::new([2.0, 0.0, 5.0, 0.0, 2.0, -3.0]),
+                Some(Mat2x3::new([0.0, -1.0, 100.0, 1.0, 0.0, 50.0])),
+            ),
+        ];
+        for (index, (transform, parent_transform)) in cases.into_iter().enumerate() {
+            let stroke_id = id(200 + index as u64);
+            let mut records = Vec::new();
+            let parent = if let Some(group_transform) = parent_transform {
+                let group_id = id(100 + index as u64);
+                records.push(group(100 + index as u64, group_transform));
+                group_id
+            } else {
+                ObjId::ROOT
+            };
+            records.push(stroke_with_brush(
+                200 + index as u64,
+                parent,
+                "A",
+                transform,
+                samples.clone(),
+                pencil(),
+                style(2.0, 1.0, Vec::new()),
+            ));
+            let mut doc = seeded(records);
+            let update = StrokeStyleUpdate {
+                size: 5.0,
+                opacity: 0.8,
+                color: Color(0x0102_0304),
+                extra: StrokeExtra::Preserve,
+            };
+            let change = doc
+                .edit_restyle(
+                    &[stroke_id],
+                    &update,
+                    &resolve_pencil,
+                    &mut |_record, _payload, _new_style| Ok(local),
+                )
+                .expect("restyle builds");
+            let expected_parent = rect_under(transform, local);
+            match &change.ops[0] {
+                Op::Modify { id: target, patch } => {
+                    assert_eq!(*target, stroke_id);
+                    assert_eq!(
+                        patch.fields[1],
+                        fastform_api::FieldPatch::Bounds(expected_parent),
+                        "bounds stay in parent space",
+                    );
+                    assert_ne!(
+                        expected_parent,
+                        Rect::new(local.x, local.y, local.w, local.h)
+                    );
+                }
+                other => panic!("expected one Modify, got {other:?}"),
+            }
+            doc.apply(&change).expect("parent-space bounds validate");
+            let info = doc.object_info(stroke_id).expect("object info");
+            assert_eq!(info.bounds_parent, expected_parent);
+            let world = rect_under(parent_world_for(&doc, stroke_id), expected_parent);
+            assert_eq!(info.bounds_world, world);
+            let record = doc
+                .to_decoded()
+                .0
+                .objects
+                .into_iter()
+                .find(|record| record.id == stroke_id)
+                .expect("stroke exists");
+            assert_eq!(record.transform, transform);
+            assert_eq!(record.parent, parent);
+        }
+    }
+
+    #[test]
+    fn restyle_missing_brush_rejected_via_resolver() {
+        let samples = vec![sample(0.0, 0.0, 0), sample(5.0, 0.0, 1)];
+        let mut doc = seeded(vec![stroke(
+            2,
+            Mat2x3::IDENTITY,
+            samples,
+            style(2.0, 1.0, Vec::new()),
+        )]);
+        let before = snapshot(&doc);
+        let resolver_calls = Cell::new(0_u32);
+        let resolver = |_brush: &PluginRef| {
+            resolver_calls.set(resolver_calls.get() + 1);
+            false
+        };
+        let replay_calls = Cell::new(0_u32);
+        let result = doc.edit_restyle(
+            &[id(2)],
+            &update(6.0),
+            &resolver,
+            &mut |_record, _payload, _style| {
+                replay_calls.set(replay_calls.get() + 1);
+                Ok(Rect::new(0.0, 0.0, 1.0, 1.0))
+            },
+        );
+        assert_eq!(result, Err(ApplyError::Unsupported));
+        assert_eq!(resolver_calls.get(), 1, "resolver is consulted");
+        assert_eq!(replay_calls.get(), 0);
+        assert_unchanged(&doc, &before);
+    }
+
+    #[test]
+    fn restyle_size_only_preserves_extra_bytes() {
+        let extra = vec![0xa1, 0x61, b'a', 0x01];
+        assert!(is_canonical_cbor(&extra));
+        let samples = vec![sample(0.0, 0.0, 0), sample(8.0, 0.0, 1)];
+        let original = stroke(2, Mat2x3::IDENTITY, samples, style(2.0, 1.0, extra.clone()));
+        let mut doc = seeded(vec![original]);
+        let local = Rect::new(-1.0, -1.0, 10.0, 2.0);
+        let update = StrokeStyleUpdate {
+            size: 9.0,
+            opacity: 1.0,
+            color: Color(0xff00_0000),
+            extra: StrokeExtra::Preserve,
+        };
+        let seen = Cell::new(None);
+        let change = doc
+            .edit_restyle(
+                &[id(2)],
+                &update,
+                &resolve_pencil,
+                &mut |_record, _payload, new_style| {
+                    seen.set(Some(new_style.clone()));
+                    Ok(local)
+                },
+            )
+            .expect("restyle builds");
+        let seen = seen.into_inner().expect("replay callback ran");
+        assert_eq!(seen.extra, extra, "extra bytes are preserved verbatim");
+        assert_eq!(seen.size, 9.0);
+        match &change.ops[0] {
+            Op::Modify { patch, .. } => {
+                let fastform_api::FieldPatch::StrokeStyle(new_style) = &patch.fields[0] else {
+                    panic!("stroke style patch expected");
+                };
+                assert_eq!(new_style.extra, extra);
+                assert_eq!(new_style.size, 9.0);
+                assert_eq!(
+                    patch.fields[1],
+                    fastform_api::FieldPatch::Bounds(rect_under(Mat2x3::IDENTITY, local))
+                );
+            }
+            other => panic!("expected Modify, got {other:?}"),
+        }
+        doc.apply(&change).expect("restyle applies");
+        let decoded = doc.to_decoded().0;
+        let Payload::Stroke(stroke) = &decoded.objects[0].payload else {
+            panic!("stroke expected");
+        };
+        assert_eq!(stroke.style.size, 9.0);
+        assert_eq!(stroke.style.extra, extra);
+        assert_eq!(
+            decoded.objects[0].bounds,
+            rect_under(Mat2x3::IDENTITY, local)
+        );
+    }
+
+    #[test]
+    fn restyle_mixed_brushes_rejected_all_or_nothing() {
+        let samples = vec![sample(0.0, 0.0, 0), sample(4.0, 0.0, 1)];
+        let mut records = vec![
+            stroke_with_brush(
+                2,
+                ObjId::ROOT,
+                "A",
+                Mat2x3::IDENTITY,
+                samples.clone(),
+                pencil(),
+                style(2.0, 1.0, Vec::new()),
+            ),
+            stroke_with_brush(
+                3,
+                ObjId::ROOT,
+                "B",
+                Mat2x3::IDENTITY,
+                samples.clone(),
+                other_brush(PrefixVersion::new(0, 1, 0)),
+                style(2.0, 1.0, Vec::new()),
+            ),
+            stroke_with_brush(
+                4,
+                ObjId::ROOT,
+                "C",
+                Mat2x3::IDENTITY,
+                samples,
+                pencil_v2(),
+                style(2.0, 1.0, Vec::new()),
+            ),
+        ];
+        records.sort_by(|left, right| left.pos.cmp(&right.pos));
+        let mut doc = seeded(records);
+        let before = snapshot(&doc);
+        let resolver = |_brush: &PluginRef| true;
+        let replay_calls = Cell::new(0_u32);
+        for ids in [vec![id(2), id(3)], vec![id(2), id(4)]] {
+            let result = doc.edit_restyle(
+                &ids,
+                &update(6.0),
+                &resolver,
+                &mut |_record, _payload, _style| {
+                    replay_calls.set(replay_calls.get() + 1);
+                    Ok(Rect::new(0.0, 0.0, 10.0, 10.0))
+                },
+            );
+            assert_eq!(result, Err(ApplyError::InvalidArgument));
+            assert_eq!(replay_calls.get(), 0);
+            assert_unchanged(&doc, &before);
+        }
+    }
+
+    #[test]
+    fn restyle_missing_id_or_non_stroke_is_atomic() {
+        let samples = vec![sample(0.0, 0.0, 0), sample(5.0, 0.0, 1)];
+        let mut records = vec![
+            stroke(2, Mat2x3::IDENTITY, samples, style(2.0, 1.0, Vec::new())),
+            group(3, Mat2x3::IDENTITY),
+        ];
+        records[1].pos = key("B");
+        let mut doc = seeded(records);
+        let before = snapshot(&doc);
+        let replay_calls = Cell::new(0_u32);
+        let mut callback =
+            |_record: &ObjectRecord, _payload: &StrokePayload, _style: &StrokeStyle| {
+                replay_calls.set(replay_calls.get() + 1);
+                Ok(Rect::new(0.0, 0.0, 10.0, 10.0))
+            };
+        assert_eq!(
+            doc.edit_restyle(&[], &update(6.0), &resolve_pencil, &mut callback),
+            Err(ApplyError::InvalidArgument)
+        );
+        assert_unchanged(&doc, &before);
+        assert_eq!(
+            doc.edit_restyle(
+                &[id(2), id(99)],
+                &update(6.0),
+                &resolve_pencil,
+                &mut callback
+            ),
+            Err(ApplyError::NotFound)
+        );
+        assert_unchanged(&doc, &before);
+        assert_eq!(
+            doc.edit_restyle(
+                &[id(2), id(3)],
+                &update(6.0),
+                &resolve_pencil,
+                &mut callback
+            ),
+            Err(ApplyError::Unsupported)
+        );
+        assert_unchanged(&doc, &before);
+        assert_eq!(
+            doc.edit_restyle(&[id(3)], &update(6.0), &resolve_pencil, &mut callback),
+            Err(ApplyError::Unsupported)
+        );
+        assert_eq!(replay_calls.get(), 0);
+        assert_unchanged(&doc, &before);
+    }
+
+    fn free_transform(variant: u8, tx: f32, ty: f32, angle: f32, sx: f32, sy: f32) -> Mat2x3 {
+        match variant % 4 {
+            0 => Mat2x3::new([1.0, 0.0, tx, 0.0, 1.0, ty]),
+            1 => {
+                let cosine = cos(angle);
+                let sine = sin(angle);
+                Mat2x3::new([cosine, -sine, tx, sine, cosine, ty])
+            }
+            2 => Mat2x3::new([sx, 0.0, tx, 0.0, sy, ty]),
+            _ => {
+                let scaled_cosine = cos(angle) * sx;
+                let scaled_sine = sin(angle) * sx;
+                Mat2x3::new([
+                    scaled_cosine,
+                    -scaled_sine,
+                    tx,
+                    scaled_sine,
+                    scaled_cosine,
+                    ty,
+                ])
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+
+        #[test]
+        fn restyle_property_bounds_and_geometry_roundtrip(
+            stroke_specs in proptest::collection::vec(
+                (
+                    any::<u8>(),
+                    -50.0_f32..=50.0,
+                    -50.0_f32..=50.0,
+                    -3.0_f32..=3.0,
+                    0.25_f32..=3.0,
+                    0.25_f32..=3.0,
+                ),
+                1..=3,
+            ),
+            sample_points in proptest::collection::vec(
+                (-50.0_f32..=50.0, -50.0_f32..=50.0),
+                1..=8,
+            ),
+            size in 0.05_f32..=1024.0,
+            opacity in 0.0_f32..=1.0,
+            color in any::<u32>(),
+            grouped in any::<bool>(),
+            choices in proptest::collection::vec(0_usize..=2, 1..=3),
+        ) {
+            let samples: Vec<Sample> = sample_points
+                .iter()
+                .enumerate()
+                .map(|(index, &(x, y))| sample(x, y, index as u64))
+                .collect();
+            let extra = vec![0xa1, 0x61, b'a', 0x01];
+            let local = padded_local(&samples);
+            let mut records = Vec::new();
+            let mut stroke_ids = Vec::new();
+            let group_id = id(2);
+            let parent = if grouped {
+                let (variant, tx, ty, angle, sx, sy) = stroke_specs[0];
+                let group_transform = free_transform(variant, tx, ty, angle, sx, sy);
+                records.push(ObjectRecord {
+                    id: group_id,
+                    parent: ObjId::ROOT,
+                    pos: key("A"),
+                    at: ObjStamp {
+                        lamport: 0,
+                        actor: actor(),
+                    },
+                    transform: group_transform,
+                    bounds: Rect::new(-100_000.0, -100_000.0, 200_000.0, 200_000.0),
+                    payload: Payload::Group(GroupPayload {
+                        unknown: Vec::new(),
+                    }),
+                    ext: BTreeMap::new(),
+                    unknown: Vec::new(),
+                });
+                group_id
+            } else {
+                ObjId::ROOT
+            };
+            let positions = ["A", "B", "C", "D"];
+            for (index, &(variant, tx, ty, angle, sx, sy)) in stroke_specs.iter().enumerate() {
+                let transform = free_transform(variant, tx, ty, angle, sx, sy);
+                let counter = 10 + index as u64;
+                stroke_ids.push(id(counter));
+                records.push(stroke_with_brush(
+                    counter,
+                    parent,
+                    positions[index],
+                    transform,
+                    samples.clone(),
+                    pencil(),
+                    style(2.0, 1.0, extra.clone()),
+                ));
+            }
+            let mut doc = seeded(records);
+            let before_state = object_state(&doc);
+            let before_generation = doc.generation();
+            let mut query_ids = Vec::new();
+            let mut unique_ids: Vec<ObjId> = Vec::new();
+            for choice in choices {
+                let target = stroke_ids[choice % stroke_ids.len()];
+                query_ids.push(target);
+                if !unique_ids.contains(&target) {
+                    unique_ids.push(target);
+                }
+            }
+            let update = StrokeStyleUpdate {
+                size,
+                opacity,
+                color: Color(color),
+                extra: StrokeExtra::Preserve,
+            };
+            let calls = Cell::new(0_u32);
+            let mut seen_styles = Vec::new();
+            let change = doc
+                .edit_restyle(&query_ids, &update, &resolve_pencil, &mut |record,
+                                                                          payload,
+                                                                          new_style| {
+                    calls.set(calls.get() + 1);
+                    let _ = record;
+                    assert_eq!(payload.samples, samples);
+                    seen_styles.push(new_style.clone());
+                    Ok(local)
+                })
+                .expect("valid restyle builds");
+            prop_assert_eq!(calls.get(), u32::try_from(unique_ids.len()).unwrap_or(u32::MAX));
+            let all_updated = seen_styles.iter().all(|seen| {
+                seen.size == size
+                    && seen.opacity == opacity
+                    && seen.color == Color(color)
+                    && seen.extra == extra
+            });
+            prop_assert!(all_updated);
+            prop_assert_eq!(change.ops.len(), unique_ids.len());
+            doc.apply(&change).expect("restyle applies");
+            prop_assert_eq!(doc.generation(), before_generation + 1);
+            doc.debug_check().expect("document invariants hold");
+            let decoded = doc.to_decoded().0;
+            for record in &decoded.objects {
+                let Payload::Stroke(stroke) = &record.payload else {
+                    continue;
+                };
+                prop_assert_eq!(stroke.style.size, size);
+                prop_assert_eq!(stroke.style.opacity, opacity);
+                prop_assert_eq!(stroke.style.color, Color(color));
+                prop_assert_eq!(stroke.style.extra.clone(), extra.clone());
+                let bounds = record.bounds;
+                for point in &stroke.samples {
+                    let mapped = record
+                        .transform
+                        .transform_point(Vec2::new(point.x, point.y));
+                    prop_assert!(mapped.x >= bounds.x && mapped.x <= bounds.x + bounds.w);
+                    prop_assert!(mapped.y >= bounds.y && mapped.y <= bounds.y + bounds.h);
+                }
+            }
+            let after_state = object_state(&doc);
+            doc.undo().expect("undo runs").expect("undo available");
+            prop_assert_eq!(object_state(&doc), before_state.clone());
+            doc.redo().expect("redo runs").expect("redo available");
+            prop_assert_eq!(object_state(&doc), after_state.clone());
+            doc.undo().expect("undo runs").expect("undo available");
+            prop_assert_eq!(object_state(&doc), before_state);
+            doc.redo().expect("redo runs").expect("redo available");
+            prop_assert_eq!(object_state(&doc), after_state);
+        }
+
+        #[test]
+        fn restyle_limit_exceeded_atomicity_property(
+            case in 0_u8..7,
+            bad_size in prop_oneof![
+                Just(0.0_f32),
+                Just(-1.0_f32),
+                Just(f32::NAN),
+                Just(1024.5_f32),
+            ],
+            bad_opacity in prop_oneof![
+                Just(-0.1_f32),
+                Just(1.1_f32),
+                Just(f32::NAN),
+                Just(f32::INFINITY),
+            ],
+            non_canonical in prop_oneof![
+                Just(vec![0xff_u8]),
+                Just(vec![0xa2, 0x61, b'b', 0x01, 0x61, b'a', 0x02]),
+            ],
+            oversize_len in 4097_usize..=4200,
+        ) {
+            let samples = vec![sample(0.0, 0.0, 0), sample(5.0, 0.0, 1)];
+            let mut records = vec![
+                stroke(
+                    2,
+                    Mat2x3::IDENTITY,
+                    samples.clone(),
+                    style(2.0, 1.0, Vec::new()),
+                ),
+                stroke_with_brush(
+                    3,
+                    ObjId::ROOT,
+                    "B",
+                    Mat2x3::IDENTITY,
+                    samples,
+                    other_brush(PrefixVersion::new(0, 1, 0)),
+                    style(2.0, 1.0, Vec::new()),
+                ),
+            ];
+            records.sort_by(|left, right| left.pos.cmp(&right.pos));
+            let mut doc = seeded(records);
+            let before = snapshot(&doc);
+            let mut ids = vec![id(2)];
+            let mut update = StrokeStyleUpdate {
+                size: 4.0,
+                opacity: 1.0,
+                color: Color(0xff00_0000),
+                extra: StrokeExtra::Preserve,
+            };
+            match case {
+                0 => ids.clear(),
+                1 => ids = vec![id(2); 257],
+                2 => update.size = bad_size,
+                3 => update.opacity = bad_opacity,
+                4 => update.extra = StrokeExtra::Replace(non_canonical),
+                5 => ids = vec![id(2), id(3)],
+                _ => update.extra = StrokeExtra::Replace(vec![0_u8; oversize_len]),
+            }
+            let resolver = |_brush: &PluginRef| true;
+            let replay_calls = Cell::new(0_u32);
+            let result = doc.edit_restyle(
+                &ids,
+                &update,
+                &resolver,
+                &mut |_record, _payload, _style| {
+                    replay_calls.set(replay_calls.get() + 1);
+                    Ok(Rect::new(-2.0, -2.0, 10.0, 6.0))
+                },
+            );
+            let error = result.expect_err("invalid restyle is rejected");
+            let rejected = matches!(
+                error,
+                ApplyError::InvalidArgument | ApplyError::LimitExceeded { .. }
+            );
+            prop_assert!(rejected);
+            prop_assert_eq!(replay_calls.get(), 0);
+            assert_unchanged(&doc, &before);
+        }
+    }
 }

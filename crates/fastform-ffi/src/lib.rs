@@ -71,6 +71,7 @@ mod resource;
 mod scene;
 mod store;
 mod stroke;
+mod style;
 mod tool;
 
 pub use brush::{

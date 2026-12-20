@@ -27,7 +27,7 @@ pub mod tools;
 pub use document::{
     DirtyReport, Document, ObjectInfo, ObjectKind, StrokeCommit, object_flags, unavailable_reason,
 };
-pub use edit::{Arrange, Transform, TransformKind};
+pub use edit::{Arrange, StrokeExtra, StrokeStyleUpdate, Transform, TransformKind};
 pub use error::{ApplyError, InvariantError};
 pub use history::HistoryState;
 pub use replica::Replica;

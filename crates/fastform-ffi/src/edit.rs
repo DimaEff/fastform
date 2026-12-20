@@ -11,8 +11,11 @@ use std::ptr;
 use std::slice;
 use std::thread::{self, ThreadId};
 
-use fastform_api::{ChangeSet, DocView, ErrorCode, MAX_CHANGESET_BYTES, ObjId, encode_change_set};
-use fastform_core::{ApplyError, Arrange, Transform, TransformKind};
+use fastform_api::{
+    BrushEngine, BrushResolver, ChangeSet, DocView, ErrorCode, MAX_CHANGESET_BYTES, ObjId,
+    PluginRef, encode_change_set,
+};
+use fastform_core::{ApplyError, Arrange, Document, StrokeStyleUpdate, Transform, TransformKind};
 
 use crate::{DocHandle, FfDoc, FfObjId, FfStatus, cbor_code, with_doc};
 
@@ -307,6 +310,40 @@ pub unsafe extern "C" fn ff_edit_ungroup(
         unsafe { *out = edit };
         Ok(())
     })
+}
+
+/// Creates one stroke restyle edit.
+///
+/// The raw `FfStrokeStyle` is validated and converted into a
+/// [`StrokeStyleUpdate`]; each target is replayed through its brush to
+/// recompute the parent-space bounds. On success `*out` holds the new edit
+/// handle; on any failure it stays null.
+///
+/// # Safety
+///
+/// `doc` must be null or a live handle; `ids` must point to `count` readable
+/// ids; `style` must point to a readable [`crate::style::FfStrokeStyle`]; `out`
+/// must be writable.
+pub(crate) unsafe extern "C" fn ff_edit_restyle(
+    _doc: *mut FfDoc,
+    _ids: *const FfObjId,
+    _count: usize,
+    _style: *const crate::style::FfStrokeStyle,
+    _out: *mut *mut FfEdit,
+) -> FfStatus {
+    ErrorCode::Unsupported as FfStatus
+}
+
+/// Builds a restyle change set through the shared core callback seam.
+fn restyle_change_set(
+    document: &mut Document,
+    ids: &[ObjId],
+    update: &StrokeStyleUpdate,
+    resolver: &dyn BrushResolver,
+    engine_for: &dyn Fn(&PluginRef) -> Option<&'static dyn BrushEngine>,
+) -> Result<ChangeSet, ApplyError> {
+    let _ = (document, ids, update, resolver, engine_for);
+    Err(ApplyError::Unsupported)
 }
 
 /// Writes the cached diagnostic bytes of `edit`.
@@ -608,5 +645,686 @@ fn convert_arrange(op: FfArrange) -> Arrange {
         FfArrange::FF_ARRANGE_BACKWARD => Arrange::Backward,
         FfArrange::FF_ARRANGE_FRONT => Arrange::Front,
         FfArrange::FF_ARRANGE_BACK => Arrange::Back,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use fastform_api::{
+        ActorId, ActorRecord, BrushInfo, BrushParams, BrushResult, BrushStroke, Color,
+        CommonBrushParams, CostHint, DocumentHeader, DocumentId, FrameStats, GeometryBuf,
+        MAX_OPAQUE_BYTES, Mat2x3, ObjId, ObjectRecord, Op, OrderKey, Payload, PluginId, Rect,
+        Sample, StrokePayload, StrokeStyle, Vertex, encode_document, rect_under, replay_stroke,
+    };
+    use fastform_compose::{RegistryBrushResolver, brush_engine};
+    use fastform_core::{Document, StrokeCommit, StrokeExtra};
+
+    use crate::style::FfStrokeStyle;
+
+    const OK: FfStatus = 0;
+    const INVALID_ARGUMENT: FfStatus = 2;
+    const UNSUPPORTED: FfStatus = 3;
+    const LIMIT_EXCEEDED: FfStatus = 4;
+    const NOT_FOUND: FfStatus = 8;
+    const PENCIL_ID: &str = "com.fastform.brush.pencil";
+    const PENCIL_VERSION: (u16, u16, u16) = (0, 1, 0);
+
+    fn actor() -> ActorId {
+        ActorId::new(1).expect("1 is a valid actor")
+    }
+
+    fn id(counter: u64) -> ObjId {
+        ObjId::new(actor(), counter).expect("valid object id")
+    }
+
+    fn ff_id(counter: u64) -> FfObjId {
+        FfObjId { actor: 1, counter }
+    }
+
+    fn key(text: &str) -> OrderKey {
+        OrderKey::parse(text.as_bytes()).expect("valid order key")
+    }
+
+    fn plugin(id: &str, version: (u16, u16, u16)) -> PluginRef {
+        PluginRef {
+            id: PluginId::new(id).expect("valid plugin id"),
+            version: fastform_api::PrefixVersion::new(version.0, version.1, version.2),
+        }
+    }
+
+    fn pencil() -> PluginRef {
+        plugin(PENCIL_ID, PENCIL_VERSION)
+    }
+
+    fn header() -> DocumentHeader {
+        DocumentHeader {
+            format_version: 1,
+            data_schema: 1,
+            document_id: DocumentId::new([7; 16]),
+            generation: 0,
+            lamport: 0,
+            frontier: Vec::new(),
+            actors: vec![ActorRecord {
+                id: actor(),
+                name: None,
+                color: None,
+                next_counter: 1_000,
+            }],
+            produced_by: Vec::new(),
+            requires: Vec::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn samples(count: usize) -> Vec<Sample> {
+        (0..count)
+            .map(|index| {
+                let x = index as f32 * 0.5;
+                let y = (index % 17) as f32 * 0.25;
+                Sample::new(x, y, 0.5, 0.0, 0.0, index as u64)
+            })
+            .collect()
+    }
+
+    fn style(size: f32, opacity: f32, color: u32, extra: Vec<u8>) -> StrokeStyle {
+        StrokeStyle {
+            size,
+            color: Color(color),
+            opacity,
+            extra,
+        }
+    }
+
+    fn document_with_stroke(
+        brush: PluginRef,
+        stroke_style: StrokeStyle,
+        stroke_samples: &[Sample],
+    ) -> (Document, ObjId) {
+        let mut document = Document::new(header(), actor(), 1, 2).expect("document opens");
+        let change = document
+            .build_stroke_change(&StrokeCommit {
+                brush,
+                seed: 7,
+                samples: stroke_samples,
+                style: &stroke_style,
+                bounds: Rect::new(0.0, 0.0, 0.0, 0.0),
+            })
+            .expect("stroke change builds");
+        let object_id = match &change.ops[0] {
+            Op::Add { object } => object.id,
+            other => panic!("expected one Add, got {other:?}"),
+        };
+        document.apply(&change).expect("stroke change applies");
+        (document, object_id)
+    }
+
+    struct OwnedDoc(*mut FfDoc);
+
+    impl OwnedDoc {
+        fn open(document: Document) -> Self {
+            Self(crate::allocate_doc_handle(document))
+        }
+
+        fn handle(&self) -> &crate::DocHandle {
+            // SAFETY: the fixture owns a live handle for its whole lifetime.
+            unsafe { &*self.0.cast::<crate::DocHandle>() }
+        }
+
+        fn objects(&self) -> Vec<ObjectRecord> {
+            self.handle().document.to_decoded().0.objects
+        }
+
+        fn snapshot(&self) -> (Vec<u8>, u64) {
+            let decoded = self.handle().document.to_decoded().0;
+            (
+                encode_document(&decoded).expect("document encodes"),
+                self.handle().document.generation(),
+            )
+        }
+    }
+
+    impl Drop for OwnedDoc {
+        fn drop(&mut self) {
+            // SAFETY: the fixture owns the handle and frees it once.
+            unsafe { crate::ff_doc_free(self.0) };
+        }
+    }
+
+    fn raw_style(
+        size: f32,
+        opacity: f32,
+        color: u32,
+        extra: *const u8,
+        extra_len: usize,
+    ) -> FfStrokeStyle {
+        FfStrokeStyle {
+            struct_version: 1,
+            size,
+            opacity,
+            color,
+            extra,
+            extra_len,
+            reserved: 0,
+        }
+    }
+
+    fn call_restyle(
+        doc: &OwnedDoc,
+        ids: &[FfObjId],
+        raw: &FfStrokeStyle,
+    ) -> Result<*mut FfEdit, FfStatus> {
+        let mut out = ptr::null_mut();
+        // SAFETY: the fixture owns the document and all pointers are valid.
+        let status = unsafe { ff_edit_restyle(doc.0, ids.as_ptr(), ids.len(), raw, &raw mut out) };
+        if status == OK {
+            assert!(!out.is_null());
+            Ok(out)
+        } else {
+            assert!(out.is_null(), "failed restyle leaves *out null");
+            Err(status)
+        }
+    }
+
+    fn commit(edit: *mut FfEdit) {
+        // SAFETY: the edit handle came from a successful constructor.
+        assert_eq!(unsafe { crate::ff_edit_commit(edit) }, OK);
+    }
+
+    fn stroke_style_of(objects: &[ObjectRecord], object_id: ObjId) -> (StrokeStyle, Rect) {
+        let record = objects
+            .iter()
+            .find(|record| record.id == object_id)
+            .expect("stroke exists");
+        let Payload::Stroke(stroke) = &record.payload else {
+            panic!("stroke payload expected");
+        };
+        (stroke.style.clone(), record.bounds)
+    }
+
+    fn canonical_map(entries: &[(&str, cbor2::Value)]) -> Vec<u8> {
+        let map = cbor2::Value::Map(
+            entries
+                .iter()
+                .map(|(key, value)| (cbor2::Value::Text((*key).to_owned()), value.clone()))
+                .collect(),
+        );
+        cbor2::to_canonical_vec(&map).expect("canonical map encodes")
+    }
+
+    fn registered_engine(brush: &PluginRef) -> Option<&'static dyn BrushEngine> {
+        let key = fastform_api::PluginIdRef(brush.id.as_str());
+        let engine = brush_engine(key)?;
+        (fastform_compose::brush_version(key) == Some(brush.version)).then_some(engine)
+    }
+
+    #[test]
+    fn restyle_extra_clear_and_null_preserve_semantics() {
+        let extra = vec![0xa1, 0x61, b'a', 0x01];
+        let stroke_samples = samples(5);
+        let (document, stroke_id) = document_with_stroke(
+            pencil(),
+            style(4.0, 1.0, 0xff00_0000, extra.clone()),
+            &stroke_samples,
+        );
+        let doc = OwnedDoc::open(document);
+        let before_objects = doc.objects();
+        let (before_style, before_bounds) = stroke_style_of(&before_objects, stroke_id);
+
+        // NULL + len 0 preserves the existing extra bytes.
+        let preserve = raw_style(6.0, 0.5, 0x1122_3344, ptr::null(), 0);
+        let edit = call_restyle(&doc, &[FfObjId::from(stroke_id)], &preserve)
+            .expect("preserve restyle builds");
+        commit(edit);
+        let objects = doc.objects();
+        let (new_style, new_bounds) = stroke_style_of(&objects, stroke_id);
+        assert_eq!(new_style.size, 6.0);
+        assert_eq!(new_style.opacity, 0.5);
+        assert_eq!(new_style.color, Color(0x1122_3344));
+        assert_eq!(new_style.extra, extra, "extra bytes stay byte-identical");
+        assert_ne!(new_bounds, before_bounds, "bounds are recomputed");
+        let before_record = &before_objects[0];
+        let after_record = &objects[0];
+        assert_eq!(before_record.transform, after_record.transform);
+        assert_eq!(before_style.size, 4.0);
+
+        // Non-null + len 0 clears the extra bytes.
+        let dummy = [0_u8; 1];
+        let clear = raw_style(4.0, 1.0, 0xff00_0000, dummy.as_ptr(), 0);
+        let edit =
+            call_restyle(&doc, &[FfObjId::from(stroke_id)], &clear).expect("clear restyle builds");
+        commit(edit);
+        let objects = doc.objects();
+        let (cleared, _) = stroke_style_of(&objects, stroke_id);
+        assert!(cleared.extra.is_empty());
+
+        // NULL + positive len is InvalidArgument and leaves the document alone.
+        let before = doc.snapshot();
+        let invalid = raw_style(4.0, 1.0, 0xff00_0000, ptr::null(), 1);
+        assert_eq!(
+            call_restyle(&doc, &[FfObjId::from(stroke_id)], &invalid),
+            Err(INVALID_ARGUMENT)
+        );
+        assert_eq!(doc.snapshot(), before);
+    }
+
+    #[test]
+    fn restyle_extra_replace_validates_schema_and_canonical_cbor() {
+        let stroke_samples = samples(5);
+        let (document, stroke_id) = document_with_stroke(
+            pencil(),
+            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &stroke_samples,
+        );
+        let doc = OwnedDoc::open(document);
+        let before = doc.snapshot();
+        let ids = [FfObjId::from(stroke_id)];
+
+        let bad_schema = canonical_map(&[("w_min_ratio", cbor2::Value::from(2.0_f32))]);
+        let unknown_key = canonical_map(&[("not_a_pencil_param", cbor2::Value::from(1.0_f32))]);
+        let non_canonical = vec![0xa2, 0x61, b'b', 0x01, 0x61, b'a', 0x02];
+        for bad in [bad_schema, unknown_key, non_canonical] {
+            let raw = raw_style(4.0, 1.0, 0xff00_0000, bad.as_ptr(), bad.len());
+            assert_eq!(call_restyle(&doc, &ids, &raw), Err(INVALID_ARGUMENT));
+            assert_eq!(doc.snapshot(), before);
+        }
+        let oversize = vec![0_u8; MAX_OPAQUE_BYTES + 1];
+        let raw = raw_style(4.0, 1.0, 0xff00_0000, oversize.as_ptr(), oversize.len());
+        assert_eq!(call_restyle(&doc, &ids, &raw), Err(LIMIT_EXCEEDED));
+        assert_eq!(doc.snapshot(), before);
+
+        let valid = canonical_map(&[("w_min_ratio", cbor2::Value::from(0.5_f32))]);
+        let raw = raw_style(5.0, 0.75, 0x0102_0304, valid.as_ptr(), valid.len());
+        let edit = call_restyle(&doc, &ids, &raw).expect("valid replace builds");
+        commit(edit);
+        let (new_style, _) = stroke_style_of(&doc.objects(), stroke_id);
+        assert_eq!(new_style.size, 5.0);
+        assert_eq!(new_style.opacity, 0.75);
+        assert_eq!(new_style.color, Color(0x0102_0304));
+        assert_eq!(new_style.extra, valid);
+    }
+
+    #[test]
+    fn restyle_limits_and_invalid_style_rejected_without_mutation() {
+        let stroke_samples = samples(5);
+        let (document, stroke_id) = document_with_stroke(
+            pencil(),
+            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &stroke_samples,
+        );
+        let doc = OwnedDoc::open(document);
+        let before = doc.snapshot();
+        let ids = [FfObjId::from(stroke_id)];
+        let mut out = ptr::null_mut();
+
+        let valid = raw_style(4.0, 1.0, 0xff00_0000, ptr::null(), 0);
+        assert_eq!(call_restyle(&doc, &[], &valid), Err(INVALID_ARGUMENT));
+        // SAFETY: the null ids pointer with a positive count is invalid.
+        assert_eq!(
+            unsafe { ff_edit_restyle(doc.0, ptr::null(), 1, &valid, &raw mut out) },
+            INVALID_ARGUMENT
+        );
+        assert!(out.is_null());
+        let many = vec![FfObjId::from(stroke_id); 257];
+        assert_eq!(call_restyle(&doc, &many, &valid), Err(LIMIT_EXCEEDED));
+        // SAFETY: null style is invalid.
+        assert_eq!(
+            unsafe { ff_edit_restyle(doc.0, ids.as_ptr(), ids.len(), ptr::null(), &raw mut out) },
+            INVALID_ARGUMENT
+        );
+        assert!(out.is_null());
+
+        let mut invalid_styles = vec![
+            FfStrokeStyle {
+                struct_version: 2,
+                ..raw_style(4.0, 1.0, 0, ptr::null(), 0)
+            },
+            FfStrokeStyle {
+                reserved: 1,
+                ..raw_style(4.0, 1.0, 0, ptr::null(), 0)
+            },
+            raw_style(0.0, 1.0, 0, ptr::null(), 0),
+            raw_style(-1.0, 1.0, 0, ptr::null(), 0),
+            raw_style(f32::NAN, 1.0, 0, ptr::null(), 0),
+            raw_style(1024.5, 1.0, 0, ptr::null(), 0),
+            raw_style(4.0, -0.1, 0, ptr::null(), 0),
+            raw_style(4.0, 1.1, 0, ptr::null(), 0),
+            raw_style(4.0, f32::NAN, 0, ptr::null(), 0),
+        ];
+        let dummy = [0_u8; 1];
+        invalid_styles.push(raw_style(4.0, 1.0, 0, ptr::null(), 1));
+        for raw in invalid_styles {
+            assert_eq!(call_restyle(&doc, &ids, &raw), Err(INVALID_ARGUMENT));
+            assert_eq!(doc.snapshot(), before);
+        }
+        let oversize = vec![0_u8; MAX_OPAQUE_BYTES + 1];
+        let raw = raw_style(4.0, 1.0, 0, oversize.as_ptr(), oversize.len());
+        assert_eq!(call_restyle(&doc, &ids, &raw), Err(LIMIT_EXCEEDED));
+        assert_eq!(doc.snapshot(), before);
+        let raw = raw_style(4.0, 1.0, 0, dummy.as_ptr(), 0);
+        assert_eq!(call_restyle(&doc, &[ff_id(9_999)], &raw), Err(NOT_FOUND));
+        assert_eq!(doc.snapshot(), before);
+    }
+
+    #[test]
+    fn restyle_replay_matches_canonical_replay() {
+        let stroke_samples = samples(600);
+        let (mut document, stroke_id) = document_with_stroke(
+            pencil(),
+            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &stroke_samples,
+        );
+        let update = StrokeStyleUpdate {
+            size: 7.0,
+            opacity: 0.6,
+            color: Color(0x1122_3344),
+            extra: StrokeExtra::Preserve,
+        };
+        let engine =
+            brush_engine(fastform_api::PluginIdRef(PENCIL_ID)).expect("pencil brush is registered");
+        let params = BrushParams {
+            common: CommonBrushParams {
+                size: 7.0,
+                opacity: 0.6,
+                color: 0x1122_3344,
+                _reserved: 0,
+            },
+            extra: &[],
+        };
+        let mut vertices = vec![
+            Vertex {
+                pos: [0.0; 2],
+                width: 0.0,
+                uv: [0.0; 2],
+                color: 0,
+            };
+            262_144
+        ];
+        let mut indices = vec![0_u32; 786_432];
+        let mut geometry = GeometryBuf::new(&mut vertices, &mut indices);
+        let expected = replay_stroke(engine, params, 7, &stroke_samples, &mut geometry)
+            .expect("manual canonical replay succeeds");
+        assert!(expected.bounds.w > 0.0 && expected.bounds.h >= 0.0);
+
+        let change = restyle_change_set(
+            &mut document,
+            &[stroke_id],
+            &update,
+            &RegistryBrushResolver,
+            &registered_engine,
+        )
+        .expect("restyle builds");
+        assert_eq!(change.ops.len(), 1);
+        match &change.ops[0] {
+            Op::Modify { id: target, patch } => {
+                assert_eq!(*target, stroke_id);
+                assert_eq!(
+                    patch.fields[0],
+                    fastform_api::FieldPatch::StrokeStyle(StrokeStyle {
+                        size: 7.0,
+                        color: Color(0x1122_3344),
+                        opacity: 0.6,
+                        extra: Vec::new(),
+                    })
+                );
+                assert_eq!(
+                    patch.fields[1],
+                    fastform_api::FieldPatch::Bounds(rect_under(Mat2x3::IDENTITY, expected.bounds))
+                );
+            }
+            other => panic!("expected one Modify, got {other:?}"),
+        }
+        document.apply(&change).expect("restyle applies");
+        let decoded = document.to_decoded().0;
+        let Payload::Stroke(stroke) = &decoded.objects[0].payload else {
+            panic!("stroke expected");
+        };
+        assert_eq!(stroke.style.size, 7.0);
+        assert_eq!(stroke.style.opacity, 0.6);
+        assert_eq!(stroke.style.color, Color(0x1122_3344));
+        assert_eq!(decoded.objects[0].bounds, expected.bounds);
+    }
+
+    static CHUNKS_480: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    static CHUNKS_0: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    static RESTYLE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static ENGINE_480: FakeEngine = FakeEngine {
+        max_samples: 480,
+        chunks: &CHUNKS_480,
+    };
+    static ENGINE_0: FakeEngine = FakeEngine {
+        max_samples: 0,
+        chunks: &CHUNKS_0,
+    };
+
+    fn fake_brush(max_samples: u32) -> PluginRef {
+        let id = if max_samples == 0 {
+            "com.example.fake0"
+        } else {
+            "com.example.fake480"
+        };
+        plugin(id, (1, 0, 0))
+    }
+
+    struct FakeEngine {
+        max_samples: u32,
+        chunks: &'static Mutex<Vec<usize>>,
+    }
+
+    impl BrushEngine for FakeEngine {
+        fn id(&self) -> fastform_api::PluginIdRef<'_> {
+            fastform_api::PluginIdRef(if self.max_samples == 0 {
+                "com.example.fake0"
+            } else {
+                "com.example.fake480"
+            })
+        }
+
+        fn info(&self) -> BrushInfo<'_> {
+            BrushInfo {
+                name: "Fake",
+                icon: &[],
+                params_schema: "{}",
+            }
+        }
+
+        fn cost_hint(&self) -> CostHint {
+            CostHint {
+                ns_per_sample: 1,
+                max_samples_per_call: self.max_samples,
+                restyle_is_cheap: false,
+                allocates_in_push: false,
+            }
+        }
+
+        fn create(
+            &self,
+            _params: &BrushParams<'_>,
+            _seed: u64,
+        ) -> Result<Box<dyn BrushStroke>, fastform_api::BrushError> {
+            Ok(Box::new(FakeStroke {
+                chunks: self.chunks,
+                samples: Vec::new(),
+            }))
+        }
+    }
+
+    struct FakeStroke {
+        chunks: &'static Mutex<Vec<usize>>,
+        samples: Vec<Sample>,
+    }
+
+    impl BrushStroke for FakeStroke {
+        fn push(
+            &mut self,
+            batch: &[Sample],
+            _out: &mut GeometryBuf<'_>,
+        ) -> Result<FrameStats, fastform_api::BrushError> {
+            self.chunks
+                .lock()
+                .expect("recording mutex")
+                .push(batch.len());
+            self.samples.extend_from_slice(batch);
+            Ok(FrameStats {
+                vertices_appended: 0,
+                cpu_micros: 0,
+            })
+        }
+
+        fn restyle(&mut self, _out: &mut GeometryBuf<'_>) -> Result<(), fastform_api::BrushError> {
+            RESTYLE_CALLS.fetch_add(1, Ordering::SeqCst);
+            Err(fastform_api::BrushError::Unsupported)
+        }
+
+        fn finish(self: Box<Self>) -> Result<BrushResult, fastform_api::BrushError> {
+            let mut left = f32::INFINITY;
+            let mut top = f32::INFINITY;
+            let mut right = f32::NEG_INFINITY;
+            let mut bottom = f32::NEG_INFINITY;
+            for sample in &self.samples {
+                left = left.min(sample.x);
+                top = top.min(sample.y);
+                right = right.max(sample.x);
+                bottom = bottom.max(sample.y);
+            }
+            let bounds = if self.samples.is_empty() {
+                Rect::new(0.0, 0.0, 0.0, 0.0)
+            } else {
+                Rect::new(
+                    left - 2.0,
+                    top - 2.0,
+                    right - left + 4.0,
+                    bottom - top + 4.0,
+                )
+            };
+            Ok(BrushResult {
+                bounds,
+                sample_count: u32::try_from(self.samples.len()).unwrap_or(u32::MAX),
+                vertex_count: 0,
+            })
+        }
+
+        fn abort(&mut self) {
+            self.samples.clear();
+        }
+    }
+
+    fn fake_engine_for(brush: &PluginRef) -> Option<&'static dyn BrushEngine> {
+        if *brush == fake_brush(480) {
+            Some(&ENGINE_480)
+        } else if *brush == fake_brush(0) {
+            Some(&ENGINE_0)
+        } else {
+            None
+        }
+    }
+
+    #[test]
+    fn restyle_replay_chunks_at_480_for_pencil_and_1_for_zero_hint() {
+        let update = StrokeStyleUpdate {
+            size: 5.0,
+            opacity: 1.0,
+            color: Color(0xff00_0000),
+            extra: StrokeExtra::Preserve,
+        };
+        let resolver = |_brush: &PluginRef| true;
+
+        CHUNKS_480.lock().expect("recording mutex").clear();
+        let stroke_samples = samples(1000);
+        let (mut document, stroke_id) = document_with_stroke(
+            fake_brush(480),
+            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &stroke_samples,
+        );
+        let change = restyle_change_set(
+            &mut document,
+            &[stroke_id],
+            &update,
+            &resolver,
+            &fake_engine_for,
+        )
+        .expect("480-hint restyle builds");
+        assert_eq!(change.ops.len(), 1);
+        let chunks = CHUNKS_480.lock().expect("recording mutex").clone();
+        assert_eq!(chunks, vec![480, 480, 40, 0]);
+        assert!(chunks.iter().take(chunks.len() - 1).all(|&len| len <= 480));
+
+        // Five thousand samples stay within the advertised batch maximum.
+        CHUNKS_480.lock().expect("recording mutex").clear();
+        let stroke_samples = samples(5_000);
+        let (mut document, stroke_id) = document_with_stroke(
+            fake_brush(480),
+            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &stroke_samples,
+        );
+        restyle_change_set(
+            &mut document,
+            &[stroke_id],
+            &update,
+            &resolver,
+            &fake_engine_for,
+        )
+        .expect("5k restyle builds");
+        let chunks = CHUNKS_480.lock().expect("recording mutex").clone();
+        assert_eq!(chunks.last().copied(), Some(0));
+        assert_eq!(chunks[..chunks.len() - 1].iter().sum::<usize>(), 5_000);
+        assert!(chunks.iter().take(chunks.len() - 1).all(|&len| len <= 480));
+        let expected_chunks = 5_000_usize.div_ceil(480) + 1;
+        assert_eq!(chunks.len(), expected_chunks);
+
+        // A zero hint sends one sample per push, never a 480 fallback.
+        CHUNKS_0.lock().expect("recording mutex").clear();
+        let (mut document, stroke_id) = document_with_stroke(
+            fake_brush(0),
+            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &samples(3),
+        );
+        restyle_change_set(
+            &mut document,
+            &[stroke_id],
+            &update,
+            &resolver,
+            &fake_engine_for,
+        )
+        .expect("zero-hint restyle builds");
+        assert_eq!(*CHUNKS_0.lock().expect("recording mutex"), vec![1, 1, 1, 0]);
+    }
+
+    #[test]
+    fn restyle_does_not_use_brush_restyle() {
+        RESTYLE_CALLS.store(0, Ordering::SeqCst);
+        CHUNKS_480.lock().expect("recording mutex").clear();
+        let (mut document, stroke_id) = document_with_stroke(
+            fake_brush(480),
+            style(4.0, 1.0, 0xff00_0000, Vec::new()),
+            &samples(8),
+        );
+        let update = StrokeStyleUpdate {
+            size: 6.0,
+            opacity: 0.5,
+            color: Color(0x0102_0304),
+            extra: StrokeExtra::Preserve,
+        };
+        let resolver = |_brush: &PluginRef| true;
+        let change = restyle_change_set(
+            &mut document,
+            &[stroke_id],
+            &update,
+            &resolver,
+            &fake_engine_for,
+        )
+        .expect("replay restyle succeeds even when brush restyle is unsupported");
+        assert_eq!(RESTYLE_CALLS.load(Ordering::SeqCst), 0);
+        assert!(!CHUNKS_480.lock().expect("recording mutex").is_empty());
+        document.apply(&change).expect("restyle applies");
+        let decoded = document.to_decoded().0;
+        let (new_style, _) = stroke_style_of(&decoded.objects, stroke_id);
+        assert_eq!(new_style.size, 6.0);
+        assert_eq!(new_style.opacity, 0.5);
+        assert_eq!(new_style.color, Color(0x0102_0304));
     }
 }
