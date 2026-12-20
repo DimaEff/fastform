@@ -3,12 +3,12 @@ schema = 1
 [plugin]
 id = "com.fastform.eraser"
 name = "Eraser"
-version = "0.1.0"
+version = "0.2.0"
 api_level = 1
 min_host = "0.1.0"
 license = "MIT OR Apache-2.0"
 authors = ["FastForm"]
-description = "The T0 object-level eraser."
+description = "The T0 object and pixel eraser."
 tier = "core"
 
 [entry]

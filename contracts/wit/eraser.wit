@@ -1,4 +1,4 @@
-package fastform:api@1.0.0;
+package fastform:api@1.1.0;
 
 // Eraser contract (design/41 §6.2).
 //
@@ -6,7 +6,7 @@ package fastform:api@1.0.0;
 // the host applies it. `hit-test` is pure and receives a read-only
 // `document-view`, so an eraser cannot become a second source of truth.
 interface eraser {
-  use types.{obj-id, sample};
+  use types.{obj-id, sample, tool-error};
   use document.{document-view};
 
   record probe {
@@ -18,7 +18,6 @@ interface eraser {
 
   record hit {
     id: obj-id,
-    distance: f32,
   }
 
   variant erase-mode {
@@ -30,12 +29,12 @@ interface eraser {
 
   record cut {
     /// Normalised position along the affected geometry.
-    at: f32,
+    t: f32,
   }
 
   record range {
-    start: f32,
-    end: f32,
+    start: u32,
+    end: u32,
   }
 
   record split-op {
@@ -66,5 +65,7 @@ interface eraser {
     hit-test: func(doc: borrow<document-view>, probe: probe) -> list<hit>;
     /// No mutable document: the host validates and applies the plan.
     plan: func(hits: list<hit>, mode: erase-mode) -> edit-plan;
+    supports-pixel: func(mode: erase-mode) -> bool;
+    plan-pixel: func(doc: borrow<document-view>, hits: list<hit>, path: list<sample>, mode: erase-mode, radius: f32) -> result<edit-plan, tool-error>;
   }
 }

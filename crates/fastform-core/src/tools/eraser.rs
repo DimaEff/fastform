@@ -9,9 +9,12 @@
 use alloc::vec::Vec;
 
 use fastform_api::{
-    BrushResolver, ChangeSet, DocView, EditPlan, EraseMode, EraseOp, Eraser, Hit, ObjId, Probe,
-    Sample, ToolError,
+    BrushResolver, CborError, ChangeSet, DocView, EditPlan, EraseMode, EraseOp, Eraser, Hit,
+    MAX_CHANGESET_BYTES, MAX_OPS, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Payload,
+    Precondition, Probe, Sample, StrokePayload, ToolError, encode_change_set, parent_world_for,
+    rect_under, world_transform_for,
 };
+use fastform_math::{Vec2, max, min, point_segment_distance, segment_segment_distance};
 
 use crate::{ApplyError, Document};
 
@@ -93,6 +96,12 @@ impl EraserSession {
         self.pixel.as_ref().is_some_and(|state| state.overflowed)
     }
 
+    /// The pixel mode of this session, or `None` for object mode.
+    #[must_use]
+    pub fn pixel_mode(&self) -> Option<EraseMode> {
+        self.pixel.as_ref().map(|state| state.mode)
+    }
+
     /// Feeds one sample batch to the object-mode eraser and returns the
     /// accumulated hits.
     ///
@@ -138,8 +147,30 @@ impl EraserSession {
         samples: &[Sample],
         brushes: &dyn BrushResolver,
     ) -> Result<&[Hit], ApplyError> {
-        let _ = (doc, samples, brushes);
-        Err(ApplyError::Unsupported)
+        if samples
+            .iter()
+            .any(|sample| !sample.x.is_finite() || !sample.y.is_finite())
+        {
+            return Err(ApplyError::InvalidArgument);
+        }
+        let hits = {
+            let state = self.pixel.as_mut().ok_or(ApplyError::Unsupported)?;
+            let new_len = state
+                .path
+                .len()
+                .checked_add(samples.len())
+                .ok_or(ApplyError::LimitExceeded { limit: "path" })?;
+            if new_len > MAX_PIXEL_PATH {
+                return Err(ApplyError::LimitExceeded { limit: "path" });
+            }
+            state.path.extend_from_slice(samples);
+            let (hits, overflowed) =
+                pixel_hits_internal(doc, &state.path, state.mode, state.radius, brushes);
+            state.overflowed = overflowed;
+            hits
+        };
+        self.hits = hits;
+        Ok(&self.hits)
     }
 
     /// Asks the eraser for one pixel plan over the accumulated hits and path.
@@ -153,8 +184,11 @@ impl EraserSession {
         eraser: &dyn Eraser,
         doc: &dyn DocView,
     ) -> Result<EditPlan, ToolError> {
-        let _ = (eraser, doc);
-        Err(ToolError::Unsupported)
+        let state = self.pixel.as_ref().ok_or(ToolError::Internal)?;
+        if state.overflowed {
+            return Err(ToolError::LimitExceeded);
+        }
+        eraser.plan_pixel(doc, &self.hits, &state.path, state.mode, state.radius)
     }
 
     /// Returns the accumulated hits.
@@ -183,16 +217,207 @@ pub fn pixel_hits(
     radius: f32,
     brushes: &dyn BrushResolver,
 ) -> Vec<Hit> {
-    let _ = (doc, path, mode, radius, brushes);
-    Vec::new()
+    pixel_hits_internal(doc, path, mode, radius, brushes).0
+}
+
+/// Runs the swept hit-test and reports whether the hit cap overflowed.
+fn pixel_hits_internal(
+    doc: &dyn DocView,
+    path: &[Sample],
+    mode: EraseMode,
+    radius: f32,
+    brushes: &dyn BrushResolver,
+) -> (Vec<Hit>, bool) {
+    if !matches!(mode, EraseMode::Split | EraseMode::Mask { .. })
+        || !radius.is_finite()
+        || radius < 0.0
+        || path.is_empty()
+        || path
+            .iter()
+            .any(|sample| !sample.x.is_finite() || !sample.y.is_finite())
+    {
+        return (Vec::new(), false);
+    }
+    if matches!(mode, EraseMode::Split) && path.len() < 2 {
+        return (Vec::new(), false);
+    }
+    let path_points: Vec<Vec2> = path
+        .iter()
+        .map(|sample| Vec2::new(sample.x, sample.y))
+        .collect();
+    let path_aabb = points_aabb(&path_points);
+    let mut hits = Vec::new();
+    let mut overflow = false;
+    visit_pixel(
+        doc,
+        ObjId::ROOT,
+        &path_points,
+        path_aabb,
+        mode,
+        radius,
+        brushes,
+        &mut hits,
+        &mut overflow,
+    );
+    (hits, overflow)
+}
+
+/// The axis-aligned bounds of a non-empty point list.
+fn points_aabb(points: &[Vec2]) -> [f32; 4] {
+    let mut left = f32::INFINITY;
+    let mut top = f32::INFINITY;
+    let mut right = f32::NEG_INFINITY;
+    let mut bottom = f32::NEG_INFINITY;
+    for point in points {
+        left = min(left, point.x);
+        top = min(top, point.y);
+        right = max(right, point.x);
+        bottom = max(bottom, point.y);
+    }
+    [left, top, right, bottom]
+}
+
+/// The world-space scale of a transform: the larger column length.
+fn world_scale(matrix: fastform_api::Mat2x3) -> Option<f32> {
+    let m = matrix.m;
+    if m.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let scale = max(
+        Vec2::new(m[0], m[3]).length(),
+        Vec2::new(m[1], m[4]).length(),
+    );
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
+/// The distance from `point` to a trail; a one-point trail is a point test.
+fn point_path_distance(point: Vec2, path: &[Vec2]) -> f32 {
+    match path.len() {
+        0 => f32::INFINITY,
+        1 => point_segment_distance(point, path[0], path[0]),
+        _ => path
+            .windows(2)
+            .map(|segment| point_segment_distance(point, segment[0], segment[1]))
+            .fold(f32::INFINITY, min),
+    }
+}
+
+/// True when a rectangle expanded by `radius` overlaps an AABB.
+fn aabb_overlaps(bounds: fastform_api::Rect, radius: f32, aabb: [f32; 4]) -> bool {
+    let left = bounds.x - radius;
+    let top = bounds.y - radius;
+    let right = bounds.x + bounds.w + radius;
+    let bottom = bounds.y + bounds.h + radius;
+    !(right < aabb[0] || left > aabb[2] || bottom < aabb[1] || top > aabb[3])
+}
+
+/// Walks the tree in reverse draw order (topmost-first) collecting pixel hits.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the traversal carries the swept path and output buffers without allocating a context struct"
+)]
+fn visit_pixel(
+    doc: &dyn DocView,
+    parent: ObjId,
+    path: &[Vec2],
+    path_aabb: [f32; 4],
+    mode: EraseMode,
+    radius: f32,
+    brushes: &dyn BrushResolver,
+    hits: &mut Vec<Hit>,
+    overflow: &mut bool,
+) {
+    for &child in doc.children(parent).iter().rev() {
+        visit_pixel(
+            doc, child, path, path_aabb, mode, radius, brushes, hits, overflow,
+        );
+        let Some(record) = doc.object(child) else {
+            continue;
+        };
+        let Payload::Stroke(stroke) = &record.payload else {
+            continue;
+        };
+        if !brushes.resolves(&stroke.brush) {
+            continue;
+        }
+        let transform = world_transform_for(doc, child);
+        let Some(scale) = world_scale(transform) else {
+            continue;
+        };
+        let r = radius + 0.5 * stroke.style.size * scale;
+        if !r.is_finite() || r < 0.0 {
+            continue;
+        }
+        let bounds = rect_under(parent_world_for(doc, child), record.bounds);
+        if !aabb_overlaps(bounds, r, path_aabb) {
+            continue;
+        }
+        let world_samples: Vec<Vec2> = stroke
+            .samples
+            .iter()
+            .map(|sample| transform.transform_point(Vec2::new(sample.x, sample.y)))
+            .collect();
+        let matched = match mode {
+            EraseMode::Split => {
+                world_samples.len() >= 2
+                    && world_samples.windows(2).any(|segment| {
+                        path.windows(2).any(|path_segment| {
+                            segment_segment_distance(
+                                segment[0],
+                                segment[1],
+                                path_segment[0],
+                                path_segment[1],
+                            ) <= r
+                        })
+                    })
+            }
+            EraseMode::Mask { .. } => world_samples
+                .iter()
+                .any(|&point| point_path_distance(point, path) <= r),
+            EraseMode::Object | EraseMode::Delete => false,
+        };
+        if matched {
+            if hits.len() < MAX_PIXEL_HITS {
+                hits.push(Hit { id: child });
+            } else {
+                *overflow = true;
+            }
+        }
+    }
 }
 
 /// Maps a canonical `Cut.t` back to its sample boundary `k` (`M5`).
 ///
 /// `t` must have the exact bits of `(k as f32) / ((n - 1) as f32)` for some
 /// `1 <= k <= n - 1`; otherwise `None`.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "canonical boundaries are limited by the stroke sample budget and the f32 formula is the wire contract"
+)]
 fn canonical_cut_index(t: f32, n: usize) -> Option<u32> {
-    let _ = (t, n);
+    if n < 2 || !t.is_finite() || t <= 0.0 || t > 1.0 {
+        return None;
+    }
+    let span = n - 1;
+    let scale = span as f32;
+    let scaled = t * scale;
+    if !scaled.is_finite() {
+        return None;
+    }
+    let center = (scaled + 0.5) as usize;
+    let start = center.saturating_sub(2).max(1);
+    let end = center.saturating_add(2).min(span);
+    if start > end {
+        return None;
+    }
+    for k in start..=end {
+        let canonical = (k as f32) / (span as f32);
+        if canonical.to_bits() == t.to_bits() {
+            return u32::try_from(k).ok();
+        }
+    }
     None
 }
 
@@ -230,6 +455,14 @@ pub fn plan_to_change_set(doc: &mut Document, plan: &EditPlan) -> Result<ChangeS
     }
 }
 
+/// One validated stroke split/mask plan: the original id plus fragment ranges.
+struct FragmentPlan {
+    /// The original stroke id.
+    id: ObjId,
+    /// Non-empty sample index ranges `[start, end)`; empty means Remove only.
+    fragments: Vec<(usize, usize)>,
+}
+
 /// Builds the single pixel `ChangeSet` from a plugin plan without applying it.
 ///
 /// `Split` and `Mask` produce `Op::Remove` for the original stroke followed by
@@ -242,14 +475,220 @@ pub fn plan_to_change_set(doc: &mut Document, plan: &EditPlan) -> Result<ChangeS
 /// Returns [`ApplyError::Unsupported`] for wrong modes or payloads,
 /// [`ApplyError::InvalidArgument`] for malformed plans, and
 /// [`ApplyError::LimitExceeded`] for any documented pixel limit.
+#[allow(
+    clippy::too_many_lines,
+    reason = "validation and building share the per-stroke z-order and counter-restore invariants; splitting would hide the atomicity boundary"
+)]
 pub fn plan_pixel_to_change_set(
     doc: &mut Document,
     plan: &EditPlan,
     mode: EraseMode,
     brushes: &dyn BrushResolver,
 ) -> Result<ChangeSet, ApplyError> {
-    let _ = (doc, plan, mode, brushes);
-    Err(ApplyError::Unsupported)
+    let split = match mode {
+        EraseMode::Split => true,
+        EraseMode::Mask { .. } => false,
+        EraseMode::Object | EraseMode::Delete => return Err(ApplyError::Unsupported),
+    };
+    if doc.poisoned {
+        return Err(ApplyError::Poisoned);
+    }
+    if plan.ops.is_empty() {
+        return doc.noop_change_set();
+    }
+
+    let mut affected: Vec<FragmentPlan> = Vec::new();
+    let mut seen: Vec<ObjId> = Vec::new();
+    for op in &plan.ops {
+        let id = match op {
+            EraseOp::Split { id, .. } if split => *id,
+            EraseOp::Mask { id, .. } if !split => *id,
+            EraseOp::Delete { .. } | EraseOp::Split { .. } | EraseOp::Mask { .. } => {
+                return Err(ApplyError::InvalidArgument);
+            }
+        };
+        if seen.contains(&id) {
+            return Err(ApplyError::InvalidArgument);
+        }
+        seen.push(id);
+        if seen.len() > MAX_PIXEL_OBJECTS {
+            return Err(ApplyError::LimitExceeded { limit: "objects" });
+        }
+        let Some(record) = doc.objects.get(&id) else {
+            return Err(ApplyError::InvalidArgument);
+        };
+        let Payload::Stroke(stroke) = &record.payload else {
+            return Err(ApplyError::Unsupported);
+        };
+        if !brushes.resolves(&stroke.brush) {
+            return Err(ApplyError::Unsupported);
+        }
+        let n = stroke.samples.len();
+        let fragments = if split {
+            let EraseOp::Split { cuts, .. } = op else {
+                return Err(ApplyError::InvalidArgument);
+            };
+            if cuts.len() > MAX_PIXEL_CUTS {
+                return Err(ApplyError::LimitExceeded { limit: "cuts" });
+            }
+            if cuts.is_empty() {
+                continue;
+            }
+            let mut boundaries = Vec::with_capacity(cuts.len());
+            for cut in cuts {
+                let k = canonical_cut_index(cut.t, n).ok_or(ApplyError::InvalidArgument)?;
+                boundaries.push(k as usize);
+            }
+            boundaries.sort_unstable();
+            boundaries.dedup();
+            let mut ranges = Vec::with_capacity(boundaries.len() + 1);
+            let mut previous = 0_usize;
+            for k in boundaries {
+                if previous < k {
+                    ranges.push((previous, k));
+                }
+                previous = k;
+            }
+            if previous < n {
+                ranges.push((previous, n));
+            }
+            if ranges.len() > MAX_PIXEL_FRAGMENTS {
+                return Err(ApplyError::LimitExceeded { limit: "fragments" });
+            }
+            ranges
+        } else {
+            let EraseOp::Mask { ranges, .. } = op else {
+                return Err(ApplyError::InvalidArgument);
+            };
+            if ranges.len() > MAX_PIXEL_CUTS {
+                return Err(ApplyError::LimitExceeded { limit: "ranges" });
+            }
+            if ranges.is_empty() {
+                continue;
+            }
+            let mut fragments = Vec::new();
+            let mut cursor = 0_usize;
+            let mut previous_end: Option<u32> = None;
+            for range in ranges {
+                if range.start >= range.end || range.end as usize > n {
+                    return Err(ApplyError::InvalidArgument);
+                }
+                if let Some(previous_end) = previous_end
+                    && range.start < previous_end
+                {
+                    return Err(ApplyError::InvalidArgument);
+                }
+                previous_end = Some(range.end);
+                let start = range.start as usize;
+                let end = range.end as usize;
+                if cursor < start {
+                    fragments.push((cursor, start));
+                }
+                cursor = end;
+            }
+            if cursor < n {
+                fragments.push((cursor, n));
+            }
+            if fragments.len() > MAX_PIXEL_FRAGMENTS {
+                return Err(ApplyError::LimitExceeded { limit: "fragments" });
+            }
+            fragments
+        };
+        affected.push(FragmentPlan { id, fragments });
+    }
+    if affected.is_empty() {
+        return doc.noop_change_set();
+    }
+    let total_ops = affected.iter().try_fold(0_usize, |total, item| {
+        total
+            .checked_add(1)
+            .and_then(|count| count.checked_add(item.fragments.len()))
+    });
+    match total_ops {
+        Some(count) if count <= MAX_OPS => {}
+        _ => return Err(ApplyError::LimitExceeded { limit: "ops" }),
+    }
+
+    let saved_counter = doc.local_actor_counter()?;
+    let result = (|| -> Result<ChangeSet, ApplyError> {
+        let lamport = doc.next_lamport();
+        let actor = doc.local_actor;
+        let mut ops = Vec::with_capacity(total_ops.unwrap_or(0));
+        for item in &affected {
+            let original = doc
+                .objects
+                .get(&item.id)
+                .cloned()
+                .ok_or(ApplyError::InvalidArgument)?;
+            let Payload::Stroke(stroke) = &original.payload else {
+                return Err(ApplyError::Unsupported);
+            };
+            let samples = stroke.samples.clone();
+            let next_pos = {
+                let siblings = doc.children(original.parent);
+                siblings
+                    .iter()
+                    .position(|candidate| *candidate == item.id)
+                    .and_then(|index| siblings.get(index + 1))
+                    .and_then(|next_id| doc.objects.get(next_id))
+                    .map(|record| record.pos.clone())
+            };
+            ops.push(Op::Remove { id: item.id });
+            let mut previous_pos: Option<OrderKey> = None;
+            for (index, &(start, end)) in item.fragments.iter().enumerate() {
+                let new_id = doc.alloc_id()?;
+                let pos = if index == 0 {
+                    original.pos.clone()
+                } else {
+                    let previous = previous_pos.as_ref().ok_or(ApplyError::Internal)?;
+                    OrderKey::between(Some(previous), next_pos.as_ref())
+                        .map_err(|_| ApplyError::LimitExceeded { limit: "order_key" })?
+                };
+                ops.push(Op::Add {
+                    object: ObjectRecord {
+                        id: new_id,
+                        parent: original.parent,
+                        pos: pos.clone(),
+                        at: ObjStamp { lamport, actor },
+                        transform: original.transform,
+                        bounds: original.bounds,
+                        payload: Payload::Stroke(StrokePayload {
+                            brush: stroke.brush.clone(),
+                            seed: stroke.seed,
+                            samples: samples[start..end].to_vec(),
+                            style: stroke.style.clone(),
+                            unknown: stroke.unknown.clone(),
+                        }),
+                        ext: original.ext.clone(),
+                        unknown: original.unknown.clone(),
+                    },
+                });
+                previous_pos = Some(pos);
+            }
+        }
+        let change = doc.local_change_set(
+            Origin::User,
+            ops,
+            None,
+            alloc::vec![Precondition::DocRev {
+                rev: doc.header.generation,
+            }],
+        );
+        if change.ops.len() > MAX_OPS {
+            return Err(ApplyError::LimitExceeded { limit: "ops" });
+        }
+        match encode_change_set(&change) {
+            Ok(bytes) if bytes.len() <= MAX_CHANGESET_BYTES => Ok(change),
+            Ok(_) | Err(CborError::LimitExceeded) => {
+                Err(ApplyError::LimitExceeded { limit: "bytes" })
+            }
+            Err(_) => Err(ApplyError::Malformed),
+        }
+    })();
+    if result.is_err() {
+        doc.restore_local_actor_counter(saved_counter);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -272,7 +711,7 @@ mod tests {
         PrefixVersion, Probe, Range, Rect, ResourceId, Sample, Sampling, StrokePayload,
         StrokeStyle, ToolError, parent_world_for, rect_under, world_transform_for,
     };
-    use fastform_math::{Vec2, max, point_segment_distance, segment_segment_distance};
+    use fastform_math::{Vec2, max, min, point_segment_distance, segment_segment_distance};
     use proptest::prelude::*;
 
     const BRUSH_ID: &str = "com.fastform.brush.pencil";
@@ -483,10 +922,6 @@ mod tests {
         }
     }
 
-    fn accept_all() -> impl Fn(&PluginRef) -> bool {
-        |_: &PluginRef| true
-    }
-
     type Snapshot = (Vec<u8>, u64, u64, crate::HistoryState);
 
     fn snapshot(doc: &Document) -> Snapshot {
@@ -546,7 +981,9 @@ mod tests {
     }
 
     fn canonical_t(k: usize, n: usize) -> f32 {
-        (k as f32) / ((n - 1) as f32)
+        let numerator = f32::from(u16::try_from(k).expect("small boundary"));
+        let denominator = f32::from(u16::try_from(n - 1).expect("small sample count"));
+        numerator / denominator
     }
 
     fn world_scale(matrix: Mat2x3) -> Option<f32> {
@@ -561,6 +998,10 @@ mod tests {
         (scale.is_finite() && scale > 0.0).then_some(scale)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the test reference oracle mirrors the split/mask model in one readable function"
+    )]
     fn reference_plan(
         doc: &dyn DocView,
         hits: &[Hit],
@@ -637,7 +1078,7 @@ mod tests {
                                     .map(|segment| {
                                         point_segment_distance(point, segment[0], segment[1])
                                     })
-                                    .fold(f32::INFINITY, |best, value| best.min(value))
+                                    .fold(f32::INFINITY, min)
                             };
                             distance <= r
                         })
@@ -893,12 +1334,12 @@ mod tests {
         let mode = EraseMode::Split;
         let path = [sample(5.0, 0.0)];
         let (hits, plan) = plan_for_one(&doc, &path, mode, 1.0);
-        assert!(hits.is_empty());
-        assert!(plan.ops.is_empty());
+        assert_eq!(hits, Vec::new());
+        assert_eq!(plan.ops, Vec::new());
         let resolver = known_resolver();
         let change =
             plan_pixel_to_change_set(&mut doc, &plan, mode, &resolver).expect("noop builds");
-        assert!(change.ops.is_empty());
+        assert_eq!(change.ops, Vec::new());
         apply_change(&mut doc, &change);
         assert_unchanged(&doc, &before);
 
@@ -913,8 +1354,8 @@ mod tests {
         )]);
         let single_before = snapshot(&single);
         let (hits, plan) = plan_for_one(&single, &[sample(0.0, 0.0), sample(10.0, 0.0)], mode, 1.0);
-        assert!(hits.is_empty());
-        assert!(plan.ops.is_empty());
+        assert_eq!(hits, Vec::new());
+        assert_eq!(plan.ops, Vec::new());
         let change =
             plan_pixel_to_change_set(&mut single, &plan, mode, &resolver).expect("noop builds");
         apply_change(&mut single, &change);
@@ -1039,7 +1480,7 @@ mod tests {
         );
         let mask_change = plan_pixel_to_change_set(&mut mask_doc, &mask_plan, mask_mode, &resolver)
             .expect("noop builds");
-        assert!(mask_change.ops.is_empty());
+        assert_eq!(mask_change.ops, Vec::new());
         apply_change(&mut mask_doc, &mask_change);
         assert_unchanged(&mask_doc, &before);
     }
@@ -1296,6 +1737,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the grouped-world comparison keeps both fixture documents and assertions together"
+    )]
     fn pixel_eraser_world_space_rotation_nonuniform_scale_groups() {
         let (mut grouped, group_id, stroke_id, transform) = grouped_doc();
         // World samples of local x=0,10,20,30 at y=0: (100,50), (100,70), (100,90), (100,110).
@@ -1799,7 +2244,7 @@ mod tests {
         };
         let change = plan_pixel_to_change_set(&mut doc, &empty, EraseMode::Split, &resolver)
             .expect("empty plan is a no-op");
-        assert!(change.ops.is_empty());
+        assert_eq!(change.ops, Vec::new());
         assert_unchanged(&doc, &before);
 
         for (mode, op) in [
@@ -1904,13 +2349,13 @@ mod tests {
                 EraseOp::Split { cuts, .. } => cuts[0].t,
                 _ => panic!("split"),
             };
-            assert_eq!(t.to_bits(), (0.5_f32).to_bits());
+            assert_eq!(t.to_bits(), canonical_t(2, 4).to_bits());
             fastform_api::encode_change_set(&change).expect("change encodes")
         }
         let first = build();
         let second = build();
         assert_eq!(first, second);
-        assert!(!first.is_empty());
+        assert_ne!(first, Vec::new());
         assert_eq!(
             canonical_cut_index(canonical_t(2, 4), 4),
             Some(2),

@@ -1,4 +1,4 @@
-package fastform:api@1.0.0;
+package fastform:api@1.1.0;
 
 // Selection tool contract (design/41 §6.3).
 //
@@ -7,7 +7,7 @@ package fastform:api@1.0.0;
 // host-owned and deliberately absent from the schema; only the sample that
 // begins the gesture crosses the boundary.
 interface selection {
-  use types.{mat2x3, obj-id, rect, sample};
+  use types.{mat2x3, obj-id, rect, sample, tool-error};
 
   record handle {
     x: f32,
@@ -27,12 +27,6 @@ interface selection {
     path: option<list<sample>>,
     count: u32,
     valid: bool,
-  }
-
-  variant tool-error {
-    unsupported,
-    bad-params(string),
-    internal(u32),
   }
 
   resource selection-session {

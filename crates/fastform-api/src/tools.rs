@@ -198,10 +198,7 @@ pub trait Eraser: Send + Sync + 'static {
         radius: f32,
     ) -> Result<EditPlan, ToolError> {
         let _ = (doc, hits, path, mode, radius);
-        Ok(EditPlan {
-            ops: Vec::new(),
-            confidence: 0.0,
-        })
+        Err(ToolError::Unsupported)
     }
 }
 

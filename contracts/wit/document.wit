@@ -1,4 +1,4 @@
-package fastform:api@1.0.0;
+package fastform:api@1.1.0;
 
 // Shared scalar, geometry, and identity shapes for the v0 plugin contracts.
 //
@@ -102,6 +102,15 @@ interface types {
     opacity: f32,
     color: color,
     reserved: u32,
+  }
+
+  /// Shared plugin tool error (`design/50 §5.4`); variants map to Rust
+  /// `ToolError` without payloads.
+  variant tool-error {
+    invalid-argument,
+    limit-exceeded,
+    unsupported,
+    internal,
   }
 }
 

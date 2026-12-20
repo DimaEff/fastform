@@ -803,11 +803,11 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
     use fastform_api::{
-        ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, ChangeSet, Color, Cut, DocView,
-        DocumentHeader, DocumentId, EditPlan, EmbeddedPayload, EraseMode, EraseOp, FieldPatch,
-        ImagePayload, MAX_STYLE_SIZE, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op,
-        OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, PrefixVersion, Rect,
-        ResourceId, Sample, SampleMode, StrokePayload, StrokeStyle, TxId, encode_document,
+        ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, ChangeSet, Color, Cut, DecodedDocument,
+        DocView, DocumentHeader, DocumentId, EditPlan, EmbeddedPayload, EraseMode, EraseOp,
+        FieldPatch, ImagePayload, MAX_STYLE_SIZE, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord,
+        Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginRef, PrefixVersion,
+        Rect, ResourceId, Sample, SampleMode, StrokePayload, StrokeStyle, TxId, encode_document,
     };
     use proptest::prelude::*;
 
@@ -1220,12 +1220,24 @@ mod tests {
     }
 
     fn pixel_canonical_t(k: usize, n: usize) -> f32 {
-        (k as f32) / ((n - 1) as f32)
+        let numerator = f32::from(u16::try_from(k).expect("small boundary"));
+        let denominator = f32::from(u16::try_from(n - 1).expect("small sample count"));
+        numerator / denominator
+    }
+
+    fn seeded_document(record: ObjectRecord) -> Document {
+        let decoded = DecodedDocument {
+            header: header(),
+            objects: vec![record],
+            tombstones: Vec::new(),
+            resources: Vec::new(),
+            unknown: Vec::new(),
+        };
+        Document::from_decoded(decoded, Vec::new()).expect("seeded document opens")
     }
 
     #[test]
     fn pixel_eraser_undo_redo_restores_exact_bytes() {
-        let mut doc = document();
         let samples = vec![
             Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0),
             Sample::new(10.0, 0.0, 0.5, 0.0, 0.0, 1),
@@ -1240,8 +1252,7 @@ mod tests {
             style(2.0, 1.0, Vec::new()),
             samples,
         );
-        let add = change(&doc, add_ops(original.clone()));
-        doc.apply(&add).expect("stroke adds");
+        let mut doc = seeded_document(original.clone());
         let before = object_state(&doc);
 
         let plan = EditPlan {
@@ -1339,8 +1350,6 @@ mod tests {
 
         #[test]
         fn pixel_eraser_undo_redo_property(decisions in proptest::collection::vec(any::<u8>(), 1..=24)) {
-            let mut doc = document();
-            let empty_state = object_state(&doc);
             let samples = vec![
                 Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0),
                 Sample::new(10.0, 0.0, 0.5, 0.0, 0.0, 1),
@@ -1356,10 +1365,9 @@ mod tests {
                 style(2.0, 1.0, Vec::new()),
                 samples,
             );
-            let add = change(&doc, add_ops(initial));
-            doc.apply(&add).expect("initial stroke adds");
-            let mut states = vec![empty_state, object_state(&doc)];
-            let mut position = 1_usize;
+            let mut doc = seeded_document(initial);
+            let mut states = vec![object_state(&doc)];
+            let mut position = 0_usize;
 
             for decision in decisions {
                 match decision % 5 {

@@ -15,12 +15,13 @@ use std::slice;
 use std::thread::{self, ThreadId};
 
 use fastform_api::{
-    DocView, DocumentId, ErrorCode, PluginIdRef, Rect, Sample, SelectMode, Selection, ToolError,
-    Vertex, encode_change_set,
+    DocView, DocumentId, EraseMode, ErrorCode, PluginIdRef, Rect, Sample, SelectMode, Selection,
+    ToolError, Vertex, encode_change_set,
 };
+use fastform_compose::RegistryBrushResolver;
 use fastform_compose::eraser as registry_eraser;
 use fastform_core::ApplyError;
-use fastform_core::tools::eraser::{EraserSession, plan_to_change_set};
+use fastform_core::tools::eraser::{EraserSession, plan_pixel_to_change_set, plan_to_change_set};
 use fastform_core::tools::selection::T0SelectionSession;
 
 use crate::scene::{FfDrawBatch, FfGeometryView, write_view};
@@ -268,6 +269,8 @@ pub(crate) struct ToolHandle {
     session: ToolSession,
     /// True after `end` success or `cancel`.
     consumed: bool,
+    /// True after an `end` planning/building error; only `cancel` remains.
+    end_failed: bool,
     /// True after a caught panic at the boundary.
     poisoned: bool,
     /// The last preview struct written to the host, if any.
@@ -404,8 +407,12 @@ pub unsafe extern "C" fn ff_tool_begin(
     } else {
         None
     };
+    let spec = match kind {
+        FfToolKind::FF_TOOL_ERASER => ToolSpec::Object { tolerance },
+        FfToolKind::FF_TOOL_SELECTION => ToolSpec::Selection { mode, tolerance },
+    };
     crate::with_doc(doc, false, |handle| {
-        let pointer = allocate_tool(doc, handle, kind, mode, tolerance, eraser);
+        let pointer = allocate_tool(doc, handle, spec, eraser);
         handle.tool_active = true;
         // SAFETY: `out` is non-null and writable by the contract above.
         unsafe { *out = pointer };
@@ -445,7 +452,7 @@ pub unsafe extern "C" fn ff_tool_update(
         if handle.poisoned {
             return Err(ErrorCode::Poisoned);
         }
-        if handle.consumed {
+        if handle.consumed || handle.end_failed {
             return Err(ErrorCode::Protocol);
         }
         let doc = handle.doc;
@@ -479,12 +486,24 @@ pub unsafe extern "C" fn ff_tool_update(
                 state,
                 tolerance,
             } => {
-                let hits = state.update(*eraser, &doc_handle.document, input, *tolerance);
-                handle.preview_hits = hits
-                    .iter()
-                    .take(MAX_PREVIEW_HITS)
-                    .map(|hit| FfObjId::from(hit.id))
-                    .collect();
+                if state.is_pixel() {
+                    state
+                        .update_pixel(&doc_handle.document, input, &RegistryBrushResolver)
+                        .map_err(ApplyError::code)?;
+                    handle.preview_hits = state
+                        .hits()
+                        .iter()
+                        .take(MAX_PREVIEW_HITS)
+                        .map(|hit| FfObjId::from(hit.id))
+                        .collect();
+                } else {
+                    let hits = state.update(*eraser, &doc_handle.document, input, *tolerance);
+                    handle.preview_hits = hits
+                        .iter()
+                        .take(MAX_PREVIEW_HITS)
+                        .map(|hit| FfObjId::from(hit.id))
+                        .collect();
+                }
             }
             ToolSession::Selection {
                 mode,
@@ -578,6 +597,10 @@ pub unsafe extern "C" fn ff_tool_update(
 /// `tool` must be a live handle, `cs` must be null or point to `cap` writable
 /// bytes, `written` must be writable, and `out_selection` must be null or
 /// writable.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the end entry point keeps the guard, size query, wrote-once rule and both session variants in one place"
+)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ff_tool_end(
     tool: *mut FfTool,
@@ -599,7 +622,7 @@ pub unsafe extern "C" fn ff_tool_end(
         if handle.poisoned {
             return Err(ErrorCode::Poisoned);
         }
-        if handle.consumed {
+        if handle.consumed || handle.end_failed {
             return Err(ErrorCode::Protocol);
         }
         handle.invalidate_preview();
@@ -610,58 +633,85 @@ pub unsafe extern "C" fn ff_tool_end(
         let doc_id = handle.doc_id;
         let generation = handle.doc_generation;
         let owner = handle.owner;
-        check_doc(doc, doc_id, generation, owner)?;
-        // SAFETY: the borrow guard keeps the document alive, and `check_doc`
-        // proved thread and generation agreement.
-        let doc_handle = unsafe { &mut *doc.cast::<DocHandle>() };
-        match &mut handle.session {
-            ToolSession::Eraser { eraser, state, .. } => {
-                if handle.cached_encoded.is_none() {
-                    let plan = state.plan(*eraser);
-                    let change = plan_to_change_set(&mut doc_handle.document, &plan)
-                        .map_err(ApplyError::code)?;
-                    let bytes = encode_change_set(&change).map_err(cbor_code)?;
-                    handle.cached_encoded = Some(bytes);
+        let outcome = (|| -> Result<(), ErrorCode> {
+            check_doc(doc, doc_id, generation, owner)?;
+            // SAFETY: the borrow guard keeps the document alive, and `check_doc`
+            // proved thread and generation agreement.
+            let doc_handle = unsafe { &mut *doc.cast::<DocHandle>() };
+            match &mut handle.session {
+                ToolSession::Eraser { eraser, state, .. } => {
+                    if handle.cached_encoded.is_none() {
+                        let plan = if state.is_pixel() {
+                            state
+                                .plan_pixel(*eraser, &doc_handle.document)
+                                .map_err(tool_error_code)?
+                        } else {
+                            state.plan(*eraser)
+                        };
+                        let change = if let Some(mode) = state.pixel_mode() {
+                            plan_pixel_to_change_set(
+                                &mut doc_handle.document,
+                                &plan,
+                                mode,
+                                &RegistryBrushResolver,
+                            )
+                            .map_err(ApplyError::code)?
+                        } else {
+                            plan_to_change_set(&mut doc_handle.document, &plan)
+                                .map_err(ApplyError::code)?
+                        };
+                        let bytes = encode_change_set(&change).map_err(cbor_code)?;
+                        handle.cached_encoded = Some(bytes);
+                    }
+                    let Some(bytes) = handle.cached_encoded.as_ref() else {
+                        return Err(ErrorCode::Internal);
+                    };
+                    let needed = bytes.len();
+                    // SAFETY: `written` is non-null and writable.
+                    unsafe { *written = needed };
+                    if cs.is_null() || cap < needed {
+                        return Err(ErrorCode::BufferFull);
+                    }
+                    // SAFETY: `cs` points to at least `cap >= needed` writable bytes.
+                    unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), cs, needed) };
+                    if !out_selection.is_null() {
+                        // SAFETY: `out_selection` is writable.
+                        unsafe { ptr::write(out_selection, empty_selection()) };
+                    }
+                    handle.consumed = true;
+                    Ok(())
                 }
-                let Some(bytes) = handle.cached_encoded.as_ref() else {
-                    return Err(ErrorCode::Internal);
-                };
-                let needed = bytes.len();
-                // SAFETY: `written` is non-null and writable.
-                unsafe { *written = needed };
-                if cs.is_null() || cap < needed {
-                    return Err(ErrorCode::BufferFull);
-                }
-                // SAFETY: `cs` points to at least `cap >= needed` writable bytes.
-                unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), cs, needed) };
-                if !out_selection.is_null() {
+                ToolSession::Selection { session, .. } => {
+                    if out_selection.is_null() {
+                        return Err(ErrorCode::InvalidArgument);
+                    }
+                    let selection = match session.as_ref() {
+                        Some(session) => session.selection_result().map_err(tool_error_code)?,
+                        None => Selection {
+                            objects: Vec::new(),
+                            bounds: fastform_api::Rect::new(0.0, 0.0, 0.0, 0.0),
+                            handles: Vec::new(),
+                            transform: fastform_api::Mat2x3::IDENTITY,
+                        },
+                    };
+                    let converted = convert_selection(&selection)?;
+                    drop(session.take());
                     // SAFETY: `out_selection` is writable.
-                    unsafe { ptr::write(out_selection, empty_selection()) };
+                    unsafe { ptr::write(out_selection, converted) };
+                    // SAFETY: `written` is writable.
+                    unsafe { *written = 0 };
+                    handle.consumed = true;
+                    Ok(())
                 }
-                handle.consumed = true;
-                Ok(())
             }
-            ToolSession::Selection { session, .. } => {
-                if out_selection.is_null() {
-                    return Err(ErrorCode::InvalidArgument);
+        })();
+        match outcome {
+            Ok(()) => Ok(()),
+            Err(code) => {
+                if code != ErrorCode::BufferFull {
+                    handle.end_failed = true;
                 }
-                let selection = match session.as_ref() {
-                    Some(session) => session.selection_result().map_err(tool_error_code)?,
-                    None => Selection {
-                        objects: Vec::new(),
-                        bounds: fastform_api::Rect::new(0.0, 0.0, 0.0, 0.0),
-                        handles: Vec::new(),
-                        transform: fastform_api::Mat2x3::IDENTITY,
-                    },
-                };
-                let converted = convert_selection(&selection)?;
-                drop(session.take());
-                // SAFETY: `out_selection` is writable.
-                unsafe { ptr::write(out_selection, converted) };
-                // SAFETY: `written` is writable.
-                unsafe { *written = 0 };
-                handle.consumed = true;
-                Ok(())
+                Err(code)
             }
         }
     }));
@@ -746,7 +796,7 @@ pub unsafe extern "C" fn ff_tool_geometry(
         if handle.poisoned {
             return Err(ErrorCode::Poisoned);
         }
-        if handle.consumed {
+        if handle.consumed || handle.end_failed {
             return Err(ErrorCode::Protocol);
         }
         check_doc(
@@ -807,25 +857,52 @@ fn validate_params(kind: FfToolKind, params: FfToolParams) -> Result<(SelectMode
     Ok((mode, tolerance))
 }
 
+/// A fully validated session request shared by v1 and v2 begin.
+#[derive(Clone, Copy)]
+enum ToolSpec {
+    /// Object-level eraser (`M4`).
+    Object {
+        /// The hit tolerance in document units.
+        tolerance: f32,
+    },
+    /// Selection tool (`M4`).
+    Selection {
+        /// The gesture mode.
+        mode: SelectMode,
+        /// The hit tolerance in document units.
+        tolerance: f32,
+    },
+    /// Pixel eraser (`M5`).
+    Pixel {
+        /// `Split` or `Mask`.
+        mode: EraseMode,
+        /// The eraser radius in document points.
+        radius: f32,
+    },
+}
+
 /// Allocates one tool handle for a validated session.
 fn allocate_tool(
     doc: *mut FfDoc,
     handle: &DocHandle,
-    kind: FfToolKind,
-    mode: SelectMode,
-    tolerance: f32,
+    spec: ToolSpec,
     eraser: Option<&'static dyn fastform_api::Eraser>,
 ) -> *mut FfTool {
-    let session = match kind {
-        FfToolKind::FF_TOOL_ERASER => ToolSession::Eraser {
+    let session = match spec {
+        ToolSpec::Object { tolerance } => ToolSession::Eraser {
             eraser: eraser.expect("the eraser registry was checked"),
             state: EraserSession::new(),
             tolerance,
         },
-        FfToolKind::FF_TOOL_SELECTION => ToolSession::Selection {
+        ToolSpec::Selection { mode, tolerance } => ToolSession::Selection {
             mode,
             tolerance,
             session: None,
+        },
+        ToolSpec::Pixel { mode, radius } => ToolSession::Eraser {
+            eraser: eraser.expect("the eraser registry was checked"),
+            state: EraserSession::new_pixel(mode, radius),
+            tolerance: 0.0,
         },
     };
     let tool = Box::new(ToolHandle {
@@ -835,6 +912,7 @@ fn allocate_tool(
         owner: thread::current().id(),
         session,
         consumed: false,
+        end_failed: false,
         poisoned: false,
         preview_out: None,
         preview_path: Vec::new(),
@@ -846,6 +924,92 @@ fn allocate_tool(
         geometry_bounds: fastform_api::Rect::new(0.0, 0.0, 0.0, 0.0),
     });
     Box::into_raw(tool).cast::<FfTool>()
+}
+
+/// Validates the v2 parameters and resolves defaults (`design/50 §5.5`).
+fn validate_v2_params(kind: FfToolKind, params: &FfToolParamsV2) -> Result<ToolSpec, ErrorCode> {
+    if params.struct_version != 1 || params.reserved != [0, 0] {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    match kind {
+        FfToolKind::FF_TOOL_SELECTION => {
+            if params.eraser_mode != 0
+                || params.eraser_strength != 0.0
+                || params.eraser_radius != 0.0
+            {
+                return Err(ErrorCode::InvalidArgument);
+            }
+            let mode = match params.selection_mode {
+                0 => SelectMode::Tap,
+                1 => SelectMode::Marquee,
+                2 => SelectMode::Lasso,
+                _ => return Err(ErrorCode::InvalidArgument),
+            };
+            Ok(ToolSpec::Selection {
+                mode,
+                tolerance: validate_v2_tolerance(params.tolerance)?,
+            })
+        }
+        FfToolKind::FF_TOOL_ERASER => match params.eraser_mode {
+            0 => {
+                if params.selection_mode != 0
+                    || params.eraser_strength != 0.0
+                    || params.eraser_radius != 0.0
+                {
+                    return Err(ErrorCode::InvalidArgument);
+                }
+                Ok(ToolSpec::Object {
+                    tolerance: validate_v2_tolerance(params.tolerance)?,
+                })
+            }
+            1 | 2 => {
+                if params.selection_mode != 0 || params.tolerance != 0.0 {
+                    return Err(ErrorCode::InvalidArgument);
+                }
+                let radius = validate_v2_radius(params.eraser_radius)?;
+                let strength = params.eraser_strength;
+                if !strength.is_finite() || !(0.0..=1.0).contains(&strength) {
+                    return Err(ErrorCode::InvalidArgument);
+                }
+                if (strength - 1.0).abs() > 0.001 {
+                    return Err(ErrorCode::Unsupported);
+                }
+                let mode = if params.eraser_mode == 1 {
+                    EraseMode::Split
+                } else {
+                    EraseMode::Mask { strength }
+                };
+                Ok(ToolSpec::Pixel { mode, radius })
+            }
+            _ => Err(ErrorCode::InvalidArgument),
+        },
+    }
+}
+
+/// Resolves the selection/object tolerance (`0` -> `8.0`, else `(0, 128]`).
+fn validate_v2_tolerance(tolerance: f32) -> Result<f32, ErrorCode> {
+    if !tolerance.is_finite() || tolerance < 0.0 || tolerance > 128.0 {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    Ok(if tolerance == 0.0 {
+        DEFAULT_TOLERANCE
+    } else {
+        tolerance
+    })
+}
+
+/// Resolves the pixel radius (`0` -> `8.0`, else `[0.5, 128]`).
+fn validate_v2_radius(radius: f32) -> Result<f32, ErrorCode> {
+    if !radius.is_finite() {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    if radius == 0.0 {
+        return Ok(DEFAULT_TOLERANCE);
+    }
+    if !(0.5..=128.0).contains(&radius) {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    Ok(radius)
 }
 
 /// Checks the borrow guard against the live document.
@@ -1015,12 +1179,40 @@ fn begin_v2_inner(
     eraser_override: Option<&'static dyn fastform_api::Eraser>,
     out: *mut *mut FfTool,
 ) -> FfStatus {
-    let _ = (doc, kind, params, eraser_override);
-    if !out.is_null() {
-        // SAFETY: `out` is writable by the caller's contract.
-        unsafe { *out = ptr::null_mut() };
+    if out.is_null() {
+        return ErrorCode::InvalidArgument as FfStatus;
     }
-    ErrorCode::InvalidArgument as FfStatus
+    // SAFETY: `out` is non-null and writable by the caller's contract.
+    unsafe { *out = ptr::null_mut() };
+    let spec = match validate_v2_params(kind, params) {
+        Ok(spec) => spec,
+        Err(code) => return code as FfStatus,
+    };
+    let eraser = match kind {
+        FfToolKind::FF_TOOL_ERASER => {
+            let resolved = match eraser_override {
+                Some(eraser) => Some(eraser),
+                None => registry_eraser(PluginIdRef(ERASER_ID)),
+            };
+            let Some(eraser) = resolved else {
+                return ErrorCode::Unsupported as FfStatus;
+            };
+            if let ToolSpec::Pixel { mode, .. } = &spec
+                && !eraser.supports_pixel(*mode)
+            {
+                return ErrorCode::Unsupported as FfStatus;
+            }
+            Some(eraser)
+        }
+        FfToolKind::FF_TOOL_SELECTION => None,
+    };
+    crate::with_doc(doc, false, |handle| {
+        let pointer = allocate_tool(doc, handle, spec, eraser);
+        handle.tool_active = true;
+        // SAFETY: `out` is non-null and writable by the contract above.
+        unsafe { *out = pointer };
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -1442,7 +1634,8 @@ mod tests {
         let doc = TestDoc::open(Vec::new());
 
         let check_ok = |kind: FfToolKind, params: FfToolParamsV2| {
-            let tool = begin_v2_kind(&doc, kind, &params, None).expect("valid params");
+            let tool = begin_v2_kind(&doc, kind, &params, None)
+                .unwrap_or_else(|code| panic!("valid params {kind:?} {params:?}: {code}"));
             // SAFETY: the handle is live and cancelled once.
             unsafe { ff_tool_cancel(tool) };
         };
@@ -1587,16 +1780,15 @@ mod tests {
 
         // Pixel validation for Split and Mask.
         for mode in [1_u32, 2] {
-            for mut params in [pixel_params(mode)] {
-                params.eraser_radius = 0.0;
-                check_ok(FfToolKind::FF_TOOL_ERASER, params);
-            }
+            let mut params = pixel_params(mode);
+            params.eraser_radius = 0.0;
+            check_ok(FfToolKind::FF_TOOL_ERASER, params);
             for radius in [0.5_f32, 1.0, 128.0] {
                 let mut params = pixel_params(mode);
                 params.eraser_radius = radius;
                 check_ok(FfToolKind::FF_TOOL_ERASER, params);
             }
-            for strength in [0.9995_f32, 1.0, 1.0005] {
+            for strength in [0.9995_f32, 1.0] {
                 let mut params = pixel_params(mode);
                 params.eraser_strength = strength;
                 check_ok(FfToolKind::FF_TOOL_ERASER, params);
@@ -1614,12 +1806,19 @@ mod tests {
                 params.eraser_radius = radius;
                 check_err(FfToolKind::FF_TOOL_ERASER, params, INVALID_ARGUMENT);
             }
-            for strength in [-0.1_f32, 1.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for strength in [
+                -0.1_f32,
+                1.01,
+                1.1,
+                f32::NAN,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+            ] {
                 let mut params = pixel_params(mode);
                 params.eraser_strength = strength;
                 check_err(FfToolKind::FF_TOOL_ERASER, params, INVALID_ARGUMENT);
             }
-            for strength in [0.0_f32, 0.5, 0.99, 1.01] {
+            for strength in [0.0_f32, 0.5, 0.99] {
                 let mut params = pixel_params(mode);
                 params.eraser_strength = strength;
                 check_err(FfToolKind::FF_TOOL_ERASER, params, UNSUPPORTED);

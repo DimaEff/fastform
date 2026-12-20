@@ -64,6 +64,15 @@ red_status = "not-applicable"
 reason = "greenfield: M1 api scalars"
 
 [[test]]
+path = "crates/fastform-api/src/tools.rs"
+sha256 = "b80c246a87a2e2658a25ab4de6b418e84223df9493c16ea43e0e3219065d101b"
+kind = "unit"
+invariant = "tools"
+red_commit = "ef44ef1698e356dc9ba514bd3801aed393357a3e"
+red_status = "commit"
+reason = ""
+
+[[test]]
 path = "crates/fastform-api/src/version.rs"
 sha256 = "1046bfdb5fd2ff91845d942437ccd26dee41fb67887d43b401f4ea49b945424c"
 kind = "unit"
@@ -253,6 +262,15 @@ red_status = "not-applicable"
 reason = "tooling: M4 P11 malicious WASM fixture expectations"
 
 [[test]]
+path = "crates/fastform-conformance/tests/wit_contract.rs"
+sha256 = "25f269fb81aad5ba898ed1884aced8a36335766cb90cf7acc89a1be6aaf34d80"
+kind = "integration"
+invariant = "wit_contract"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M5 WIT contract"
+
+[[test]]
 path = "crates/fastform-conformance/tests/z_order.rs"
 sha256 = "fdad1afaecfa509d9d22ebf7ba15f1ec8d6343c8ef44d0ac86d2a7418d387ada"
 kind = "integration"
@@ -263,10 +281,10 @@ reason = "tooling: conformance harness"
 
 [[test]]
 path = "crates/fastform-core/src/apply.rs"
-sha256 = "100b944fe56a135b243495026343a7d6be994abefd0800a741733656399767c8"
+sha256 = "071fd8b37e7131dc6caf0e0dc04a1d0f2b7e4c4b0d7ce4234b73296f70adbde3"
 kind = "unit"
 invariant = "apply"
-red_commit = "d6f55c5eda3e4a64137c7a4fcddf4c1dc57722cd"
+red_commit = "ef44ef1698e356dc9ba514bd3801aed393357a3e"
 red_status = "commit"
 reason = ""
 
@@ -276,6 +294,15 @@ sha256 = "7342d9990cf470dd8be4fab9df61c507aadbbf4b5031a0a7a574f8d0ca82099b"
 kind = "unit"
 invariant = "document"
 red_commit = "d6f55c5eda3e4a64137c7a4fcddf4c1dc57722cd"
+red_status = "commit"
+reason = ""
+
+[[test]]
+path = "crates/fastform-core/src/tools/eraser.rs"
+sha256 = "54de93ce1661cb05f835c33fd7d434f85e699421bc2d6eca641b0de95ff8ba7b"
+kind = "unit"
+invariant = "eraser"
+red_commit = "ef44ef1698e356dc9ba514bd3801aed393357a3e"
 red_status = "commit"
 reason = ""
 
@@ -404,6 +431,15 @@ invariant = "stroke"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M2 ffi"
+
+[[test]]
+path = "crates/fastform-ffi/src/tool.rs"
+sha256 = "7dc4ea02d2516acbf0175d55cdd98afa4c4f95bfe5cef2fde287a7370bc0d9ca"
+kind = "unit"
+invariant = "tool"
+red_commit = "ef44ef1698e356dc9ba514bd3801aed393357a3e"
+red_status = "commit"
+reason = ""
 
 [[test]]
 path = "crates/fastform-ffi/tests/ffi_abi_v2.rs"
@@ -881,6 +917,15 @@ invariant = "support"
 red_commit = ""
 red_status = "not-applicable"
 reason = "greenfield: M3 integration test helpers"
+
+[[test]]
+path = "plugins/brush-eraser/src/lib.rs"
+sha256 = "552c9b85a13d3e345daa740b9f6fac1c070d81a251f130a4cd726cf1efca233e"
+kind = "unit"
+invariant = "lib"
+red_commit = "ef44ef1698e356dc9ba514bd3801aed393357a3e"
+red_status = "commit"
+reason = ""
 
 [[test]]
 path = "plugins/brush-eraser/tests/contract.rs"
