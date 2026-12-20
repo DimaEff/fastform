@@ -16,7 +16,9 @@ use alloc::vec::Vec;
 
 use crate::Unknown;
 use crate::document::{DocumentHeader, ObjectRecord, Tombstone};
-use crate::resource::{ResourceId, ResourceMeta};
+use crate::resource::{
+    MAX_DOCUMENT_BYTES, MAX_RESOURCE_BYTES, MAX_RESOURCES, ResourceId, ResourceMeta,
+};
 
 mod container;
 mod decode;
@@ -91,5 +93,40 @@ pub fn document_digest(document_cbor: &[u8]) -> [u8; 32] {
 /// Returns the content address of resource bytes: `BLAKE3(bytes)`.
 #[must_use]
 pub(crate) fn resource_digest(bytes: &[u8]) -> ResourceId {
-    ResourceId::new(*blake3::hash(bytes).as_bytes())
+    ResourceId::of_bytes(bytes)
+}
+
+/// Validates resource metadata against the format limits.
+///
+/// Checks the count cap, `1..=MAX_RESOURCE_BYTES` per resource, the total
+/// `MAX_DOCUMENT_BYTES` budget without overflow, media-type validity and
+/// duplicate ids. Sizes are metadata only; nothing is allocated.
+pub(crate) fn validate_resource_metas(resources: &[ResourceMeta]) -> Result<(), CborError> {
+    if resources.len() > MAX_RESOURCES {
+        return Err(CborError::LimitExceeded);
+    }
+    let mut total = 0_u64;
+    for resource in resources {
+        if resource.size == 0 {
+            return Err(CborError::Malformed);
+        }
+        if resource.size > MAX_RESOURCE_BYTES {
+            return Err(CborError::LimitExceeded);
+        }
+        total = total
+            .checked_add(resource.size)
+            .ok_or(CborError::LimitExceeded)?;
+        if total > MAX_DOCUMENT_BYTES {
+            return Err(CborError::LimitExceeded);
+        }
+        if crate::MediaType::new(resource.media_type.as_str()).is_none() {
+            return Err(CborError::Malformed);
+        }
+    }
+    let mut ids: alloc::vec::Vec<ResourceId> = resources.iter().map(|meta| meta.id).collect();
+    ids.sort_unstable();
+    if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(CborError::Malformed);
+    }
+    Ok(())
 }

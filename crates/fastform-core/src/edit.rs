@@ -14,7 +14,7 @@ use fastform_api::{
     ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, Precondition, Rect,
     encode_change_set,
 };
-use fastform_math::{Vec2, cos, sin};
+use fastform_math::{Vec2, cos, rect_under, sin};
 
 use crate::document::Document;
 use crate::error::ApplyError;
@@ -591,7 +591,7 @@ impl Document {
     }
 
     /// Reads the local actor's next object counter.
-    fn local_actor_counter(&self) -> Result<u64, ApplyError> {
+    pub(crate) fn local_actor_counter(&self) -> Result<u64, ApplyError> {
         self.header
             .actors
             .iter()
@@ -601,7 +601,7 @@ impl Document {
     }
 
     /// Restores the local actor's object counter after a failed builder.
-    fn restore_local_actor_counter(&mut self, value: u64) {
+    pub(crate) fn restore_local_actor_counter(&mut self, value: u64) {
         if let Some(record) = self
             .header
             .actors
@@ -711,28 +711,6 @@ fn invert(matrix: Mat2x3) -> Option<Mat2x3> {
         .iter()
         .all(|value| value.is_finite())
         .then_some(result)
-}
-
-/// The axis-aligned bounds of `rect` mapped through `matrix`.
-fn rect_under(matrix: Mat2x3, rect: Rect) -> Rect {
-    let corners = [
-        (rect.x, rect.y),
-        (rect.x + rect.w, rect.y),
-        (rect.x, rect.y + rect.h),
-        (rect.x + rect.w, rect.y + rect.h),
-    ];
-    let mut left = f32::INFINITY;
-    let mut top = f32::INFINITY;
-    let mut right = f32::NEG_INFINITY;
-    let mut bottom = f32::NEG_INFINITY;
-    for (x, y) in corners {
-        let point = matrix.transform_point(Vec2::new(x, y));
-        left = left.min(point.x);
-        top = top.min(point.y);
-        right = right.max(point.x);
-        bottom = bottom.max(point.y);
-    }
-    Rect::new(left, top, right - left, bottom - top)
 }
 
 /// The union bounding box of two rectangles.

@@ -8,13 +8,13 @@
 //! mutation or `ff_scene_build`.
 
 use std::collections::BTreeSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::slice;
 
 use fastform_api::{
     ActorId, BrushParams, CommonBrushParams, DocView, ErrorCode, GeometryBuf, Mat2x3, ObjId,
     ObjectRecord, Payload, PluginIdRef, Rect, ResourceId, StrokePayload, Vec2, Vertex,
+    parent_world_for, rect_under, replay_stroke, world_transform_for,
 };
 use fastform_compose::brush_engine;
 use fastform_core::Document;
@@ -25,7 +25,7 @@ use fastform_render::{
 };
 
 use crate::stroke::{MAX_INDICES, MAX_VERTICES};
-use crate::{DocHandle, FfDoc, FfObjId, FfStatus, with_doc};
+use crate::{DocHandle, FfDoc, FfObjId, FfStatus, with_doc_session_blocked};
 
 /// One contiguous draw call in the C ABI (`design/46 §7.3`).
 #[repr(C)]
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn ff_scene_build(
     view_xywh: *const f32,
     out: *mut FfGeometryView,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_session_blocked(doc, |handle| {
         if view_xywh.is_null() || out.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn ff_scene_build(
             };
             // `design/46 §2.3`: the mesh is keyed and baked by the world
             // transform, so a `DrawBatch` never carries a matrix.
-            let transform = world_transform(document, *id);
+            let transform = world_transform_for(document, *id);
             let key = mesh_key(transform, stroke);
             let _ = scene.cache.get_or_build(*id, key, |builder| {
                 build_stroke_mesh(stroke, transform, builder, &mut vertices, &mut indices);
@@ -350,14 +350,12 @@ pub unsafe extern "C" fn ff_scene_build(
 /// `doc` must be a live handle or null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ff_scene_invalidate(doc: *mut FfDoc) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: `doc` is null or a live handle by the contract above.
-        let Some(handle) = (unsafe { crate::handle_mut(doc) }) else {
-            return;
-        };
+    // Void entry point: an active session is a no-op, not a status.
+    let _ = crate::with_doc_session_blocked(doc, |handle| {
         handle.scene.generation = None;
         handle.scene.committed.generation = None;
-    }));
+        Ok(())
+    });
 }
 
 /// Builds or returns the cached v2 scene frame for the viewport `view_xywh`.
@@ -378,7 +376,7 @@ pub unsafe extern "C" fn ff_scene_build_v2(
     view_xywh: *const f32,
     out: *mut FfSceneView,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_session_blocked(doc, |handle| {
         if view_xywh.is_null() || out.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -447,7 +445,7 @@ pub unsafe extern "C" fn ff_scene_dirty(
     count: *mut usize,
     full_rebuild: *mut u32,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_session_blocked(doc, |handle| {
         if count.is_null() || full_rebuild.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -497,7 +495,7 @@ pub unsafe extern "C" fn ff_scene_build_selection(
     count: usize,
     out: *mut FfSceneView,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_session_blocked(doc, |handle| {
         if out.is_null() || (count > 0 && ids.is_null()) {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -621,8 +619,8 @@ impl ItemSource for SceneItems<'_> {
         } else {
             None
         };
-        let transform = world_transform(self.document, id);
-        let bounds_world = transform_rect(transform, record.bounds);
+        let parent_world = parent_world_for(self.document, id);
+        let bounds_world = rect_under(parent_world, record.bounds);
         Some(ItemInfo {
             kind,
             texture,
@@ -650,7 +648,7 @@ fn rebuild_item_frame(
         let Payload::Stroke(stroke) = &record.payload else {
             continue;
         };
-        let transform = world_transform(document, *id);
+        let transform = world_transform_for(document, *id);
         let key = mesh_key(transform, stroke);
         let _ = cache.get_or_build(*id, key, |builder| {
             build_stroke_mesh(stroke, transform, builder, &mut vertices, &mut indices);
@@ -822,30 +820,6 @@ fn selected_visible(document: &Document, selected: &BTreeSet<ObjId>) -> Vec<ObjI
     out
 }
 
-/// Maps a parent-space rectangle through `matrix` into its world-space AABB.
-fn transform_rect(matrix: Mat2x3, rect: Rect) -> Rect {
-    let corners = [
-        Vec2::new(rect.x, rect.y),
-        Vec2::new(rect.x + rect.w, rect.y),
-        Vec2::new(rect.x, rect.y + rect.h),
-        Vec2::new(rect.x + rect.w, rect.y + rect.h),
-    ];
-    let mut aabb = [
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    ];
-    for corner in corners {
-        let point = matrix.transform_point(corner);
-        aabb[0] = aabb[0].min(point.x);
-        aabb[1] = aabb[1].min(point.y);
-        aabb[2] = aabb[2].max(point.x);
-        aabb[3] = aabb[3].max(point.y);
-    }
-    Rect::new(aabb[0], aabb[1], aabb[2] - aabb[0], aabb[3] - aabb[1])
-}
-
 /// Writes `vertices`, `indices` and `batches` into the caller's view.
 ///
 /// # Safety
@@ -895,31 +869,6 @@ const EMPTY_VERTEX: Vertex = Vertex {
     color: 0,
 };
 
-/// Composes the transform from `id`'s object space to document space.
-///
-/// Every record stores the transform to its parent, so the world transform is
-/// the parent chain composed from the root down (`design/46 §2.3`). `ROOT`
-/// carries no record and contributes nothing.
-fn world_transform(document: &dyn DocView, id: ObjId) -> Mat2x3 {
-    let mut chain = Vec::new();
-    let mut current = id;
-    while current != document.root() {
-        let Some(record) = document.object(current) else {
-            break;
-        };
-        chain.push(record.transform);
-        match document.parent(current) {
-            Some(parent) => current = parent,
-            None => break,
-        }
-    }
-    let mut world = Mat2x3::IDENTITY;
-    for transform in chain.iter().rev() {
-        world = world.compose(*transform);
-    }
-    world
-}
-
 /// The cache key of a stroke object, in document space (`design/46 §2.3`).
 fn mesh_key(transform: Mat2x3, stroke: &StrokePayload) -> MeshKey {
     MeshKey {
@@ -959,22 +908,8 @@ fn build_stroke_mesh(
         },
         extra: &stroke.style.extra,
     };
-    let Ok(mut brush) = engine.create(&params, stroke.seed) else {
-        return;
-    };
-    let chunk = usize::try_from(engine.cost_hint().max_samples_per_call)
-        .unwrap_or(usize::MAX)
-        .max(1);
     let mut geometry = GeometryBuf::new(vertices, indices);
-    for batch in stroke.samples.chunks(chunk) {
-        if brush.push(batch, &mut geometry).is_err() {
-            return;
-        }
-    }
-    if brush.push(&[], &mut geometry).is_err() {
-        return;
-    }
-    if brush.finish().is_err() {
+    if replay_stroke(engine, params, stroke.seed, &stroke.samples, &mut geometry).is_err() {
         return;
     }
     if transform != Mat2x3::IDENTITY {

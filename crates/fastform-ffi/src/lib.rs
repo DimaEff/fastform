@@ -160,6 +160,16 @@ struct DocHandle {
         reason = "the raw FfTool pointer must stay at a stable address while the retired list grows"
     )]
     retired_tools: Vec<Box<tool::ToolHandle>>,
+    /// True while an `FfResourceAdd` writer owns the document.
+    resource_active: bool,
+    /// Consumed resource-writer handles kept alive type-agnostically until
+    /// the document is freed, so retired handles answer `Protocol` safely.
+    #[allow(
+        clippy::vec_box,
+        dead_code,
+        reason = "Task 3 (M5a-04) fills the retired list; the type-agnostic storage is guard plumbing owned by M5a-01"
+    )]
+    retired_resource_writers: Vec<Box<dyn std::any::Any>>,
 }
 
 /// Returns the C ABI version; always `2` ([`FF_API_VERSION`]) in this build.
@@ -265,7 +275,7 @@ pub unsafe extern "C" fn ff_doc_save(
     cap: usize,
     written: *mut usize,
 ) -> FfStatus {
-    with_doc(doc.cast_mut(), true, |handle| {
+    with_doc_session_blocked(doc.cast_mut(), |handle| {
         if written.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -353,7 +363,7 @@ pub unsafe extern "C" fn ff_doc_object_count(doc: *const FfDoc) -> u64 {
 /// `float`s.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ff_doc_bounds(doc: *const FfDoc, out_xywh: *mut f32) -> FfStatus {
-    with_doc(doc.cast_mut(), true, |handle| {
+    with_doc_pure_read(doc.cast_mut(), |handle| {
         if out_xywh.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -478,6 +488,8 @@ pub(crate) fn allocate_doc_handle(document: Document) -> *mut FfDoc {
         retired_edits: Vec::new(),
         tool_active: false,
         retired_tools: Vec::new(),
+        resource_active: false,
+        retired_resource_writers: Vec::new(),
     });
     Box::into_raw(handle).cast::<FfDoc>()
 }
@@ -491,14 +503,80 @@ fn catch_status(body: impl FnOnce() -> Result<(), ErrorCode>) -> FfStatus {
     }
 }
 
-/// Runs `body` against a live handle, enforcing the thread and poison rules.
-///
-/// A panic inside `body` is caught, marks the document poisoned, and returns
-/// [`ErrorCode::Poisoned`]. `allow_poisoned` is true for the read-only and
-/// save calls the host may still use after a failure.
+/// The guard policy of one `with_doc_*` entry point (`design/50 §3.2`).
+#[derive(Clone, Copy)]
+struct DocPolicy {
+    /// Whether a poisoned document may still run the call.
+    allow_poisoned: bool,
+    /// Whether an active `FfTool` session permits the call.
+    allow_tool_active: bool,
+    /// Whether an active `FfResourceAdd` writer permits the call.
+    allow_resource_active: bool,
+}
+
+/// Pure reads: allowed during a tool session and on a poisoned document, but
+/// blocked by an active resource writer (only `generation`/`object_count`
+/// bypass the guard).
+const PURE_READ_POLICY: DocPolicy = DocPolicy {
+    allow_poisoned: true,
+    allow_tool_active: true,
+    allow_resource_active: false,
+};
+
+/// Save, scene, hit-test and resource reads: allowed on a poisoned document,
+/// refused while any session or resource writer is active.
+const SESSION_BLOCKED_POLICY: DocPolicy = DocPolicy {
+    allow_poisoned: true,
+    allow_tool_active: false,
+    allow_resource_active: false,
+};
+
+/// Mutation policy: refuses both active sessions and poisoned documents.
+const MUTATION_POLICY: DocPolicy = DocPolicy {
+    allow_poisoned: false,
+    allow_tool_active: false,
+    allow_resource_active: false,
+};
+
+/// Runs `body` with the pure-read guard.
+fn with_doc_pure_read(
+    doc: *mut FfDoc,
+    body: impl FnOnce(&mut DocHandle) -> Result<(), ErrorCode>,
+) -> FfStatus {
+    with_doc_policy(doc, PURE_READ_POLICY, body)
+}
+
+/// Runs `body` with the session-blocked guard (save, scene, hit-test, resource
+/// reads).
+pub(crate) fn with_doc_session_blocked(
+    doc: *mut FfDoc,
+    body: impl FnOnce(&mut DocHandle) -> Result<(), ErrorCode>,
+) -> FfStatus {
+    with_doc_policy(doc, SESSION_BLOCKED_POLICY, body)
+}
+
+/// Compatibility wrapper for the edit and tool modules: mutation policy for
+/// `allow_poisoned = false`; it always blocks an active session.
 fn with_doc(
     doc: *mut FfDoc,
     allow_poisoned: bool,
+    body: impl FnOnce(&mut DocHandle) -> Result<(), ErrorCode>,
+) -> FfStatus {
+    let policy = DocPolicy {
+        allow_poisoned,
+        ..MUTATION_POLICY
+    };
+    with_doc_policy(doc, policy, body)
+}
+
+/// Runs `body` against a live handle, enforcing the thread, poison and guard
+/// rules.
+///
+/// A panic inside `body` is caught, marks the document poisoned, and returns
+/// [`ErrorCode::Poisoned`].
+fn with_doc_policy(
+    doc: *mut FfDoc,
+    policy: DocPolicy,
     body: impl FnOnce(&mut DocHandle) -> Result<(), ErrorCode>,
 ) -> FfStatus {
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -507,11 +585,14 @@ fn with_doc(
             return Err(ErrorCode::InvalidArgument);
         };
         handle.ensure_thread();
-        if handle.tool_active && !allow_poisoned {
+        if handle.poisoned && !policy.allow_poisoned {
+            return Err(ErrorCode::Poisoned);
+        }
+        if !policy.allow_tool_active && handle.tool_active {
             return Err(ErrorCode::Protocol);
         }
-        if handle.poisoned && !allow_poisoned {
-            return Err(ErrorCode::Poisoned);
+        if !policy.allow_resource_active && handle.resource_active {
+            return Err(ErrorCode::Protocol);
         }
         body(handle)
     }));

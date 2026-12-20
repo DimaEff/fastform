@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use fastform_api::{
     DocView, Handle, HandleKind, Mat2x3, ObjId, Rect, Sample, SelectMode, Selection,
     SelectionPreview, SelectionSession, SelectionTool, ToolCtx, ToolError, ToolId, Vec2,
+    parent_world_for, rect_under,
 };
 
 /// The tool id registered in the host.
@@ -292,37 +293,31 @@ fn empty_selection() -> Selection {
 /// Collects every live object's world placement in draw order.
 fn snapshot(doc: &dyn DocView) -> Vec<SnapshotObject> {
     let mut out = Vec::new();
-    collect(doc, ObjId::ROOT, Mat2x3::IDENTITY, &mut out);
+    collect(doc, ObjId::ROOT, &mut out);
     out
 }
 
 /// Depth-first traversal in draw order.
-fn collect(doc: &dyn DocView, parent: ObjId, parent_world: Mat2x3, out: &mut Vec<SnapshotObject>) {
+fn collect(doc: &dyn DocView, parent: ObjId, out: &mut Vec<SnapshotObject>) {
     for &child in doc.children(parent) {
         let Some(record) = doc.object(child) else {
             continue;
         };
+        let parent_world = parent_world_for(doc, child);
         out.push(SnapshotObject {
             id: record.id,
             world_matrix: parent_world,
             bounds_parent: record.bounds,
             aabb: rect_under(parent_world, record.bounds),
         });
-        collect(doc, child, parent_world.compose(record.transform), out);
+        collect(doc, child, out);
     }
 }
 
 /// Finds the topmost object containing `point` within `tolerance`.
 fn topmost_hit(doc: &dyn DocView, point: Vec2, tolerance: f32) -> Option<SnapshotObject> {
     let mut best = None;
-    topmost_visit(
-        doc,
-        ObjId::ROOT,
-        Mat2x3::IDENTITY,
-        point,
-        tolerance,
-        &mut best,
-    );
+    topmost_visit(doc, ObjId::ROOT, point, tolerance, &mut best);
     best
 }
 
@@ -330,7 +325,6 @@ fn topmost_hit(doc: &dyn DocView, point: Vec2, tolerance: f32) -> Option<Snapsho
 fn topmost_visit(
     doc: &dyn DocView,
     parent: ObjId,
-    parent_world: Mat2x3,
     point: Vec2,
     tolerance: f32,
     best: &mut Option<SnapshotObject>,
@@ -339,6 +333,7 @@ fn topmost_visit(
         let Some(record) = doc.object(child) else {
             continue;
         };
+        let parent_world = parent_world_for(doc, child);
         let aabb = rect_under(parent_world, record.bounds);
         if aabb_within_tolerance(aabb, point, tolerance) {
             *best = Some(SnapshotObject {
@@ -348,14 +343,7 @@ fn topmost_visit(
                 aabb,
             });
         }
-        topmost_visit(
-            doc,
-            child,
-            parent_world.compose(record.transform),
-            point,
-            tolerance,
-            best,
-        );
+        topmost_visit(doc, child, point, tolerance, best);
     }
 }
 
@@ -445,28 +433,6 @@ fn aabb_within_tolerance(aabb: Rect, point: Vec2, tolerance: f32) -> bool {
         && point.x <= aabb.x + aabb.w + tolerance
         && point.y >= aabb.y - tolerance
         && point.y <= aabb.y + aabb.h + tolerance
-}
-
-/// Maps a parent-space rectangle through `matrix` into its world AABB.
-fn rect_under(matrix: Mat2x3, rect: Rect) -> Rect {
-    let corners = [
-        Vec2::new(rect.x, rect.y),
-        Vec2::new(rect.x + rect.w, rect.y),
-        Vec2::new(rect.x, rect.y + rect.h),
-        Vec2::new(rect.x + rect.w, rect.y + rect.h),
-    ];
-    let mut left = f32::INFINITY;
-    let mut top = f32::INFINITY;
-    let mut right = f32::NEG_INFINITY;
-    let mut bottom = f32::NEG_INFINITY;
-    for corner in corners {
-        let point = matrix.transform_point(corner);
-        left = left.min(point.x);
-        top = top.min(point.y);
-        right = right.max(point.x);
-        bottom = bottom.max(point.y);
-    }
-    Rect::new(left, top, right - left, bottom - top)
 }
 
 /// Eight OBB handles around one object's parent-space bounds.

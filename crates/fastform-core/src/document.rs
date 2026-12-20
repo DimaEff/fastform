@@ -11,17 +11,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use fastform_api::{
-    ActorId, ChangeSet, DecodedDocument, DocView, DocumentHeader, DocumentId, MAX_OPAQUE_BYTES,
-    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op,
-    OrderKey, Origin, Payload, PluginId, PluginRef, Precondition, PrefixVersion, ResourceBytes,
-    ResourceError, ResourceId, ResourceMeta, ResourceView, Sample, StrokePayload, StrokeStyle,
-    Tombstone, TxId, Unknown, unknown_encoded_cost,
+    ActorId, ChangeSet, DecodedDocument, DocView, DocumentHeader, DocumentId, MAX_DOCUMENT_BYTES,
+    MAX_OPAQUE_BYTES, MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, MAX_RESOURCE_BYTES, Mat2x3,
+    MediaType, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Payload, PluginId, PluginRef,
+    Precondition, PrefixVersion, ResourceBytes, ResourceError, ResourceId, ResourceMeta,
+    ResourceView, Sample, StrokePayload, StrokeStyle, Tombstone, TxId, Unknown, parent_world_for,
+    rect_under, unknown_encoded_cost,
 };
 use fastform_math::{Rect, Vec2, max, min};
 
 use crate::error::{ApplyError, InvariantError};
 use crate::history::History;
-use crate::index::{BoundsIndex, DocumentState, UNBUILT, rect_aabb};
+use crate::index::{BoundsIndex, DocumentState, UNBUILT};
 use crate::replica::{self, Replica};
 
 /// The maximum tree depth from `ROOT` (`design/45 §4.3`).
@@ -29,6 +30,9 @@ pub(crate) const MAX_DEPTH: usize = 64;
 
 /// The document format version understood by this build.
 const FORMAT_VERSION: u16 = 1;
+
+/// The maximum number of resources in one document (`design/50 §14`).
+const MAX_RESOURCES: usize = 4096;
 
 /// Everything the host supplies to build one stroke `Add` (`design/46 §1.1`).
 #[derive(Debug)]
@@ -370,26 +374,23 @@ impl Document {
         self.local_actor
     }
 
-    /// Returns the union of every live object's bounds, or `None` when the
-    /// document is empty.
+    /// Returns the union of every live object's world-space bounds, or `None`
+    /// when the document is empty.
     ///
-    /// Bounds are stored in parent coordinates; M1 has no world transform
-    /// index yet, so the union is the document-space rectangle of the stored
-    /// values (M2 refines this with the R-tree and composed transforms).
+    /// Each record's bounds are stored in parent coordinates, so they are
+    /// mapped by the parent chain only (`parent_world_for`); the record's own
+    /// transform is not applied again.
     #[must_use]
     pub fn bounds(&self) -> Option<Rect> {
-        let mut records = self.objects.values();
-        let first = records.next()?.bounds;
-        let (mut left, mut top) = (first.x, first.y);
-        let (mut right, mut bottom) = (first.x + first.w, first.y + first.h);
-        for record in records {
-            let bounds = record.bounds;
-            left = min(left, bounds.x);
-            top = min(top, bounds.y);
-            right = max(right, bounds.x + bounds.w);
-            bottom = max(bottom, bounds.y + bounds.h);
+        let mut union: Option<Rect> = None;
+        for (&id, record) in &self.objects {
+            let world = rect_under(parent_world_for(self, id), record.bounds);
+            union = Some(match union {
+                None => world,
+                Some(current) => union_rect(current, world),
+            });
         }
-        Some(Rect::new(left, top, right - left, bottom - top))
+        union
     }
 
     /// Issues the next object id for the local actor.
@@ -463,10 +464,52 @@ impl Document {
     /// [`ApplyError::Poisoned`] for a poisoned document.
     pub fn add_resource(
         &mut self,
-        _media_type: MediaType,
-        _bytes: Vec<u8>,
+        media_type: MediaType,
+        bytes: Vec<u8>,
     ) -> Result<ResourceId, ApplyError> {
-        Err(ApplyError::Unsupported)
+        if self.poisoned {
+            return Err(ApplyError::Poisoned);
+        }
+        if bytes.is_empty() {
+            return Err(ApplyError::InvalidArgument);
+        }
+        let size = u64::try_from(bytes.len())
+            .map_err(|_| ApplyError::LimitExceeded { limit: "resource" })?;
+        if size > MAX_RESOURCE_BYTES {
+            return Err(ApplyError::LimitExceeded { limit: "resource" });
+        }
+        let id = ResourceId::of_bytes(&bytes);
+        if let Some(existing) = self.resources.iter().find(|meta| meta.id == id) {
+            if existing.media_type != media_type || existing.size != size {
+                return Err(ApplyError::InvalidArgument);
+            }
+            return Ok(id);
+        }
+        if self.resources.len() >= MAX_RESOURCES {
+            return Err(ApplyError::LimitExceeded { limit: "resources" });
+        }
+        let total = self
+            .resources
+            .iter()
+            .try_fold(0_u64, |sum, meta| sum.checked_add(meta.size))
+            .and_then(|sum| sum.checked_add(size));
+        match total {
+            Some(total) if total <= MAX_DOCUMENT_BYTES => {}
+            _ => {
+                return Err(ApplyError::LimitExceeded {
+                    limit: "document_bytes",
+                });
+            }
+        }
+        self.resources.push(ResourceMeta {
+            id,
+            media_type,
+            size,
+            unknown: Vec::new(),
+        });
+        self.resources.sort_by_key(|meta| meta.id);
+        self.resource_bytes.insert(id, bytes);
+        Ok(id)
     }
 
     /// Records the dirty set of one committed generation.
@@ -592,14 +635,14 @@ impl Document {
     #[must_use]
     pub fn object_info(&self, id: ObjId) -> Option<ObjectInfo> {
         let record = self.objects.get(&id)?;
-        let world = self.world_aabb(id)?;
+        let world = rect_under(parent_world_for(self, id), record.bounds);
         let mut info = ObjectInfo {
             id,
             parent: record.parent,
             kind: ObjectKind::Group,
             flags: object_flags::AVAILABLE,
             bounds_parent: record.bounds,
-            bounds_world: Rect::new(world[0], world[1], world[2] - world[0], world[3] - world[1]),
+            bounds_world: world,
             transform_parent: record.transform,
             brush_id: String::new(),
             brush_version: PrefixVersion::new(0, 0, 0),
@@ -696,11 +739,12 @@ impl Document {
             f32::NEG_INFINITY,
         ];
         for &id in ids {
-            let aabb = self.world_aabb(id).ok_or(ApplyError::NotFound)?;
-            union[0] = union[0].min(aabb[0]);
-            union[1] = union[1].min(aabb[1]);
-            union[2] = union[2].max(aabb[2]);
-            union[3] = union[3].max(aabb[3]);
+            let record = self.objects.get(&id).ok_or(ApplyError::NotFound)?;
+            let world = rect_under(parent_world_for(self, id), record.bounds);
+            union[0] = union[0].min(world.x);
+            union[1] = union[1].min(world.y);
+            union[2] = union[2].max(world.x + world.w);
+            union[3] = union[3].max(world.y + world.h);
         }
         Ok(Rect::new(
             union[0],
@@ -708,23 +752,6 @@ impl Document {
             union[2] - union[0],
             union[3] - union[1],
         ))
-    }
-
-    /// Returns the world-space AABB of one live object's parent-space bounds.
-    fn world_aabb(&self, id: ObjId) -> Option<[f32; 4]> {
-        let record = self.objects.get(&id)?;
-        let mut chain = Vec::new();
-        let mut parent = record.parent;
-        while parent != ObjId::ROOT {
-            let parent_record = self.objects.get(&parent)?;
-            chain.push(parent_record.transform);
-            parent = parent_record.parent;
-        }
-        let mut matrix = Mat2x3::IDENTITY;
-        for transform in chain.iter().rev() {
-            matrix = matrix.compose(*transform);
-        }
-        Some(rect_aabb(matrix, record.bounds))
     }
 
     /// Builds the one `Add` a finished stroke commits.
@@ -768,6 +795,22 @@ impl Document {
         let id = self.alloc_id()?;
         let pos = self.next_pos_after(ObjId::ROOT)?;
         let lamport = self.next_lamport();
+        // The brush bounds cover the emitted geometry, which can lag behind
+        // the raw samples (smoothing); include every sample centre so the
+        // strict parent-space bounds invariant holds for the committed Add.
+        let mut bounds = commit.bounds;
+        for sample in commit.samples {
+            if !sample.x.is_finite() || !sample.y.is_finite() {
+                continue;
+            }
+            let right = bounds.x + bounds.w;
+            let bottom = bounds.y + bounds.h;
+            let left = min(bounds.x, sample.x);
+            let top = min(bounds.y, sample.y);
+            let max_x = max(right, sample.x);
+            let max_y = max(bottom, sample.y);
+            bounds = Rect::new(left, top, max_x - left, max_y - top);
+        }
         let object = ObjectRecord {
             id,
             parent: ObjId::ROOT,
@@ -777,7 +820,7 @@ impl Document {
                 actor: self.local_actor,
             },
             transform: Mat2x3::IDENTITY,
-            bounds: commit.bounds,
+            bounds,
             payload: Payload::Stroke(StrokePayload {
                 brush: commit.brush.clone(),
                 seed: commit.seed,
@@ -1243,7 +1286,7 @@ fn validate_tree(
         if tombstones.contains_key(&record.parent) {
             return Err(ApplyError::Conflict);
         }
-        validate_record(record)?;
+        validate_record_legacy(record)?;
     }
     for id in objects.keys() {
         depth_of(*id, objects)?;
@@ -1255,7 +1298,7 @@ fn validate_tree(
 ///
 /// `Add` and `Modify` both funnel through this check so a patch cannot leave
 /// the document in a state the encoder would refuse to save.
-pub(crate) fn validate_record(record: &ObjectRecord) -> Result<(), ApplyError> {
+pub(crate) fn validate_record_legacy(record: &ObjectRecord) -> Result<(), ApplyError> {
     let transform_finite = record.transform.m.iter().all(|value| value.is_finite());
     let Rect { x, y, w, h } = record.bounds;
     if !transform_finite
@@ -1355,6 +1398,15 @@ fn validate_record_payload(payload: &Payload) -> Result<(), ApplyError> {
         }
     }
     Ok(())
+}
+
+/// The union bounding box of two rectangles.
+fn union_rect(left: Rect, right: Rect) -> Rect {
+    let x = min(left.x, right.x);
+    let y = min(left.y, right.y);
+    let max_x = max(left.x + left.w, right.x + right.w);
+    let max_y = max(left.y + left.h, right.y + right.h);
+    Rect::new(x, y, max_x - x, max_y - y)
 }
 
 /// Returns the depth of `id` from `ROOT`, rejecting cycles and deep trees.
@@ -1562,10 +1614,12 @@ mod tests {
             ),
         ]);
 
-        // Expected world AABBs computed from the parent-only chain.
+        // Expected world AABBs computed from the parent-only chain. Root-level
+        // bounds are already in ROOT (world) space; children map through their
+        // parent chain only.
         assert_rect(
             doc.object_info(id(2)).expect("info").bounds_world,
-            Rect::new(100.0, 50.0, 10.0, 20.0),
+            Rect::new(0.0, 0.0, 10.0, 20.0),
         );
         assert_rect(
             doc.object_info(id(3)).expect("info").bounds_world,
@@ -1581,7 +1635,7 @@ mod tests {
         );
 
         let bounds = doc.bounds().expect("non-empty");
-        assert_rect(bounds, Rect::new(94.0, 50.0, 16.0, 20.0));
+        assert_rect(bounds, Rect::new(0.0, 0.0, 110.0, 70.0));
 
         let mut union = doc.object_info(id(2)).expect("info").bounds_world;
         for counter in [3_u64, 4, 5] {

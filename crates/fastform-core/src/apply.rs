@@ -11,12 +11,12 @@ use alloc::vec::Vec;
 
 use fastform_api::{
     ActorId, CHANGESET_SCHEMA_V1, CborError, ChangeRef, ChangeSet, FieldPatch, MAX_CHANGESET_BYTES,
-    MAX_OPAQUE_BYTES, MAX_OPS, MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, ObjId, ObjStamp,
-    ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, Precondition,
-    Sample, SampleMode, encode_change_set,
+    MAX_OPAQUE_BYTES, MAX_OPS, MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, MAX_STYLE_SIZE, ObjId,
+    ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId,
+    Precondition, Rect, Sample, SampleMode, encode_change_set, is_canonical_cbor,
 };
 
-use crate::document::{Document, MAX_DEPTH, validate_record};
+use crate::document::{Document, MAX_DEPTH, validate_record_legacy};
 use crate::error::ApplyError;
 use crate::history::HistoryEntry;
 
@@ -672,6 +672,87 @@ fn apply_payload_patch(
     }
 }
 
+/// Checks the strict style invariants of a stroke (`design/50 §4.2`).
+///
+/// Non-finite values stay `Malformed` for compatibility with the M4 decode
+/// boundary; finite out-of-range values are `InvalidArgument`, and an
+/// oversized `extra` is `LimitExceeded`.
+fn validate_style(style: &fastform_api::StrokeStyle) -> Result<(), ApplyError> {
+    if !style.size.is_finite() || !style.opacity.is_finite() {
+        return Err(ApplyError::Malformed);
+    }
+    if style.size <= 0.0 || style.size > MAX_STYLE_SIZE {
+        return Err(ApplyError::InvalidArgument);
+    }
+    if !(0.0..=1.0).contains(&style.opacity) {
+        return Err(ApplyError::InvalidArgument);
+    }
+    if style.extra.len() > MAX_OPAQUE_BYTES {
+        return Err(ApplyError::LimitExceeded { limit: "style" });
+    }
+    if !style.extra.is_empty() && !is_canonical_cbor(&style.extra) {
+        return Err(ApplyError::InvalidArgument);
+    }
+    Ok(())
+}
+
+/// Checks the strict record invariants for `Add` and `Modify`.
+///
+/// Runs the legacy decode-level checks first, then validates style ranges and
+/// canonical `extra`, bounds dimensions, image/embedded natural sizes and that
+/// every stroke sample centre mapped through `record.transform` lies inside
+/// the parent-space `record.bounds` (exact inclusive comparison).
+fn validate_record(record: &ObjectRecord) -> Result<(), ApplyError> {
+    validate_record_legacy(record)?;
+    match &record.payload {
+        Payload::Stroke(stroke) => {
+            validate_style(&stroke.style)?;
+            let [m00, m01, tx, m10, m11, ty] = record.transform.m;
+            let Rect {
+                x: bx,
+                y: by,
+                w: bw,
+                h: bh,
+            } = record.bounds;
+            let right = bx + bw;
+            let bottom = by + bh;
+            for sample in &stroke.samples {
+                if !sample.x.is_finite() || !sample.y.is_finite() {
+                    return Err(ApplyError::InvalidArgument);
+                }
+                let x = m00 * sample.x + m01 * sample.y + tx;
+                let y = m10 * sample.x + m11 * sample.y + ty;
+                if x < bx || x > right || y < by || y > bottom {
+                    return Err(ApplyError::InvalidArgument);
+                }
+            }
+        }
+        Payload::Image(image) => {
+            if record.bounds.w <= 0.0 || record.bounds.h <= 0.0 {
+                return Err(ApplyError::InvalidArgument);
+            }
+            validate_natural(image.natural)?;
+        }
+        Payload::Embedded(embedded) => {
+            if record.bounds.w <= 0.0 || record.bounds.h <= 0.0 {
+                return Err(ApplyError::InvalidArgument);
+            }
+            validate_natural(embedded.natural)?;
+        }
+        Payload::Group(_) | Payload::Plugin(_) | Payload::Unavailable(_) => {}
+    }
+    Ok(())
+}
+
+/// Checks that both natural dimensions are in `1..=65535`.
+fn validate_natural(natural: [u32; 2]) -> Result<(), ApplyError> {
+    if (1..=65_535).contains(&natural[0]) && (1..=65535).contains(&natural[1]) {
+        Ok(())
+    } else {
+        Err(ApplyError::InvalidArgument)
+    }
+}
+
 /// Commits the overlay deltas to the document.
 fn commit(
     document: &mut Document,
@@ -847,6 +928,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one test covers every raw-apply style and bounds rejection"
+    )]
     fn raw_apply_rejects_invalid_style_and_bounds() {
         let valid_bounds = Rect::new(0.0, 0.0, 10.0, 10.0);
         let sample = vec![Sample::new(5.0, 5.0, 0.5, 0.0, 0.0, 1)];
@@ -934,7 +1019,7 @@ mod tests {
                     style(2.0, 1.0, vec![0_u8; MAX_OPAQUE_BYTES + 1]),
                     sample.clone(),
                 ),
-                ApplyError::LimitExceeded { limit: "style" },
+                ApplyError::LimitExceeded { limit: "bytes" },
             ),
             (
                 stroke(
@@ -1076,7 +1161,7 @@ mod tests {
                     1.0,
                     vec![0_u8; MAX_OPAQUE_BYTES + 1],
                 ))],
-                ApplyError::LimitExceeded { limit: "style" },
+                ApplyError::LimitExceeded { limit: "bytes" },
             ),
             (
                 vec![FieldPatch::Transform(Mat2x3::new([

@@ -16,6 +16,9 @@ pub const MAX_DOCUMENT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 /// The largest single `ff_resource_add` upload, 64 MiB.
 pub const MAX_RESOURCE_ADD_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The maximum number of resources in one document.
+pub(crate) const MAX_RESOURCES: usize = 4096;
+
 /// The `BLAKE3` content address of a resource, 32 bytes.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

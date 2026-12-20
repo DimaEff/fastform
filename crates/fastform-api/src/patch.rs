@@ -190,6 +190,22 @@ pub(crate) fn validate_samples(samples: &[Sample]) -> Result<(), ErrorCode> {
     }
 }
 
+/// True when `bytes` is empty or one canonical CBOR item.
+///
+/// The canonical form is checked by decoding and re-encoding: the bytes must
+/// equal `cbor2`'s canonical encoding of the decoded value. Empty bytes mean
+/// "no brush parameters" and are valid.
+#[must_use]
+pub fn is_canonical_cbor(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return true;
+    }
+    let Ok(value) = cbor2::from_slice::<cbor2::Value>(bytes) else {
+        return false;
+    };
+    cbor2::to_canonical_vec(&value).is_ok_and(|canonical| canonical == bytes)
+}
+
 /// Rejects opaque bytes larger than [`MAX_OPAQUE_BYTES`].
 ///
 /// # Errors

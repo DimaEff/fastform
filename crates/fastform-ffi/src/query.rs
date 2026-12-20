@@ -11,7 +11,7 @@ use std::thread;
 use fastform_api::{ActorId, ActorRecord, DocumentHeader, DocumentId, ErrorCode, ObjId, Rect};
 use fastform_core::{ApplyError, Document};
 
-use crate::{DocHandle, FfDoc, FfStatus, catch_status, with_doc};
+use crate::{DocHandle, FfDoc, FfStatus, catch_status, with_doc_pure_read};
 
 /// A document object id in the C ABI: `(actor, counter)`, 16 bytes.
 ///
@@ -94,6 +94,8 @@ pub unsafe extern "C" fn ff_doc_new(
             retired_edits: Vec::new(),
             tool_active: false,
             retired_tools: Vec::new(),
+            resource_active: false,
+            retired_resource_writers: Vec::new(),
         });
         // SAFETY: `out` is a valid writable pointer checked above.
         unsafe { *out = Box::into_raw(handle).cast::<FfDoc>() };
@@ -120,7 +122,7 @@ pub unsafe extern "C" fn ff_doc_query(
     cap: usize,
     count: *mut usize,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_pure_read(doc, |handle| {
         if rect_xywh.is_null() || count.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }

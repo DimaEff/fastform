@@ -12,7 +12,7 @@ use fastform_api::{DocView, ErrorCode, ObjId, PluginIdRef, PrefixVersion, Vec2};
 use fastform_compose::brush_engine;
 use fastform_core::{ApplyError, ObjectInfo, ObjectKind, object_flags};
 
-use crate::{FfDoc, FfObjId, FfStatus, with_doc};
+use crate::{FfDoc, FfObjId, FfStatus, with_doc_pure_read, with_doc_session_blocked};
 
 /// The ABI version of `FfObjInfo`.
 const OBJ_INFO_VERSION: u32 = 1;
@@ -126,7 +126,7 @@ pub struct FfObjInfo {
 /// `doc` must be a live handle and `out` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ff_doc_history(doc: *const FfDoc, out: *mut FfHistoryView) -> FfStatus {
-    with_doc(doc.cast_mut(), true, |handle| {
+    with_doc_pure_read(doc.cast_mut(), |handle| {
         if out.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn ff_doc_object_info(
     id: FfObjId,
     out: *mut FfObjInfo,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_pure_read(doc, |handle| {
         if out.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -196,7 +196,7 @@ pub unsafe extern "C" fn ff_doc_object_infos(
     written: *mut usize,
     missing: *mut usize,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_pure_read(doc, |handle| {
         if written.is_null() || missing.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -260,7 +260,7 @@ pub unsafe extern "C" fn ff_doc_children(
     cap: usize,
     count: *mut usize,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_pure_read(doc, |handle| {
         if count.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -306,7 +306,7 @@ pub unsafe extern "C" fn ff_doc_hit_test(
     cap: usize,
     count: *mut usize,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_session_blocked(doc, |handle| {
         if count.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -352,7 +352,7 @@ pub unsafe extern "C" fn ff_doc_selection_bounds(
     count: usize,
     out_aabb: *mut f32,
 ) -> FfStatus {
-    with_doc(doc, true, |handle| {
+    with_doc_pure_read(doc, |handle| {
         if out_aabb.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }

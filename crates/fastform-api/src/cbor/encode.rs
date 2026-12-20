@@ -26,13 +26,10 @@ use crate::resource::ResourceMeta;
 use crate::version::{InterfaceRef, PluginRef};
 use crate::{MAX_CHANGESET_BYTES, MAX_OPAQUE_BYTES, MAX_OPS, MAX_PAYLOAD_BYTES};
 
-use super::{CborError, DecodedDocument};
+use super::{CborError, DecodedDocument, validate_resource_metas};
 
 /// The maximum number of live objects in one document.
 const MAX_OBJECTS: usize = 1_000_000;
-
-/// The maximum number of resource metadata records in one document.
-const MAX_RESOURCES: usize = 4096;
 
 /// Canonicalises a document float: rejects non-finite values and turns
 /// `-0.0` into `+0.0`. Denormals are preserved.
@@ -269,9 +266,10 @@ impl MapBuilder {
 /// [`CborError::Malformed`] for a negative bound, a non-zero reserved sample
 /// field or an invalid unknown entry.
 pub fn encode_document(document: &DecodedDocument) -> Result<Vec<u8>, CborError> {
-    if document.objects.len() > MAX_OBJECTS || document.resources.len() > MAX_RESOURCES {
+    if document.objects.len() > MAX_OBJECTS {
         return Err(CborError::LimitExceeded);
     }
+    validate_resource_metas(&document.resources)?;
     let mut map = MapBuilder::new();
     map.put("header", |writer| write_header(writer, &document.header))?;
     map.put("objects", |writer| {

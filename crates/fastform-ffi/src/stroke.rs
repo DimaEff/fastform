@@ -304,11 +304,6 @@ pub unsafe extern "C" fn ff_stroke_push(
             handle.spoiled = Some(ErrorCode::LimitExceeded);
             return Err(ErrorCode::LimitExceeded);
         }
-        // Red-phase stub: chunking is not implemented yet, so a batch above
-        // the brush limit is refused instead of being sent in one push.
-        if count > replay_chunk_size(handle.engine.cost_hint()) {
-            return Err(ErrorCode::Unsupported);
-        }
         // SAFETY: the caller guarantees `count` readable samples.
         let input: &[Sample] = if count == 0 {
             &[]
@@ -345,14 +340,27 @@ pub unsafe extern "C" fn ff_stroke_flush(stroke: *mut FfStroke) -> FfStatus {
 }
 
 /// Calls the brush with `input`, borrowing the persistent geometry buffer.
+///
+/// Non-empty input is split into `replay_chunk_size(engine.cost_hint())`
+/// batches; an empty input is the flush (`push(&[])`).
 fn push_into(handle: &mut StrokeHandle, input: &[Sample]) -> Result<(), BrushError> {
     let StrokeHandle {
-        stroke, buffers, ..
+        stroke,
+        engine,
+        buffers,
+        ..
     } = handle;
     let Some(stroke) = stroke.as_mut() else {
         return Err(BrushError::Internal(1));
     };
-    stroke.push(input, &mut buffers.geometry).map(|_stats| ())
+    if input.is_empty() {
+        return stroke.push(&[], &mut buffers.geometry).map(|_stats| ());
+    }
+    let chunk = replay_chunk_size(engine.cost_hint());
+    for batch in input.chunks(chunk) {
+        stroke.push(batch, &mut buffers.geometry).map(|_stats| ())?;
+    }
+    Ok(())
 }
 
 /// Marks a stroke spoiled and returns the mapped status.
@@ -459,7 +467,7 @@ pub unsafe extern "C" fn ff_stroke_finish(
         if doc_handle.poisoned || handle.poisoned {
             return Err(ErrorCode::Poisoned);
         }
-        if doc_handle.tool_active {
+        if doc_handle.tool_active || doc_handle.resource_active {
             return Err(ErrorCode::Protocol);
         }
         if let Some(code) = handle.spoiled {

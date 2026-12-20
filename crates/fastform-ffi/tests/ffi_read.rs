@@ -1470,8 +1470,8 @@ fn ff_doc_bounds_matches_object_info_bounds_world() {
             "bounds {bounds:?} vs union {expected:?}"
         );
     }
-    assert!((bounds[0] - 94.0).abs() <= eps);
-    assert!((bounds[1] - 50.0).abs() <= eps);
-    assert!((bounds[2] - 16.0).abs() <= eps);
-    assert!((bounds[3] - 20.0).abs() <= eps);
+    assert!(bounds[0].abs() <= eps);
+    assert!(bounds[1].abs() <= eps);
+    assert!((bounds[2] - 110.0).abs() <= eps);
+    assert!((bounds[3] - 70.0).abs() <= eps);
 }

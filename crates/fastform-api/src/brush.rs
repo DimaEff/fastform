@@ -293,13 +293,25 @@ pub fn replay_chunk_size(cost_hint: CostHint) -> usize {
 ///
 /// Returns the brush's create, push, flush or finish error.
 pub fn replay_stroke(
-    _engine: &dyn BrushEngine,
-    _params: BrushParams<'_>,
-    _seed: u64,
-    _samples: &[Sample],
-    _vertices: &mut GeometryBuf<'_>,
+    engine: &dyn BrushEngine,
+    params: BrushParams<'_>,
+    seed: u64,
+    samples: &[Sample],
+    vertices: &mut GeometryBuf<'_>,
 ) -> Result<BrushResult, BrushError> {
-    Err(BrushError::Unsupported)
+    let mut stroke = engine.create(&params, seed)?;
+    let chunk = replay_chunk_size(engine.cost_hint());
+    for batch in samples.chunks(chunk) {
+        if let Err(error) = stroke.push(batch, vertices) {
+            stroke.abort();
+            return Err(error);
+        }
+    }
+    if let Err(error) = stroke.push(&[], vertices) {
+        stroke.abort();
+        return Err(error);
+    }
+    stroke.finish()
 }
 
 #[cfg(test)]
@@ -414,7 +426,16 @@ mod tests {
 
     fn samples(count: usize) -> alloc::vec::Vec<Sample> {
         (0..count)
-            .map(|index| Sample::new(index as f32, 0.0, 0.5, 0.0, 0.0, 0))
+            .map(|index| {
+                Sample::new(
+                    f32::from(u16::try_from(index).expect("small test index")),
+                    0.0,
+                    0.5,
+                    0.0,
+                    0.0,
+                    0,
+                )
+            })
             .collect()
     }
 

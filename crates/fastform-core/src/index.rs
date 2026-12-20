@@ -12,7 +12,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use fastform_api::{Mat2x3, ObjId, ObjectRecord, Rect, Vec2};
+use fastform_api::{Mat2x3, ObjId, ObjectRecord, Rect, Vec2, rect_under};
 
 /// The number of entries in a leaf and of children in an internal node.
 const NODE_CAPACITY: usize = 16;
@@ -90,9 +90,10 @@ impl BoundsIndex {
                 let Some(record) = state.objects.get(&id) else {
                     continue;
                 };
+                let world = rect_under(world_bounds, record.bounds);
                 self.entries.push(Entry {
                     id,
-                    aabb: rect_aabb(world_bounds, record.bounds),
+                    aabb: [world.x, world.y, world.x + world.w, world.y + world.h],
                     z: next_z,
                 });
                 next_z = next_z.saturating_add(1);
@@ -261,31 +262,6 @@ impl BoundsIndex {
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
-}
-
-/// Maps a parent-space rectangle through `matrix` and returns
-/// `[min_x, min_y, max_x, max_y]`.
-pub(crate) fn rect_aabb(matrix: Mat2x3, rect: Rect) -> [f32; 4] {
-    let corners = [
-        Vec2::new(rect.x, rect.y),
-        Vec2::new(rect.x + rect.w, rect.y),
-        Vec2::new(rect.x, rect.y + rect.h),
-        Vec2::new(rect.x + rect.w, rect.y + rect.h),
-    ];
-    let mut aabb = [
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    ];
-    for corner in corners {
-        let point = matrix.transform_point(corner);
-        aabb[0] = aabb[0].min(point.x);
-        aabb[1] = aabb[1].min(point.y);
-        aabb[2] = aabb[2].max(point.x);
-        aabb[3] = aabb[3].max(point.y);
-    }
-    aabb
 }
 
 /// The union AABB of a slice of entries.

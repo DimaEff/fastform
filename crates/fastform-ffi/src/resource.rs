@@ -11,7 +11,7 @@ use std::slice;
 use fastform_api::{ErrorCode, ResourceError, ResourceId, ResourceView};
 
 use crate::scene::copy_fixed_string;
-use crate::{FfDoc, FfStatus, with_doc};
+use crate::{FfDoc, FfStatus, with_doc_session_blocked};
 
 /// The largest byte count one [`ff_resource_read`] call returns.
 const MAX_READ_CHUNK: u64 = 64 * 1024;
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn ff_resource_meta(
     id: *const u8,
     out: *mut FfResourceMeta,
 ) -> FfStatus {
-    with_doc(doc.cast_mut(), true, |handle| {
+    with_doc_session_blocked(doc.cast_mut(), |handle| {
         if id.is_null() || out.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn ff_resource_read(
     cap: usize,
     written: *mut usize,
 ) -> FfStatus {
-    with_doc(doc.cast_mut(), true, |handle| {
+    with_doc_session_blocked(doc.cast_mut(), |handle| {
         if id.is_null() || written.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }

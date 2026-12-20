@@ -11,7 +11,10 @@ use std::slice;
 use fastform_api::{DocumentId, ErrorCode, decode_container};
 use fastform_core::{ApplyError, Document, Replica};
 
-use crate::{FfDoc, FfStatus, allocate_doc_handle, catch_status, container_code, with_doc};
+use crate::{
+    FfDoc, FfStatus, allocate_doc_handle, catch_status, container_code, with_doc_pure_read,
+    with_doc_session_blocked,
+};
 
 /// The replica identity and counters carried by `replica.json`, 24 bytes
 /// (`design/49 §7`).
@@ -99,7 +102,7 @@ pub unsafe extern "C" fn ff_doc_create_ex(
 /// `doc` must be a live handle and `out` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ff_doc_replica(doc: *const FfDoc, out: *mut FfReplica) -> FfStatus {
-    with_doc(doc.cast_mut(), true, |handle| {
+    with_doc_pure_read(doc.cast_mut(), |handle| {
         if out.is_null() {
             return Err(ErrorCode::InvalidArgument);
         }
@@ -144,7 +147,7 @@ pub unsafe extern "C" fn ff_doc_clone(
     // SAFETY: `new_document_id` points to 16 readable bytes by contract.
     unsafe { ptr::copy_nonoverlapping(new_document_id, bytes.as_mut_ptr(), bytes.len()) };
     let new_id = DocumentId::new(bytes);
-    with_doc(doc.cast_mut(), true, |handle| {
+    with_doc_session_blocked(doc.cast_mut(), |handle| {
         let document = handle.document.clone(new_id).map_err(ApplyError::code)?;
         // SAFETY: `out` is non-null and writable by the contract above.
         unsafe { *out = allocate_doc_handle(document) };

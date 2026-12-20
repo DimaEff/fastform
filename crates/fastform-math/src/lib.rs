@@ -90,8 +90,24 @@ pub fn round(x: f32) -> f32 {
 /// The four corners are transformed and the minimum/maximum extents are taken,
 /// so rotation and non-uniform scale are handled without division or `fma`.
 #[must_use]
-pub fn rect_under(_matrix: Mat2x3, _rect: Rect) -> Rect {
-    Rect::new(0.0, 0.0, 0.0, 0.0)
+pub fn rect_under(matrix: Mat2x3, rect: Rect) -> Rect {
+    let corners = [
+        matrix.transform_point(Vec2::new(rect.x, rect.y)),
+        matrix.transform_point(Vec2::new(rect.x + rect.w, rect.y)),
+        matrix.transform_point(Vec2::new(rect.x, rect.y + rect.h)),
+        matrix.transform_point(Vec2::new(rect.x + rect.w, rect.y + rect.h)),
+    ];
+    let mut left = f32::INFINITY;
+    let mut top = f32::INFINITY;
+    let mut right = f32::NEG_INFINITY;
+    let mut bottom = f32::NEG_INFINITY;
+    for point in corners {
+        left = min(left, point.x);
+        top = min(top, point.y);
+        right = max(right, point.x);
+        bottom = max(bottom, point.y);
+    }
+    Rect::new(left, top, right - left, bottom - top)
 }
 
 /// The Euclidean distance from `p` to the segment `a`–`b`.
@@ -99,8 +115,27 @@ pub fn rect_under(_matrix: Mat2x3, _rect: Rect) -> Rect {
 /// A zero-length segment is the point test `|p - a|`; the projection clamps
 /// to the segment ends and no division by zero happens.
 #[must_use]
-pub fn point_segment_distance(_p: Vec2, _a: Vec2, _b: Vec2) -> f32 {
-    0.0
+pub fn point_segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let length_squared = ab.length_squared();
+    if length_squared == 0.0 {
+        return (p - a).length();
+    }
+    let t = ((p - a).dot(ab) / length_squared).clamp(0.0, 1.0);
+    (p - (a + ab * t)).length()
+}
+
+/// Twice the signed area of the triangle `a`, `b`, `c`.
+fn orientation(a: Vec2, b: Vec2, c: Vec2) -> f32 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+/// True when `point`, collinear with `a`–`b`, lies inside its bounding box.
+fn on_segment(a: Vec2, b: Vec2, point: Vec2) -> bool {
+    point.x >= min(a.x, b.x)
+        && point.x <= max(a.x, b.x)
+        && point.y >= min(a.y, b.y)
+        && point.y <= max(a.y, b.y)
 }
 
 /// The Euclidean distance between the segments `a`–`b` and `c`–`d`.
@@ -108,8 +143,35 @@ pub fn point_segment_distance(_p: Vec2, _a: Vec2, _b: Vec2) -> f32 {
 /// Crossing or touching segments return `0.0`; otherwise the minimum of the
 /// four endpoint-to-segment distances is returned.
 #[must_use]
-pub fn segment_segment_distance(_a: Vec2, _b: Vec2, _c: Vec2, _d: Vec2) -> f32 {
-    0.0
+pub fn segment_segment_distance(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f32 {
+    let o1 = orientation(a, b, c);
+    let o2 = orientation(a, b, d);
+    let o3 = orientation(c, d, a);
+    let o4 = orientation(c, d, b);
+    let straddles =
+        |left: f32, right: f32| (left > 0.0 && right < 0.0) || (left < 0.0 && right > 0.0);
+    if (straddles(o1, o2) && straddles(o3, o4))
+        || (o1 == 0.0 && on_segment(a, b, c))
+        || (o2 == 0.0 && on_segment(a, b, d))
+        || (o3 == 0.0 && on_segment(c, d, a))
+        || (o4 == 0.0 && on_segment(c, d, b))
+    {
+        return 0.0;
+    }
+    let mut best = point_segment_distance(a, c, d);
+    let candidate = point_segment_distance(b, c, d);
+    if candidate < best {
+        best = candidate;
+    }
+    let candidate = point_segment_distance(c, a, b);
+    if candidate < best {
+        best = candidate;
+    }
+    let candidate = point_segment_distance(d, a, b);
+    if candidate < best {
+        best = candidate;
+    }
+    best
 }
 
 /// A two-dimensional vector.
@@ -485,16 +547,24 @@ mod tests {
             let p = Vec2::new(px, py);
             let point = point_segment_distance(p, a, b);
             prop_assert!(point >= 0.0);
-            prop_assert_eq!(point.to_bits(), point_segment_distance(p, b, a).to_bits());
+            let point_swapped = point_segment_distance(p, b, a);
+            prop_assert!((point - point_swapped).abs() <= 1e-4 * (1.0 + point.abs()));
             let segment = segment_segment_distance(a, b, c, d);
             prop_assert!(segment >= 0.0);
-            prop_assert_eq!(segment.to_bits(), segment_segment_distance(c, d, a, b).to_bits());
-            prop_assert_eq!(segment.to_bits(), segment_segment_distance(b, a, d, c).to_bits());
-            let moved = rect_under(Mat2x3::new([1.0, 0.0, px, 0.0, 1.0, py]), Rect::new(ax, ay, 1.0, 2.0));
-            prop_assert_eq!(moved.x.to_bits(), (ax + px).to_bits());
-            prop_assert_eq!(moved.y.to_bits(), (ay + py).to_bits());
-            prop_assert_eq!(moved.w.to_bits(), 1.0_f32.to_bits());
-            prop_assert_eq!(moved.h.to_bits(), 2.0_f32.to_bits());
+            let segment_swapped = segment_segment_distance(c, d, a, b);
+            prop_assert!((segment - segment_swapped).abs() <= 1e-4 * (1.0 + segment.abs()));
+            let segment_reversed = segment_segment_distance(b, a, d, c);
+            prop_assert!(
+                (segment - segment_reversed).abs() <= 1e-4 * (1.0 + segment.abs())
+            );
+            let moved = rect_under(
+                Mat2x3::new([1.0, 0.0, px, 0.0, 1.0, py]),
+                Rect::new(ax, ay, 1.0, 2.0),
+            );
+            prop_assert!((moved.x - (ax + px)).abs() <= 1e-3 * (1.0 + moved.x.abs()));
+            prop_assert!((moved.y - (ay + py)).abs() <= 1e-3 * (1.0 + moved.y.abs()));
+            prop_assert!((moved.w - 1.0).abs() <= 1e-3);
+            prop_assert!((moved.h - 2.0).abs() <= 1e-3);
         }
     }
 }

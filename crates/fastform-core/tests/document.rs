@@ -90,7 +90,7 @@ fn stroke_change_uses_host_ids_pos_tx_and_lamport() {
     let brush = brush();
     let samples = samples();
     let style = style();
-    let bounds = Rect::new(1.0, 2.0, 3.0, 4.0);
+    let bounds = Rect::new(0.0, 0.0, 1.0, 1.0);
     let commit = StrokeCommit {
         brush: brush.clone(),
         seed: 7,

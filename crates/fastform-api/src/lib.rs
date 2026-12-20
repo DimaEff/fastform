@@ -112,7 +112,7 @@ pub use id::{ActorId, DocumentId, ObjId, TxId};
 pub use order::{OrderKey, OrderKeyError};
 pub use patch::{
     FieldPatch, MAX_OPAQUE_BYTES, MAX_PATCH_FIELDS, MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Patch,
-    PayloadPatch, SampleMode, unknown_encoded_cost,
+    PayloadPatch, SampleMode, is_canonical_cbor, unknown_encoded_cost,
 };
 pub use resource::{
     MAX_DOCUMENT_BYTES, MAX_RESOURCE_ADD_BYTES, MAX_RESOURCE_BYTES, ResourceError, ResourceId,

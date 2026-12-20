@@ -173,8 +173,9 @@ pub fn brush_capabilities(id: PluginIdRef<'_>) -> Option<u32> {
 pub struct RegistryBrushResolver;
 
 impl BrushResolver for RegistryBrushResolver {
-    fn resolves(&self, _brush: &PluginRef) -> bool {
-        false
+    fn resolves(&self, brush: &PluginRef) -> bool {
+        let id = PluginIdRef(brush.id.as_str());
+        brush_engine(id).is_some() && brush_version(id) == Some(brush.version)
     }
 }
 

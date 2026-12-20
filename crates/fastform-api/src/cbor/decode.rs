@@ -27,18 +27,15 @@ use crate::geometry::{Color, Sample, Sampling, StrokeStyle};
 use crate::id::{ActorId, DocumentId, ObjId, TxId};
 use crate::order::OrderKey;
 use crate::patch::{FieldPatch, Patch, PayloadPatch, SampleMode};
-use crate::resource::{ResourceId, ResourceMeta};
+use crate::resource::{MAX_RESOURCES, ResourceId, ResourceMeta};
 use crate::version::{InterfaceName, InterfaceRef, MediaType, PluginId, PluginRef, PrefixVersion};
 use crate::{MAX_OPAQUE_BYTES, MAX_PAYLOAD_BYTES};
 
 use super::encode::f16_exact;
-use super::{CborError, DecodedDocument};
+use super::{CborError, DecodedDocument, validate_resource_metas};
 
 /// The maximum number of live objects in one document.
 const MAX_OBJECTS: usize = 1_000_000;
-
-/// The maximum number of resource metadata records in one document.
-const MAX_RESOURCES: usize = 4096;
 
 /// The maximum nesting depth accepted while skipping an unknown value.
 const MAX_DEPTH: usize = 64;
@@ -1111,6 +1108,7 @@ fn decode_resources(reader: &mut Reader<'_>) -> Result<Vec<ResourceMeta>, CborEr
     for _ in 0..len {
         resources.push(decode_resource(reader)?);
     }
+    validate_resource_metas(&resources)?;
     Ok(resources)
 }
 
@@ -1588,13 +1586,13 @@ mod tests {
         if value < 24 {
             out.push(prefix | u8::try_from(value).expect("small value"));
         } else if value <= 0xff {
-            out.push(prefix | 24);
+            out.push(prefix | 0x18);
             out.push(u8::try_from(value).expect("u8"));
         } else if value <= 0xffff {
-            out.push(prefix | 25);
+            out.push(prefix | 0x19);
             out.extend_from_slice(&u16::try_from(value).expect("u16").to_be_bytes());
         } else {
-            out.push(prefix | 26);
+            out.push(prefix | 0x1a);
             out.extend_from_slice(&u32::try_from(value).expect("u32").to_be_bytes());
         }
         out
@@ -1699,7 +1697,9 @@ mod tests {
         );
 
         // 4097 declared entries are rejected before reading an element.
-        let many = with_resources(&cbor_head(4, 4097));
+        let mut many_entries = cbor_head(4, 4097);
+        many_entries.extend(core::iter::repeat_n(0xf6, 4097));
+        let many = with_resources(&many_entries);
         assert_eq!(decode_document(&many), Err(CborError::LimitExceeded));
 
         // Duplicate metadata ids are malformed.

@@ -14,7 +14,7 @@
 
 use alloc::vec::Vec;
 
-use crate::resource::ResourceId;
+use crate::resource::{MAX_DOCUMENT_BYTES, MAX_RESOURCE_BYTES, ResourceId};
 
 use super::{CborError, DecodedDocument, ResourceBytes, decode_document, encode_document};
 
@@ -95,10 +95,47 @@ pub fn encode_container(
             return Err(ContainerError::Malformed);
         }
     }
+    let chunk_header =
+        u64::try_from(CHUNK_HEADER_LEN).map_err(|_| ContainerError::LengthMismatch)?;
+    let document_len =
+        u64::try_from(document_cbor.len()).map_err(|_| ContainerError::LengthMismatch)?;
+    let mut container_bytes = u64::try_from(FILE_HEADER_LEN)
+        .map_err(|_| ContainerError::LengthMismatch)?
+        .checked_add(chunk_header)
+        .and_then(|total| total.checked_add(document_len))
+        .and_then(|total| total.checked_add((8 - document_len % 8) % 8))
+        .ok_or(ContainerError::Document(CborError::LimitExceeded))?;
     for resource in &resources {
+        let len =
+            u64::try_from(resource.bytes.len()).map_err(|_| ContainerError::LengthMismatch)?;
+        if len == 0 {
+            return Err(ContainerError::Malformed);
+        }
+        if len > MAX_RESOURCE_BYTES {
+            return Err(ContainerError::Document(CborError::LimitExceeded));
+        }
+        if let Some(meta) = document
+            .resources
+            .iter()
+            .find(|meta| meta.id == resource.id)
+            && meta.size != len
+        {
+            return Err(ContainerError::Malformed);
+        }
         if super::resource_digest(&resource.bytes) != resource.id {
             return Err(ContainerError::HashMismatch);
         }
+        container_bytes = container_bytes
+            .checked_add(chunk_header)
+            .and_then(|total| total.checked_add(len))
+            .and_then(|total| total.checked_add((8 - len % 8) % 8))
+            .ok_or(ContainerError::Document(CborError::LimitExceeded))?;
+        if container_bytes > MAX_DOCUMENT_BYTES {
+            return Err(ContainerError::Document(CborError::LimitExceeded));
+        }
+    }
+    if container_bytes > MAX_DOCUMENT_BYTES {
+        return Err(ContainerError::Document(CborError::LimitExceeded));
     }
     let mut file = Vec::new();
     file.extend_from_slice(MAGIC);
@@ -202,6 +239,9 @@ pub fn decode_container(bytes: &[u8]) -> Result<DecodedContainer, ContainerError
     if file_length < actual {
         return Err(ContainerError::TrailingBytes);
     }
+    if file_length > MAX_DOCUMENT_BYTES {
+        return Err(ContainerError::Document(CborError::LimitExceeded));
+    }
     let mut position = FILE_HEADER_LEN;
     let mut document = None;
     let mut resources = Vec::new();
@@ -241,6 +281,14 @@ pub fn decode_container(bytes: &[u8]) -> Result<DecodedContainer, ContainerError
         let stored_len = usize::try_from(stored_len).map_err(|_| ContainerError::LengthMismatch)?;
         if stored_len > bytes.len() - position {
             return Err(ContainerError::LengthMismatch);
+        }
+        if chunk_type == CHUNK_RESOURCE {
+            if codec != CODEC_STORE {
+                return Err(ContainerError::Unsupported);
+            }
+            if uncompressed_len > MAX_RESOURCE_BYTES {
+                return Err(ContainerError::Document(CborError::LimitExceeded));
+            }
         }
         let payload = &bytes[position..position + stored_len];
         position += stored_len;
@@ -288,6 +336,15 @@ pub fn decode_container(bytes: &[u8]) -> Result<DecodedContainer, ContainerError
                     return Err(ContainerError::Malformed);
                 }
                 last_id = Some(id);
+                let payload_len =
+                    u64::try_from(stored_len).map_err(|_| ContainerError::LengthMismatch)?;
+                if let Some(meta) = document
+                    .as_ref()
+                    .and_then(|document| document.resources.iter().find(|meta| meta.id == id))
+                    && meta.size != payload_len
+                {
+                    return Err(ContainerError::Malformed);
+                }
                 if super::resource_digest(payload) != id {
                     return Err(ContainerError::HashMismatch);
                 }
