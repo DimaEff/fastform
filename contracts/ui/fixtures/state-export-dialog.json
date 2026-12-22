@@ -1,5 +1,5 @@
 {
-  "id": "export.root",
+  "id": "export.dialog.root",
   "slot": "dialogs.export",
   "content": {
     "type": "stack",
@@ -7,19 +7,23 @@
     "gap": "space.3",
     "children": [
       {
-        "id": "export.title",
+        "id": "export.dialog.title",
         "slot": "dialogs.export",
         "content": {
           "type": "leaf",
           "leaf": {
             "kind": "text",
-            "fields": {"text_key": "export.title"},
-            "style": {"type": "type.title"}
+            "fields": {
+              "text_key": "export.title"
+            },
+            "style": {
+              "type": "type.title"
+            }
           }
         }
       },
       {
-        "id": "export.format",
+        "id": "export.dialog.area",
         "slot": "dialogs.export",
         "content": {
           "type": "leaf",
@@ -27,27 +31,180 @@
             "kind": "segmented",
             "fields": {
               "options": [
-                {"id": "png", "label_key": "export.format.png", "value": "png"},
-                {"id": "pdf", "label_key": "export.format.pdf", "value": "pdf"}
+                {
+                  "id": "export.area.content",
+                  "label_key": "export.area.content",
+                  "value": "content"
+                },
+                {
+                  "id": "export.area.custom",
+                  "label_key": "export.area.custom",
+                  "value": "custom"
+                }
               ],
-              "value_ref": "export.format"
+              "value_ref": "export.area"
             },
-            "style": {},
-            "command": "document.export"
+            "style": {}
           }
         }
       },
       {
-        "id": "export.confirm",
+        "id": "export.dialog.format",
+        "slot": "dialogs.export",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "segmented",
+            "fields": {
+              "options": [
+                {
+                  "id": "export.format.png",
+                  "label_key": "export.format.png",
+                  "value": "png"
+                },
+                {
+                  "id": "export.format.pdf",
+                  "label_key": "export.format.pdf",
+                  "value": "pdf"
+                }
+              ],
+              "value_ref": "export.format"
+            },
+            "style": {}
+          }
+        }
+      },
+      {
+        "id": "export.dialog.scale",
+        "slot": "dialogs.export",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "segmented",
+            "fields": {
+              "options": [
+                {
+                  "id": "export.scale.1x",
+                  "label_key": "export.scale.1x",
+                  "value": 1
+                },
+                {
+                  "id": "export.scale.2x",
+                  "label_key": "export.scale.2x",
+                  "value": 2
+                },
+                {
+                  "id": "export.scale.3x",
+                  "label_key": "export.scale.3x",
+                  "value": 3
+                }
+              ],
+              "value_ref": "export.scale"
+            },
+            "style": {}
+          }
+        }
+      },
+      {
+        "id": "export.dialog.background",
+        "slot": "dialogs.export",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "segmented",
+            "fields": {
+              "options": [
+                {
+                  "id": "export.background.canvas",
+                  "label_key": "export.background.canvas",
+                  "value": "canvas"
+                },
+                {
+                  "id": "export.background.white",
+                  "label_key": "export.background.white",
+                  "value": "white"
+                }
+              ],
+              "value_ref": "export.background"
+            },
+            "style": {}
+          }
+        }
+      },
+      {
+        "id": "export.dialog.frame.edit",
         "slot": "dialogs.export",
         "content": {
           "type": "leaf",
           "leaf": {
             "kind": "button",
-            "fields": {"label_key": "export.confirm", "role": "primary"},
-            "style": {"role": "primary"},
-            "command": "export.confirm"
+            "fields": {
+              "label_key": "export.frame.edit"
+            },
+            "style": {},
+            "command": "export.frame.edit"
           }
+        }
+      },
+      {
+        "id": "export.dialog.frame.reset",
+        "slot": "dialogs.export",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "button",
+            "fields": {
+              "label_key": "export.frame.reset"
+            },
+            "style": {},
+            "command": "export.frame.reset",
+            "enabled": "exportFrame.custom"
+          }
+        }
+      },
+      {
+        "id": "export.dialog.actions",
+        "slot": "dialogs.export",
+        "content": {
+          "type": "stack",
+          "axis": "horizontal",
+          "gap": "space.2",
+          "children": [
+            {
+              "id": "export.dialog.cancel",
+              "slot": "dialogs.export",
+              "content": {
+                "type": "leaf",
+                "leaf": {
+                  "kind": "button",
+                  "fields": {
+                    "label_key": "export.cancel"
+                  },
+                  "style": {},
+                  "command": "export.cancel"
+                }
+              }
+            },
+            {
+              "id": "export.dialog.confirm",
+              "slot": "dialogs.export",
+              "content": {
+                "type": "leaf",
+                "leaf": {
+                  "kind": "button",
+                  "fields": {
+                    "label_key": "export.confirm",
+                    "role": "primary"
+                  },
+                  "style": {
+                    "role": "primary"
+                  },
+                  "command": "export.confirm",
+                  "enabled": "document.hasObjects"
+                }
+              }
+            }
+          ]
         }
       }
     ]

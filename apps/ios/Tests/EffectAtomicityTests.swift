@@ -187,4 +187,91 @@ final class EffectAtomicityTests: XCTestCase {
         XCTAssertEqual(document.bytes, baselineBytes)
         XCTAssertTrue(ui.staged.isEmpty)
     }
+
+    func testEffectApplierAtomicRestyleAndInsert() {
+        let resource = ResourceIdRef(bytes: [UInt8](repeating: 7, count: 32))
+        let restyle = EditIntent.restyle(
+            ids: [testObjID],
+            style: StrokeStylePatch(
+                size: 8,
+                opacity: 0.5,
+                color: 0xFF11_2233,
+                extra: .preserve
+            )
+        )
+        let insert = EditIntent.insertImage(
+            ImageInsertSpec(
+                resourceId: resource,
+                naturalWidth: 100,
+                naturalHeight: 80,
+                frame: RectRef(x: 10, y: 20, w: 100, h: 80),
+                sampling: 1
+            )
+        )
+        let log = EventLog()
+        let document = FakeDocumentEditing(log: log)
+        let ui = RecordingUIApplier(log: log)
+        let applier = EffectApplier(document: document, ui: ui)
+
+        let restyleResult = applier.apply(
+            [.select(SelectionSummary(ids: [testObjID])), .applyEdit(restyle)],
+            allowedEffects: [.select, .applyEdit],
+            slot: .inspectorProperties,
+            kind: .command,
+            origin: .host
+        )
+        guard case .success(let appliedRestyle) = restyleResult else {
+            return XCTFail("restyle must apply atomically: \(restyleResult)")
+        }
+        XCTAssertEqual(appliedRestyle.effectCount, 2)
+        XCTAssertTrue(appliedRestyle.documentMutated)
+        XCTAssertEqual(appliedRestyle.generation, 1)
+        XCTAssertEqual(document.generation, 1)
+        XCTAssertEqual(document.appliedIntents, [restyle])
+        XCTAssertEqual(ui.commitCount, 1)
+        XCTAssertEqual(ui.rollbackCount, 0)
+
+        let insertResult = applier.apply(
+            [.applyEdit(insert)],
+            allowedEffects: [.applyEdit],
+            slot: .overlay,
+            kind: .command,
+            origin: .host
+        )
+        guard case .success(let appliedInsert) = insertResult else {
+            return XCTFail("insert must apply atomically: \(insertResult)")
+        }
+        XCTAssertEqual(appliedInsert.generation, 2)
+        XCTAssertEqual(document.appliedIntents, [restyle, insert])
+        XCTAssertEqual(ui.commitCount, 2)
+
+        // Two applyEdit effects in one transaction remain invalid before any
+        // mutation, even for the new M5 intents.
+        let doubleResult = applier.apply(
+            [.applyEdit(restyle), .applyEdit(insert)],
+            allowedEffects: [.applyEdit],
+            slot: .inspectorProperties,
+            kind: .command,
+            origin: .host
+        )
+        XCTAssertEqual(doubleResult.failureError, .invalidEffect)
+        XCTAssertEqual(document.generation, 2)
+        XCTAssertEqual(document.appliedIntents.count, 2)
+
+        // A commit failure rolls the UI back and leaves the document
+        // unchanged.
+        document.failNext = true
+        let failed = applier.apply(
+            [.select(.empty), .applyEdit(restyle)],
+            allowedEffects: [.select, .applyEdit],
+            slot: .inspectorProperties,
+            kind: .command,
+            origin: .host
+        )
+        XCTAssertEqual(failed.failureError, .internalError)
+        XCTAssertEqual(document.generation, 2)
+        XCTAssertEqual(document.appliedIntents.count, 2)
+        XCTAssertEqual(ui.rollbackCount, 1)
+        XCTAssertTrue(ui.staged.isEmpty)
+    }
 }

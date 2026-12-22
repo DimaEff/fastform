@@ -1,0 +1,61 @@
+{
+  "id": "error.root",
+  "slot": "dialogs.error",
+  "content": {
+    "type": "stack",
+    "axis": "vertical",
+    "gap": "space.2",
+    "children": [
+      {
+        "id": "error.title",
+        "slot": "dialogs.error",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {
+              "text_key": "import.error.title"
+            },
+            "style": {
+              "type": "type.title"
+            }
+          }
+        }
+      },
+      {
+        "id": "error.detail",
+        "slot": "dialogs.error",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "text",
+            "fields": {
+              "value_ref": "import.error.detail"
+            },
+            "style": {
+              "type": "type.body"
+            }
+          }
+        }
+      },
+      {
+        "id": "error.confirm",
+        "slot": "dialogs.error",
+        "content": {
+          "type": "leaf",
+          "leaf": {
+            "kind": "button",
+            "fields": {
+              "label_key": "confirm.accept",
+              "role": "primary"
+            },
+            "style": {
+              "role": "primary"
+            },
+            "command": "confirm.accept"
+          }
+        }
+      }
+    ]
+  }
+}

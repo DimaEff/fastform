@@ -1,1259 +1,1781 @@
 {
-  "platform" : "ios",
-  "schema" : "fastform.ui.snapshot-matrix\/1",
-  "slots" : {
-    "canvas" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.canvas",
-      "slot" : "canvas"
+ "platform": "ios",
+ "schema": "fastform.ui.snapshot-matrix/1",
+ "slots": {
+  "canvas": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "canvas.surface" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.canvas.surface",
-      "slot" : "canvas.surface"
-    },
-    "dialogs" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.dialogs",
-      "slot" : "dialogs"
-    },
-    "dialogs.confirm" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.dialogs.confirm",
-      "slot" : "dialogs.confirm"
-    },
-    "dialogs.error" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.dialogs.error",
-      "slot" : "dialogs.error"
-    },
-    "dialogs.export" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.dialogs.export",
-      "slot" : "dialogs.export"
-    },
-    "dialogs.recovery" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.dialogs.recovery",
-      "slot" : "dialogs.recovery"
-    },
-    "dialogs.settings" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.dialogs.settings",
-      "slot" : "dialogs.settings"
-    },
-    "empty-state" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.empty-state",
-      "slot" : "empty-state"
-    },
-    "empty-state.primary" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.empty-state.primary",
-      "slot" : "empty-state.primary"
-    },
-    "empty-state.recent" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.empty-state.recent",
-      "slot" : "empty-state.recent"
-    },
-    "empty-state.tip" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.empty-state.tip",
-      "slot" : "empty-state.tip"
-    },
-    "inspector" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.inspector",
-      "slot" : "inspector"
-    },
-    "inspector.contextual" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.inspector.contextual",
-      "slot" : "inspector.contextual"
-    },
-    "inspector.properties" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.inspector.properties",
-      "slot" : "inspector.properties"
-    },
-    "overlay" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.overlay",
-      "slot" : "overlay"
-    },
-    "overlay.handles" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.overlay.handles",
-      "slot" : "overlay.handles"
-    },
-    "overlay.hud" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.overlay.hud",
-      "slot" : "overlay.hud"
-    },
-    "overlay.presence" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.overlay.presence",
-      "slot" : "overlay.presence"
-    },
-    "plugin-panel" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.plugin-panel",
-      "slot" : "plugin-panel"
-    },
-    "plugin-panel.contextual" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.plugin-panel.contextual",
-      "slot" : "plugin-panel.contextual"
-    },
-    "plugin-panel.inspector" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.plugin-panel.inspector",
-      "slot" : "plugin-panel.inspector"
-    },
-    "plugin-panel.status" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.plugin-panel.status",
-      "slot" : "plugin-panel.status"
-    },
-    "plugin-panel.tool-options" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.plugin-panel.tool-options",
-      "slot" : "plugin-panel.tool-options"
-    },
-    "status" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.status",
-      "slot" : "status"
-    },
-    "status.left" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.status.left",
-      "slot" : "status.left"
-    },
-    "status.right" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.status.right",
-      "slot" : "status.right"
-    },
-    "toolbar" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.toolbar",
-      "slot" : "toolbar"
-    },
-    "toolbar.center" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.toolbar.center",
-      "slot" : "toolbar.center"
-    },
-    "toolbar.leading" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.toolbar.leading",
-      "slot" : "toolbar.leading"
-    },
-    "toolbar.overflow" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.toolbar.overflow",
-      "slot" : "toolbar.overflow"
-    },
-    "toolbar.title" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.toolbar.title",
-      "slot" : "toolbar.title"
-    },
-    "toolbar.trailing" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "canvas.title"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "snapshot.toolbar.trailing",
-      "slot" : "toolbar.trailing"
-    }
+    "type": "leaf"
+   },
+   "id": "snapshot.canvas",
+   "slot": "canvas"
   },
-  "states" : {
-    "state-confirm-dialog" : {
-      "content" : {
-        "axis" : "horizontal",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "text_key" : "confirm.discard.title"
-                },
-                "kind" : "text",
-                "style" : {
-                  "type" : "type.title"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "confirm.title",
-            "slot" : "dialogs.confirm"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "command" : "export.cancel",
-                "fields" : {
-                  "label_key" : "confirm.cancel",
-                  "role" : "normal"
-                },
-                "kind" : "button",
-                "style" : {
-
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "confirm.cancel",
-            "slot" : "dialogs.confirm"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "command" : "confirm.accept",
-                "fields" : {
-                  "label_key" : "confirm.accept",
-                  "role" : "primary"
-                },
-                "kind" : "button",
-                "style" : {
-                  "role" : "primary"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "confirm.accept",
-            "slot" : "dialogs.confirm"
-          }
-        ],
-        "gap" : "space.2",
-        "type" : "stack"
-      },
-      "id" : "confirm.root",
-      "slot" : "dialogs.confirm"
+  "canvas.surface": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-drawing" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "camera_ref" : "camera.viewport",
-            "document_ref" : "document.current",
-            "surface_id" : "surface.main"
-          },
-          "kind" : "canvas-surface",
-          "style" : {
-
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "canvas.root",
-      "slot" : "canvas.surface"
+    "type": "leaf"
+   },
+   "id": "snapshot.canvas.surface",
+   "slot": "canvas.surface"
+  },
+  "dialogs": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-embedded-selected" : {
-      "content" : {
-        "axis" : "vertical",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "value_ref" : "selection.embedded.name"
-                },
-                "kind" : "text",
-                "style" : {
-                  "type" : "type.body"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "embedded.name",
-            "slot" : "inspector.properties"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "alt_key" : "selection.embedded.alt",
-                  "media_type" : "image\/png",
-                  "resource_ref" : "resource.embedded.poster"
-                },
-                "kind" : "poster",
-                "style" : {
-
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "embedded.poster",
-            "slot" : "inspector.properties"
-          }
-        ],
-        "gap" : "space.2",
-        "type" : "stack"
-      },
-      "id" : "embedded.root",
-      "slot" : "inspector.properties"
+    "type": "leaf"
+   },
+   "id": "snapshot.dialogs",
+   "slot": "dialogs"
+  },
+  "dialogs.confirm": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-empty" : {
-      "content" : {
-        "axis" : "vertical",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "text_key" : "empty.title"
-                },
-                "kind" : "text",
-                "style" : {
-                  "type" : "type.title"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "empty.title",
-            "slot" : "empty-state.primary"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "command" : "tool.brush",
-                "fields" : {
-                  "label_key" : "empty.start_drawing",
-                  "role" : "primary"
-                },
-                "kind" : "button",
-                "style" : {
-                  "role" : "primary"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "empty.start",
-            "slot" : "empty-state.primary"
-          }
-        ],
-        "gap" : "space.3",
-        "type" : "stack"
-      },
-      "id" : "empty.root",
-      "slot" : "empty-state.primary"
+    "type": "leaf"
+   },
+   "id": "snapshot.dialogs.confirm",
+   "slot": "dialogs.confirm"
+  },
+  "dialogs.error": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-export-dialog" : {
-      "content" : {
-        "axis" : "vertical",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "text_key" : "export.title"
-                },
-                "kind" : "text",
-                "style" : {
-                  "type" : "type.title"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "export.title",
-            "slot" : "dialogs.export"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "command" : "document.export",
-                "fields" : {
-                  "options" : [
-                    {
-                      "id" : "png",
-                      "label_key" : "export.format.png",
-                      "value" : "png"
-                    },
-                    {
-                      "id" : "pdf",
-                      "label_key" : "export.format.pdf",
-                      "value" : "pdf"
-                    }
-                  ],
-                  "value_ref" : "export.format"
-                },
-                "kind" : "segmented",
-                "style" : {
-
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "export.format",
-            "slot" : "dialogs.export"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "command" : "export.confirm",
-                "fields" : {
-                  "label_key" : "export.confirm",
-                  "role" : "primary"
-                },
-                "kind" : "button",
-                "style" : {
-                  "role" : "primary"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "export.confirm",
-            "slot" : "dialogs.export"
-          }
-        ],
-        "gap" : "space.3",
-        "type" : "stack"
-      },
-      "id" : "export.root",
-      "slot" : "dialogs.export"
+    "type": "leaf"
+   },
+   "id": "snapshot.dialogs.error",
+   "slot": "dialogs.error"
+  },
+  "dialogs.export": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-library-empty" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "text_key" : "library.empty"
-          },
-          "kind" : "text",
-          "style" : {
-            "type" : "type.body"
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "library.empty.root",
-      "slot" : "empty-state.recent"
+    "type": "leaf"
+   },
+   "id": "snapshot.dialogs.export",
+   "slot": "dialogs.export"
+  },
+  "dialogs.recovery": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-library-populated" : {
-      "content" : {
-        "axis" : "horizontal",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "alt_key" : "library.moodboard",
-                  "document_ref" : "document.moodboard"
-                },
-                "kind" : "image-thumb",
-                "style" : {
-
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "library.thumb.moodboard",
-            "slot" : "empty-state.recent"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "alt_key" : "library.sketch",
-                  "resource_ref" : "resource.sketch_thumb"
-                },
-                "kind" : "image-thumb",
-                "style" : {
-
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "library.thumb.sketch",
-            "slot" : "empty-state.recent"
-          }
-        ],
-        "gap" : "space.2",
-        "type" : "stack"
-      },
-      "id" : "library.populated.root",
-      "slot" : "empty-state.recent"
+    "type": "leaf"
+   },
+   "id": "snapshot.dialogs.recovery",
+   "slot": "dialogs.recovery"
+  },
+  "dialogs.settings": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-plugin-error" : {
-      "content" : {
-        "panel" : {
-          "root" : {
-            "detail_key" : "panel.plugin.error_detail",
-            "id" : "panel.error",
-            "kind" : "placeholder",
-            "reason_key" : "panel.plugin.error"
-          },
-          "schema" : "fastform.panel\/1",
-          "zone" : "inspector"
-        },
-        "pluginInstance" : "com.example.viewer",
-        "type" : "pluginPanel",
-        "zone" : "inspector"
-      },
-      "id" : "plugin-panel.inspector.error",
-      "slot" : "plugin-panel.inspector"
+    "type": "leaf"
+   },
+   "id": "snapshot.dialogs.settings",
+   "slot": "dialogs.settings"
+  },
+  "empty-state": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-plugin-panel-tool-options" : {
-      "content" : {
-        "panel" : {
-          "root" : {
-            "children" : [
-              {
-                "id" : "panel.size",
-                "kind" : "slider",
-                "label_key" : "panel.brush.size",
-                "max" : 64,
-                "min" : 1,
-                "step" : 1,
-                "value_ref" : "panel.brush.size"
-              },
-              {
-                "id" : "panel.color",
-                "kind" : "color-swatch",
-                "label_key" : "panel.brush.color",
-                "value_ref" : "panel.brush.color"
-              },
-              {
-                "id" : "panel.reset",
-                "kind" : "button",
-                "label_key" : "panel.brush.reset",
-                "role" : "normal"
-              },
-              {
-                "id" : "panel.preview",
-                "kind" : "canvas-preview",
-                "preview_ref" : "selection",
-                "preview_size" : "s"
-              }
-            ],
-            "gap" : "space.2",
-            "id" : "panel.root",
-            "kind" : "column"
-          },
-          "schema" : "fastform.panel\/1",
-          "title_key" : "panel.brush.title",
-          "zone" : "tool-options"
-        },
-        "pluginInstance" : "com.example.brush",
-        "type" : "pluginPanel",
-        "zone" : "tool-options"
-      },
-      "id" : "plugin-panel.tool-options.root",
-      "slot" : "plugin-panel.tool-options"
+    "type": "leaf"
+   },
+   "id": "snapshot.empty-state",
+   "slot": "empty-state"
+  },
+  "empty-state.primary": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-presence-stub" : {
-      "content" : {
-        "axis" : "horizontal",
-        "children" : [
-          {
-            "a11y" : {
-              "a11y_id" : "presence.actor.one",
-              "label_key" : "presence.actor.one",
-              "role" : "staticText"
-            },
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "text_key" : "presence.actor.one"
-                },
-                "kind" : "text",
-                "style" : {
-                  "color" : "color.plugin"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "presence.actor.one",
-            "slot" : "overlay.presence"
-          },
-          {
-            "a11y" : {
-              "a11y_id" : "presence.actor.two",
-              "label_key" : "presence.actor.two",
-              "role" : "staticText"
-            },
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "text_key" : "presence.actor.two"
-                },
-                "kind" : "text",
-                "style" : {
-                  "color" : "color.selection"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "presence.actor.two",
-            "slot" : "overlay.presence"
-          }
-        ],
-        "gap" : "space.2",
-        "type" : "stack"
-      },
-      "id" : "presence.root",
-      "slot" : "overlay.presence"
+    "type": "leaf"
+   },
+   "id": "snapshot.empty-state.primary",
+   "slot": "empty-state.primary"
+  },
+  "empty-state.recent": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-provider-missing" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "detail_key" : "object.provider_missing_detail",
-            "reason_key" : "object.provider_missing"
-          },
-          "kind" : "placeholder",
-          "style" : {
-
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "provider-missing.root",
-      "slot" : "inspector.properties"
+    "type": "leaf"
+   },
+   "id": "snapshot.empty-state.recent",
+   "slot": "empty-state.recent"
+  },
+  "empty-state.tip": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-recovery" : {
-      "content" : {
-        "axis" : "vertical",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "text_key" : "recovery.title"
-                },
-                "kind" : "text",
-                "style" : {
-                  "type" : "type.title"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "recovery.title",
-            "slot" : "dialogs.recovery"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "text_key" : "recovery.message"
-                },
-                "kind" : "text",
-                "style" : {
-                  "type" : "type.body"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "recovery.body",
-            "slot" : "dialogs.recovery"
-          }
-        ],
-        "gap" : "space.3",
-        "type" : "stack"
-      },
-      "id" : "recovery.root",
-      "slot" : "dialogs.recovery"
+    "type": "leaf"
+   },
+   "id": "snapshot.empty-state.tip",
+   "slot": "empty-state.tip"
+  },
+  "inspector": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-save-error" : {
-      "content" : {
-        "axis" : "vertical",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "text_key" : "dialog.save_error.title"
-                },
-                "kind" : "text",
-                "style" : {
-                  "type" : "type.title"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "save-error.title",
-            "slot" : "dialogs.error"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "command" : "document.save",
-                "fields" : {
-                  "label_key" : "dialog.save_error.retry",
-                  "role" : "primary"
-                },
-                "kind" : "button",
-                "style" : {
-                  "role" : "primary"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "save-error.retry",
-            "slot" : "dialogs.error"
-          }
-        ],
-        "gap" : "space.3",
-        "type" : "stack"
-      },
-      "id" : "save-error.root",
-      "slot" : "dialogs.error"
+    "type": "leaf"
+   },
+   "id": "snapshot.inspector",
+   "slot": "inspector"
+  },
+  "inspector.contextual": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-saving" : {
-      "content" : {
-        "axis" : "horizontal",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "icon_id" : "icon.saving",
-                  "label_key" : "status.saving"
-                },
-                "kind" : "icon",
-                "style" : {
-
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "saving.icon",
-            "slot" : "status.left"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "text_key" : "status.saving"
-                },
-                "kind" : "text",
-                "style" : {
-                  "type" : "type.caption"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "saving.label",
-            "slot" : "status.left"
-          }
-        ],
-        "gap" : "space.2",
-        "type" : "stack"
-      },
-      "id" : "saving.root",
-      "slot" : "status.left"
+    "type": "leaf"
+   },
+   "id": "snapshot.inspector.contextual",
+   "slot": "inspector.contextual"
+  },
+  "inspector.properties": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-selection-nonempty" : {
-      "content" : {
-        "axis" : "vertical",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "value_ref" : "selection.count"
-                },
-                "kind" : "text",
-                "style" : {
-                  "type" : "type.caption"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "selection.count",
-            "slot" : "inspector.properties"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "command" : "edit.delete",
-                "fields" : {
-                  "label_key" : "edit.delete",
-                  "role" : "danger"
-                },
-                "kind" : "button",
-                "style" : {
-                  "color" : "color.danger"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "selection.delete",
-            "slot" : "inspector.properties"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "fields" : {
-                  "label_key" : "selection.color",
-                  "value_ref" : "panel.brush.color"
-                },
-                "kind" : "color-swatch",
-                "style" : {
-                  "color" : "color.selection"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "selection.color",
-            "slot" : "inspector.properties"
-          }
-        ],
-        "gap" : "space.2",
-        "type" : "stack"
-      },
-      "id" : "selection.root",
-      "slot" : "inspector.properties"
+    "type": "leaf"
+   },
+   "id": "snapshot.inspector.properties",
+   "slot": "inspector.properties"
+  },
+  "overlay": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-tool-selected" : {
-      "content" : {
-        "axis" : "horizontal",
-        "children" : [
-          {
-            "content" : {
-              "leaf" : {
-                "command" : "tool.brush",
-                "fields" : {
-                  "icon_id" : "icon.brush",
-                  "label_key" : "tool.brush",
-                  "role" : "normal"
-                },
-                "kind" : "button",
-                "selected" : "tool.active",
-                "style" : {
-                  "color" : "color.accent"
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "toolbar.brush",
-            "slot" : "toolbar.trailing"
-          },
-          {
-            "content" : {
-              "leaf" : {
-                "command" : "tool.eraser",
-                "fields" : {
-                  "icon_id" : "icon.eraser",
-                  "label_key" : "tool.eraser",
-                  "role" : "normal"
-                },
-                "kind" : "button",
-                "style" : {
-
-                }
-              },
-              "type" : "leaf"
-            },
-            "id" : "toolbar.eraser",
-            "slot" : "toolbar.trailing"
-          }
-        ],
-        "gap" : "space.2",
-        "type" : "stack"
-      },
-      "id" : "toolbar.trailing.root",
-      "slot" : "toolbar.trailing"
+    "type": "leaf"
+   },
+   "id": "snapshot.overlay",
+   "slot": "overlay"
+  },
+  "overlay.handles": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-unavailable-object" : {
-      "content" : {
-        "leaf" : {
-          "fields" : {
-            "detail_key" : "object.unavailable_detail",
-            "icon_id" : "icon.unavailable",
-            "reason_key" : "object.unavailable"
-          },
-          "kind" : "placeholder",
-          "style" : {
-
-          }
-        },
-        "type" : "leaf"
-      },
-      "id" : "unavailable.root",
-      "slot" : "inspector.properties"
+    "type": "leaf"
+   },
+   "id": "snapshot.overlay.handles",
+   "slot": "overlay.handles"
+  },
+  "overlay.hud": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
     },
-    "state-unknown-panel-kind" : {
-      "content" : {
-        "panel" : {
-          "root" : {
-            "id" : "panel.unknown",
-            "kind" : "placeholder",
-            "reason_key" : "panel.unknown_kind"
-          },
-          "schema" : "fastform.panel\/1",
-          "zone" : "tool-options"
-        },
-        "pluginInstance" : "com.example.unknown",
-        "type" : "pluginPanel",
-        "zone" : "tool-options"
-      },
-      "id" : "plugin-panel.tool-options.unknown",
-      "slot" : "plugin-panel.tool-options"
-    }
+    "type": "leaf"
+   },
+   "id": "snapshot.overlay.hud",
+   "slot": "overlay.hud"
+  },
+  "overlay.presence": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.overlay.presence",
+   "slot": "overlay.presence"
+  },
+  "plugin-panel": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.plugin-panel",
+   "slot": "plugin-panel"
+  },
+  "plugin-panel.contextual": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.plugin-panel.contextual",
+   "slot": "plugin-panel.contextual"
+  },
+  "plugin-panel.inspector": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.plugin-panel.inspector",
+   "slot": "plugin-panel.inspector"
+  },
+  "plugin-panel.status": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.plugin-panel.status",
+   "slot": "plugin-panel.status"
+  },
+  "plugin-panel.tool-options": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.plugin-panel.tool-options",
+   "slot": "plugin-panel.tool-options"
+  },
+  "status": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.status",
+   "slot": "status"
+  },
+  "status.left": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.status.left",
+   "slot": "status.left"
+  },
+  "status.right": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.status.right",
+   "slot": "status.right"
+  },
+  "toolbar": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.toolbar",
+   "slot": "toolbar"
+  },
+  "toolbar.center": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.toolbar.center",
+   "slot": "toolbar.center"
+  },
+  "toolbar.leading": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.toolbar.leading",
+   "slot": "toolbar.leading"
+  },
+  "toolbar.overflow": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.toolbar.overflow",
+   "slot": "toolbar.overflow"
+  },
+  "toolbar.title": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.toolbar.title",
+   "slot": "toolbar.title"
+  },
+  "toolbar.trailing": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "canvas.title"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "snapshot.toolbar.trailing",
+   "slot": "toolbar.trailing"
   }
+ },
+ "states": {
+  "state-confirm-dialog": {
+   "content": {
+    "axis": "horizontal",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "confirm.discard.title"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.title"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "confirm.title",
+      "slot": "dialogs.confirm"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "export.cancel",
+        "fields": {
+         "label_key": "confirm.cancel",
+         "role": "normal"
+        },
+        "kind": "button",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "confirm.cancel",
+      "slot": "dialogs.confirm"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "confirm.accept",
+        "fields": {
+         "label_key": "confirm.accept",
+         "role": "primary"
+        },
+        "kind": "button",
+        "style": {
+         "role": "primary"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "confirm.accept",
+      "slot": "dialogs.confirm"
+     }
+    ],
+    "gap": "space.2",
+    "type": "stack"
+   },
+   "id": "confirm.root",
+   "slot": "dialogs.confirm"
+  },
+  "state-drawing": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "camera_ref": "camera.viewport",
+      "document_ref": "document.current",
+      "surface_id": "surface.main"
+     },
+     "kind": "canvas-surface",
+     "style": {}
+    },
+    "type": "leaf"
+   },
+   "id": "canvas.root",
+   "slot": "canvas.surface"
+  },
+  "state-embedded-selected": {
+   "content": {
+    "axis": "vertical",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "value_ref": "selection.embedded.name"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.body"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "embedded.name",
+      "slot": "inspector.properties"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "alt_key": "selection.embedded.alt",
+         "media_type": "image/png",
+         "resource_ref": "resource.embedded.poster"
+        },
+        "kind": "poster",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "embedded.poster",
+      "slot": "inspector.properties"
+     }
+    ],
+    "gap": "space.2",
+    "type": "stack"
+   },
+   "id": "embedded.root",
+   "slot": "inspector.properties"
+  },
+  "state-empty": {
+   "content": {
+    "axis": "vertical",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "empty.title"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.title"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "empty.title",
+      "slot": "empty-state.primary"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "tool.brush",
+        "fields": {
+         "label_key": "empty.start_drawing",
+         "role": "primary"
+        },
+        "kind": "button",
+        "style": {
+         "role": "primary"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "empty.start",
+      "slot": "empty-state.primary"
+     }
+    ],
+    "gap": "space.3",
+    "type": "stack"
+   },
+   "id": "empty.root",
+   "slot": "empty-state.primary"
+  },
+  "state-export-dialog": {
+   "content": {
+    "axis": "vertical",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "export.title"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.title"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.title",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "options": [
+          {
+           "id": "export.area.content",
+           "label_key": "export.area.content",
+           "value": "content"
+          },
+          {
+           "id": "export.area.custom",
+           "label_key": "export.area.custom",
+           "value": "custom"
+          }
+         ],
+         "value_ref": "export.area"
+        },
+        "kind": "segmented",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.area",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "options": [
+          {
+           "id": "export.format.png",
+           "label_key": "export.format.png",
+           "value": "png"
+          },
+          {
+           "id": "export.format.pdf",
+           "label_key": "export.format.pdf",
+           "value": "pdf"
+          }
+         ],
+         "value_ref": "export.format"
+        },
+        "kind": "segmented",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.format",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "options": [
+          {
+           "id": "export.scale.1x",
+           "label_key": "export.scale.1x",
+           "value": 1
+          },
+          {
+           "id": "export.scale.2x",
+           "label_key": "export.scale.2x",
+           "value": 2
+          },
+          {
+           "id": "export.scale.3x",
+           "label_key": "export.scale.3x",
+           "value": 3
+          }
+         ],
+         "value_ref": "export.scale"
+        },
+        "kind": "segmented",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.scale",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "options": [
+          {
+           "id": "export.background.canvas",
+           "label_key": "export.background.canvas",
+           "value": "canvas"
+          },
+          {
+           "id": "export.background.white",
+           "label_key": "export.background.white",
+           "value": "white"
+          }
+         ],
+         "value_ref": "export.background"
+        },
+        "kind": "segmented",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.background",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "export.frame.edit",
+        "fields": {
+         "label_key": "export.frame.edit"
+        },
+        "kind": "button",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.frame.edit",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "export.frame.reset",
+        "enabled": "exportFrame.custom",
+        "fields": {
+         "label_key": "export.frame.reset"
+        },
+        "kind": "button",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.frame.reset",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "axis": "horizontal",
+       "children": [
+        {
+         "content": {
+          "leaf": {
+           "command": "export.cancel",
+           "fields": {
+            "label_key": "export.cancel"
+           },
+           "kind": "button",
+           "style": {}
+          },
+          "type": "leaf"
+         },
+         "id": "export.dialog.cancel",
+         "slot": "dialogs.export"
+        },
+        {
+         "content": {
+          "leaf": {
+           "command": "export.confirm",
+           "enabled": "document.hasObjects",
+           "fields": {
+            "label_key": "export.confirm",
+            "role": "primary"
+           },
+           "kind": "button",
+           "style": {
+            "role": "primary"
+           }
+          },
+          "type": "leaf"
+         },
+         "id": "export.dialog.confirm",
+         "slot": "dialogs.export"
+        }
+       ],
+       "gap": "space.2",
+       "type": "stack"
+      },
+      "id": "export.dialog.actions",
+      "slot": "dialogs.export"
+     }
+    ],
+    "gap": "space.3",
+    "type": "stack"
+   },
+   "id": "export.dialog.root",
+   "slot": "dialogs.export"
+  },
+  "state-export-frame": {
+   "content": {
+    "axis": "vertical",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "export.title"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.title"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.title",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "options": [
+          {
+           "id": "export.area.content",
+           "label_key": "export.area.content",
+           "value": "content"
+          },
+          {
+           "id": "export.area.custom",
+           "label_key": "export.area.custom",
+           "value": "custom"
+          }
+         ],
+         "value_ref": "export.area"
+        },
+        "kind": "segmented",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.area",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "options": [
+          {
+           "id": "export.format.png",
+           "label_key": "export.format.png",
+           "value": "png"
+          },
+          {
+           "id": "export.format.pdf",
+           "label_key": "export.format.pdf",
+           "value": "pdf"
+          }
+         ],
+         "value_ref": "export.format"
+        },
+        "kind": "segmented",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.format",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "options": [
+          {
+           "id": "export.scale.1x",
+           "label_key": "export.scale.1x",
+           "value": 1
+          },
+          {
+           "id": "export.scale.2x",
+           "label_key": "export.scale.2x",
+           "value": 2
+          },
+          {
+           "id": "export.scale.3x",
+           "label_key": "export.scale.3x",
+           "value": 3
+          }
+         ],
+         "value_ref": "export.scale"
+        },
+        "kind": "segmented",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.scale",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "options": [
+          {
+           "id": "export.background.canvas",
+           "label_key": "export.background.canvas",
+           "value": "canvas"
+          },
+          {
+           "id": "export.background.white",
+           "label_key": "export.background.white",
+           "value": "white"
+          }
+         ],
+         "value_ref": "export.background"
+        },
+        "kind": "segmented",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.background",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "export.frame.edit",
+        "fields": {
+         "label_key": "export.frame.edit"
+        },
+        "kind": "button",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.frame.edit",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "export.frame.reset",
+        "enabled": "exportFrame.custom",
+        "fields": {
+         "label_key": "export.frame.reset"
+        },
+        "kind": "button",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "export.dialog.frame.reset",
+      "slot": "dialogs.export"
+     },
+     {
+      "content": {
+       "axis": "horizontal",
+       "children": [
+        {
+         "content": {
+          "leaf": {
+           "command": "export.cancel",
+           "fields": {
+            "label_key": "export.cancel"
+           },
+           "kind": "button",
+           "style": {}
+          },
+          "type": "leaf"
+         },
+         "id": "export.dialog.cancel",
+         "slot": "dialogs.export"
+        },
+        {
+         "content": {
+          "leaf": {
+           "command": "export.confirm",
+           "enabled": "document.hasObjects",
+           "fields": {
+            "label_key": "export.confirm",
+            "role": "primary"
+           },
+           "kind": "button",
+           "style": {
+            "role": "primary"
+           }
+          },
+          "type": "leaf"
+         },
+         "id": "export.dialog.confirm",
+         "slot": "dialogs.export"
+        }
+       ],
+       "gap": "space.2",
+       "type": "stack"
+      },
+      "id": "export.dialog.actions",
+      "slot": "dialogs.export"
+     }
+    ],
+    "gap": "space.3",
+    "type": "stack"
+   },
+   "id": "export.frame.root",
+   "slot": "dialogs.export"
+  },
+  "state-import-error": {
+   "content": {
+    "axis": "vertical",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "import.error.title"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.title"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "error.title",
+      "slot": "dialogs.error"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "value_ref": "import.error.detail"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.body"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "error.detail",
+      "slot": "dialogs.error"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "confirm.accept",
+        "fields": {
+         "label_key": "confirm.accept",
+         "role": "primary"
+        },
+        "kind": "button",
+        "style": {
+         "role": "primary"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "error.confirm",
+      "slot": "dialogs.error"
+     }
+    ],
+    "gap": "space.2",
+    "type": "stack"
+   },
+   "id": "error.root",
+   "slot": "dialogs.error"
+  },
+  "state-library-empty": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "text_key": "library.empty"
+     },
+     "kind": "text",
+     "style": {
+      "type": "type.body"
+     }
+    },
+    "type": "leaf"
+   },
+   "id": "library.empty.root",
+   "slot": "empty-state.recent"
+  },
+  "state-library-populated": {
+   "content": {
+    "axis": "horizontal",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "alt_key": "library.moodboard",
+         "document_ref": "document.moodboard"
+        },
+        "kind": "image-thumb",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "library.thumb.moodboard",
+      "slot": "empty-state.recent"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "alt_key": "library.sketch",
+         "resource_ref": "resource.sketch_thumb"
+        },
+        "kind": "image-thumb",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "library.thumb.sketch",
+      "slot": "empty-state.recent"
+     }
+    ],
+    "gap": "space.2",
+    "type": "stack"
+   },
+   "id": "library.populated.root",
+   "slot": "empty-state.recent"
+  },
+  "state-plugin-error": {
+   "content": {
+    "panel": {
+     "root": {
+      "detail_key": "panel.plugin.error_detail",
+      "id": "panel.error",
+      "kind": "placeholder",
+      "reason_key": "panel.plugin.error"
+     },
+     "schema": "fastform.panel/1",
+     "zone": "inspector"
+    },
+    "pluginInstance": "com.example.viewer",
+    "type": "pluginPanel",
+    "zone": "inspector"
+   },
+   "id": "plugin-panel.inspector.error",
+   "slot": "plugin-panel.inspector"
+  },
+  "state-plugin-panel-tool-options": {
+   "content": {
+    "panel": {
+     "root": {
+      "children": [
+       {
+        "id": "panel.size",
+        "kind": "slider",
+        "label_key": "panel.brush.size",
+        "max": 64,
+        "min": 1,
+        "step": 1,
+        "value_ref": "panel.brush.size"
+       },
+       {
+        "id": "panel.color",
+        "kind": "color-swatch",
+        "label_key": "panel.brush.color",
+        "value_ref": "panel.brush.color"
+       },
+       {
+        "id": "panel.reset",
+        "kind": "button",
+        "label_key": "panel.brush.reset",
+        "role": "normal"
+       },
+       {
+        "id": "panel.preview",
+        "kind": "canvas-preview",
+        "preview_ref": "selection",
+        "preview_size": "s"
+       }
+      ],
+      "gap": "space.2",
+      "id": "panel.root",
+      "kind": "column"
+     },
+     "schema": "fastform.panel/1",
+     "title_key": "panel.brush.title",
+     "zone": "tool-options"
+    },
+    "pluginInstance": "com.example.brush",
+    "type": "pluginPanel",
+    "zone": "tool-options"
+   },
+   "id": "plugin-panel.tool-options.root",
+   "slot": "plugin-panel.tool-options"
+  },
+  "state-presence-stub": {
+   "content": {
+    "axis": "horizontal",
+    "children": [
+     {
+      "a11y": {
+       "a11y_id": "presence.actor.one",
+       "label_key": "presence.actor.one",
+       "role": "staticText"
+      },
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "presence.actor.one"
+        },
+        "kind": "text",
+        "style": {
+         "color": "color.plugin"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "presence.actor.one",
+      "slot": "overlay.presence"
+     },
+     {
+      "a11y": {
+       "a11y_id": "presence.actor.two",
+       "label_key": "presence.actor.two",
+       "role": "staticText"
+      },
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "presence.actor.two"
+        },
+        "kind": "text",
+        "style": {
+         "color": "color.selection"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "presence.actor.two",
+      "slot": "overlay.presence"
+     }
+    ],
+    "gap": "space.2",
+    "type": "stack"
+   },
+   "id": "presence.root",
+   "slot": "overlay.presence"
+  },
+  "state-provider-missing": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "detail_key": "object.provider_missing_detail",
+      "reason_key": "object.provider_missing"
+     },
+     "kind": "placeholder",
+     "style": {}
+    },
+    "type": "leaf"
+   },
+   "id": "provider-missing.root",
+   "slot": "inspector.properties"
+  },
+  "state-recovery": {
+   "content": {
+    "axis": "vertical",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "recovery.title"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.title"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "recovery.title",
+      "slot": "dialogs.recovery"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "recovery.message"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.body"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "recovery.body",
+      "slot": "dialogs.recovery"
+     }
+    ],
+    "gap": "space.3",
+    "type": "stack"
+   },
+   "id": "recovery.root",
+   "slot": "dialogs.recovery"
+  },
+  "state-restyle": {
+   "content": {
+    "axis": "vertical",
+    "children": [
+     {
+      "content": {
+       "axis": "vertical",
+       "children": [
+        {
+         "content": {
+          "leaf": {
+           "fields": {
+            "text_key": "inspector.style.title"
+           },
+           "kind": "text",
+           "style": {
+            "type": "type.title"
+           }
+          },
+          "type": "leaf"
+         },
+         "id": "inspector.style.title",
+         "slot": "inspector.properties"
+        },
+        {
+         "content": {
+          "leaf": {
+           "fields": {
+            "text_key": "inspector.restyle.mixed"
+           },
+           "kind": "text",
+           "style": {
+            "type": "type.caption"
+           }
+          },
+          "type": "leaf"
+         },
+         "id": "inspector.style.reason",
+         "slot": "inspector.properties"
+        },
+        {
+         "content": {
+          "leaf": {
+           "enabled": "inspector.style.editable",
+           "fields": {
+            "label_key": "inspector.style.size",
+            "max": 64,
+            "min": 1,
+            "step": 0.5,
+            "value_ref": "inspector.style.size"
+           },
+           "kind": "slider",
+           "style": {}
+          },
+          "type": "leaf"
+         },
+         "id": "inspector.style.size",
+         "slot": "inspector.properties"
+        },
+        {
+         "content": {
+          "leaf": {
+           "enabled": "inspector.style.editable",
+           "fields": {
+            "label_key": "inspector.style.opacity",
+            "max": 100,
+            "min": 0,
+            "step": 1,
+            "value_ref": "inspector.style.opacity"
+           },
+           "kind": "slider",
+           "style": {}
+          },
+          "type": "leaf"
+         },
+         "id": "inspector.style.opacity",
+         "slot": "inspector.properties"
+        },
+        {
+         "content": {
+          "leaf": {
+           "enabled": "inspector.style.editable",
+           "fields": {
+            "label_key": "inspector.style.color",
+            "value_ref": "inspector.style.color"
+           },
+           "kind": "color-swatch",
+           "style": {
+            "color": "color.accent"
+           }
+          },
+          "type": "leaf"
+         },
+         "id": "inspector.style.color",
+         "slot": "inspector.properties"
+        },
+        {
+         "content": {
+          "leaf": {
+           "enabled": "inspector.style.editable",
+           "fields": {
+            "label_key": "inspector.style.extra.w_min_ratio",
+            "max": 1,
+            "min": 0,
+            "step": 0.01,
+            "value_ref": "inspector.style.extra.w_min_ratio"
+           },
+           "kind": "slider",
+           "style": {}
+          },
+          "type": "leaf"
+         },
+         "id": "inspector.style.extra.w_min_ratio",
+         "slot": "inspector.properties"
+        }
+       ],
+       "gap": "space.1",
+       "type": "stack"
+      },
+      "id": "inspector.style",
+      "slot": "inspector.properties"
+     }
+    ],
+    "gap": "space.2",
+    "type": "stack"
+   },
+   "id": "restyle.root",
+   "slot": "inspector.properties"
+  },
+  "state-save-error": {
+   "content": {
+    "axis": "vertical",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "dialog.save_error.title"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.title"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "save-error.title",
+      "slot": "dialogs.error"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "document.save",
+        "fields": {
+         "label_key": "dialog.save_error.retry",
+         "role": "primary"
+        },
+        "kind": "button",
+        "style": {
+         "role": "primary"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "save-error.retry",
+      "slot": "dialogs.error"
+     }
+    ],
+    "gap": "space.3",
+    "type": "stack"
+   },
+   "id": "save-error.root",
+   "slot": "dialogs.error"
+  },
+  "state-saving": {
+   "content": {
+    "axis": "horizontal",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "icon_id": "icon.saving",
+         "label_key": "status.saving"
+        },
+        "kind": "icon",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "saving.icon",
+      "slot": "status.left"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "text_key": "status.saving"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.caption"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "saving.label",
+      "slot": "status.left"
+     }
+    ],
+    "gap": "space.2",
+    "type": "stack"
+   },
+   "id": "saving.root",
+   "slot": "status.left"
+  },
+  "state-selection-nonempty": {
+   "content": {
+    "axis": "vertical",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "value_ref": "selection.count"
+        },
+        "kind": "text",
+        "style": {
+         "type": "type.caption"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "selection.count",
+      "slot": "inspector.properties"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "edit.delete",
+        "fields": {
+         "label_key": "edit.delete",
+         "role": "danger"
+        },
+        "kind": "button",
+        "style": {
+         "color": "color.danger"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "selection.delete",
+      "slot": "inspector.properties"
+     },
+     {
+      "content": {
+       "leaf": {
+        "fields": {
+         "label_key": "selection.color",
+         "value_ref": "panel.brush.color"
+        },
+        "kind": "color-swatch",
+        "style": {
+         "color": "color.selection"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "selection.color",
+      "slot": "inspector.properties"
+     }
+    ],
+    "gap": "space.2",
+    "type": "stack"
+   },
+   "id": "selection.root",
+   "slot": "inspector.properties"
+  },
+  "state-tool-selected": {
+   "content": {
+    "axis": "horizontal",
+    "children": [
+     {
+      "content": {
+       "leaf": {
+        "command": "tool.brush",
+        "fields": {
+         "icon_id": "icon.brush",
+         "label_key": "tool.brush",
+         "role": "normal"
+        },
+        "kind": "button",
+        "selected": "tool.active",
+        "style": {
+         "color": "color.accent"
+        }
+       },
+       "type": "leaf"
+      },
+      "id": "toolbar.brush",
+      "slot": "toolbar.trailing"
+     },
+     {
+      "content": {
+       "leaf": {
+        "command": "tool.eraser",
+        "fields": {
+         "icon_id": "icon.eraser",
+         "label_key": "tool.eraser",
+         "role": "normal"
+        },
+        "kind": "button",
+        "style": {}
+       },
+       "type": "leaf"
+      },
+      "id": "toolbar.eraser",
+      "slot": "toolbar.trailing"
+     }
+    ],
+    "gap": "space.2",
+    "type": "stack"
+   },
+   "id": "toolbar.trailing.root",
+   "slot": "toolbar.trailing"
+  },
+  "state-unavailable-object": {
+   "content": {
+    "leaf": {
+     "fields": {
+      "detail_key": "object.unavailable_detail",
+      "icon_id": "icon.unavailable",
+      "reason_key": "object.unavailable"
+     },
+     "kind": "placeholder",
+     "style": {}
+    },
+    "type": "leaf"
+   },
+   "id": "unavailable.root",
+   "slot": "inspector.properties"
+  },
+  "state-unknown-panel-kind": {
+   "content": {
+    "panel": {
+     "root": {
+      "id": "panel.unknown",
+      "kind": "placeholder",
+      "reason_key": "panel.unknown_kind"
+     },
+     "schema": "fastform.panel/1",
+     "zone": "tool-options"
+    },
+    "pluginInstance": "com.example.unknown",
+    "type": "pluginPanel",
+    "zone": "tool-options"
+   },
+   "id": "plugin-panel.tool-options.unknown",
+   "slot": "plugin-panel.tool-options"
+  }
+ }
 }

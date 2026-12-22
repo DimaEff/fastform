@@ -1,0 +1,129 @@
+{
+  "id": "restyle.root",
+  "slot": "inspector.properties",
+  "content": {
+    "type": "stack",
+    "axis": "vertical",
+    "gap": "space.2",
+    "children": [
+      {
+        "id": "inspector.style",
+        "slot": "inspector.properties",
+        "content": {
+          "type": "stack",
+          "axis": "vertical",
+          "gap": "space.1",
+          "children": [
+            {
+              "id": "inspector.style.title",
+              "slot": "inspector.properties",
+              "content": {
+                "type": "leaf",
+                "leaf": {
+                  "kind": "text",
+                  "fields": {
+                    "text_key": "inspector.style.title"
+                  },
+                  "style": {
+                    "type": "type.title"
+                  }
+                }
+              }
+            },
+            {
+              "id": "inspector.style.reason",
+              "slot": "inspector.properties",
+              "content": {
+                "type": "leaf",
+                "leaf": {
+                  "kind": "text",
+                  "fields": {
+                    "text_key": "inspector.restyle.mixed"
+                  },
+                  "style": {
+                    "type": "type.caption"
+                  }
+                }
+              }
+            },
+            {
+              "id": "inspector.style.size",
+              "slot": "inspector.properties",
+              "content": {
+                "type": "leaf",
+                "leaf": {
+                  "kind": "slider",
+                  "fields": {
+                    "label_key": "inspector.style.size",
+                    "value_ref": "inspector.style.size",
+                    "min": 1,
+                    "max": 64,
+                    "step": 0.5
+                  },
+                  "style": {},
+                  "enabled": "inspector.style.editable"
+                }
+              }
+            },
+            {
+              "id": "inspector.style.opacity",
+              "slot": "inspector.properties",
+              "content": {
+                "type": "leaf",
+                "leaf": {
+                  "kind": "slider",
+                  "fields": {
+                    "label_key": "inspector.style.opacity",
+                    "value_ref": "inspector.style.opacity",
+                    "min": 0,
+                    "max": 100,
+                    "step": 1
+                  },
+                  "style": {},
+                  "enabled": "inspector.style.editable"
+                }
+              }
+            },
+            {
+              "id": "inspector.style.color",
+              "slot": "inspector.properties",
+              "content": {
+                "type": "leaf",
+                "leaf": {
+                  "kind": "color-swatch",
+                  "fields": {
+                    "label_key": "inspector.style.color",
+                    "value_ref": "inspector.style.color"
+                  },
+                  "style": {
+                    "color": "color.accent"
+                  },
+                  "enabled": "inspector.style.editable"
+                }
+              }
+            },
+            {
+              "id": "inspector.style.extra.w_min_ratio",
+              "slot": "inspector.properties",
+              "content": {
+                "type": "leaf",
+                "leaf": {
+                  "kind": "slider",
+                  "fields": {
+                    "label_key": "inspector.style.extra.w_min_ratio",
+                    "value_ref": "inspector.style.extra.w_min_ratio",
+                    "min": 0,
+                    "max": 1,
+                    "step": 0.01
+                  },
+                  "style": {},
+                  "enabled": "inspector.style.editable"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

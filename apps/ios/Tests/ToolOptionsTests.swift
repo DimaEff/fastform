@@ -62,8 +62,8 @@ final class ToolOptionsTests: XCTestCase {
         XCTAssertEqual(metrics.toolOptionsSheet, SlotSize(width: 320, height: 260))
         XCTAssertEqual(metrics.toolOptionsAnchorGap, 8)
 
-        // Insert menu: six entries; Image and PDF/File are disabled with a
-        // visible reason until D4/M5.
+        // Insert menu: six entries; M5 enables live image import (D14) while
+        // PDF/File remains disabled until M6 with a visible reason.
         let items = ToolState.insertMenuItems
         XCTAssertEqual(
             items.map(\.command),
@@ -73,16 +73,17 @@ final class ToolOptionsTests: XCTestCase {
         XCTAssertTrue(ToolState.isInsertEnabled(.insertText))
         XCTAssertTrue(ToolState.isInsertEnabled(.insertShape))
         XCTAssertTrue(ToolState.isInsertEnabled(.insertDrawing))
-        XCTAssertFalse(ToolState.isInsertEnabled(.insertImage))
+        XCTAssertTrue(ToolState.isInsertEnabled(.insertImage))
         XCTAssertFalse(ToolState.isInsertEnabled(.insertFile))
-        XCTAssertNotNil(ToolState.disabledReason(for: .insertImage))
-        XCTAssertNotNil(ToolState.disabledReason(for: .insertFile))
+        XCTAssertNil(ToolState.disabledReason(for: .insertImage))
+        XCTAssertEqual(ToolState.disabledReason(for: .insertFile), "insert.disabled.later")
         XCTAssertNil(ToolState.disabledReason(for: .insertNote))
 
-        // M4 has no pasteboard, drag-and-drop or image import data path.
+        // Live image import is allowed; pasteboard/drag-drop stay disabled.
         XCTAssertFalse(ToolState.pasteboardImportAllowed)
         XCTAssertFalse(ToolState.dragDropImportAllowed)
-        XCTAssertFalse(ToolState.imageImportAllowed)
+        XCTAssertTrue(ToolState.imageImportAllowed)
+        XCTAssertTrue(ToolState.eraserPixelControlsAvailable)
 
         let node = ToolOptionsPresenter.present(UiState(tool: .insert))
         XCTAssertEqual(node.id, "tool-options")
@@ -90,34 +91,65 @@ final class ToolOptionsTests: XCTestCase {
         let nodes = collectNodes(node)
 
         let imageRow = try XCTUnwrap(nodes.first { $0.id == "tool-options.insert.image" })
-        let imageNodes = collectNodes(imageRow)
-        let imageButton = try XCTUnwrap(
-            imageNodes.first { $0.id == "tool-options.insert.image.button" }.flatMap(leaf(of:))
-        )
-        XCTAssertNil(imageButton.command, "a disabled Insert item cannot dispatch a command")
-        XCTAssertEqual(imageButton.enabled, "tool.insert.image.enabled")
-        let reasonLeaf = try XCTUnwrap(
-            imageNodes.first { $0.id == "tool-options.insert.image.reason" }.flatMap(leaf(of:))
-        )
-        XCTAssertEqual(reasonLeaf.kind, .text)
-        guard case .text(let reasonKey, _) = reasonLeaf.fields else {
-            return XCTFail("disabled reason is not a text leaf")
-        }
-        XCTAssertEqual(reasonKey, ToolState.disabledReason(for: .insertImage))
+        let imageButton = try XCTUnwrap(leaf(of: imageRow))
+        XCTAssertEqual(imageButton.command, .insertImage)
+        XCTAssertNil(imageButton.enabled, "enabled Insert item has no disabled reason ref")
+        XCTAssertEqual(imageButton.kind, .button)
 
         let fileRow = try XCTUnwrap(nodes.first { $0.id == "tool-options.insert.file" })
         let fileButton = try XCTUnwrap(
             collectNodes(fileRow).first { $0.id == "tool-options.insert.file.button" }.flatMap(leaf(of:))
         )
         XCTAssertNil(fileButton.command, "a disabled Insert item cannot dispatch a command")
-        XCTAssertNotNil(
-            collectNodes(fileRow).first { $0.id == "tool-options.insert.file.reason" }
+        XCTAssertEqual(fileButton.enabled, "tool.insert.file.enabled")
+        XCTAssertEqual(
+            ToolState.disabledReason(for: .insertFile),
+            "insert.disabled.later"
         )
+        let reasonLeaf = try XCTUnwrap(
+            collectNodes(fileRow).first { $0.id == "tool-options.insert.file.reason" }.flatMap(leaf(of:))
+        )
+        XCTAssertEqual(reasonLeaf.kind, .text)
+        guard case .text(let reasonKey, _) = reasonLeaf.fields else {
+            return XCTFail("disabled reason is not a text leaf")
+        }
+        XCTAssertEqual(reasonKey, "insert.disabled.later")
 
         let noteRow = try XCTUnwrap(nodes.first { $0.id == "tool-options.insert.note" })
         let noteLeaf = try XCTUnwrap(leaf(of: noteRow))
         XCTAssertEqual(noteLeaf.kind, .button)
         XCTAssertEqual(noteLeaf.command, .insertNote)
         XCTAssertNil(noteLeaf.enabled)
+    }
+
+    func testInsertFileRemainsDisabledUntilM6() throws {
+        XCTAssertTrue(ToolState.imageImportAllowed, "M5 enables live image import (D14)")
+        XCTAssertFalse(ToolState.pasteboardImportAllowed)
+        XCTAssertFalse(ToolState.dragDropImportAllowed)
+        XCTAssertEqual(ToolState.disabledReason(for: .insertFile), "insert.disabled.later")
+        let image = try XCTUnwrap(ToolState.insertItem(for: .insertImage))
+        XCTAssertTrue(image.isEnabled)
+        XCTAssertEqual(image.command, .insertImage)
+        XCTAssertNil(image.disabledReasonKey)
+        let file = try XCTUnwrap(ToolState.insertItem(for: .insertFile))
+        XCTAssertFalse(file.isEnabled)
+        XCTAssertEqual(file.command, .insertFile)
+        XCTAssertEqual(file.disabledReasonKey, "insert.disabled.later")
+        let node = ToolOptionsPresenter.present(UiState(tool: .insert))
+        try UiNodeValidator.validate(node)
+        let nodes = collectNodes(node)
+        let imageLeaf = try XCTUnwrap(
+            nodes.first { $0.id == "tool-options.insert.image" }.flatMap(leaf(of:))
+        )
+        XCTAssertEqual(imageLeaf.command, .insertImage)
+        XCTAssertNil(imageLeaf.enabled)
+        XCTAssertFalse(nodes.contains { $0.id == "tool-options.insert.image.reason" })
+        let fileReason = try XCTUnwrap(
+            nodes.first { $0.id == "tool-options.insert.file.reason" }.flatMap(leaf(of:))
+        )
+        guard case .text(let key, _) = fileReason.fields else {
+            return XCTFail("insert.file reason is a text leaf")
+        }
+        XCTAssertEqual(key, "insert.disabled.later")
     }
 }

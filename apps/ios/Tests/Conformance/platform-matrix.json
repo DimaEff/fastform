@@ -1,17 +1,15 @@
 {
-  "descriptor_goldens" : "apps\/ios\/Tests\/Conformance\/descriptor-goldens",
-  "platform_overrides" : {
-
-  },
-  "platforms" : [
+  "descriptor_goldens": "apps/ios/Tests/Conformance/descriptor-goldens",
+  "platform_overrides": {},
+  "platforms": [
     "ios",
     "macos",
     "compose",
     "web"
   ],
-  "schema" : "fastform.ui.platform-matrix\/1",
-  "shared_fixtures" : "contracts\/ui\/fixtures",
-  "states" : [
+  "schema": "fastform.ui.platform-matrix/1",
+  "shared_fixtures": "contracts/ui/fixtures",
+  "states": [
     "state-empty",
     "state-drawing",
     "state-tool-selected",
@@ -29,6 +27,9 @@
     "state-library-empty",
     "state-library-populated",
     "state-export-dialog",
-    "state-confirm-dialog"
+    "state-confirm-dialog",
+    "state-export-frame",
+    "state-restyle",
+    "state-import-error"
   ]
 }

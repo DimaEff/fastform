@@ -270,8 +270,8 @@ final class RendererTests: XCTestCase {
     }
 
     func testCommandRegistryRejectsUnknownCommand() throws {
-        XCTAssertEqual(CommandId.allCases.count, 46)
-        XCTAssertEqual(CommandRegistry.count, 46)
+        XCTAssertEqual(CommandId.allCases.count, 48)
+        XCTAssertEqual(CommandRegistry.count, 48)
         XCTAssertEqual(CommandRegistry.resolve("edit.undo"), .editUndo)
         XCTAssertNil(CommandRegistry.resolve("edit.explode"))
         XCTAssertThrowsError(try CommandRegistry.validate("edit.explode")) { error in

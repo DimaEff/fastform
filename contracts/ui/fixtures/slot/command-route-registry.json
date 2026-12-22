@@ -44,6 +44,8 @@
     "library.delete",
     "export.confirm",
     "export.cancel",
+    "export.frame.edit",
+    "export.frame.reset",
     "confirm.accept",
     "ui.library",
     "ui.settings",

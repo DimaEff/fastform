@@ -129,8 +129,10 @@ final class UiNodeTests: XCTestCase {
     }
 
     func testCommandAndPredicateRegistriesRejectUnknown() throws {
-        XCTAssertEqual(CommandId.allCases.count, 46)
-        XCTAssertEqual(Set(CommandId.allCases.map(\.rawValue)).count, 46)
+        XCTAssertEqual(CommandId.allCases.count, 48)
+        XCTAssertEqual(Set(CommandId.allCases.map(\.rawValue)).count, 48)
+        XCTAssertEqual(CommandId(rawValue: "export.frame.edit"), .exportFrameEdit)
+        XCTAssertEqual(CommandId(rawValue: "export.frame.reset"), .exportFrameReset)
         XCTAssertEqual(PredicateId.allCases.count, 13)
         XCTAssertEqual(Set(PredicateId.allCases.map(\.rawValue)).count, 13)
 

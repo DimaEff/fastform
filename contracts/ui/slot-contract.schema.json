@@ -207,6 +207,8 @@
             "library.delete",
             "export.confirm",
             "export.cancel",
+            "export.frame.edit",
+            "export.frame.reset",
             "confirm.accept",
             "ui.library",
             "ui.settings",
@@ -2301,8 +2303,8 @@
             "$ref": "#/$defs/CommandId"
           },
           "uniqueItems": true,
-          "minItems": 46,
-          "maxItems": 46
+          "minItems": 48,
+          "maxItems": 48
         },
         "plugin_commands": {
           "type": "array",

@@ -18,7 +18,7 @@ final class RendererConformanceTests: XCTestCase {
     }
 
     func testDescriptorMatrixGoldensAreStable() throws {
-        XCTAssertEqual(ConformanceRepo.semanticStates.count, 18)
+        XCTAssertEqual(ConformanceRepo.semanticStates.count, 21)
         let goldenFiles = try ConformanceRepo.jsonFiles(in: goldens)
         XCTAssertEqual(
             goldenFiles.map(\.lastPathComponent),
@@ -73,7 +73,7 @@ final class RendererConformanceTests: XCTestCase {
 
     func testNoSemanticStateMissingFromMatrix() throws {
         let expected = Set(ConformanceRepo.semanticStates.map(ConformanceRepo.fixtureName(for:)))
-        XCTAssertEqual(expected.count, 18)
+        XCTAssertEqual(expected.count, 21)
         let fixtureFiles = try ConformanceRepo.jsonFiles(in: fixtures)
             .map(\.lastPathComponent)
             .filter { $0.hasPrefix("state-") }
@@ -240,8 +240,8 @@ final class RendererConformanceTests: XCTestCase {
                 "\(state): exactly one canonical UiNode JSON per state"
             )
         }
-        XCTAssertEqual(rootIDs.count, 18)
-        XCTAssertEqual(canonicalBodies.count, 18)
+        XCTAssertEqual(rootIDs.count, 21)
+        XCTAssertEqual(canonicalBodies.count, 21)
     }
 
     func testCanvasGoldenPerBackend() throws {

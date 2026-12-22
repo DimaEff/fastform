@@ -150,4 +150,165 @@ final class GestureRouterTests: XCTestCase {
         })
         _ = router.process(touch(4, .direct, .ended, x: 20, y: 20, t: 1.25))
     }
+
+    func testSqueezeRespectsPreferredSqueezeAction() {
+        let actions: [PencilPreferredAction] = [
+            .ignore, .switchEraser, .switchPrevious, .showColorPalette,
+            .showInkAttributes, .showContextualPalette, .runSystemShortcut, .unknown,
+        ]
+        for action in actions {
+            let router = GestureRouter(policy: InputPolicy(target: .pad))
+            if action == .switchPrevious {
+                router.setActiveTool(.select)
+            }
+            let result = router.process(.squeeze(action: action, phase: .ended))
+            switch action {
+            case .showContextualPalette:
+                XCTAssertEqual(result, .presentation(.contextualPalette), "\(action)")
+                XCTAssertTrue(router.palettePresented)
+                XCTAssertFalse(router.colorPalettePresented)
+                XCTAssertFalse(router.inkAttributesPresented)
+                XCTAssertEqual(router.activeTool, action == .switchPrevious ? .select : .brush)
+            case .showColorPalette:
+                XCTAssertEqual(result, .presentation(.colorPalette), "\(action)")
+                XCTAssertTrue(router.colorPalettePresented)
+                XCTAssertEqual(router.activeTool, .brush)
+            case .showInkAttributes:
+                XCTAssertEqual(result, .presentation(.inkAttributes), "\(action)")
+                XCTAssertTrue(router.inkAttributesPresented)
+                XCTAssertEqual(router.activeTool, .brush)
+            case .switchEraser:
+                XCTAssertEqual(result, .tool(.eraser), "\(action)")
+                XCTAssertEqual(router.activeTool, .eraser)
+            case .switchPrevious:
+                XCTAssertEqual(result, .tool(.brush), "\(action)")
+                XCTAssertEqual(router.activeTool, .brush)
+            case .ignore, .runSystemShortcut, .unknown:
+                XCTAssertEqual(result, .ignored, "\(action)")
+                XCTAssertFalse(router.palettePresented)
+                XCTAssertFalse(router.colorPalettePresented)
+                XCTAssertFalse(router.inkAttributesPresented)
+                XCTAssertEqual(router.activeTool, .brush)
+            }
+            XCTAssertEqual(router.pencilEventCount, 1, "\(action): seam delivered once")
+        }
+
+        // Only `.ended` triggers; began/changed/cancelled are no-ops.
+        for phase in [PencilPhase.began, .changed, .cancelled, .unknown] {
+            let router = GestureRouter(policy: InputPolicy(target: .pad))
+            let result = router.process(.squeeze(action: .switchEraser, phase: phase))
+            XCTAssertEqual(result, .ignored, "\(phase)")
+            XCTAssertEqual(router.activeTool, .brush)
+            XCTAssertFalse(router.palettePresented)
+            let palette = router.process(.squeeze(action: .showContextualPalette, phase: phase))
+            XCTAssertEqual(palette, .ignored)
+            XCTAssertFalse(router.palettePresented)
+        }
+    }
+
+    func testSqueezeShowsPaletteOnlyWhenIdleAndNeverMutates() {
+        let router = GestureRouter(policy: InputPolicy(target: .pad))
+        XCTAssertFalse(router.isStrokeActive)
+        let idle = router.process(.squeeze(action: .showContextualPalette, phase: .ended))
+        XCTAssertEqual(idle, .presentation(.contextualPalette))
+        XCTAssertTrue(router.palettePresented)
+        XCTAssertEqual(router.activeTool, .brush)
+
+        // An active Pencil stroke is never interrupted by squeeze.
+        _ = router.process(touch(1, .pencil, .began, x: 10, y: 10, t: 1.0))
+        XCTAssertTrue(router.isStrokeActive)
+        let busy = router.process(.squeeze(action: .showContextualPalette, phase: .ended))
+        XCTAssertEqual(busy, .ignored)
+        let ink = router.process(.squeeze(action: .showInkAttributes, phase: .ended))
+        XCTAssertEqual(ink, .ignored)
+        XCTAssertFalse(router.inkAttributesPresented)
+        let eraser = router.process(.squeeze(action: .switchEraser, phase: .ended))
+        XCTAssertEqual(eraser, .ignored)
+        XCTAssertEqual(router.activeTool, .brush, "squeeze never switches tools mid-stroke")
+        let ended = router.process(touch(1, .pencil, .ended, x: 10, y: 10, t: 1.02))
+        XCTAssertTrue(ended.contains(.strokeEnded(touchID: 1, kind: .pencil)))
+        XCTAssertFalse(router.isStrokeActive)
+    }
+
+    func testDoubleTapRoutingMatchesPreferredAction() {
+        let actions: [PencilPreferredAction] = [
+            .ignore, .switchEraser, .switchPrevious, .showColorPalette,
+            .showInkAttributes, .showContextualPalette, .runSystemShortcut, .unknown,
+        ]
+        for action in actions {
+            let router = GestureRouter(policy: InputPolicy(target: .pad))
+            if action == .switchPrevious {
+                router.setActiveTool(.select)
+            }
+            let result = router.process(.doubleTap(action: action))
+            switch action {
+            case .switchEraser:
+                XCTAssertEqual(result, .tool(.eraser), "\(action)")
+                XCTAssertEqual(router.activeTool, .eraser)
+                XCTAssertEqual(router.previousTool, .brush)
+                let again = router.process(.doubleTap(action: .switchEraser))
+                XCTAssertEqual(again, .tool(.brush), "second double-tap restores previous")
+                XCTAssertEqual(router.activeTool, .brush)
+            case .switchPrevious:
+                XCTAssertEqual(result, .tool(.brush), "\(action)")
+                XCTAssertEqual(router.activeTool, .brush)
+            case .showContextualPalette:
+                XCTAssertEqual(result, .presentation(.contextualPalette))
+                XCTAssertTrue(router.palettePresented)
+            case .showColorPalette:
+                XCTAssertEqual(result, .presentation(.colorPalette))
+                XCTAssertTrue(router.colorPalettePresented)
+            case .showInkAttributes:
+                XCTAssertEqual(result, .presentation(.inkAttributes))
+                XCTAssertTrue(router.inkAttributesPresented)
+            case .ignore, .runSystemShortcut, .unknown:
+                XCTAssertEqual(result, .ignored, "\(action)")
+                XCTAssertEqual(router.activeTool, .brush)
+                XCTAssertFalse(router.palettePresented)
+                XCTAssertFalse(router.colorPalettePresented)
+                XCTAssertFalse(router.inkAttributesPresented)
+            }
+        }
+
+        // An active stroke ignores double-tap entirely.
+        let router = GestureRouter(policy: InputPolicy(target: .pad))
+        _ = router.process(touch(1, .pencil, .began, x: 0, y: 0, t: 1.0))
+        XCTAssertEqual(router.process(.doubleTap(action: .switchEraser)), .ignored)
+        XCTAssertEqual(router.activeTool, .brush)
+        XCTAssertFalse(router.palettePresented)
+    }
+
+    func testBarrelRollHasNoDocumentEffectAndSeamIsExercised() {
+        let router = GestureRouter(policy: InputPolicy(target: .pad))
+        var observed: [PencilEvent] = []
+        router.onPencilEvent = { observed.append($0) }
+
+        var tracker = PencilRollTracker()
+        XCTAssertNil(tracker.update(angle: 0.1), "first rollAngle is the baseline")
+        let delta = try? XCTUnwrap(tracker.update(angle: 0.4))
+        XCTAssertEqual(delta ?? 0, 0.3, accuracy: 0.0001)
+
+        let sample = SlotSample(x: 1, y: 2, pressure: 0.5, tiltX: 0, tiltY: 0, tMicros: 7)
+        let result = router.process(.barrelRoll(deltaRadians: delta ?? 0))
+        guard case .barrelRoll(let routedDelta) = result else {
+            return XCTFail("barrel roll must be acknowledged, got \(result)")
+        }
+        XCTAssertEqual(routedDelta, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(router.pencilEventCount, 1, "seam counter records the event")
+        XCTAssertEqual(observed.count, 1)
+        XCTAssertEqual(observed.first, .barrelRoll(deltaRadians: delta ?? 0))
+        XCTAssertEqual(router.lastBarrelRollDelta, 0.3, accuracy: 0.0001)
+
+        // No tool, palette, stroke or sample state changes.
+        XCTAssertEqual(router.activeTool, .brush)
+        XCTAssertFalse(router.isStrokeActive)
+        XCTAssertFalse(router.palettePresented)
+        XCTAssertFalse(router.colorPalettePresented)
+        XCTAssertFalse(router.inkAttributesPresented)
+        XCTAssertEqual(router.previousTool, .brush)
+        XCTAssertEqual(FfiMapping.ffSample(sample)._reserved, 0)
+        XCTAssertEqual(sample, SlotSample(x: 1, y: 2, pressure: 0.5, tiltX: 0, tiltY: 0, tMicros: 7))
+        XCTAssertTrue(router.process(touch(1, .pencil, .began, x: 0, y: 0, t: 1.0))
+            .contains(.strokeBegan(touchID: 1, kind: .pencil, location: Vec2(x: 0, y: 0))))
+    }
 }

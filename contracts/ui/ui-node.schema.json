@@ -56,7 +56,7 @@
       "type": "string",
       "minLength": 3,
       "maxLength": 128,
-      "pattern": "^[a-z][a-z0-9_.-]*$"
+      "pattern": "^[a-z][a-zA-Z0-9_.-]*$"
     },
     "ItemIDRef": {
       "type": "string",
@@ -203,6 +203,8 @@
         "library.delete",
         "export.confirm",
         "export.cancel",
+        "export.frame.edit",
+        "export.frame.reset",
         "confirm.accept",
         "ui.library",
         "ui.settings",

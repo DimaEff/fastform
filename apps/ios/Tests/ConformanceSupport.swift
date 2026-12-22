@@ -46,6 +46,9 @@ enum ConformanceRepo {
         "library-populated",
         "export-dialog",
         "confirm-dialog",
+        "export-frame",
+        "restyle",
+        "import-error",
     ]
 
     static func fixtureName(for state: String) -> String {
