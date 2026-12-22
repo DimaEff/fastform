@@ -375,6 +375,8 @@ dependencies = [
  "fastform-api",
  "fastform-compose",
  "fastform-core",
+ "fastform-ffi",
+ "fastform-plugin-brush-eraser",
  "fastform-plugin-brush-pencil",
  "fastform-render",
  "fastform-store",

@@ -190,6 +190,15 @@ red_status = "not-applicable"
 reason = "tooling: crash harness driver / boot verify (L3, ignored)"
 
 [[test]]
+path = "crates/fastform-conformance/tests/golden_documents.rs"
+sha256 = "b1e47a05ce1aab29de4809b9ede4c37f40b69dd7ec02f9bc46062e909ee76e67"
+kind = "integration"
+invariant = "golden_documents"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M5 golden documents"
+
+[[test]]
 path = "crates/fastform-conformance/tests/golden_geometry.rs"
 sha256 = "50b0e4ca58ec028103a53bc91bcdbdc4ecf275b1e2daf0fec277cdcbf8fa77e2"
 kind = "integration"
@@ -1055,7 +1064,7 @@ reason = "tooling: gate check"
 
 [[test]]
 path = "xtask/tests/golden_cross.rs"
-sha256 = "9fc16ea86abd43bd827ea3f1c54f61c9c8c765dc016628c9c5f7b7b21bfb795f"
+sha256 = "0a003a34e90b133f33b2abf9137d6d6f7c27d85228656165649b741a77066c21"
 kind = "integration"
 invariant = "golden_cross"
 red_commit = ""

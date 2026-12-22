@@ -14,6 +14,12 @@ runner = [
   "run",
   "--env",
   "FASTFORM_TARGET",
+  "--env",
+  "FASTFORM_GOLDEN_CANDIDATES",
   "--dir",
   "../../golden/inputs/geometry::/geometry",
+  "--dir",
+  "../../golden/documents::/documents",
+  "--dir",
+  "../../reports/rc/golden-candidates/documents::/candidates",
 ]

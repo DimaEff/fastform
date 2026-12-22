@@ -13,6 +13,8 @@ fastform-api = { version = "0.1.0", path = "../fastform-api" }
 [dev-dependencies]
 fastform-compose = { version = "0.1.0", path = "../fastform-compose" }
 fastform-core = { version = "0.1.0", path = "../fastform-core" }
+fastform-ffi = { version = "0.1.0", path = "../fastform-ffi" }
+fastform-plugin-brush-eraser = { version = "0.1.0", path = "../../plugins/brush-eraser" }
 fastform-plugin-brush-pencil = { version = "0.1.0", path = "../../plugins/brush-pencil" }
 fastform-render = { version = "0.1.0", path = "../fastform-render" }
 fastform-store = { version = "0.1.0", path = "../fastform-store", features = [
