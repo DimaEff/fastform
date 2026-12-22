@@ -60,6 +60,47 @@ final class ExportAcceptanceTests: XCTestCase {
         return try XCTUnwrap(document.page(at: 1))
     }
 
+    /// Canvas golden bless decision (`design/48 §7.4`, `plan/60` Task 7):
+    /// until the human bless artifact exists the committed structural golden
+    /// must stay `pending`. Task 13 records the bless and a separate
+    /// `test-change` flips this expectation to `blessed` together with
+    /// `reports/ios/golden-bless.json`; the agent never edits `golden/**` or
+    /// the golden expectation here.
+    func testCanvasGoldenBlessMatchesRecordedHumanDecision() throws {
+        let goldenURL = ConformanceRepo.conformanceDirectory
+            .appendingPathComponent("canvas-golden-ios.json")
+        let golden = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: goldenURL)) as? [String: Any]
+        )
+        XCTAssertEqual(golden["schema"] as? String, "fastform.canvas.golden/1")
+        XCTAssertEqual(golden["backend"] as? String, "ios")
+
+        let blessURL = ConformanceRepo.root
+            .appendingPathComponent("reports/ios/golden-bless.json")
+        let blessExists = FileManager.default.fileExists(atPath: blessURL.path)
+        if blessExists {
+            let bless = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: blessURL)) as? [String: Any]
+            )
+            XCTAssertEqual(
+                golden["human_bless"] as? String,
+                "blessed",
+                "a recorded human bless must match the golden decision"
+            )
+            XCTAssertNotNil(bless["decided_at"] ?? bless["blessed_at"] ?? bless["date"])
+        } else {
+            XCTAssertEqual(
+                golden["human_bless"] as? String,
+                "pending",
+                "without reports/ios/golden-bless.json the golden must stay pending"
+            )
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: blessURL.path),
+                "no human bless artifact exists before the human decision"
+            )
+        }
+    }
+
     func testExportFileSpecsMatchContract() throws {
         let (bridge, bounds) = try makeDocument()
         XCTAssertGreaterThan(bounds.w, 0)

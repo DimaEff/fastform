@@ -152,4 +152,123 @@ final class ToolOptionsTests: XCTestCase {
         }
         XCTAssertEqual(key, "insert.disabled.later")
     }
+
+    func testEraserPixelControlsAppearForSplitAndMask() throws {
+        XCTAssertTrue(ToolState.eraserPixelControlsAvailable)
+        XCTAssertEqual(ToolState.eraserRadiusRange, 0.5...128)
+        XCTAssertEqual(ToolState.eraserDefaultRadius, 8)
+        XCTAssertEqual(ToolState(activeTool: .eraser).eraserRadius, 8)
+
+        for mode in [EraserMode.split, .mask] {
+            var toolState = ToolState(activeTool: .eraser)
+            toolState.setEraserMode(mode)
+            XCTAssertEqual(toolState.eraserMode, mode)
+
+            let node = ToolOptionsPresenter.present(
+                UiState(tool: .eraser),
+                toolState: toolState
+            )
+            try UiNodeValidator.validate(node)
+            let nodes = collectNodes(node)
+
+            let modeLeaf = try XCTUnwrap(
+                nodes.first { $0.id == "tool-options.eraser-mode" }.flatMap(leaf(of:))
+            )
+            XCTAssertEqual(modeLeaf.kind, .segmented)
+            XCTAssertNil(modeLeaf.enabled)
+            guard case .segmented(let options, let modeRef) = modeLeaf.fields else {
+                return XCTFail("eraser mode is a segmented leaf")
+            }
+            XCTAssertEqual(modeRef, "tool.eraser.mode")
+            XCTAssertEqual(
+                options.map(\.id),
+                [
+                    "tool.eraser.mode.object",
+                    "tool.eraser.mode.split",
+                    "tool.eraser.mode.mask",
+                ]
+            )
+            XCTAssertEqual(
+                options.map(\.labelKey),
+                [
+                    "tool.eraser.mode.object",
+                    "tool.eraser.mode.split",
+                    "tool.eraser.mode.mask",
+                ]
+            )
+            XCTAssertEqual(
+                options.map(\.value),
+                [.integer(0), .integer(1), .integer(2)]
+            )
+
+            let radiusLeaf = try XCTUnwrap(
+                nodes.first { $0.id == "tool-options.eraser-radius" }.flatMap(leaf(of:))
+            )
+            XCTAssertEqual(radiusLeaf.kind, .slider)
+            XCTAssertNil(radiusLeaf.enabled)
+            guard case .slider(
+                let radiusKey,
+                let radiusRef,
+                let radiusMin,
+                let radiusMax,
+                let radiusStep
+            ) = radiusLeaf.fields else {
+                return XCTFail("pixel radius is a slider")
+            }
+            XCTAssertEqual(radiusKey, "tool.eraser.radius")
+            XCTAssertEqual(radiusRef, "tool.eraser.radius")
+            XCTAssertEqual(radiusMin, 0.5)
+            XCTAssertEqual(radiusMax, 128)
+            XCTAssertEqual(radiusStep, 0.5)
+
+            let strengthLeaf = try XCTUnwrap(
+                nodes.first { $0.id == "tool-options.eraser-strength" }.flatMap(leaf(of:))
+            )
+            XCTAssertEqual(strengthLeaf.kind, .slider)
+            XCTAssertEqual(strengthLeaf.enabled, "tool.eraser.strength")
+            guard case .slider(
+                let strengthKey,
+                let strengthRef,
+                let strengthMin,
+                let strengthMax,
+                let strengthStep
+            ) = strengthLeaf.fields else {
+                return XCTFail("pixel strength is a slider")
+            }
+            XCTAssertEqual(strengthKey, "tool.eraser.strength")
+            XCTAssertEqual(strengthRef, "tool.eraser.strength")
+            XCTAssertEqual(strengthMin, 0)
+            XCTAssertEqual(strengthMax, 100)
+            XCTAssertEqual(strengthStep, 1)
+
+            let resolver = StateValueResolver(state: UiState(tool: .eraser))
+            XCTAssertEqual(resolver.value(for: "tool.eraser.strength"), .number(100))
+            XCTAssertFalse(resolver.isEnabled("tool.eraser.strength"))
+            XCTAssertEqual(ControlRefRoute.route(for: "tool.eraser.mode"), .toolEraserMode)
+            XCTAssertEqual(ControlRefRoute.route(for: "tool.eraser.radius"), .toolEraserRadius)
+        }
+    }
+
+    func testEraserObjectModeHasNoPixelControls() throws {
+        let toolState = ToolState(activeTool: .eraser)
+        XCTAssertEqual(toolState.eraserMode, .object)
+        let node = ToolOptionsPresenter.present(
+            UiState(tool: .eraser),
+            toolState: toolState
+        )
+        try UiNodeValidator.validate(node)
+        let nodes = collectNodes(node)
+
+        let modeLeaf = try XCTUnwrap(
+            nodes.first { $0.id == "tool-options.eraser-mode" }.flatMap(leaf(of:))
+        )
+        XCTAssertEqual(modeLeaf.kind, .segmented)
+        XCTAssertNil(nodes.first { $0.id == "tool-options.eraser-radius" })
+        XCTAssertNil(nodes.first { $0.id == "tool-options.eraser-strength" })
+        for item in nodes {
+            guard case .leaf(let leaf) = item.content else { continue }
+            XCTAssertNotEqual(leaf.kind, .slider, "object mode has no pixel sliders")
+        }
+    }
+
 }

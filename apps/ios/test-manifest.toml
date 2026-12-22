@@ -536,12 +536,6 @@ sha256 = "4ff31ba43a46bf8ee156a97015b1592c82f826bc89eb957c41fc42e3e96f31d0"
 
 [[test]]
 target = "FastFormDemoTests"
-file = "apps/ios/Tests/InspectorTests.swift"
-name = "testInspectorStrokeParametersAreReadOnly"
-sha256 = "b815f8e95e8523267aa72a0a108701bd8810575dce4798a9a522832c8721c9c5"
-
-[[test]]
-target = "FastFormDemoTests"
 file = "apps/ios/Tests/RendererTests.swift"
 name = "testUnknownLeafKindRendersPlaceholder"
 sha256 = "35311eba867030974f728e2acc3644fa9ab3c6504c754142e85cc6fa436b47bf"
@@ -689,18 +683,6 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/EraserTests.swift"
 name = "testEraserCancelKeepsDocument"
 sha256 = "f3df0f537756aa6b8a54f22c3d282e223188b3b44a56c189563e1624508aa734"
-
-[[test]]
-target = "FastFormDemoTests"
-file = "apps/ios/Tests/EraserTests.swift"
-name = "testEraserModeIsObjectOnly"
-sha256 = "5371e6d5ae591f002c65ff99167278dcd35f535f7782a2ced5b2625884bd6c90"
-
-[[test]]
-target = "FastFormDemoTests"
-file = "apps/ios/Tests/EraserTests.swift"
-name = "testEraserHasNoPixelMaskUi"
-sha256 = "fdab766e10dd2ee2ad98791875abd3ceb0d7c62aefbd7cff6ee6a6bd6a0d9d1b"
 
 [[test]]
 target = "FastFormDemoTests"
@@ -1487,3 +1469,81 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/GestureRouterTests.swift"
 name = "testBarrelRollHasNoDocumentEffectAndSeamIsExercised"
 sha256 = "25750863c279a5f7583492b253e347e606b232adaa30c4636f6ab16c1ef3a27c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserModeHasObjectSplitMask"
+sha256 = "b605406454aac17f933794fa6a05420ee717e2056f97d0ba527088265682de92"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserDefaultsToObjectMode"
+sha256 = "57318dff52d4221a642b1643bc29793212610ddbf00f836e579853a848653b40"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserPixelPreviewDoesNotMutate"
+sha256 = "5970db61f369e9876906e6c9bf7494ffd7c449dab8e5ee3be4a04eaac1c19cef"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserPixelCommitIsOneUndo"
+sha256 = "b5e4af498a40db90d50942a55d5c8c9b2bb9ba86d6be7f5fa8f84e70a7aac216"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/EraserTests.swift"
+name = "testEraserPixelRadiusValidationAndDisabledStrength"
+sha256 = "a30697d594b272a5108e6a190154aed662c9e345d485f959aef7b11cef89387f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ToolOptionsTests.swift"
+name = "testEraserPixelControlsAppearForSplitAndMask"
+sha256 = "5a4afd23cf227220a96aa4e43b6e6f9824723438a77c4e9d5a94db6c85bce54d"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ToolOptionsTests.swift"
+name = "testEraserObjectModeHasNoPixelControls"
+sha256 = "1896e2b1c648230ec7ec6b10ec7ea9118c376a52d368b762135caf6a2ecdb069"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InspectorTests.swift"
+name = "testInspectorStrokeRestyleControlsAreInteractive"
+sha256 = "0c6dcb74c515e78880626645abc0fbcec497bb23bf417a46c7e1dd8b53fd7343"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InspectorTests.swift"
+name = "testInspectorRestyleDisabledForMixedSelection"
+sha256 = "673b61bc66166f8f003dbff6d687a24dd0e252dbe6f1d15a88f985307a428c51"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InspectorTests.swift"
+name = "testInspectorRestyleCommitsOnRelease"
+sha256 = "3edbcd9a4335551a4a5f01fb8a4c92e49e3a5c19d1b982230a060f81ab6611a5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InspectorTests.swift"
+name = "testInspectorRestyleSizeOnlyPreservesExtraAppearance"
+sha256 = "6e49632ad044b6a2a32a8c60e817b2b38599ecd4641e7a9317397f29475fbe4b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/InspectorTests.swift"
+name = "testInspectorRestyleSeedsStyleFromFFI"
+sha256 = "e745713cd9dc30d74997204a81c7dc06fc1960eb7e6f7fdedb1500a4a4aa48ad"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/ExportAcceptanceTests.swift"
+name = "testCanvasGoldenBlessMatchesRecordedHumanDecision"
+sha256 = "03d5d1397f92d8fd7b697d011607a8eb21938967a93ec050bdcce87bea5f29a9"

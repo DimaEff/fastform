@@ -103,6 +103,44 @@ private final class FailingEraserSession: EraserToolSession {
     func cancel() {}
 }
 
+/// A pixel-mode tool session whose v2 begin rejects the request with an FFI
+/// status, checking the wire parameters before failing.
+private final class FailingPixelEraserSession: EraserToolSession {
+    var sessionActive: Bool { false }
+    private(set) var requestedMode: UInt32?
+    private(set) var requestedRadius: Float?
+    private(set) var requestedStrength: Float?
+
+    func begin(eraserMode: UInt32, tolerance: Float) throws {
+        XCTFail("pixel mode must open the v2 eraser session")
+    }
+
+    func begin(
+        eraserMode: UInt32,
+        radius: Float,
+        strength: Float,
+        tolerance: Float
+    ) throws {
+        requestedMode = eraserMode
+        requestedRadius = radius
+        requestedStrength = strength
+        XCTAssertEqual(tolerance, 0)
+        throw FastFormError(operation: "ff_tool_begin_v2", status: 3)
+    }
+
+    func update(samples: [SlotSample]) throws -> [ObjIdRef] {
+        XCTFail("begin threw before update")
+        return []
+    }
+
+    func end() throws -> (applied: Bool, generation: UInt64) {
+        XCTFail("begin threw before end")
+        return (false, 0)
+    }
+
+    func cancel() {}
+}
+
 private final class EraserRecordingHostSink: HostCommandSink {
     var commands: [CommandId] = []
 
@@ -247,85 +285,240 @@ final class EraserTests: XCTestCase {
         XCTAssertEqual(try harness.history().undoDepth, undoDepth)
     }
 
-    func testEraserModeIsObjectOnly() throws {
-        XCTAssertEqual(EraserMode.allCases, [.object])
+    func testEraserModeHasObjectSplitMask() throws {
+        XCTAssertEqual(EraserMode.allCases, [.object, .split, .mask])
+        XCTAssertEqual(EraserMode.allCases.count, 3)
         XCTAssertEqual(EraserMode.object.rawValue, 0)
+        XCTAssertEqual(EraserMode.split.rawValue, 1)
+        XCTAssertEqual(EraserMode.mask.rawValue, 2)
         XCTAssertEqual(EraserMode.object.wireValue, 0)
+        XCTAssertEqual(EraserMode.split.wireValue, 1)
+        XCTAssertEqual(EraserMode.mask.wireValue, 2)
+        XCTAssertEqual(EraserMode(rawValue: 0), .object)
+        XCTAssertEqual(EraserMode(rawValue: 1), .split)
+        XCTAssertEqual(EraserMode(rawValue: 2), .mask)
         XCTAssertTrue(EraserMode.object.isObjectLevel)
-        XCTAssertNil(EraserMode(rawValue: 1), "pixel Mask is M5 and is not selectable in M4")
-        XCTAssertNil(EraserMode(rawValue: 2), "pixel Split is M5 and is not selectable in M4")
-        XCTAssertFalse(EraserMode.supportsPixelMask)
-        XCTAssertFalse(EraserMode.supportsSplit)
-        XCTAssertFalse(EraserMode.pixelModesAvailable)
+        XCTAssertFalse(EraserMode.split.isObjectLevel)
+        XCTAssertFalse(EraserMode.mask.isObjectLevel)
+        XCTAssertTrue(EraserMode.supportsPixelMask)
+        XCTAssertTrue(EraserMode.supportsSplit)
+        XCTAssertTrue(EraserMode.pixelModesAvailable)
         XCTAssertEqual(EraserPresenter.defaultMode, .object)
-
         XCTAssertEqual(EraserMode.gesture(kind: .pencil, isLongPress: false), .erase)
         XCTAssertEqual(EraserMode.gesture(kind: .finger, isLongPress: true), .contextMenu)
         XCTAssertEqual(EraserMode.gesture(kind: .finger, isLongPress: false), .navigate)
 
-        var toolState = ToolState()
-        toolState.select(.eraser)
-        XCTAssertEqual(toolState.activeTool, .eraser)
-        XCTAssertEqual(toolState.eraserMode, .object)
-        XCTAssertFalse(ToolState.eraserPixelControlsAvailable)
+        var toolState = ToolState(activeTool: .eraser)
+        XCTAssertTrue(ToolState.eraserPixelControlsAvailable)
+        toolState.setEraserMode(.split)
+        XCTAssertEqual(toolState.eraserMode, .split)
+        toolState.setEraserMode(.mask)
+        XCTAssertEqual(toolState.eraserMode, .mask)
         toolState.setEraserMode(.object)
         XCTAssertEqual(toolState.eraserMode, .object)
-
-        // Finger long press opens the context menu without a hidden mutation;
-        // finger contact never starts an erasing session.
-        let harness = try EraserTestSupport()
-        let stroke = try harness.addStroke(from: (10, 10), to: (30, 10))
-        let generation = harness.bridge.generation
-        let menu = harness.canvas.fingerLongPress(at: PointRef(x: 20, y: 10))
-        XCTAssertNotNil(menu)
-        XCTAssertFalse(harness.presenter.isSessionActive)
-        XCTAssertFalse(harness.canvas.toolSessionActive)
-        XCTAssertEqual(try harness.children(), [stroke])
-        XCTAssertEqual(harness.bridge.generation, generation)
-        try harness.presenter.begin(at: PointRef(x: 20, y: 10), inputKind: .finger)
-        XCTAssertFalse(harness.presenter.isSessionActive)
-        XCTAssertEqual(try harness.children(), [stroke])
-        XCTAssertEqual(harness.bridge.generation, generation)
     }
 
-    func testEraserHasNoPixelMaskUi() throws {
-        let state = UiState(tool: .eraser)
-        let toolState = ToolState(activeTool: .eraser)
-        let node = ToolOptionsPresenter.present(state, toolState: toolState)
-        try UiNodeValidator.validate(node)
-        let nodes = collectNodes(node)
+    func testEraserDefaultsToObjectMode() throws {
+        XCTAssertEqual(EraserPresenter.defaultMode, .object)
+        XCTAssertEqual(EraserPresenter.defaultRadius, 8)
+        XCTAssertEqual(EraserPresenter.radiusRange, 0.5...128)
+        XCTAssertEqual(EraserPresenter.strength, 1)
 
-        XCTAssertTrue(nodes.contains { $0.id == "tool-options.title" })
-        XCTAssertFalse(nodes.contains { $0.id == "tool-options.selection-mode" })
-        for item in nodes {
-            let id = item.id.lowercased()
-            XCTAssertFalse(id.contains("mask"), item.id)
-            XCTAssertFalse(id.contains("split"), item.id)
-            guard case .leaf(let leaf) = item.content else { continue }
-            XCTAssertNotEqual(leaf.kind, .segmented, "no mode segmented control in M4 eraser UI")
-            switch leaf.fields {
-            case .text(let key, _):
-                let value = (key ?? "").lowercased()
-                XCTAssertFalse(value.contains("mask"))
-                XCTAssertFalse(value.contains("split"))
-            case .button(let key, _, _):
-                let value = key.lowercased()
-                XCTAssertFalse(value.contains("mask"))
-                XCTAssertFalse(value.contains("split"))
-            case .segmented(let options, _):
-                for option in options {
-                    let key = option.labelKey.lowercased()
-                    XCTAssertFalse(key.contains("mask"))
-                    XCTAssertFalse(key.contains("split"))
-                }
-            default:
-                break
-            }
+        var toolState = ToolState()
+        XCTAssertEqual(toolState.eraserMode, .object)
+        XCTAssertEqual(toolState.eraserRadius, 8)
+        toolState.select(.eraser)
+        XCTAssertEqual(toolState.activeTool, .eraser)
+        XCTAssertEqual(toolState.eraserMode, .object, "M4 object default is kept")
+
+        let harness = try EraserTestSupport()
+        let stroke = try harness.addStroke(from: (10, 10), to: (30, 10))
+        XCTAssertEqual(harness.presenter.mode, .object)
+        XCTAssertEqual(harness.presenter.radius, 8)
+        XCTAssertNotNil(harness.presenter.fingerLongPress(at: PointRef(x: 20, y: 10)))
+        XCTAssertFalse(harness.presenter.isSessionActive)
+        try harness.presenter.begin(at: PointRef(x: 20, y: 10), inputKind: .finger)
+        XCTAssertFalse(harness.presenter.isSessionActive, "finger never erases")
+
+        let generation = harness.bridge.generation
+        harness.canvas.setActiveTool(.eraser)
+        harness.canvas.beginEraser(at: PointRef(x: 20, y: 10), inputKind: .pencil)
+        XCTAssertEqual(harness.presenter.mode, .object)
+        XCTAssertEqual(harness.canvas.eraserPreview.hitIDs, [stroke])
+        let commit = try XCTUnwrap(harness.canvas.endEraser())
+        XCTAssertTrue(commit.applied)
+        XCTAssertEqual(harness.bridge.generation, generation + 1)
+        XCTAssertEqual(try harness.children(), [])
+    }
+
+    func testEraserPixelPreviewDoesNotMutate() throws {
+        let harness = try EraserTestSupport()
+        let first = try harness.addStroke(from: (10, 10), to: (30, 10))
+        let second = try harness.addStroke(from: (60, 10), to: (80, 10))
+        harness.presenter.setMode(.mask)
+        harness.presenter.setRadius(16)
+        let generation = harness.bridge.generation
+        let bytes = try harness.bridge.saveDocument()
+        let undoDepth = try harness.history().undoDepth
+
+        harness.canvas.setActiveTool(.eraser)
+        harness.canvas.beginEraser(at: PointRef(x: 20, y: 10), inputKind: .pencil)
+        XCTAssertTrue(harness.presenter.isSessionActive)
+        XCTAssertTrue(harness.canvas.toolSessionActive)
+        XCTAssertEqual(harness.presenter.mode, .mask)
+        XCTAssertEqual(harness.canvas.eraserPreview.hitIDs, [first])
+        XCTAssertEqual(try harness.children(), [first, second])
+        XCTAssertEqual(harness.bridge.generation, generation)
+        XCTAssertEqual(try harness.history().undoDepth, undoDepth)
+        XCTAssertEqual(try harness.bridge.saveDocument(), bytes)
+
+        let updated = harness.canvas.updateEraser(samples: [
+            EraserTestSupport.sample(x: 70, y: 10, t: 2),
+        ])
+        XCTAssertEqual(updated.hitIDs.count, 2)
+        XCTAssertTrue(updated.hitIDs.contains(first))
+        XCTAssertTrue(updated.hitIDs.contains(second))
+        XCTAssertEqual(harness.canvas.eraserPreview.hitIDs, updated.hitIDs)
+        XCTAssertEqual(harness.canvas.eraserHighlightBounds.count, 2)
+        XCTAssertEqual(try harness.children(), [first, second])
+        XCTAssertEqual(harness.bridge.generation, generation)
+        XCTAssertEqual(try harness.history().undoDepth, undoDepth)
+        XCTAssertEqual(
+            try harness.bridge.saveDocument(),
+            bytes,
+            "pixel preview changes only hit_ids"
+        )
+
+        harness.canvas.cancelEraser()
+        XCTAssertTrue(harness.canvas.eraserPreview.isEmpty)
+        XCTAssertFalse(harness.presenter.isSessionActive)
+        XCTAssertEqual(try harness.children(), [first, second])
+        XCTAssertEqual(harness.bridge.generation, generation)
+        XCTAssertEqual(try harness.bridge.saveDocument(), bytes)
+    }
+
+    func testEraserPixelCommitIsOneUndo() throws {
+        let harness = try EraserTestSupport()
+        let stroke = try harness.addStroke(from: (10, 10), to: (30, 10))
+        harness.presenter.setMode(.mask)
+        harness.presenter.setRadius(32)
+        let generation = harness.bridge.generation
+        let undoDepth = try harness.history().undoDepth
+
+        harness.canvas.setActiveTool(.eraser)
+        harness.canvas.beginEraser(at: PointRef(x: 20, y: 10), inputKind: .pencil)
+        XCTAssertEqual(harness.canvas.eraserPreview.hitIDs, [stroke])
+        let updated = harness.canvas.updateEraser(samples: [
+            EraserTestSupport.sample(x: 20, y: 10, t: 2),
+        ])
+        XCTAssertTrue(updated.hitIDs.contains(stroke))
+
+        let commit = try XCTUnwrap(harness.canvas.endEraser())
+        XCTAssertTrue(commit.applied)
+        XCTAssertEqual(commit.hitIDs, [stroke])
+        XCTAssertEqual(commit.generation, generation + 1)
+        XCTAssertEqual(harness.bridge.generation, generation + 1)
+        XCTAssertEqual(try harness.history().undoDepth, undoDepth + 1)
+        XCTAssertEqual(try harness.children(), [], "full pixel mask removes the stroke once")
+        XCTAssertFalse(harness.presenter.isSessionActive)
+        XCTAssertFalse(harness.canvas.toolSessionActive)
+
+        harness.canvas.undo()
+        XCTAssertEqual(
+            try harness.children(),
+            [stroke],
+            "one undo restores the pixel-erased stroke"
+        )
+        XCTAssertEqual(harness.bridge.generation, generation + 2)
+        XCTAssertEqual(try harness.history().undoDepth, undoDepth)
+
+        harness.canvas.redo()
+        XCTAssertEqual(try harness.children(), [])
+        XCTAssertEqual(harness.bridge.generation, generation + 3)
+        XCTAssertEqual(try harness.history().undoDepth, undoDepth + 1)
+    }
+
+    func testEraserPixelRadiusValidationAndDisabledStrength() throws {
+        XCTAssertEqual(EraserPresenter.radiusRange, 0.5...128)
+        XCTAssertEqual(EraserPresenter.defaultRadius, 8)
+        XCTAssertEqual(EraserPresenter.strength, 1)
+        XCTAssertEqual(EraserPresenter.clampRadius(0), 0.5)
+        XCTAssertEqual(EraserPresenter.clampRadius(-4), 0.5)
+        XCTAssertEqual(EraserPresenter.clampRadius(0.5), 0.5)
+        XCTAssertEqual(EraserPresenter.clampRadius(128), 128)
+        XCTAssertEqual(EraserPresenter.clampRadius(512), 128)
+        XCTAssertEqual(EraserPresenter.clampRadius(.nan), 8)
+        XCTAssertEqual(EraserPresenter.clampRadius(.infinity), 8)
+
+        var toolState = ToolState(activeTool: .eraser)
+        toolState.setEraserRadius(0)
+        XCTAssertEqual(toolState.eraserRadius, 0.5)
+        toolState.setEraserRadius(200)
+        XCTAssertEqual(toolState.eraserRadius, 128)
+        toolState.setEraserRadius(8)
+        XCTAssertEqual(toolState.eraserRadius, 8)
+
+        // Strength is fixed at 100% and disabled by the state resolver.
+        let resolver = StateValueResolver(state: UiState(tool: .eraser))
+        XCTAssertEqual(resolver.value(for: "tool.eraser.strength"), .number(100))
+        XCTAssertFalse(resolver.isEnabled("tool.eraser.strength"))
+
+        let toolNode = ToolOptionsPresenter.present(
+            UiState(tool: .eraser),
+            toolState: ToolState(activeTool: .eraser, eraserMode: .split)
+        )
+        let nodes = collectNodes(toolNode)
+        let radiusLeaf = try XCTUnwrap(
+            nodes.first { $0.id == "tool-options.eraser-radius" }.flatMap(leaf(of:))
+        )
+        guard case .slider(_, _, let min, let max, let step) = radiusLeaf.fields else {
+            return XCTFail("radius must be a slider")
         }
-        XCTAssertFalse(ToolState.eraserPixelControlsAvailable)
-        XCTAssertFalse(EraserMode.pixelModesAvailable)
-        XCTAssertFalse(EraserMode.supportsPixelMask)
-        XCTAssertFalse(EraserMode.supportsSplit)
+        XCTAssertEqual(min, 0.5)
+        XCTAssertEqual(max, 128)
+        XCTAssertEqual(step, 0.5)
+        let strengthLeaf = try XCTUnwrap(
+            nodes.first { $0.id == "tool-options.eraser-strength" }.flatMap(leaf(of:))
+        )
+        XCTAssertEqual(strengthLeaf.enabled, "tool.eraser.strength")
+
+        // FFI v2 errors preserve ff_status_key for the localized dialog.
+        let failingSession = FailingPixelEraserSession()
+        let failing = EraserPresenter(tool: failingSession, mode: .split, radius: 12)
+        XCTAssertEqual(failing.mode, .split)
+        XCTAssertEqual(failing.radius, 12)
+        XCTAssertThrowsError(
+            try failing.begin(at: PointRef(x: 1, y: 1), inputKind: .pencil)
+        ) { error in
+            XCTAssertEqual(
+                error as? EraserError,
+                .ffi(operation: "ff_tool_begin_v2", status: 3, key: "error.unsupported")
+            )
+        }
+        XCTAssertEqual(failingSession.requestedMode, EraserMode.split.wireValue)
+        XCTAssertEqual(failingSession.requestedRadius, 12)
+        XCTAssertEqual(failingSession.requestedStrength, 1)
+        XCTAssertFalse(failing.isSessionActive)
+        XCTAssertEqual(failing.lastFailure?.operation, "ff_tool_begin_v2")
+        XCTAssertEqual(failing.lastFailure?.status, 3)
+        XCTAssertEqual(failing.lastFailure?.key, "error.unsupported")
+        XCTAssertEqual(failing.lastFailure?.dialog, .error)
+
+        let harness = try EraserTestSupport()
+        let defaults = try XCTUnwrap(
+            UserDefaults(suiteName: "eraser.pixel.failing.\(UUID().uuidString)")
+        )
+        let canvas = CanvasPresenter(bridge: harness.bridge, cameraStore: defaults)
+        let pixelPresenter = EraserPresenter(
+            tool: FailingPixelEraserSession(),
+            mode: .mask,
+            radius: 8
+        )
+        canvas.configureEraser(pixelPresenter)
+        canvas.beginEraser(at: PointRef(x: 1, y: 1), inputKind: .pencil)
+        XCTAssertEqual(canvas.pendingDialog, .error)
+        XCTAssertEqual(canvas.lastDialogKey, "error.unsupported")
+        XCTAssertFalse(canvas.toolSessionActive)
     }
 
     func testEraserUndoRestoresStroke() throws {
