@@ -1,0 +1,1 @@
+{"schema":"fastform.crash/1","kind":"exception","at_unix":1766400003,"app":{"version":"0.5.0","build":"42","api_version":3},"os":{"platform":"ipados","version":"27.2.1"},"state":{"phase":"recovery","tool":"select","document_bucket":"1-100"},"code":"crash.exception"}

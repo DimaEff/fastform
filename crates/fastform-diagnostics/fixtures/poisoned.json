@@ -1,0 +1,1 @@
+{"schema":"fastform.crash/1","kind":"panic","at_unix":1766400002,"app":{"version":"0.5.0","build":"42","api_version":3},"os":{"platform":"ios","version":"unknown"},"state":{"phase":"saving","tool":"none","document_bucket":"empty"},"code":"ffi.poisoned"}

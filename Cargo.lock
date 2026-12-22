@@ -397,6 +397,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastform-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fastform-ffi"
 version = "0.1.0"
 dependencies = [

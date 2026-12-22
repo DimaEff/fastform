@@ -1,0 +1,1 @@
+{"schema":"fastform.crash/1","kind":"unclean_exit","at_unix":1766400000,"app":{"version":"0.5.0","build":"42","api_version":3},"os":{"platform":"ios","version":"27.2"},"state":{"phase":"drawing","tool":"brush","document_bucket":"101-1000"},"code":"crash.unclean"}
