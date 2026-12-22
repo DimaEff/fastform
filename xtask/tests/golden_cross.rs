@@ -205,3 +205,213 @@ fn a_line_for_the_wrong_target_is_rejected() {
         .stderr(contains("some-other-target"))
         .stderr(contains("aarch64-apple-darwin"));
 }
+
+/// Runs `golden-cross` with extra suite arguments.
+fn run_suite(dir: &Path, runner: &Path, suite_args: &[&str]) -> Command {
+    let mut command = run(dir, runner);
+    command.args(suite_args);
+    command
+}
+
+#[test]
+fn golden_cross_documents_suite_requires_human_bless() {
+    let dir = tempfile::tempdir().unwrap();
+    let split = digest('a');
+    let restyle = digest('b');
+    let geometry = digest('c');
+    let runner = fake_cargo(
+        dir.path(),
+        &format!(
+            "#!/bin/sh\n\
+             case \"$*\" in\n\
+               *golden_documents*)\n\
+                 if [ \"$FASTFORM_GOLDEN_CANDIDATES\" = 1 ]; then\n\
+                   echo \"DOCUMENT target=$FASTFORM_TARGET fixture=split_mask digest={split}\"\n\
+                   echo \"DOCUMENT target=$FASTFORM_TARGET fixture=restyle_style_extra digest={restyle}\"\n\
+                 fi\n\
+                 ;;\n\
+               *golden_geometry*)\n\
+                 echo \"GEOMETRY target=$FASTFORM_TARGET fixture=pressure_ramp digest={geometry}\"\n\
+                 ;;\n\
+             esac\n"
+        ),
+    );
+
+    // Strict documents mode without blessed files and without the candidate
+    // flag is fail-closed.
+    run_suite(dir.path(), &runner, &["--suite", "documents"])
+        .env_remove("FASTFORM_GOLDEN_CANDIDATES")
+        .assert()
+        .code(1)
+        .stderr(contains("no fixtures"))
+        .stderr(contains("golden/documents"))
+        .stderr(contains("golden bless"));
+
+    // Agent candidates are selected with FASTFORM_GOLDEN_CANDIDATES=1.
+    run_suite(dir.path(), &runner, &["--suite", "documents"])
+        .env("FASTFORM_GOLDEN_CANDIDATES", "1")
+        .assert()
+        .success()
+        .stdout(contains("fixture=split_mask ok across 3 targets"))
+        .stdout(contains("fixture=restyle_style_extra ok across 3 targets"));
+
+    // `--suite all` includes both suites when geometry is non-empty.
+    run_suite(dir.path(), &runner, &["--suite", "all"])
+        .env("FASTFORM_GOLDEN_CANDIDATES", "1")
+        .assert()
+        .success()
+        .stdout(contains("fixture=pressure_ramp ok across 3 targets"))
+        .stdout(contains("fixture=split_mask ok across 3 targets"));
+
+    // `--suite all` still fails closed on empty geometry even when the
+    // candidate documents are present.
+    let empty_geometry = fake_cargo(
+        dir.path(),
+        &format!(
+            "#!/bin/sh\n\
+             case \"$*\" in\n\
+               *golden_documents*)\n\
+                 echo \"DOCUMENT target=$FASTFORM_TARGET fixture=split_mask digest={split}\"\n\
+                 ;;\n\
+               *golden_geometry*)\n\
+                 exit 0\n\
+                 ;;\n\
+             esac\n",
+            split = digest('a')
+        ),
+    );
+    run_suite(dir.path(), &empty_geometry, &["--suite", "all"])
+        .env("FASTFORM_GOLDEN_CANDIDATES", "1")
+        .assert()
+        .code(1)
+        .stderr(contains("no fixtures"))
+        .stderr(contains("golden/inputs/geometry"))
+        .stderr(contains("golden bless"));
+
+    // `--suite all` also fails closed when the documents suite is empty.
+    let empty_documents = fake_cargo(
+        dir.path(),
+        &format!(
+            "#!/bin/sh\n\
+             case \"$*\" in\n\
+               *golden_geometry*)\n\
+                 echo \"GEOMETRY target=$FASTFORM_TARGET fixture=pressure_ramp digest={geometry}\"\n\
+                 ;;\n\
+               *golden_documents*)\n\
+                 exit 0\n\
+                 ;;\n\
+             esac\n",
+            geometry = digest('c')
+        ),
+    );
+    run_suite(dir.path(), &empty_documents, &["--suite", "all"])
+        .env_remove("FASTFORM_GOLDEN_CANDIDATES")
+        .assert()
+        .code(1)
+        .stderr(contains("no fixtures"))
+        .stderr(contains("golden/documents"))
+        .stderr(contains("golden bless"));
+}
+
+#[test]
+fn golden_cross_candidates_use_documents_suite_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("calls.log");
+    let runner = fake_cargo(
+        dir.path(),
+        &format!(
+            "#!/bin/sh\n\
+             echo \"args=$*|flag=$FASTFORM_GOLDEN_CANDIDATES|target=$FASTFORM_TARGET\" >> \"$GOLDEN_CROSS_LOG\"\n\
+             case \"$*\" in\n\
+               *golden_documents*)\n\
+                 if [ \"$FASTFORM_GOLDEN_CANDIDATES\" = 1 ]; then\n\
+                   echo \"DOCUMENT target=$FASTFORM_TARGET fixture=split_mask digest={digest}\"\n\
+                 fi\n\
+                 ;;\n\
+               *golden_geometry*)\n\
+                 exit 1\n\
+                 ;;\n\
+             esac\n",
+            digest = digest('a')
+        ),
+    );
+
+    // Acceptance M5a-09 runs the documents suite with the candidate flag; it
+    // never invokes `--suite all` while golden/inputs/geometry is empty.
+    run_suite(dir.path(), &runner, &["--suite", "documents"])
+        .env("FASTFORM_GOLDEN_CANDIDATES", "1")
+        .env("GOLDEN_CROSS_LOG", &log)
+        .assert()
+        .success()
+        .stdout(contains("fixture=split_mask ok across 3 targets"));
+
+    let log_text = std::fs::read_to_string(&log).unwrap();
+    let calls: Vec<&str> = log_text.lines().collect();
+    assert_eq!(calls.len(), 3, "one call per target: {log_text}");
+    for call in &calls {
+        assert!(call.contains("--test golden_documents"), "{call}");
+        assert!(!call.contains("golden_geometry"), "{call}");
+        assert!(call.contains("|flag=1|"), "{call}");
+    }
+    assert!(calls[0].contains("target=aarch64-apple-darwin"));
+    assert!(calls[1].contains("target=x86_64-apple-darwin"));
+    assert!(calls[2].contains("target=wasm32-wasip1"));
+}
+
+#[test]
+fn golden_cross_geometry_suite_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("calls.log");
+    let runner = fake_cargo(
+        dir.path(),
+        &format!(
+            "#!/bin/sh\n\
+             echo \"args=$*|flag=$FASTFORM_GOLDEN_CANDIDATES|target=$FASTFORM_TARGET\" >> \"$GOLDEN_CROSS_LOG\"\n\
+             case \"$*\" in\n\
+               *golden_geometry*)\n\
+                 echo \"GEOMETRY target=$FASTFORM_TARGET fixture=pressure_ramp digest={digest}\"\n\
+                 ;;\n\
+               *golden_documents*)\n\
+                 exit 1\n\
+                 ;;\n\
+             esac\n",
+            digest = digest('a')
+        ),
+    );
+
+    // The default run (no --suite) is the unchanged geometry matrix.
+    run(dir.path(), &runner)
+        .env_remove("FASTFORM_GOLDEN_CANDIDATES")
+        .env("GOLDEN_CROSS_LOG", &log)
+        .assert()
+        .success()
+        .stdout(contains("fixture=pressure_ramp ok across 3 targets"));
+
+    let check = |expected: Vec<&str>| {
+        let log_text = std::fs::read_to_string(&log).unwrap();
+        let calls: Vec<&str> = log_text.lines().collect();
+        assert_eq!(calls.len(), 3, "one call per target: {log_text}");
+        for (call, expected) in calls.iter().zip(expected) {
+            assert_eq!(*call, expected, "geometry matrix invocation changed");
+        }
+    };
+    check(vec![
+        "args=test -q -p fastform-conformance --test golden_geometry -- --ignored --exact committed_fixtures_match_on_this_target --nocapture|flag=0|target=aarch64-apple-darwin",
+        "args=test -q -p fastform-conformance --test golden_geometry --target x86_64-apple-darwin -- --ignored --exact committed_fixtures_match_on_this_target --nocapture|flag=0|target=x86_64-apple-darwin",
+        "args=test -q -p fastform-conformance --test golden_geometry --target wasm32-wasip1 -- --ignored --exact committed_fixtures_match_on_this_target --nocapture|flag=0|target=wasm32-wasip1",
+    ]);
+
+    // Explicit `--suite geometry` produces the identical matrix.
+    std::fs::write(&log, "").unwrap();
+    run_suite(dir.path(), &runner, &["--suite", "geometry"])
+        .env_remove("FASTFORM_GOLDEN_CANDIDATES")
+        .env("GOLDEN_CROSS_LOG", &log)
+        .assert()
+        .success()
+        .stdout(contains("fixture=pressure_ramp ok across 3 targets"));
+    check(vec![
+        "args=test -q -p fastform-conformance --test golden_geometry -- --ignored --exact committed_fixtures_match_on_this_target --nocapture|flag=0|target=aarch64-apple-darwin",
+        "args=test -q -p fastform-conformance --test golden_geometry --target x86_64-apple-darwin -- --ignored --exact committed_fixtures_match_on_this_target --nocapture|flag=0|target=x86_64-apple-darwin",
+        "args=test -q -p fastform-conformance --test golden_geometry --target wasm32-wasip1 -- --ignored --exact committed_fixtures_match_on_this_target --nocapture|flag=0|target=wasm32-wasip1",
+    ]);
+}

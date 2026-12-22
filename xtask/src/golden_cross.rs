@@ -1,30 +1,68 @@
-//! `xtask golden-cross`: prove that golden geometry is byte-identical on every
-//! target (`design/46 §5.3`).
+//! `xtask golden-cross`: prove that golden data is byte-identical on every
+//! target (`design/46 §5.3`, `design/50 §12.2`).
 //!
-//! The conformance test prints one line per fixture:
-//! `GEOMETRY target=<t> fixture=<name> digest=<hex>`. This command runs that
-//! test natively (aarch64 on an Apple-silicon host), through Rosetta
-//! (`x86_64-apple-darwin`) and through `wasmtime` (`wasm32-wasip1`), parses the
-//! lines and requires one digest per fixture across all three targets.
+//! Two suites share one matrix:
 //!
-//! A missing target, a missing tool, a failing command, a missing line, or a
-//! digest mismatch is a violation: there is no "skip this target" path, because
-//! a silently shorter matrix is exactly the cross-target drift this gate
-//! exists to catch.
+//! - `geometry` (default): `golden_geometry` reads `.ffgeom` fixtures and
+//!   prints `GEOMETRY target=<t> fixture=<name> digest=<hex>`;
+//! - `documents`: `golden_documents` reads `.fastform` golden documents and
+//!   prints `DOCUMENT target=<t> fixture=<name> digest=<hex>`.
+//!
+//! The command runs the selected test natively (aarch64 on an Apple-silicon
+//! host), through Rosetta (`x86_64-apple-darwin`) and through `wasmtime`
+//! (`wasm32-wasip1`), parses the digest lines and requires one digest per
+//! fixture across all three targets. `FASTFORM_GOLDEN_CANDIDATES=1` is
+//! forwarded to every child so the documents suite can read the agent's
+//! candidates before a human bless.
+//!
+//! A missing target, a missing tool, a failing command, a missing line, an
+//! empty suite or a digest mismatch is a violation: there is no "skip this
+//! target" path, because a silently shorter matrix is exactly the cross-target
+//! drift this gate exists to catch. `--suite all` runs both suites and fails
+//! closed on an empty geometry suite until the human geometry bless.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
+use clap::ValueEnum;
 
-/// The integration test that replays fixtures and prints `GEOMETRY` lines.
-const TEST_NAME: &str = "golden_geometry";
+/// One golden suite: its conformance test, line tag and empty matrix message.
+#[derive(Clone, Copy, Debug)]
+struct SuiteSpec {
+    /// Integration test that replays the suite's fixtures.
+    test_name: &'static str,
+    /// Line prefix printed by the test and parsed here.
+    line_prefix: &'static str,
+}
+
+/// The geometry suite (`golden/inputs/geometry/*.ffgeom`).
+const GEOMETRY_SUITE: SuiteSpec = SuiteSpec {
+    test_name: "golden_geometry",
+    line_prefix: "GEOMETRY",
+};
+
+/// The documents suite (`golden/documents/*.fastform` or candidates).
+const DOCUMENTS_SUITE: SuiteSpec = SuiteSpec {
+    test_name: "golden_documents",
+    line_prefix: "DOCUMENT",
+};
+
+/// The fail-closed message for an empty geometry matrix.
+const GEOMETRY_NO_FIXTURES: &str = "golden-cross: no fixtures; golden/inputs/geometry has no \
+     .ffgeom data. This is the fail-closed state before a human golden bless.";
+
+/// The fail-closed message for an empty documents matrix.
+const DOCUMENTS_NO_FIXTURES: &str = "golden-cross: no fixtures; golden/documents has no \
+     .fastform data. This is the fail-closed state before a human golden bless; agents run \
+     `FASTFORM_GOLDEN_CANDIDATES=1 xtask golden-cross --suite documents` over \
+     reports/rc/golden-candidates/documents.";
 
 /// One target in the golden matrix.
 #[derive(Clone, Copy, Debug)]
 struct Target {
-    /// Label printed by the test and matched in `GEOMETRY` lines.
+    /// Label printed by the test and matched in digest lines.
     label: &'static str,
     /// Cargo target triple; `None` runs the host target natively.
     triple: Option<&'static str>,
@@ -46,6 +84,17 @@ const TARGETS: [Target; 3] = [
     },
 ];
 
+/// Golden suite selection for `golden-cross`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Suite {
+    /// `.ffgeom` geometry fixtures (the default, unchanged M2 matrix).
+    Geometry,
+    /// `.fastform` golden documents (candidates before bless).
+    Documents,
+    /// Both suites; valid only after a documented human geometry bless.
+    All,
+}
+
 /// Arguments of `xtask golden-cross`.
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -55,20 +104,45 @@ pub struct Args {
     /// Repository root; the current directory by default.
     #[arg(long, value_name = "PATH", default_value = ".")]
     pub root: PathBuf,
+    /// Golden suite to compare across the three targets.
+    #[arg(long, value_enum, default_value = "geometry")]
+    pub suite: Suite,
 }
 
-/// Runs the cross-target matrix and prints a per-fixture summary.
+/// Runs the selected cross-target suite(s) and prints a per-fixture summary.
+///
+/// `--suite all` requires both suites to produce fixtures; an empty geometry
+/// suite fails closed before the documents suite runs.
 ///
 /// # Errors
 ///
 /// Returns an error when a target command cannot start or fails, when a target
 /// prints no digest for a fixture, when a digest is malformed, when the same
-/// target reports two digests, or when the target digests disagree.
+/// target reports two digests, when the target digests disagree, or when the
+/// selected suite has no fixtures.
 pub fn run(args: &Args) -> Result<()> {
+    let candidates = std::env::var("FASTFORM_GOLDEN_CANDIDATES").is_ok_and(|value| value == "1");
+    match args.suite {
+        Suite::Geometry => run_suite(&GEOMETRY_SUITE, GEOMETRY_NO_FIXTURES, args, candidates),
+        Suite::Documents => run_suite(&DOCUMENTS_SUITE, DOCUMENTS_NO_FIXTURES, args, candidates),
+        Suite::All => {
+            run_suite(&GEOMETRY_SUITE, GEOMETRY_NO_FIXTURES, args, candidates)?;
+            run_suite(&DOCUMENTS_SUITE, DOCUMENTS_NO_FIXTURES, args, candidates)
+        }
+    }
+}
+
+/// Runs one suite across [`TARGETS`].
+fn run_suite(
+    suite: &SuiteSpec,
+    no_fixtures: &'static str,
+    args: &Args,
+    candidates: bool,
+) -> Result<()> {
     let mut per_fixture: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
 
     for target in &TARGETS {
-        let output = invoke(&args.cargo, &args.root, *target)
+        let output = invoke(&args.cargo, &args.root, *target, suite, candidates)
             .with_context(|| format!("golden-cross: target {}", target.label))?;
         if !output.success {
             bail!(
@@ -77,7 +151,7 @@ pub fn run(args: &Args) -> Result<()> {
                 tail(&output.stderr)
             );
         }
-        for line in parse_geometry_lines(&output.stdout)
+        for line in parse_lines(&output.stdout, suite.line_prefix)
             .with_context(|| format!("golden-cross: target {}", target.label))?
         {
             if line.target != target.label {
@@ -102,10 +176,7 @@ pub fn run(args: &Args) -> Result<()> {
     }
 
     if per_fixture.is_empty() {
-        bail!(
-            "golden-cross: no fixtures; golden/inputs/geometry has no .ffgeom data. \
-             This is the fail-closed state before a human golden bless."
-        );
+        bail!("{no_fixtures}");
     }
 
     for (fixture, digests) in &per_fixture {
@@ -145,16 +216,22 @@ struct Output {
     stderr: String,
 }
 
-/// One parsed `GEOMETRY` line.
+/// One parsed digest line (`GEOMETRY ...` or `DOCUMENT ...`).
 #[derive(Debug, PartialEq, Eq)]
-struct GeometryLine {
+struct DigestLine {
     target: String,
     fixture: String,
     digest: String,
 }
 
 /// Spawns `cargo test` for one target with `--ignored --nocapture`.
-fn invoke(cargo: &Path, root: &Path, target: Target) -> Result<Output> {
+fn invoke(
+    cargo: &Path,
+    root: &Path,
+    target: Target,
+    suite: &SuiteSpec,
+    candidates: bool,
+) -> Result<Output> {
     let mut command = Command::new(cargo);
     command
         .current_dir(root)
@@ -163,7 +240,7 @@ fn invoke(cargo: &Path, root: &Path, target: Target) -> Result<Output> {
         .arg("-p")
         .arg("fastform-conformance")
         .arg("--test")
-        .arg(TEST_NAME);
+        .arg(suite.test_name);
     if let Some(triple) = target.triple {
         command.arg("--target").arg(triple);
     }
@@ -173,7 +250,11 @@ fn invoke(cargo: &Path, root: &Path, target: Target) -> Result<Output> {
         .arg("--exact")
         .arg("committed_fixtures_match_on_this_target")
         .arg("--nocapture")
-        .env("FASTFORM_TARGET", target.label);
+        .env("FASTFORM_TARGET", target.label)
+        .env(
+            "FASTFORM_GOLDEN_CANDIDATES",
+            if candidates { "1" } else { "0" },
+        );
     let output = command
         .output()
         .with_context(|| format!("failed to start `{}`", cargo.display()))?;
@@ -184,14 +265,18 @@ fn invoke(cargo: &Path, root: &Path, target: Target) -> Result<Output> {
     })
 }
 
-/// Parses every `GEOMETRY` line in `stdout`.
+/// Parses every `<prefix> ...` digest line in `stdout`.
 ///
 /// Other output is allowed: cargo and the test harness print diagnostics too.
-/// A line that starts with `GEOMETRY` but cannot be parsed fails closed.
-fn parse_geometry_lines(stdout: &str) -> Result<Vec<GeometryLine>> {
+/// A line that starts with `prefix ` but cannot be parsed fails closed.
+fn parse_lines(stdout: &str, prefix: &str) -> Result<Vec<DigestLine>> {
     let mut lines = Vec::new();
     for raw in stdout.lines() {
-        let Some(rest) = raw.trim().strip_prefix("GEOMETRY ") else {
+        let Some(rest) = raw
+            .trim()
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_prefix(' '))
+        else {
             continue;
         };
         let mut target = None;
@@ -199,30 +284,36 @@ fn parse_geometry_lines(stdout: &str) -> Result<Vec<GeometryLine>> {
         let mut digest = None;
         for field in rest.split_whitespace() {
             let Some((key, value)) = field.split_once('=') else {
-                bail!("golden-cross: malformed GEOMETRY field `{field}`");
+                bail!("golden-cross: malformed {prefix} field `{field}`");
             };
             match key {
                 "target" => target = Some(value.to_owned()),
                 "fixture" => fixture = Some(value.to_owned()),
                 "digest" => digest = Some(value.to_owned()),
-                other => bail!("golden-cross: unknown GEOMETRY field `{other}`"),
+                other => bail!("golden-cross: unknown {prefix} field `{other}`"),
             }
         }
-        let target = target.context("golden-cross: GEOMETRY line without target")?;
-        let fixture = fixture.context("golden-cross: GEOMETRY line without fixture")?;
-        let digest = digest.context("golden-cross: GEOMETRY line without digest")?;
+        let target = target.context(format!("golden-cross: {prefix} line without target"))?;
+        let fixture = fixture.context(format!("golden-cross: {prefix} line without fixture"))?;
+        let digest = digest.context(format!("golden-cross: {prefix} line without digest"))?;
         ensure!(
             is_hex_digest(&digest),
             "golden-cross: fixture={fixture} target={target}: digest `{digest}` \
              is not 64 lowercase hexadecimal characters"
         );
-        lines.push(GeometryLine {
+        lines.push(DigestLine {
             target,
             fixture,
             digest,
         });
     }
     Ok(lines)
+}
+
+/// Parses every `GEOMETRY` line in `stdout`.
+#[cfg(test)]
+fn parse_geometry_lines(stdout: &str) -> Result<Vec<DigestLine>> {
+    parse_lines(stdout, GEOMETRY_SUITE.line_prefix)
 }
 
 /// True for exactly 64 lowercase hexadecimal characters.
@@ -242,7 +333,10 @@ fn tail(stderr: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{GeometryLine, is_hex_digest, parse_geometry_lines};
+    use super::{
+        DOCUMENTS_SUITE, DigestLine, GEOMETRY_SUITE, is_hex_digest, parse_geometry_lines,
+        parse_lines,
+    };
 
     #[test]
     fn parses_a_well_formed_line() {
@@ -251,11 +345,30 @@ mod tests {
             format!("GEOMETRY target=aarch64-apple-darwin fixture=pressure_ramp digest={digest}");
         assert_eq!(
             parse_geometry_lines(&text).unwrap(),
-            vec![GeometryLine {
+            vec![DigestLine {
                 target: String::from("aarch64-apple-darwin"),
                 fixture: String::from("pressure_ramp"),
                 digest,
             }]
+        );
+    }
+
+    #[test]
+    fn parses_a_document_line_with_its_own_prefix() {
+        let digest = "b".repeat(64);
+        let text = format!("DOCUMENT target=wasm32-wasip1 fixture=split_mask digest={digest}");
+        assert_eq!(parse_geometry_lines(&text).unwrap(), Vec::new());
+        assert_eq!(
+            parse_lines(&text, DOCUMENTS_SUITE.line_prefix).unwrap(),
+            vec![DigestLine {
+                target: String::from("wasm32-wasip1"),
+                fixture: String::from("split_mask"),
+                digest,
+            }]
+        );
+        assert_eq!(
+            parse_lines(&text, GEOMETRY_SUITE.line_prefix).unwrap(),
+            Vec::new()
         );
     }
 
