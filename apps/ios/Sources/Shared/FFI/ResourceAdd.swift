@@ -16,6 +16,7 @@ final class ResourceAddAdapter: DocumentResourceAdding {
         self.bridge = bridge
     }
 
+    @MainActor
     func addResource(
         mediaType: String,
         data: Data,

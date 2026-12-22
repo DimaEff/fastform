@@ -471,7 +471,13 @@ private enum Lex {
         guard (3...128).contains(value.count), let first = value.first, isLowerLetter(first) else {
             return false
         }
-        return value.dropFirst().allSatisfy { isLowerAlphanumeric($0) || $0 == "." || $0 == "_" || $0 == "-" }
+        // Value refs may contain camelCase segments (`document.hasObjects`,
+        // `exportFrame.custom`; `design/50 §10.1`).
+        return value.dropFirst().allSatisfy { character in
+            isLowerAlphanumeric(character)
+                || (character.isASCII && character.isUppercase && character.isLetter)
+                || character == "." || character == "_" || character == "-"
+        }
     }
 
     static func isItemIDRef(_ value: String) -> Bool {

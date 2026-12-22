@@ -48,6 +48,22 @@ private final class CanvasHostCommandSink: HostCommandSink {
     }
 }
 
+/// Screen-local presentation state shared with host command closures.
+private final class CanvasScreenUIState: ObservableObject {
+    @Published var showsExport = false
+    @Published var exportedURL: URL?
+    @Published var importErrorKey: I18nKey?
+}
+
+/// Bridges interactive leaf events into the screen's control router.
+private struct CanvasControlEventSink: ControlEventSink {
+    let handler: (ControlEvent) -> Void
+
+    func send(_ event: ControlEvent) {
+        handler(event)
+    }
+}
+
 /// The demo screen: one `canvas-surface` slot plus the floating capsule,
 /// tool-options surface and inspector composed through slots
 /// (`design/48 §2.1–2.5`, `§3.5–3.6`).
@@ -63,10 +79,11 @@ struct CanvasScreen: View {
     @ObservedObject private var settings: SettingsPresenter
     @State private var showsBrushMoreSheet = false
     @State private var showsLibrary = false
-    @State private var showsExport = false
-    @State private var exportedURL: URL?
     @State private var onboardingHints: [OnboardingHint] = OnboardingStore().visibleHints
     @StateObject private var exporter = ExportPresenter()
+    @StateObject private var inspector = InspectorPresenter()
+    @StateObject private var ui = CanvasScreenUIState()
+    @State private var importer: ImportPresenter?
     /// Local presence stub for the overlay/avatar hooks (no network,
     /// `design/48 §5`); ephemeral and outside the document/undo/export.
     @StateObject private var presence = PresenceStore.localStub()
@@ -128,7 +145,11 @@ struct CanvasScreen: View {
                 metrics: SlotMetrics(),
                 theme: theme,
                 layout: layout,
-                canvasSurfaceBuilder: { surface }
+                canvasSurfaceBuilder: { surface },
+                values: StateValueResolver(state: uiState),
+                events: CanvasControlEventSink { event in
+                    _ = handleControlEvent(event)
+                }
             )
             let canvasNode = UiNode(
                 id: "canvas.primary",
@@ -233,7 +254,7 @@ struct CanvasScreen: View {
                         }
                         .accessibilityIdentifier("toolbar.save")
                         Button(Strings.text("export.confirm", locale: locale)) {
-                            showsExport = true
+                            ui.showsExport = true
                         }
                         .accessibilityIdentifier("toolbar.export")
                         .disabled(!exporter.isEnabled)
@@ -266,8 +287,33 @@ struct CanvasScreen: View {
                     dialogOverlay(environment: environment)
                 }
 
-                if showsExport {
+                if ui.showsExport {
                     exportOverlay(environment: environment)
+                }
+
+                if exporter.exportFrameEditing {
+                    let draft = exporter.frameDraft
+                        ?? exporter.frameState.validFrame
+                        ?? RectRef(x: 40, y: 40, w: 240, h: 180)
+                    ExportFrameOverlay(
+                        frame: draft,
+                        locale: locale,
+                        onCommit: { frame in
+                            exporter.commitFrame(frame)
+                            syncStore()
+                        },
+                        onCancel: {
+                            exporter.cancelFrameEditing()
+                            syncStore()
+                        }
+                    )
+                    .ignoresSafeArea()
+                }
+
+                if uiState.importing {
+                    importProgressOverlay(environment: environment)
+                } else if let errorKey = ui.importErrorKey {
+                    importErrorOverlay(key: errorKey, environment: environment)
                 }
 
                 VStack(spacing: 0) {
@@ -292,19 +338,32 @@ struct CanvasScreen: View {
             }
             .onAppear {
                 presenter.configureSettings(settings)
+                presenter.setPredictionEnabled(settings.predictionEnabled)
                 configureSelection()
                 configureEraser()
                 configureBrush()
+                configureInspector()
+                configureImporter()
                 presenter.setActiveTool(stateStore.state.tool)
                 if let bridge = presenter.bridge {
-                    exporter.attach(bridge)
+                    exporter.attach(bridge, documentRef: bridge.documentID)
                 }
                 syncStore()
+                syncInspectorSelection()
             }
             .onChange(of: presenter.generation) { _, _ in
                 configureSelection()
                 configureEraser()
                 exporter.refresh()
+                syncStore()
+                syncInspectorSelection()
+            }
+            .onChange(of: presenter.selectionModel) { _, _ in
+                syncStore()
+                syncInspectorSelection()
+            }
+            .onChange(of: settings.predictionEnabled) { _, enabled in
+                presenter.setPredictionEnabled(enabled)
                 syncStore()
             }
             .onChange(of: presence.presences) { _, _ in
@@ -313,19 +372,26 @@ struct CanvasScreen: View {
             .onChange(of: presenter.documentRef) { _, _ in
                 configureSelection()
                 configureEraser()
+                configureInspector()
+                importer = nil
+                configureImporter()
                 if let bridge = presenter.bridge {
-                    exporter.attach(bridge)
+                    exporter.attach(bridge, documentRef: bridge.documentID)
                 }
                 syncStore()
+                syncInspectorSelection()
             }
             .sheet(isPresented: $showsLibrary) {
                 if let libraryContent {
                     libraryContent({ opened in
                         presenter.openDocument(opened.bridge)
                         presenter.attach(documentSession: opened.session)
-                        exporter.attach(opened.bridge)
+                        exporter.attach(opened.bridge, documentRef: opened.bridge.documentID)
+                        importer = nil
+                        configureImporter()
                         onboardingHints = onboardingStore.visibleHints
                         syncStore()
+                        syncInspectorSelection()
                     }, {
                         showsLibrary = false
                     })
@@ -335,11 +401,11 @@ struct CanvasScreen: View {
             }
             .sheet(
                 isPresented: Binding(
-                    get: { exportedURL != nil },
-                    set: { if !$0 { exportedURL = nil } }
+                    get: { ui.exportedURL != nil },
+                    set: { if !$0 { ui.exportedURL = nil } }
                 )
             ) {
-                if let exportedURL {
+                if let exportedURL = ui.exportedURL {
                     ShareSheet(url: exportedURL)
                 }
             }
@@ -381,76 +447,63 @@ struct CanvasScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Export dialog (`design/48 §2.7`): explicit format/scale/background;
-    /// the Export button is disabled for an empty document.
+    /// Export dialog (`design/50 §7.4`): the canonical presenter tree rendered
+    /// through the interactive leaf bindings; commands route through the host
+    /// sink (`export.confirm`, `export.cancel`, `export.frame.edit`,
+    /// `export.frame.reset`).
     @ViewBuilder
     private func exportOverlay(environment: SlotEnvironment) -> some View {
         ZStack {
             Color.black.opacity(0.15).allowsHitTesting(false)
             SlotView(slot: .dialogsExport, environment: environment) {
+                slotHost.render(
+                    ExportPresenter.dialogNode(state: stateStore.state),
+                    environment: environment
+                )
+                .padding(20)
+                .frame(maxWidth: 340)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Modal import progress (`UiState.importing`); mutations are blocked
+    /// while the owner-thread resource writer runs.
+    @ViewBuilder
+    private func importProgressOverlay(environment: SlotEnvironment) -> some View {
+        ZStack {
+            Color.black.opacity(0.2)
+            VStack(spacing: 12) {
+                ProgressView()
+                Text(Strings.text("import.error.title", locale: locale))
+                    .font(.caption)
+            }
+            .padding(24)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .accessibilityIdentifier("import.modal")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(true)
+    }
+
+    /// Localized import error dialog (`state-import-error` shape).
+    @ViewBuilder
+    private func importErrorOverlay(key: I18nKey, environment: SlotEnvironment) -> some View {
+        ZStack {
+            Color.black.opacity(0.15).allowsHitTesting(false)
+            SlotView(slot: .dialogsError, environment: environment) {
                 VStack(spacing: 12) {
-                    Text(Strings.text("export.title", locale: locale))
+                    Text(Strings.text("import.error.title", locale: locale))
                         .font(.headline)
-                    Picker(
-                        Strings.text("export.format", locale: locale),
-                        selection: Binding(
-                            get: { exporter.request.format },
-                            set: { exporter.selectFormat($0) }
-                        )
-                    ) {
-                        ForEach(ExportFormat.allCases, id: \.self) { format in
-                            Text(Strings.text(format.labelKey, locale: locale)).tag(format)
-                        }
+                    Text(Strings.text(key, locale: locale))
+                    Button(Strings.text("confirm.accept", locale: locale)) {
+                        ui.importErrorKey = nil
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("export.format")
-                    Picker(
-                        Strings.text("export.scale", locale: locale),
-                        selection: Binding(
-                            get: { exporter.request.scale },
-                            set: { exporter.selectScale($0) }
-                        )
-                    ) {
-                        ForEach(ExportScale.allCases, id: \.self) { scale in
-                            Text(Strings.text(scale.labelKey, locale: locale)).tag(scale)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("export.scale")
-                    Picker(
-                        Strings.text("export.background", locale: locale),
-                        selection: Binding(
-                            get: { exporter.request.background },
-                            set: { exporter.selectBackground($0) }
-                        )
-                    ) {
-                        ForEach(ExportBackground.allCases, id: \.self) { background in
-                            Text(Strings.text(background.labelKey, locale: locale)).tag(background)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("export.background")
-                    HStack(spacing: 12) {
-                        Button(Strings.text("export.cancel", locale: locale)) {
-                            showsExport = false
-                        }
-                        .accessibilityIdentifier("export.cancel")
-                        Button(Strings.text("export.confirm", locale: locale)) {
-                            if let result = try? exporter.export() {
-                                let url = FileManager.default.temporaryDirectory
-                                    .appendingPathComponent("FastForm.\(result.format.rawValue)")
-                                if (try? result.data.write(to: url, options: .atomic)) != nil {
-                                    exportedURL = url
-                                }
-                            }
-                            showsExport = false
-                        }
-                        .accessibilityIdentifier("export.dialog.confirm")
-                        .disabled(!exporter.isEnabled)
-                    }
+                    .accessibilityIdentifier("import.error.confirm")
                 }
                 .padding(20)
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 300)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
@@ -563,6 +616,12 @@ struct CanvasScreen: View {
         let generation = presenter.generation
         let history = presenter.history
         let saveState = presenter.saveState
+        let objectCount = presenter.strokeCount
+        let exportDialog = exporter.dialogState
+        let exportFrame = exporter.frameState
+        let exportFrameEditing = exporter.exportFrameEditing
+        let importing = importer?.isImporting ?? false
+        let predictionEnabled = settings.predictionEnabled
         stateStore.update { state in
             state.generation = generation
             state.camera = cameraState
@@ -570,6 +629,120 @@ struct CanvasScreen: View {
             state.history = history
             state.saveState = saveState
             state.presence = presence.presenceView
+            state.objectCount = objectCount
+            state.exportDialog = exportDialog
+            state.exportFrame = exportFrame
+            state.exportFrameEditing = exportFrameEditing
+            state.importing = importing
+            state.pencil.predictionEnabled = predictionEnabled
+        }
+    }
+
+    private func configureInspector() {
+        guard let bridge = presenter.bridge else { return }
+        let adapter = StrokeStyleAdapter(bridge: bridge)
+        inspector.configure(reader: adapter, drafting: adapter)
+    }
+
+    private func syncInspectorSelection() {
+        let ids = presenter.selectionModel.ids
+        guard !ids.isEmpty else {
+            inspector.selectionChanged(ids: [], tool: stateStore.state.tool)
+            inspector.resetDraft()
+            stateStore.update { $0.restyleDraft = nil }
+            return
+        }
+        var brush: BrushRef?
+        if ids.count == 1, let info = try? presenter.bridge?.objectInfo(id: ids[0]) {
+            brush = BrushRef(id: info.brushId, version: info.brushVersion)
+        }
+        let draft = try? inspector.updateSelection(
+            ids: ids,
+            tool: stateStore.state.tool,
+            brush: brush,
+            readOnly: presenter.isReadOnly
+        )
+        stateStore.update { $0.restyleDraft = draft }
+    }
+
+    private func configureImporter() {
+        guard importer == nil,
+              let bridge = presenter.bridge,
+              let editing = presenter.editing
+        else { return }
+        let stateStore = stateStore
+        importer = ImportPresenter(
+            picker: SystemDocumentPickerPresenter(),
+            normalizer: ImageImportNormalizer(),
+            resources: ResourceAddAdapter(bridge: bridge),
+            editing: editing,
+            onImportingChange: { importing in
+                stateStore.update { $0.importing = importing }
+            }
+        )
+    }
+
+    /// Routes one interactive control event by ref (`design/50 §10.2`).
+    private func handleControlEvent(_ event: ControlEvent) -> SlotError? {
+        switch event {
+        case .setControlValue(let ref, let value):
+            switch ControlRefRoute.route(for: ref) {
+            case .exportArea, .exportFormat, .exportScale, .exportBackground:
+                _ = exporter.applyControl(ref: ref, value: value)
+                syncStore()
+            case .inspectorStyle:
+                if inspector.applyControl(ref: ref, value: value) {
+                    stateStore.update { $0.restyleDraft = inspector.draft }
+                }
+            case .toolEraserMode:
+                if case .integer(let raw) = value,
+                   raw >= 0,
+                   let mode = EraserMode(rawValue: UInt32(raw)) {
+                    tools.setEraserMode(mode)
+                    (presenter.eraserControl as? EraserPresenter)?.setMode(mode)
+                }
+            case .toolEraserRadius:
+                if case .number(let radius) = value {
+                    tools.setEraserRadius(Float(radius))
+                    (presenter.eraserControl as? EraserPresenter)?.setRadius(Float(radius))
+                }
+            case .inspectorControlEnded, .unknown:
+                break
+            }
+        case .controlEnded(let ref):
+            if case .inspectorControlEnded = ControlRefRoute.route(for: ref, ended: true),
+               let intent = inspector.commitDraft() {
+                if presenter.applyEdit(intent) != nil {
+                    syncStore()
+                    syncInspectorSelection()
+                } else {
+                    stateStore.update { $0.restyleDraft = inspector.draft }
+                }
+            }
+        }
+        return nil
+    }
+
+    private func runImport() {
+        guard let importer else { return }
+        Task { @MainActor in
+            do {
+                _ = try await importer.importImage()
+                presenter.documentDidMutate()
+                syncStore()
+            } catch let error as ImageImportError {
+                ui.importErrorKey = error.key
+                syncStore()
+            } catch let error as ImportFailure {
+                ui.importErrorKey = error.key
+                syncStore()
+            } catch DocumentEditingError.readOnly {
+                ui.importErrorKey = "inspector.restyle.readonly"
+                syncStore()
+            } catch {
+                ui.importErrorKey = "import.failed"
+                syncStore()
+            }
         }
     }
 
@@ -656,11 +829,17 @@ struct CanvasScreen: View {
         let stateStore = stateStore
         let tools = tools
         let presence = presence
+        let exporter = exporter
+        let ui = ui
         let sync: () -> Void = {
             let cameraState = presenter.camera.cameraState
             let generation = presenter.generation
             let history = presenter.history
             let saveState = presenter.saveState
+            let objectCount = presenter.strokeCount
+            let exportDialog = exporter.dialogState
+            let exportFrame = exporter.frameState
+            let exportFrameEditing = exporter.exportFrameEditing
             stateStore.update { state in
                 state.generation = generation
                 state.camera = cameraState
@@ -668,9 +847,13 @@ struct CanvasScreen: View {
                 state.history = history
                 state.saveState = saveState
                 state.presence = presence.presenceView
+                state.objectCount = objectCount
+                state.exportDialog = exportDialog
+                state.exportFrame = exportFrame
+                state.exportFrameEditing = exportFrameEditing
             }
         }
-        sink.performHandler = { command in
+        sink.performHandler = { [self] command in
             if let tool = ToolId(command: command) {
                 if stateStore.state.tool == tool, tools.state.activeTool == tool {
                     // Tapping the active tool toggles the tool-options popover.
@@ -680,6 +863,8 @@ struct CanvasScreen: View {
                     tools.select(tool)
                     tools.setToolOptionsPresented(false)
                     presenter.setActiveTool(tool)
+                    inspector.selectionChanged(ids: presenter.selectionModel.ids, tool: tool)
+                    syncInspectorSelection()
                 }
                 sync()
                 return nil
@@ -693,9 +878,11 @@ struct CanvasScreen: View {
             case .editGroup:
                 presenter.groupSelection()
                 sync()
+                syncInspectorSelection()
             case .editUngroup:
                 presenter.ungroupSelection()
                 sync()
+                syncInspectorSelection()
             case .editArrangeForward:
                 presenter.arrangeSelection(.forward)
                 sync()
@@ -714,25 +901,53 @@ struct CanvasScreen: View {
             case .confirmAccept:
                 presenter.confirmDeleteSelection()
                 sync()
+                syncInspectorSelection()
             case .editUndo:
                 presenter.undo()
                 sync()
+                syncInspectorSelection()
             case .editRedo:
                 presenter.redo()
                 sync()
+                syncInspectorSelection()
             case .viewFit:
                 presenter.fit()
                 sync()
             case .documentNew:
                 presenter.clear()
                 sync()
+                syncInspectorSelection()
             case .libraryNew:
                 presenter.clear()
                 sync()
+                syncInspectorSelection()
             case .documentSave:
                 presenter.saveDocument()
                 sync()
-            case .libraryOpen, .documentOpen, .documentExport, .exportConfirm, .exportCancel:
+            case .documentExport, .exportConfirm:
+                if let result = try? exporter.export() {
+                    let url = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("FastForm.\(result.format.rawValue)")
+                    if (try? result.data.write(to: url, options: .atomic)) != nil {
+                        ui.exportedURL = url
+                    }
+                }
+                ui.showsExport = false
+                sync()
+            case .exportCancel:
+                ui.showsExport = false
+            case .exportFrameEdit:
+                exporter.beginFrameEditing()
+                ui.showsExport = false
+                sync()
+            case .exportFrameReset:
+                exporter.resetFrame()
+                sync()
+            case .insertImage:
+                tools.setToolOptionsPresented(false)
+                runImport()
+            case .libraryOpen, .documentOpen, .insertFile, .insertNote, .insertText,
+                 .insertShape, .insertDrawing:
                 break
             default:
                 return .invalidInput

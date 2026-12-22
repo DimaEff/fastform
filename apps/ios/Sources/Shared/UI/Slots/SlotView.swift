@@ -120,6 +120,10 @@ struct SlotEnvironment {
     var theme: Theme
     var layout: LayoutContext
     var canvasSurfaceBuilder: CanvasSurfaceBuilder?
+    /// Snapshot values for interactive leaf bindings (`design/50 §10.2`).
+    var values: ValueResolving
+    /// Sink for leaf value changes and commit-on-end events.
+    var events: ControlEventSink
 
     init(
         tokens: UiTokens.Type = UiTokens.self,
@@ -130,7 +134,9 @@ struct SlotEnvironment {
         metrics: SlotMetrics = SlotMetrics(),
         theme: Theme = .light,
         layout: LayoutContext = .regular,
-        canvasSurfaceBuilder: CanvasSurfaceBuilder? = nil
+        canvasSurfaceBuilder: CanvasSurfaceBuilder? = nil,
+        values: ValueResolving = EmptyValueResolver(),
+        events: ControlEventSink = NoopControlEventSink()
     ) {
         self.tokens = tokens
         self.dispatch = dispatch
@@ -141,6 +147,8 @@ struct SlotEnvironment {
         self.theme = theme
         self.layout = layout
         self.canvasSurfaceBuilder = canvasSurfaceBuilder
+        self.values = values
+        self.events = events
     }
 }
 

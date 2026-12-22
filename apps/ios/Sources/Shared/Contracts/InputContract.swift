@@ -343,5 +343,11 @@ protocol InputPolicyOwning: AnyObject {
     var inputState: InputPolicyState { get }
     var inputPolicy: InputPolicy { get }
     var onInputPolicyChange: ((InputPolicyState) -> Void)? { get set }
+    /// `settings.pencil_prediction` (default On, M5-D5(a)).
+    var predictionEnabled: Bool { get }
     func adoptInputState(_ state: InputPolicyState)
+}
+
+extension InputPolicyOwning {
+    var predictionEnabled: Bool { true }
 }

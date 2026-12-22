@@ -18,7 +18,9 @@ enum EditIntent: Equatable, Sendable {
 /// Resource-add boundary used by live import (`design/50 §10.1`). The FFI
 /// adapter runs the `ff_resource_add_*` state machine on the owner thread.
 protocol DocumentResourceAdding {
-    func addResource(mediaType: String, data: Data, expectedSize: Int) async throws -> ResourceIdRef
+    /// Runs on the owner thread: `ff_resource_add_begin/write/finish` touches
+    /// the borrowed `FfDoc` synchronously (`design/50 §8.4`).
+    @MainActor func addResource(mediaType: String, data: Data, expectedSize: Int) async throws -> ResourceIdRef
 }
 
 /// The result of one committed `EditIntent`: new document generation and the

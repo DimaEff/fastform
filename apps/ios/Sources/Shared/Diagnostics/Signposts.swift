@@ -16,6 +16,7 @@ enum SignpostMetric: String, CaseIterable, Equatable, Hashable, Sendable {
     case documentSave = "doc.save"
     case documentOpen = "doc.open"
     case export = "export"
+    case previewReplay = "stroke.preview_replay"
 
     /// Signpost name used by `OSSignposter` (a compile-time constant).
     var signpostName: StaticString {
@@ -30,6 +31,7 @@ enum SignpostMetric: String, CaseIterable, Equatable, Hashable, Sendable {
         case .documentSave: "doc.save"
         case .documentOpen: "doc.open"
         case .export: "export"
+        case .previewReplay: "stroke.preview_replay"
         }
     }
 }

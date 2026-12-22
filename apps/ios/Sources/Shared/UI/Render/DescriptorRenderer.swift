@@ -285,3 +285,209 @@ struct RenderedNodeView: View {
         .id(plan.id)
     }
 }
+
+/// Value-binding descriptor for one interactive leaf (`design/50 §10.1`).
+///
+/// Adds the binding vocabulary without changing the closed `LeafKind`.
+struct ValueBinding: Equatable, Hashable, Sendable {
+    var valueRef: ValueRef
+    var enabled: ValueRef?
+    var selected: ValueRef?
+}
+
+extension DescriptorRenderer {
+    /// The value ref a leaf reads and writes (fields first, then leaf ref).
+    static func leafValueRef(_ leaf: Leaf) -> ValueRef? {
+        switch leaf.fields {
+        case .toggle(_, let ref):
+            return ref
+        case .slider(_, let ref, _, _, _):
+            return ref
+        case .colorSwatch(_, let ref):
+            return ref
+        case .segmented(_, let ref):
+            return ref
+        case .progress(_, let ref):
+            return ref
+        case .text(_, let ref):
+            return ref ?? leaf.valueRef
+        default:
+            return leaf.valueRef
+        }
+    }
+
+    /// Value-binding descriptor for an interactive leaf, if it has one.
+    static func binding(for leaf: Leaf) -> ValueBinding? {
+        guard let ref = leafValueRef(leaf) else { return nil }
+        return ValueBinding(
+            valueRef: ref,
+            enabled: leaf.enabled,
+            selected: leaf.selected
+        )
+    }
+}
+
+/// Pure state adapter for interactive leaf views (`design/50 §10.2`).
+///
+/// The SwiftUI layer only wraps these reads/writes/pushes in `Binding` and
+/// `Slider`/`Toggle`/`Button` callbacks; the rules live here so the host
+/// tests exercise the same path the rendered controls use.
+enum LeafControl {
+    static func controlValue(_ value: SegmentedValue) -> ControlValue {
+        switch value {
+        case .string(let text): .string(text)
+        case .integer(let number): .integer(number)
+        case .number(let number): .number(number)
+        case .boolean(let flag): .bool(flag)
+        }
+    }
+
+    static func isEnabled(_ leaf: Leaf, values: ValueResolving) -> Bool {
+        guard let enabled = leaf.enabled else { return true }
+        return values.isEnabled(enabled)
+    }
+
+    static func toggleIsOn(_ leaf: Leaf, values: ValueResolving) -> Bool {
+        guard case .toggle(_, let ref) = leaf.fields else { return false }
+        if case .bool(let value)? = values.value(for: ref) {
+            return value
+        }
+        return false
+    }
+
+    static func sliderRange(_ leaf: Leaf) -> (min: Double, max: Double, step: Double) {
+        guard case .slider(_, _, let min, let max, let step) = leaf.fields else {
+            return (0, 1, 1)
+        }
+        let lower = min < max ? min : 0
+        let upper = min < max ? max : 1
+        return (lower, upper, step > 0 ? step : 1)
+    }
+
+    static func sliderValue(_ leaf: Leaf, values: ValueResolving) -> Double {
+        let range = sliderRange(leaf)
+        guard case .slider(_, let ref, _, _, _) = leaf.fields,
+              let value = values.value(for: ref)
+        else {
+            return range.min
+        }
+        switch value {
+        case .number(let number):
+            return number
+        case .integer(let number):
+            return Double(number)
+        default:
+            return range.min
+        }
+    }
+
+    static func setSlider(
+        _ leaf: Leaf,
+        value: Double,
+        values: ValueResolving,
+        events: ControlEventSink
+    ) {
+        guard isEnabled(leaf, values: values),
+              let ref = DescriptorRenderer.leafValueRef(leaf)
+        else { return }
+        events.send(.setControlValue(ref: ref, value: .number(value)))
+    }
+
+    static func setToggle(
+        _ leaf: Leaf,
+        isOn: Bool,
+        values: ValueResolving,
+        events: ControlEventSink
+    ) {
+        guard isEnabled(leaf, values: values),
+              let ref = DescriptorRenderer.leafValueRef(leaf)
+        else { return }
+        events.send(.setControlValue(ref: ref, value: .bool(isOn)))
+    }
+
+    static func endEditing(
+        _ leaf: Leaf,
+        values: ValueResolving,
+        events: ControlEventSink
+    ) {
+        guard isEnabled(leaf, values: values),
+              let ref = DescriptorRenderer.leafValueRef(leaf)
+        else { return }
+        events.send(.controlEnded(ref: ref))
+    }
+
+    static func colorValue(_ leaf: Leaf, values: ValueResolving) -> (isHex: Bool, string: String, rgba: UInt32)? {
+        guard let ref = DescriptorRenderer.leafValueRef(leaf),
+              let value = values.value(for: ref)
+        else { return nil }
+        switch value {
+        case .string(let text):
+            return (true, text, 0)
+        case .integer(let number):
+            return (false, "", UInt32(truncatingIfNeeded: number))
+        default:
+            return nil
+        }
+    }
+
+    static func setColor(
+        _ leaf: Leaf,
+        value: ControlValue,
+        values: ValueResolving,
+        events: ControlEventSink
+    ) {
+        guard isEnabled(leaf, values: values),
+              let ref = DescriptorRenderer.leafValueRef(leaf)
+        else { return }
+        switch value {
+        case .string, .integer:
+            events.send(.setControlValue(ref: ref, value: value))
+        case .number, .bool:
+            break
+        }
+    }
+
+    static func isSelected(
+        _ option: SegmentedOption,
+        leaf: Leaf,
+        values: ValueResolving
+    ) -> Bool {
+        if let selected = leaf.selected {
+            return values.isEnabled(selected)
+        }
+        guard let ref = DescriptorRenderer.leafValueRef(leaf) else { return false }
+        return values.isSelected(option.value, for: ref)
+    }
+
+    /// A segmented option value that names a closed host command dispatches
+    /// through the host sink (the M4 path, e.g. `selection.mode.*`).
+    static func optionCommand(_ option: SegmentedOption) -> CommandId? {
+        guard case .string(let value) = option.value,
+              let command = CommandId(rawValue: value),
+              command.isBuiltIn
+        else {
+            return nil
+        }
+        return command
+    }
+
+    /// Activates one segmented option: command value → `CommandId`, otherwise a
+    /// `setControlValue` event. Disabled leaves are a no-op.
+    @discardableResult
+    static func activate(
+        option: SegmentedOption,
+        leaf: Leaf,
+        values: ValueResolving,
+        events: ControlEventSink,
+        dispatch: (CommandId) -> Void
+    ) -> Bool {
+        guard isEnabled(leaf, values: values) else { return false }
+        if let command = optionCommand(option) {
+            dispatch(command)
+            return true
+        }
+        guard let ref = DescriptorRenderer.leafValueRef(leaf) else { return false }
+        events.send(.setControlValue(ref: ref, value: controlValue(option.value)))
+        return true
+    }
+}

@@ -13,20 +13,45 @@ final class EraserPresenter: EraserControlling {
     /// Hit tolerance in points (`design/48 §4.3`).
     static let hitTolerance: Float = 8
     static let defaultMode: EraserMode = .object
+    static let defaultRadius: Float = 8
+    static let radiusRange: ClosedRange<Float> = 0.5...128
+    static let strength: Float = 1
 
     private let tool: EraserToolSession
 
     private(set) var mode: EraserMode
+    private(set) var radius: Float
     private(set) var preview: EraserPreview = .empty
     private(set) var isSessionActive: Bool
     private(set) var lastFailure: EraserFailure?
 
     var isUndoRedoDisabled: Bool { isSessionActive }
 
-    init(tool: EraserToolSession, mode: EraserMode = .object) {
+    init(
+        tool: EraserToolSession,
+        mode: EraserMode = .object,
+        radius: Float = EraserPresenter.defaultRadius
+    ) {
         self.tool = tool
-        self.mode = mode.isObjectLevel ? mode : Self.defaultMode
+        self.mode = mode
+        self.radius = Self.clampRadius(radius)
         self.isSessionActive = tool.sessionActive
+    }
+
+    /// Selects Object/Split/Mask; M5 wire values are 0/1/2.
+    func setMode(_ mode: EraserMode) {
+        guard mode.isObjectLevel || EraserMode.pixelModesAvailable else { return }
+        self.mode = mode
+    }
+
+    /// Clamps the pixel radius to 0.5...128 pt.
+    func setRadius(_ radius: Float) {
+        self.radius = Self.clampRadius(radius)
+    }
+
+    static func clampRadius(_ radius: Float) -> Float {
+        guard radius.isFinite else { return defaultRadius }
+        return min(max(radius, radiusRange.lowerBound), radiusRange.upperBound)
     }
 
     // MARK: - Tool session
@@ -48,7 +73,19 @@ final class EraserPresenter: EraserControlling {
             throw failure
         }
         do {
-            try tool.begin(eraserMode: mode.wireValue, tolerance: Self.hitTolerance)
+            if mode.isObjectLevel {
+                try tool.begin(
+                    eraserMode: mode.wireValue,
+                    tolerance: Self.hitTolerance
+                )
+            } else {
+                try tool.begin(
+                    eraserMode: mode.wireValue,
+                    radius: radius,
+                    strength: Self.strength,
+                    tolerance: 0
+                )
+            }
             isSessionActive = true
             lastFailure = nil
             let initial = SlotSample(

@@ -171,9 +171,21 @@ struct LeafPrimitiveView: View {
 
     private var toggleView: some View {
         let fields = toggleFields
-        return Toggle(isOn: .constant(false)) {
+        let binding = Binding<Bool>(
+            get: { LeafControl.toggleIsOn(leaf, values: environment.values) },
+            set: {
+                LeafControl.setToggle(
+                    leaf,
+                    isOn: $0,
+                    values: environment.values,
+                    events: environment.events
+                )
+            }
+        )
+        return Toggle(isOn: binding) {
             Text(localized(fields.labelKey, locale: locale))
         }
+        .disabled(!LeafControl.isEnabled(leaf, values: environment.values))
         .frame(minHeight: metrics.minHitTarget)
     }
 
@@ -181,58 +193,140 @@ struct LeafPrimitiveView: View {
         let fields = sliderFields
         let range = fields.min < fields.max ? fields.min...fields.max : 0...1
         let step = fields.step > 0 ? fields.step : 1
+        let binding = Binding<Double>(
+            get: { LeafControl.sliderValue(leaf, values: environment.values) },
+            set: {
+                LeafControl.setSlider(
+                    leaf,
+                    value: $0,
+                    values: environment.values,
+                    events: environment.events
+                )
+            }
+        )
         return VStack(alignment: .leading, spacing: 0) {
             Text(localized(fields.labelKey, locale: locale))
                 .font(.caption)
-            Slider(value: .constant(range.lowerBound), in: range, step: step)
+            Slider(value: binding, in: range, step: step) { editing in
+                if !editing {
+                    LeafControl.endEditing(
+                        leaf,
+                        values: environment.values,
+                        events: environment.events
+                    )
+                }
+            }
         }
+        .disabled(!LeafControl.isEnabled(leaf, values: environment.values))
         .frame(minHeight: metrics.minHitTarget)
     }
 
     private var colorSwatchView: some View {
         let (labelKey, _) = colorSwatchFields
-        let fill = leaf.style.color?.viewColor ?? UiTokens.Color.plugin
-        return RoundedRectangle(cornerRadius: UiTokens.Radius.s)
-            .fill(fill)
-            .frame(
-                minWidth: metrics.minHitTarget,
-                minHeight: metrics.minHitTarget
+        let fill = currentSwatchColor
+        return Button {
+            LeafControl.setColor(
+                leaf,
+                value: .string(Self.nextSwatchHex(after: currentSwatchValue)),
+                values: environment.values,
+                events: environment.events
             )
-            .accessibilityLabel(localized(labelKey, locale: locale, fallback: "color"))
+        } label: {
+            RoundedRectangle(cornerRadius: UiTokens.Radius.s)
+                .fill(fill)
+                .frame(
+                    minWidth: metrics.minHitTarget,
+                    minHeight: metrics.minHitTarget
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(!LeafControl.isEnabled(leaf, values: environment.values))
+        .accessibilityLabel(localized(labelKey, locale: locale, fallback: "color"))
+    }
+
+    private static let swatchPalette: [String] = [
+        "#1C1815", "#D1495B", "#2E86AB", "#F2A541",
+    ]
+
+    private var currentSwatchValue: ControlValue? {
+        guard let ref = DescriptorRenderer.leafValueRef(leaf) else { return nil }
+        return environment.values.value(for: ref)
+    }
+
+    private var currentSwatchColor: Color {
+        switch currentSwatchValue {
+        case .some(.string(let hex)):
+            return Self.color(fromHex: hex) ?? leaf.style.color?.viewColor ?? UiTokens.Color.plugin
+        case .some(.integer(let rgba)):
+            return Self.color(fromRGBA: UInt32(truncatingIfNeeded: rgba))
+        default:
+            return leaf.style.color?.viewColor ?? UiTokens.Color.plugin
+        }
+    }
+
+    private static func nextSwatchHex(after value: ControlValue?) -> String {
+        let current: String?
+        if case .string(let hex)? = value {
+            current = hex.lowercased()
+        } else {
+            current = nil
+        }
+        guard let current,
+              let index = swatchPalette.firstIndex(where: { $0.lowercased() == current })
+        else {
+            return swatchPalette[0]
+        }
+        return swatchPalette[(index + 1) % swatchPalette.count]
+    }
+
+    private static func color(fromHex hex: String) -> Color? {
+        var text = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6, let value = UInt32(text, radix: 16) else { return nil }
+        return color(fromRGBA: 0xFF00_0000 | value)
+    }
+
+    private static func color(fromRGBA rgba: UInt32) -> Color {
+        let red = Double((rgba >> 16) & 0xFF) / 255
+        let green = Double((rgba >> 8) & 0xFF) / 255
+        let blue = Double(rgba & 0xFF) / 255
+        let alpha = Double((rgba >> 24) & 0xFF) / 255
+        return Color(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
     }
 
     private var segmentedView: some View {
         let fields = segmentedFields
         return HStack(spacing: 4) {
             ForEach(Array(fields.options.enumerated()), id: \.offset) { _, option in
-                let command = segmentedCommand(for: option)
+                let selected = LeafControl.isSelected(
+                    option,
+                    leaf: leaf,
+                    values: environment.values
+                )
+                let enabled = LeafControl.isEnabled(leaf, values: environment.values)
                 Button {
-                    if let command {
-                        environment.dispatch(command)
-                    }
+                    _ = LeafControl.activate(
+                        option: option,
+                        leaf: leaf,
+                        values: environment.values,
+                        events: environment.events,
+                        dispatch: { environment.dispatch($0) }
+                    )
                 } label: {
                     Text(localized(option.labelKey, locale: locale))
                         .padding(.horizontal, 6)
                         .frame(minHeight: metrics.minHitTarget)
+                        .background(
+                            selected ? UiTokens.Color.accent.opacity(0.18) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: UiTokens.Radius.s)
+                        )
                 }
                 .buttonStyle(.plain)
-                .disabled(command == nil)
+                .disabled(!enabled)
                 .accessibilityIdentifier(option.id)
             }
         }
         .frame(minWidth: metrics.minHitTarget)
-    }
-
-    /// A segmented option value that names a closed host command dispatches
-    /// through the host sink (for example `selection.mode.*`).
-    private func segmentedCommand(for option: SegmentedOption) -> CommandId? {
-        guard case .string(let value) = option.value,
-              let command = CommandId(rawValue: value),
-              command.isBuiltIn
-        else {
-            return nil
-        }
-        return command
     }
 
     private var menuView: some View {
@@ -485,8 +579,9 @@ struct PanelElementView: View {
             case .toggle:
                 Toggle(
                     Strings.text(element.labelKey ?? "panel.brush.title", locale: environment.locale),
-                    isOn: .constant(false)
+                    isOn: Binding(get: { false }, set: { _ in })
                 )
+                .disabled(true)
             case .segmented:
                 segmentedView
             case .menu:
@@ -522,10 +617,14 @@ struct PanelElementView: View {
                     .font(UiTokens.Typography.body)
             }
             Slider(
-                value: .constant(lower),
+                value: Binding(
+                    get: { lower },
+                    set: { _ in }
+                ),
                 in: lower...upper,
                 step: step > 0 ? step : 0.01
             )
+            .disabled(true)
             Text(String(lower))
                 .font(UiTokens.Typography.caption)
                 .monospacedDigit()
@@ -557,7 +656,7 @@ struct PanelElementView: View {
             }
             Picker(
                 labelText ?? "",
-                selection: .constant(0)
+                selection: Binding(get: { 0 }, set: { _ in })
             ) {
                 ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                     Text(Strings.text(option.labelKey, locale: environment.locale))

@@ -108,6 +108,14 @@ final class ToolStateStore: ObservableObject {
         state.isToolOptionsPresented = presented
     }
 
+    func setEraserMode(_ mode: EraserMode) {
+        state.setEraserMode(mode)
+    }
+
+    func setEraserRadius(_ radius: Float) {
+        state.setEraserRadius(radius)
+    }
+
     func syncActiveTool(_ tool: ToolId) {
         if state.activeTool != tool {
             state.select(tool)

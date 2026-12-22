@@ -37,15 +37,14 @@ struct ToolState: Equatable, Sendable {
     /// The active tool label is shown under the capsule for 1.5 seconds.
     static let activeLabelDuration: TimeInterval = 1.5
 
-    /// M4 has no pasteboard, drag-and-drop or image-import data path; Insert
-    /// items stay disabled with a reason (`design/48 §3.7`, D4).
+    /// Live image import is enabled in M5 (D14); pasteboard and drag-and-drop
+    /// stay disabled (`design/50 §8.4`).
     static let pasteboardImportAllowed = false
     static let dragDropImportAllowed = false
-    static let imageImportAllowed = false
+    static let imageImportAllowed = true
 
-    /// M4 eraser has no pixel `Mask`/`Split` controls (`design/48 §4.3`);
-    /// those belong to M5 and are never rendered.
-    static let eraserPixelControlsAvailable = false
+    /// M5 adds the pixel `Split`/`Mask` eraser controls.
+    static let eraserPixelControlsAvailable = true
 
     /// Insert menu entries in display order. Image and File are disabled
     /// with a visible "later" reason; nothing imports data in M4.
@@ -73,8 +72,7 @@ struct ToolState: Equatable, Sendable {
             labelKey: "tool.insert.image",
             iconId: "icon.insert.image",
             command: .insertImage,
-            isEnabled: false,
-            disabledReasonKey: "insert.disabled.later"
+            isEnabled: true
         ),
         InsertMenuItem(
             id: "insert.file",
@@ -93,32 +91,49 @@ struct ToolState: Equatable, Sendable {
     ]
 
     var activeTool: ToolId
-    /// Active eraser mode; M4 offers only object/stroke-level erasing.
+    /// Active eraser mode (Object/Split/Mask); default Object.
     var eraserMode: EraserMode
+    /// Pixel eraser radius in points (0.5...128, default 8).
+    var eraserRadius: Float
     var isToolOptionsPresented: Bool
     var isPaletteVisible: Bool
     /// Remaining seconds the transient active-tool label stays visible.
     var activeToolLabelRemaining: TimeInterval
 
+    static let eraserRadiusRange: ClosedRange<Float> = 0.5...128
+    static let eraserDefaultRadius: Float = 8
+
     init(
         activeTool: ToolId = .brush,
         eraserMode: EraserMode = .object,
+        eraserRadius: Float = ToolState.eraserDefaultRadius,
         isToolOptionsPresented: Bool = false,
         isPaletteVisible: Bool = true,
         activeToolLabelRemaining: TimeInterval = 0
     ) {
         self.activeTool = activeTool
         self.eraserMode = eraserMode
+        self.eraserRadius = min(
+            max(eraserRadius, Self.eraserRadiusRange.lowerBound),
+            Self.eraserRadiusRange.upperBound
+        )
         self.isToolOptionsPresented = isToolOptionsPresented
         self.isPaletteVisible = isPaletteVisible
         self.activeToolLabelRemaining = max(0, activeToolLabelRemaining)
     }
 
-    /// The eraser only has object/stroke-level mode in M4; pixel `Mask` and
-    /// `Split` are M5 and cannot be selected.
+    /// Object is always available; Split/Mask require pixel eraser controls.
     mutating func setEraserMode(_ mode: EraserMode) {
-        guard mode.isObjectLevel else { return }
+        guard mode.isObjectLevel || Self.eraserPixelControlsAvailable else { return }
         eraserMode = mode
+    }
+
+    mutating func setEraserRadius(_ radius: Float) {
+        let clamped = min(
+            max(radius, Self.eraserRadiusRange.lowerBound),
+            Self.eraserRadiusRange.upperBound
+        )
+        eraserRadius = clamped
     }
 
     /// The label under the capsule is visible only during the 1.5 s window.

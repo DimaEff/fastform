@@ -134,6 +134,7 @@ final class StrokePreviewScratch {
         delivered: [SlotSample],
         tail: [SlotSample]
     ) throws -> CanvasFrame {
+        Signposts.event(.previewReplay)
         try begin(common: common, seed: seed)
         defer { reset() }
         try push(delivered)

@@ -44,11 +44,12 @@ struct StateValueResolver: ValueResolving {
             }
             return nil
         case "inspector.style.opacity":
+            // The slider renders 0...100 percent; the draft stores 0...1.
             if let style = state.restyleDraft?.style {
-                return .number(Double(style.opacity))
+                return .number(Double(style.opacity) * 100)
             }
             if let stroke = state.stroke {
-                return .number(stroke.opacity)
+                return .number(stroke.opacity * 100)
             }
             return nil
         case "inspector.style.color":
@@ -86,6 +87,13 @@ struct StateValueResolver: ValueResolving {
             return .bool(false)
         case "recovery.active":
             return .bool(false)
+        case "tool.eraser.strength":
+            // Hard erase is fixed at 100%; the slider is disabled.
+            return .number(100)
+        case "tool.eraser.mode":
+            return nil
+        case "tool.eraser.radius":
+            return nil
         default:
             return nil
         }
@@ -117,6 +125,47 @@ struct StateValueResolver: ValueResolving {
             return Double(left) == right
         default:
             return false
+        }
+    }
+}
+
+/// Pure routing table for interactive control refs (`design/50 §10.2`).
+///
+/// The screen layer maps these routes onto `ExportPresenter`/`InspectorPresenter`
+/// without `Shared/State` importing either feature.
+enum ControlRefRoute: Equatable, Sendable {
+    case exportArea
+    case exportFormat
+    case exportScale
+    case exportBackground
+    case inspectorStyle(ValueRef)
+    case inspectorControlEnded(ValueRef)
+    case toolEraserMode
+    case toolEraserRadius
+    case unknown
+
+    static func route(for ref: ValueRef, ended: Bool = false) -> ControlRefRoute {
+        if ref.hasPrefix("inspector.style.") {
+            return ended ? .inspectorControlEnded(ref) : .inspectorStyle(ref)
+        }
+        if ended {
+            return .unknown
+        }
+        switch ref {
+        case "export.area":
+            return .exportArea
+        case "export.format":
+            return .exportFormat
+        case "export.scale":
+            return .exportScale
+        case "export.background":
+            return .exportBackground
+        case "tool.eraser.mode":
+            return .toolEraserMode
+        case "tool.eraser.radius":
+            return .toolEraserRadius
+        default:
+            return .unknown
         }
     }
 }

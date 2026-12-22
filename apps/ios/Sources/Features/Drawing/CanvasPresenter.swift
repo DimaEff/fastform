@@ -39,6 +39,9 @@ final class CanvasPresenter: ObservableObject {
     /// Placeholder shown for a missing-brush stroke; the committed frame
     /// stays alive (`plan/59` Task 17, `design/48 §4.1`).
     @Published private(set) var strokePlaceholderKey: I18nKey?
+    /// Pencil prediction preference mirrored from Settings (default On).
+    @Published private(set) var predictionEnabled = true
+    private var previewScratch: StrokePreviewScratch?
 
     /// The screen-created selection presenter bridged through the Entities
     /// protocol so Features/Drawing never depends on Features/Tools.
@@ -131,6 +134,7 @@ final class CanvasPresenter: ObservableObject {
         pendingDialog = nil
         lastDialogKey = nil
         strokePlaceholderKey = nil
+        previewScratch?.reset()
 
         undoManager.removeAllActions()
         documentSession = nil
@@ -721,6 +725,7 @@ final class CanvasPresenter: ObservableObject {
     func configureSettings(_ settings: InputPolicyOwning) {
         self.settings = settings
         inputPolicy = settings.inputPolicy
+        predictionEnabled = settings.predictionEnabled
         settings.onInputPolicyChange = { [weak self] state in
             self?.applyInputPolicyState(state)
         }
@@ -748,6 +753,37 @@ final class CanvasPresenter: ObservableObject {
             pencilSeen: defaults.bool(forKey: InputPolicyKeys.pencilSeen),
             manualOverride: defaults.bool(forKey: InputPolicyKeys.manualOverride),
             drawWithFinger: defaults.bool(forKey: InputPolicyKeys.drawWithFinger)
+        )
+    }
+
+    // MARK: - Pencil prediction
+
+    /// Enables/disables the scratch prediction preview (Settings toggle).
+    func setPredictionEnabled(_ enabled: Bool) {
+        predictionEnabled = enabled
+        if !enabled {
+            previewScratch?.reset()
+        }
+    }
+
+    /// One-frame scratch preview of delivered samples plus a sanitized
+    /// predicted tail (`design/50 §9.1`). The scratch handle is never finished
+    /// or applied; the document is untouched.
+    func previewFrame(
+        common: BuiltBrushParams,
+        seed: UInt64,
+        delivered: [SlotSample],
+        tail: [SlotSample]
+    ) -> CanvasFrame? {
+        guard predictionEnabled, let bridge else { return nil }
+        if previewScratch == nil {
+            previewScratch = StrokePreviewScratch(bridge: bridge)
+        }
+        return try? previewScratch?.preview(
+            common: common,
+            seed: seed,
+            delivered: delivered,
+            tail: tail
         )
     }
 

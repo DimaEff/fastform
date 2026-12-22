@@ -54,6 +54,22 @@ struct SlotHitRegion: Equatable, Sendable {
     var allowsHitTesting: Bool
 }
 
+/// Presentation target opened by a Pencil squeeze/double-tap
+/// (`design/50 §9.2`).
+enum PencilPresentationTarget: Equatable, Sendable {
+    case contextualPalette
+    case colorPalette
+    case inkAttributes
+}
+
+/// Outcome of routing one `PencilEvent` through the seam.
+enum PencilRoutingResult: Equatable, Sendable {
+    case ignored
+    case presentation(PencilPresentationTarget)
+    case tool(ToolId)
+    case barrelRoll(deltaRadians: Double)
+}
+
 /// The single gesture owner for one canvas surface (`design/48 §2.10–2.11`,
 /// `§3.5`).
 ///
@@ -77,6 +93,22 @@ final class GestureRouter: NSObject {
     /// the selection session instead of navigation/drawing (`design/48 §2.10`).
     var activeTool: ToolId = .brush
     var onPolicyChange: ((InputPolicyState) -> Void)?
+    /// Called whenever a Pencil action changes the active tool
+    /// (`design/50 §9.2`).
+    var onToolChange: ((ToolId) -> Void)?
+    /// Observes every event delivered through the Pencil seam (tests/telemetry).
+    var onPencilEvent: ((PencilEvent) -> Void)?
+
+    /// Number of Pencil events delivered through the seam.
+    private(set) var pencilEventCount = 0
+    /// Presentation-only state opened by squeeze/double-tap.
+    private(set) var palettePresented = false
+    private(set) var colorPalettePresented = false
+    private(set) var inkAttributesPresented = false
+    /// Last captured barrel-roll delta; presentation only, never document data.
+    private(set) var lastBarrelRollDelta: Double = 0
+    /// The tool restored by `switchPrevious` / a second `switchEraser`.
+    private(set) var previousTool: ToolId = .brush
 
     /// Events delivered asynchronously from UIKit recognizers.
     var onAsyncEvent: ((GestureEvent) -> Void)?
@@ -97,6 +129,81 @@ final class GestureRouter: NSObject {
     init(policy: InputPolicy) {
         self.policy = policy
         super.init()
+    }
+
+    // MARK: - Pencil event seam
+
+    /// Routes one Pencil squeeze/double-tap/barrel-roll event
+    /// (`design/50 §9.2`). The seam is the only entry point: UIKit mapping
+    /// lives in `PencilInteractionAdapter`.
+    @discardableResult
+    func process(_ event: PencilEvent) -> PencilRoutingResult {
+        pencilEventCount += 1
+        onPencilEvent?(event)
+        switch event {
+        case .barrelRoll(let deltaRadians):
+            lastBarrelRollDelta = deltaRadians
+            // Barrel roll has no document semantics in M5 (Sample._reserved
+            // stays 0.0); the event is acknowledged and ignored.
+            return .barrelRoll(deltaRadians: deltaRadians)
+        case .squeeze(let action, let phase):
+            // A continuous squeeze only triggers on `.ended`; a discrete
+            // squeeze arrives as `.ended` too. An active stroke is never
+            // interrupted.
+            guard phase == .ended, !isStrokeActive else { return .ignored }
+            return applyPencilAction(action)
+        case .doubleTap(let action):
+            guard !isStrokeActive else { return .ignored }
+            return applyPencilAction(action)
+        }
+    }
+
+    /// True while a Pencil or finger stroke/gesture is in progress.
+    var isStrokeActive: Bool {
+        pencilIsDown || activePencilTouchID != nil || activeDirectStrokeID != nil
+    }
+
+    private func applyPencilAction(_ action: PencilPreferredAction) -> PencilRoutingResult {
+        switch action {
+        case .switchEraser:
+            if activeTool == .eraser {
+                setActiveTool(previousTool == .eraser ? .brush : previousTool)
+            } else {
+                previousTool = activeTool
+                setActiveTool(.eraser)
+            }
+            return .tool(activeTool)
+        case .switchPrevious:
+            let target = previousTool
+            if target != activeTool {
+                let previous = activeTool
+                activeTool = target
+                previousTool = previous
+                onToolChange?(activeTool)
+            }
+            return .tool(activeTool)
+        case .showContextualPalette:
+            palettePresented.toggle()
+            return .presentation(.contextualPalette)
+        case .showColorPalette:
+            colorPalettePresented.toggle()
+            return .presentation(.colorPalette)
+        case .showInkAttributes:
+            inkAttributesPresented.toggle()
+            return .presentation(.inkAttributes)
+        case .ignore, .runSystemShortcut, .unknown:
+            return .ignored
+        }
+    }
+
+    /// External tool selection (toolbar/command); remembers the previous tool
+    /// for `switchPrevious`.
+    func setActiveTool(_ tool: ToolId) {
+        if tool != activeTool {
+            previousTool = activeTool
+            activeTool = tool
+            onToolChange?(tool)
+        }
     }
 
     // MARK: - Pure routing

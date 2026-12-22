@@ -27,6 +27,8 @@ enum AppearanceSetting: String, CaseIterable, Equatable, Sendable {
 final class SettingsPresenter: ObservableObject, InputPolicyOwning {
     static let appearanceKey = "ui.settings.appearance"
     static let languageKey = "ui.settings.language"
+    /// Pencil prediction preference (default On, M5-D5(a)).
+    static let predictionKey = "settings.pencil_prediction"
 
     /// Every catalog key rendered for Settings, asserted by en/ru parity
     /// tests (`design/48 §2.14`).
@@ -40,6 +42,9 @@ final class SettingsPresenter: ObservableObject, InputPolicyOwning {
         "settings.language.en",
         "settings.language.ru",
         "settings.draw_with_finger",
+        "settings.pencil_prediction",
+        "settings.on",
+        "settings.off",
     ]
 
     private let defaults: UserDefaults
@@ -49,6 +54,7 @@ final class SettingsPresenter: ObservableObject, InputPolicyOwning {
     @Published private(set) var appearance: AppearanceSetting
     @Published private(set) var language: UiLocale
     @Published private(set) var inputState: InputPolicyState
+    @Published private(set) var predictionEnabled: Bool
 
     /// Canvas/router callback; invoked only for user/tool policy changes,
     /// never while adopting a state the canvas already persisted.
@@ -69,6 +75,7 @@ final class SettingsPresenter: ObservableObject, InputPolicyOwning {
             rawValue: defaults.string(forKey: Self.languageKey) ?? ""
         ) ?? .en
         inputState = Self.loadInputState(from: defaults)
+        predictionEnabled = Self.loadPrediction(from: defaults)
     }
 
     // MARK: - Derived policy
@@ -95,6 +102,19 @@ final class SettingsPresenter: ObservableObject, InputPolicyOwning {
     func setLanguage(_ value: UiLocale) {
         language = value
         defaults.set(value.rawValue, forKey: Self.languageKey)
+    }
+
+    // MARK: - Pencil prediction
+
+    /// `settings.pencil_prediction`: On by default; Off persists across
+    /// relaunches and switches drawing to the M4 delivered-only path.
+    func setPredictionEnabled(_ enabled: Bool) {
+        predictionEnabled = enabled
+        defaults.set(enabled, forKey: Self.predictionKey)
+    }
+
+    private static func loadPrediction(from defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: Self.predictionKey) as? Bool ?? true
     }
 
     // MARK: - Draw with finger
@@ -133,6 +153,7 @@ final class SettingsPresenter: ObservableObject, InputPolicyOwning {
             rawValue: defaults.string(forKey: Self.languageKey) ?? ""
         ) ?? .en
         inputState = Self.loadInputState(from: defaults)
+        predictionEnabled = Self.loadPrediction(from: defaults)
     }
 
     private func apply(state: InputPolicyState, notify: Bool) {

@@ -25,6 +25,7 @@ final class MetalCanvasView: UIView {
     )
 
     private let gestureRouter = GestureRouter(policy: InputPolicy())
+    private var pencilAdapter: PencilInteractionAdapter?
     private var contentInsets: CanvasInsets = .zero
 
     private var activeStroke: OpaquePointer?
@@ -32,6 +33,10 @@ final class MetalCanvasView: UIView {
     private var activeTouchID: Int?
     private var activeKind: TouchKind?
     private var strokeInput: StrokeInput?
+    private let predictionController = PencilPredictionController()
+    private var activeBrushParams: BuiltBrushParams?
+    private var activeSeed: UInt64?
+    private var previewFrame: CanvasFrame?
 
     /// One single-touch selection gesture (`plan/59` Task 15): either a tool
     /// session (Tap/Marquee/Lasso), a handle transform or a move drag.
@@ -97,6 +102,14 @@ final class MetalCanvasView: UIView {
             self?.setNeedsDisplay()
         }
         gestureRouter.policy = presenter.inputPolicy
+        gestureRouter.onToolChange = { [weak presenter] tool in
+            presenter?.setActiveTool(tool)
+        }
+        if pencilAdapter == nil {
+            let adapter = PencilInteractionAdapter(router: gestureRouter)
+            adapter.attach(to: self)
+            pencilAdapter = adapter
+        }
         gestureRouter.onPolicyChange = { [weak presenter] state in
             presenter?.applyInputPolicyState(state)
         }
@@ -232,7 +245,13 @@ final class MetalCanvasView: UIView {
         }
         if let stroke = activeStroke, let bridge = presenter.bridge {
             do {
-                backend.applyActiveStroke(try bridge.strokeGeometry(stroke))
+                let frame: CanvasFrame
+                if let previewFrame {
+                    frame = previewFrame
+                } else {
+                    frame = try bridge.strokeGeometry(stroke)
+                }
+                backend.applyActiveStroke(frame)
             } catch {
                 print("canvas: active geometry failed: \(error)")
                 backend.applyActiveStroke(nil)
@@ -252,6 +271,7 @@ final class MetalCanvasView: UIView {
         gestureRouter.activeTool = presenter?.activeTool ?? .brush
         for touch in ordered(touches) {
             let id = id(for: touch)
+            pencilAdapter?.handleRoll(for: touch)
             let events = gestureRouter.process(gesture(for: touch, id: id, phase: .began))
             handle(events, event: event)
         }
@@ -261,6 +281,7 @@ final class MetalCanvasView: UIView {
         gestureRouter.activeTool = presenter?.activeTool ?? .brush
         for touch in touches {
             guard let id = touchIDs[ObjectIdentifier(touch)] else { continue }
+            pencilAdapter?.handleRoll(for: touch)
             let events = gestureRouter.process(gesture(for: touch, id: id, phase: .moved))
             handle(events, event: event)
         }
@@ -671,11 +692,16 @@ final class MetalCanvasView: UIView {
         }
         do {
             let stroke = try bridge.beginStroke(common: common, seed: seed)
+            let strokeSeed = seed
             seed &+= 1
             activeStroke = stroke
             activeTouch = touch
             activeTouchID = touchID
             activeKind = kind
+            activeBrushParams = common
+            activeSeed = strokeSeed
+            previewFrame = nil
+            predictionController.begin(kind: kind)
             pushLog?.beginStroke()
 
             let viewSize = CanvasSize(
@@ -690,10 +716,48 @@ final class MetalCanvasView: UIView {
             let samples = input.samples(for: touch, event: event, in: self)
             strokeInput = input
             try push(samples, into: stroke, bridge: bridge)
+            updatePrediction(input: input, touch: touch, event: event, samples: samples)
         } catch {
             print("canvas: stroke begin failed: \(error)")
             cancelActiveStroke()
         }
+    }
+
+    /// Rebuilds the scratch preview with delivered samples + sanitized
+    /// predicted tail; the live stroke receives delivered samples only.
+    private func updatePrediction(
+        input: StrokeInput,
+        touch: UITouch,
+        event: UIEvent?,
+        samples: [FfSample]
+    ) {
+        let delivered = samples.map { sample in
+            SlotSample(
+                x: sample.x,
+                y: sample.y,
+                pressure: sample.pressure,
+                tiltX: sample.tilt_x,
+                tiltY: sample.tilt_y,
+                tMicros: sample.t_micros
+            )
+        }
+        let predicted = input.predictedSamples(for: touch, event: event, in: self)
+        let tail = predictionController.append(delivered: delivered, predicted: predicted)
+        guard activeKind == .pencil,
+              let presenter,
+              presenter.predictionEnabled,
+              let common = activeBrushParams,
+              let seed = activeSeed
+        else {
+            previewFrame = nil
+            return
+        }
+        previewFrame = presenter.previewFrame(
+            common: common,
+            seed: seed,
+            delivered: predictionController.delivered,
+            tail: tail
+        )
     }
 
     private func appendSamples(for touch: UITouch, event: UIEvent?) {
@@ -706,6 +770,7 @@ final class MetalCanvasView: UIView {
         strokeInput = input
         do {
             try push(samples, into: stroke, bridge: bridge)
+            updatePrediction(input: input, touch: touch, event: event, samples: samples)
         } catch {
             print("canvas: stroke push failed: \(error)")
             cancelActiveStroke()
@@ -729,6 +794,10 @@ final class MetalCanvasView: UIView {
             print("canvas: stroke finish failed: \(error)")
         }
         bridge.free(stroke)
+        _ = predictionController.end()
+        previewFrame = nil
+        activeBrushParams = nil
+        activeSeed = nil
         clearActiveStroke()
         presenter?.documentDidMutate()
     }
@@ -756,6 +825,10 @@ final class MetalCanvasView: UIView {
             bridge.abort(stroke)
             bridge.free(stroke)
         }
+        _ = predictionController.end()
+        previewFrame = nil
+        activeBrushParams = nil
+        activeSeed = nil
         clearActiveStroke()
     }
 

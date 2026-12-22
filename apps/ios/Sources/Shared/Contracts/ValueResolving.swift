@@ -16,3 +16,16 @@ enum ControlEvent: Equatable, Sendable {
     case setControlValue(ref: ValueRef, value: ControlValue)
     case controlEnded(ref: ValueRef)
 }
+
+/// Default resolver used when no host values are injected (`design/50 §10.1`).
+/// Every lookup fails closed: no value, disabled, nothing selected.
+struct EmptyValueResolver: ValueResolving {
+    func value(for ref: ValueRef) -> ControlValue? { nil }
+    func isEnabled(_ ref: ValueRef) -> Bool { false }
+    func isSelected(_ option: SegmentedValue, for ref: ValueRef) -> Bool { false }
+}
+
+/// Default no-op sink for interactive control events.
+struct NoopControlEventSink: ControlEventSink {
+    func send(_ event: ControlEvent) {}
+}

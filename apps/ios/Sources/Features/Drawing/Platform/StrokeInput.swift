@@ -82,6 +82,37 @@ struct StrokeInput {
         return sample
     }
 
+    /// Converts predicted touches into neutral samples without advancing the
+    /// live timestamp cursor (`design/50 §9.1`). Never pushed into the live
+    /// stroke or document.
+    func predictedSamples(
+        for touch: UITouch,
+        event: UIEvent?,
+        in view: UIView
+    ) -> [SlotSample] {
+        let predicted = event?.predictedTouches(for: touch) ?? []
+        guard !predicted.isEmpty else { return [] }
+        var cursor = previousMicros
+        return predicted.map { predictedTouch in
+            let sample = Self.sample(
+                touch: predictedTouch,
+                camera: camera,
+                viewSize: viewSize,
+                view: view,
+                origin: origin,
+                previousMicros: &cursor
+            )
+            return SlotSample(
+                x: sample.x,
+                y: sample.y,
+                pressure: sample.pressure,
+                tiltX: sample.tilt_x,
+                tiltY: sample.tilt_y,
+                tMicros: sample.t_micros
+            )
+        }
+    }
+
     /// Returns all coalesced samples for `touch`, advancing the timestamp
     /// cursor.
     mutating func samples(for touch: UITouch, event: UIEvent?, in view: UIView) -> [FfSample] {
