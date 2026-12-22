@@ -1259,9 +1259,9 @@ fn builtin_command_ids(root: &Path) -> Result<Vec<String>, String> {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
-    if commands.len() != 46 {
+    if commands.len() != 48 {
         return Err(format!(
-            "ui-node.schema.json CommandId enum has {} entries, expected 46",
+            "ui-node.schema.json CommandId enum has {} entries, expected 48",
             commands.len()
         ));
     }
