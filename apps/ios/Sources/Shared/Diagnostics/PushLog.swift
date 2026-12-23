@@ -9,21 +9,37 @@ final class PushLog {
     static let header = "run,target,stroke,push,samples,duration_ns"
 
     private let url: URL?
+    private let target: String
     private let run = String(UUID().uuidString.prefix(8))
 
     private(set) var strokeIndex = 0
     private var pushIndex = 0
 
-    init?() {
-        guard let directory = FileManager.default.urls(
-            for: .documentDirectory,
-            in: .userDomainMask
-        ).first else {
-            return nil
+    init?(
+        directory: URL? = nil,
+        fileManager: FileManager = .default,
+        target: String? = nil
+    ) {
+        let resolved: URL
+        if let directory {
+            resolved = directory
+        } else {
+            guard let documents = fileManager.urls(
+                for: .documentDirectory,
+                in: .userDomainMask
+            ).first else {
+                return nil
+            }
+            resolved = documents
         }
-        let url = directory.appendingPathComponent("push.csv")
+        try? fileManager.createDirectory(
+            at: resolved,
+            withIntermediateDirectories: true
+        )
+        let url = resolved.appendingPathComponent("push.csv")
         self.url = url
-        if !FileManager.default.fileExists(atPath: url.path) {
+        self.target = PerformanceTarget.effective(target)
+        if !fileManager.fileExists(atPath: url.path) {
             try? (Self.header + "\n").data(using: .utf8)?.write(to: url)
         }
     }
@@ -36,7 +52,7 @@ final class PushLog {
     func record(samples: Int, durationNs: UInt64) {
         guard let url else { return }
         pushIndex += 1
-        let line = "\(run),\(Self.target),\(strokeIndex),\(pushIndex),\(samples),\(durationNs)\n"
+        let line = "\(run),\(target),\(strokeIndex),\(pushIndex),\(samples),\(durationNs)\n"
         guard let data = line.data(using: .utf8),
               let handle = try? FileHandle(forWritingTo: url) else {
             return
@@ -44,13 +60,5 @@ final class PushLog {
         defer { try? handle.close() }
         _ = try? handle.seekToEnd()
         try? handle.write(contentsOf: data)
-    }
-
-    private static var target: String {
-        #if targetEnvironment(simulator)
-        return "simulator"
-        #else
-        return "device"
-        #endif
     }
 }

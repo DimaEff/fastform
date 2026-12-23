@@ -3,8 +3,9 @@ import Foundation
 import os
 
 /// One measured acceptance point (`design/48 §1.8`, `§7.3`, `plan/59`
-/// Task 22). Signpost names are stable so a Metal System Trace labels the
-/// same interval the harness times.
+/// Task 22, `design/50 §12.1`). `rawValue` is the exact CSV metric name in
+/// `reports/ios/metrics.csv`; `signpostName` is the separate diagnostic name
+/// shown in Instruments/Metal System Trace.
 enum SignpostMetric: String, CaseIterable, Equatable, Hashable, Sendable {
     case canvasFrame = "canvas.frame"
     case sceneBuild = "scene.build"
@@ -16,7 +17,18 @@ enum SignpostMetric: String, CaseIterable, Equatable, Hashable, Sendable {
     case documentSave = "doc.save"
     case documentOpen = "doc.open"
     case export = "export"
-    case previewReplay = "stroke.preview_replay"
+    case w1aLatency = "w1a.latency"
+    case w8ColdStart = "w8.cold_start"
+    case w8Activation = "w8.activation"
+    case w8FirstStroke = "w8.first_stroke"
+    case editRestyle = "edit.restyle"
+    case strokePreviewReplay = "stroke.preview_replay"
+    case importResourceFinish = "import.resource.finish"
+
+    /// Backward-compatible spelling for the preview scratch path and the
+    /// existing prediction test; it is the same metric as
+    /// `.strokePreviewReplay`.
+    static let previewReplay: SignpostMetric = .strokePreviewReplay
 
     /// Signpost name used by `OSSignposter` (a compile-time constant).
     var signpostName: StaticString {
@@ -31,7 +43,35 @@ enum SignpostMetric: String, CaseIterable, Equatable, Hashable, Sendable {
         case .documentSave: "doc.save"
         case .documentOpen: "doc.open"
         case .export: "export"
-        case .previewReplay: "stroke.preview_replay"
+        case .w1aLatency: "acceptance.w1a"
+        case .w8ColdStart: "app.launch"
+        case .w8Activation: "app.activation"
+        case .w8FirstStroke: "stroke.first_ink"
+        case .editRestyle: "edit.restyle"
+        case .strokePreviewReplay: "stroke.preview_replay"
+        case .importResourceFinish: "import.resource.finish"
+        }
+    }
+}
+
+/// Diagnostic-only signposts. They appear in Instruments and in the
+/// `AcceptanceProbe` event stream, but never as rows of `metrics.csv`.
+/// `app.first_frame` is a point event inside the `app.launch` interval.
+enum DiagnosticMetric: String, CaseIterable, Equatable, Hashable, Sendable {
+    case acceptanceW1A = "acceptance.w1a"
+    case appLaunch = "app.launch"
+    case appFirstFrame = "app.first_frame"
+    case appActivation = "app.activation"
+    case strokeFirstInk = "stroke.first_ink"
+
+    /// Compile-time signpost name for `OSSignposter`.
+    var signpostName: StaticString {
+        switch self {
+        case .acceptanceW1A: "acceptance.w1a"
+        case .appLaunch: "app.launch"
+        case .appFirstFrame: "app.first_frame"
+        case .appActivation: "app.activation"
+        case .strokeFirstInk: "stroke.first_ink"
         }
     }
 }
@@ -56,6 +96,18 @@ enum Signposts {
     }
 
     static func event(_ metric: SignpostMetric) {
+        signposter.emitEvent(metric.signpostName)
+    }
+
+    static func begin(_ metric: DiagnosticMetric) -> OSSignpostIntervalState {
+        signposter.beginInterval(metric.signpostName)
+    }
+
+    static func end(_ metric: DiagnosticMetric, _ state: OSSignpostIntervalState) {
+        signposter.endInterval(metric.signpostName, state)
+    }
+
+    static func event(_ metric: DiagnosticMetric) {
         signposter.emitEvent(metric.signpostName)
     }
 
@@ -85,6 +137,18 @@ enum PerformanceTarget {
         return "host"
         #endif
     }
+
+    /// `target=device` is emitted only on an actual iOS device. On a host or
+    /// simulator an injected target can narrow the label but never fabricates
+    /// a device row.
+    static func effective(_ requested: String?) -> String {
+        let actual = current
+        guard let requested, !requested.isEmpty else { return actual }
+        if requested == "device" && actual != "device" {
+            return actual
+        }
+        return requested
+    }
 }
 
 /// Appends raw p95 samples to `Documents/metrics.csv` so the human can copy
@@ -97,19 +161,35 @@ final class PerformanceMetricsRecorder {
 
     private let fileManager: FileManager
     private let url: URL?
+    private let target: String
     private let run = String(UUID().uuidString.prefix(8))
     private var nextSample: [String: Int] = [:]
     private var rows: [String] = []
 
-    init(fileManager: FileManager = .default) {
+    init(
+        fileManager: FileManager = .default,
+        directory: URL? = nil,
+        target: String? = nil
+    ) {
         self.fileManager = fileManager
-        if let directory = fileManager.urls(
+        self.target = PerformanceTarget.effective(target)
+        let resolved: URL?
+        if let directory {
+            resolved = directory.appendingPathComponent("metrics.csv")
+        } else if let documents = fileManager.urls(
             for: .documentDirectory,
             in: .userDomainMask
         ).first {
-            url = directory.appendingPathComponent("metrics.csv")
+            resolved = documents.appendingPathComponent("metrics.csv")
         } else {
-            url = nil
+            resolved = nil
+        }
+        url = resolved
+        if let resolved {
+            try? fileManager.createDirectory(
+                at: resolved.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
         }
     }
 
@@ -124,7 +204,7 @@ final class PerformanceMetricsRecorder {
         let sample = nextSample[key, default: 0]
         nextSample[key] = sample + 1
         rows.append(
-            "\(run),\(PerformanceTarget.current),\(metric.rawValue),\(scope),\(sample),\(durationNs)"
+            "\(run),\(target),\(metric.rawValue),\(scope),\(sample),\(durationNs)"
         )
     }
 

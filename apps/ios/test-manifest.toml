@@ -1637,3 +1637,27 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/CrashLogTests.swift"
 name = "testCrashLogDoesNotTouchStoreBootOrDocument"
 sha256 = "e474509f4b3e3e3cf4eea03e6a5bd17fa2970b67f8a06069dd8231f27c800bef"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceProbeTests.swift"
+name = "testLatencyProbeEmitsCsvSchemaWithInjectedTimes"
+sha256 = "f9e79b29dc2f4842c62dc4a8e3ead11657ca79b399f54e375d256988eb32df81"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceProbeTests.swift"
+name = "testStartupProbeMeasurementsAndSignposts"
+sha256 = "967912611e2d27103cfc823aac5ad45165149a1e76cac5444fc44a8bb205ff4b"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceProbeTests.swift"
+name = "testAcceptanceCsvSchemaMatchesReportReader"
+sha256 = "2455bc9a2ea6643771e3e1bee4955546ca09383439edd1f4500b3768f624662c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceProbeTests.swift"
+name = "testPushLogHeaderAndRows"
+sha256 = "98d1461830747944691eb8d99be828e704ffd921a6a2f789d8f8a0a6cb84f57c"
