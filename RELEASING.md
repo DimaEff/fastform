@@ -92,6 +92,51 @@ xcodebuild archive \
   `reports/ios/rc-size.csv` (`kind=archive`, `metric=app_bytes|ipa_bytes`).
 - Вывод сборки/подписи и версии сохраняется в `reports/rc/archive.txt` (человек
   дополняет ключами и подписью). Версия/сборка должны совпадать с `CHANGELOG.md`.
+- `reports/ios/rc-size.csv`: `kind=archive` (`value`/`sha256`) обязан совпадать
+  с фактическим размером и digest по `path`. Для файла (`.ipa`) — SHA-256
+  байтов и длина файла; для каталога (`.app`) — детерминированный digest:
+  обычные файлы (без симлинков), относительные пути с `/`, сортировка по
+  UTF-8, конкатенация `relpath || 0x00 || bytes || 0x00`, размер — сумма длин
+  файлов. Копируемая команда для обоих случаев:
+
+  ```sh
+  python3 - "$PATH" <<'PY'
+  import hashlib, os, sys
+
+  path = sys.argv[1]
+  if os.path.isfile(path):
+      with open(path, "rb") as handle:
+          content = handle.read()
+      digest, size = hashlib.sha256(content).hexdigest(), len(content)
+  else:
+      files = []
+      for root, _dirs, names in os.walk(path, followlinks=False):
+          for name in names:
+              full = os.path.join(root, name)
+              if os.path.isfile(full) and not os.path.islink(full):
+                  rel = os.path.relpath(full, path).replace(os.sep, "/")
+                  files.append((rel, full))
+      if not files:
+          raise SystemExit(f"{path}: empty directory")
+      files.sort(key=lambda item: item[0].encode("utf-8"))
+      hasher = hashlib.sha256()
+      size = 0
+      for rel, full in files:
+          with open(full, "rb") as handle:
+              content = handle.read()
+          hasher.update(rel.encode("utf-8"))
+          hasher.update(b"\0")
+          hasher.update(content)
+          hasher.update(b"\0")
+          size += len(content)
+      digest = hasher.hexdigest()
+  print(f"sha256={digest} size={size}")
+  PY
+  ```
+
+  Подробности и конвенция footprint (`instruments:import:<trace>` ≤96 МиБ,
+  `instruments:<trace>` ≤250 МиБ, без подстроки `import` в общем имени) —
+  `reports/ios/README.md`.
 
 ## `release-check`
 
@@ -129,7 +174,12 @@ M3/M4), подтверждение scope M5-D15, подпись/Info.plist/Priva
 4. Явное подтверждение scope M5-D15 (M5a/M5b split, P7b/`DocumentQueue` исключены,
    W3→M6, TestFlight (b)) и решение D7 — запись с датой в отслеживаемом
    `plan/milestones/M5.md`. Gitignored `.superpowers/` доказательством не является.
-   Без подтверждения действует строка M5 `design/43` → NO-GO.
+   Без подтверждения действует строка M5 `design/43` → NO-GO. Строки go/no-go
+   сверяются строго: Scope M5-D15 — ровно `confirmed YYYY-MM-DD`; при D7=b
+   TestFlight — ровно `deferred (D7=b, confirmed YYYY-MM-DD)`; при D7=a —
+   ровно `accepted (YYYY-MM-DD)` с реальной календарной датой. Отрицания
+   (`not confirmed`, `not accepted`, `не принята`) и иные формы отклоняются;
+   раздел `## Work packages` обязателен для проверки исключения P7b.
 5. Go/no-go — шаблон в `plan/milestones/M5.md` (`design/50 §12.5`).
 
 ## TestFlight
@@ -146,7 +196,8 @@ TestFlight не подтверждён и не заявлен для `0.5.0`: п
 - [ ] Сборка загружена в App Store Connect (Xcode Organizer/Transporter) — человек.
 - [ ] Internal testing: сборка обработана и доступна тестировщикам.
 - [ ] Установка с TestFlight на iPad Air; пройден M5-сценарий и device checklist.
-- [ ] Скриншот/лог принятия приложен к отчёту; строка TestFlight в go/no-go — `ok`.
+- [ ] Скриншот/лог принятия приложен к отчёту; строка TestFlight в go/no-go —
+      ровно `accepted (YYYY-MM-DD)`.
 
 Все пункты выше — `pending` до выполнения человеком; ни один не отмечен агентом.
 

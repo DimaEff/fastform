@@ -65,11 +65,86 @@
 разделены; `duration_ns`/сэмплы здесь не используются.
 
 - `kind=footprint`: `metric=phys_footprint`, `value` — байты, `unit=bytes`,
-  `target=device`, `provenance=instruments:<trace/имя>`; порог footprint
-  ≤250 МиБ (10k, 10 минут рисования).
+  `target=device`. Явная конвенция provenance:
+  - общий footprint (10k, 10 минут рисования) — `provenance=instruments:<trace/имя>`,
+    порог ≤250 МиБ; в `<trace/имя>` не должно быть подстроки `import`
+    (регистр не важен), иначе строка отклоняется как неоднозначная;
+  - incremental import footprint — `provenance=instruments:import:<trace/имя>`,
+    порог ≤96 МиБ (и, как любая footprint-строка, ≤250 МиБ).
+  - Каждая footprint-строка проверяется по порогу; нужна минимум одна
+    import-строка (`import:`) и минимум одна footprint-строка. Строка без
+    явного маркера (`instruments:import.trace`, `instruments:my-import.trace`)
+    или с пустым именем после `import:` отклоняется fail-closed.
 - `kind=archive`: `metric=app_bytes|ipa_bytes`, `value` — байты, `unit=bytes`,
   `target=archive` (или `ios`), `provenance=sha256:<64hex>;path=<repo-relative
-  путь к .app/.ipa/архиву>`; порог `.app`/`.ipa` ≤50 МБ.
+  путь к .app/.ipa/архиву>`; порог `.app`/`.ipa` ≤50 МБ. `value` обязан
+  совпадать с фактическим размером файла или дерева по `path` (mismatch →
+  NO-GO), как и `sha256`.
+
+#### Как воспроизвести digest и размер `.app`/`.ipa`
+
+`release-check` использует два детерминированных алгоритма:
+
+- **Файл** (`.ipa` или файл архива): `sha256` — SHA-256 байтов файла;
+  размер — длина файла в байтах. Это `sha256sum <file>`.
+- **Каталог** (`.app`): берутся только обычные файлы (симлинки не
+  раскрываются и не входят), относительный путь внутри каталога пишется с
+  `/`, список сортируется лексикографически по UTF-8 байтам относительного
+  пути; digest считается по конкатенации
+  `relpath(UTF-8) || 0x00 || file_bytes || 0x00` для каждого файла;
+  размер — сумма длин содержимого файлов. Пустой каталог недопустим.
+  В `rc-size.csv` для `.app` (`metric=app_bytes`) указываются этот digest и
+  эта сумма; для `.ipa` (`metric=ipa_bytes`) — digest и длина файла.
+
+Копируемая команда (Python 3, путь — repo-relative или абсолютный):
+
+```sh
+python3 - "$PATH" <<'PY'
+import hashlib, os, sys
+
+path = sys.argv[1]
+if os.path.isfile(path):
+    with open(path, "rb") as handle:
+        content = handle.read()
+    digest, size = hashlib.sha256(content).hexdigest(), len(content)
+else:
+    files = []
+    for root, _dirs, names in os.walk(path, followlinks=False):
+        for name in names:
+            full = os.path.join(root, name)
+            if os.path.isfile(full) and not os.path.islink(full):
+                rel = os.path.relpath(full, path).replace(os.sep, "/")
+                files.append((rel, full))
+    if not files:
+        raise SystemExit(f"{path}: empty directory")
+    files.sort(key=lambda item: item[0].encode("utf-8"))
+    hasher = hashlib.sha256()
+    size = 0
+    for rel, full in files:
+        with open(full, "rb") as handle:
+            content = handle.read()
+        hasher.update(rel.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(content)
+        hasher.update(b"\0")
+        size += len(content)
+    digest = hasher.hexdigest()
+print(f"sha256={digest} size={size}")
+PY
+```
+
+Пример для `.app`: `python3 - "$PWD/target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app"`.
+Положите `size` в `value`, а `sha256=<digest>;path=<repo-relative путь>`
+в `provenance`.
+
+#### Проверка путей в SHA-256 таблице checklist
+
+Пути артефактов в таблице SHA-256 `device-checklist.md` должны быть
+repo-relative строго внутри `reports/ios/` (без абсолютных путей, `.`/`..`,
+пустых сегментов и `\`). Глоб допускается только в виде ведущей `*` в имени
+файла (`reports/ios/*.png`). Симлинки (файл или каталог) и выход
+канонического пути за `reports/ios` отклоняются fail-closed; совпавшие файлы
+должны иметь записанный SHA-256.
 
 ## Протокол device-прогона
 

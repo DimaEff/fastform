@@ -1154,7 +1154,7 @@ reason = "tooling: M4 milestone package gates"
 
 [[test]]
 path = "xtask/tests/milestone_m5.rs"
-sha256 = "3c88008ba1ca8eebe71b64e5b4d7993c2092b3478bcb2ac497a9826a1e569a6c"
+sha256 = "2cc5d30db2f8d6e7952c6af0ea7d5c1a208fffddda32adc56ac72ec06c56920e"
 kind = "integration"
 invariant = "milestone_m5"
 red_commit = ""
@@ -1163,7 +1163,7 @@ reason = "tooling: M5 milestone package gates"
 
 [[test]]
 path = "xtask/tests/release_check.rs"
-sha256 = "feab7df1b924d2e80d1668b07bc82c2ac18f85c9df14f5675e2ea5c25d1cf773"
+sha256 = "f0dd23eb81ff46560269de8f5ae865f2344949d19304a02348b1cebb53a2a2c3"
 kind = "integration"
 invariant = "release_check"
 red_commit = ""

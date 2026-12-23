@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use walkdir::WalkDir;
 
 use xtask::release_check::{External, HONESTY, Report, Signature, Status, check};
 
@@ -31,6 +32,35 @@ fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{byte:02x}");
     }
     out
+}
+
+fn tree_digest_and_size(dir: &Path) -> (String, usize) {
+    let mut files = WalkDir::new(dir)
+        .into_iter()
+        .map(|entry| entry.expect("walk fixture tree"))
+        .filter(|entry| entry.file_type().is_file())
+        .map(|entry| {
+            let relative = entry
+                .path()
+                .strip_prefix(dir)
+                .expect("relative")
+                .to_string_lossy()
+                .replace('\\', "/");
+            (relative, entry.path().to_path_buf())
+        })
+        .collect::<Vec<_>>();
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut bytes = Vec::new();
+    let mut size = 0usize;
+    for (relative, file) in files {
+        bytes.extend_from_slice(relative.as_bytes());
+        bytes.push(0);
+        let content = std::fs::read(&file).expect("read tree file");
+        size += content.len();
+        bytes.extend_from_slice(&content);
+        bytes.push(0);
+    }
+    (sha256_hex(&bytes), size)
 }
 
 fn status(report: &Report, id: &str) -> Status {
@@ -250,7 +280,7 @@ interface selection {
         let ipa_sha = sha256_hex(ipa);
         let rc_size = format!(
             "run,kind,target,metric,value,unit,provenance\n\
-             r1,footprint,device,phys_footprint,1000000,bytes,instruments:import.trace\n\
+             r1,footprint,device,phys_footprint,1000000,bytes,instruments:import:import.trace\n\
              r1,footprint,device,phys_footprint,2000000,bytes,instruments:memory.trace\n\
              r1,archive,archive,ipa_bytes,{},bytes,sha256:{ipa_sha};path=reports/ios/archive/FastFormDemo.ipa\n",
             ipa.len(),
@@ -264,21 +294,24 @@ interface selection {
 
     fn write_checklist(&self) {
         let files = [
-            "reports/ios/metrics.csv",
-            "reports/ios/push.csv",
-            "reports/ios/rc-size.csv",
-            "reports/ios/run.trace",
-            "reports/ios/shot.png",
-            "reports/ios/golden-bless.json",
+            ("reports/ios/metrics.csv", "reports/ios/metrics.csv"),
+            ("reports/ios/push.csv", "reports/ios/push.csv"),
+            ("reports/ios/rc-size.csv", "reports/ios/rc-size.csv"),
+            ("reports/ios/*.trace", "reports/ios/run.trace"),
+            ("reports/ios/*.png", "reports/ios/shot.png"),
+            (
+                "reports/ios/golden-bless.json",
+                "reports/ios/golden-bless.json",
+            ),
         ];
         let mut text = String::from(
             "# Device checklist (fixture)\n\nAll 19 items checked.\n\n\
              **Подпись человека:** Fixture Tester, 2026-12-21\n\n\
              | Артефакт | SHA-256 |\n|---|---|\n",
         );
-        for file in files {
+        for (row_path, file) in files {
             let sha = sha256_hex(&std::fs::read(self.root().join(file)).expect("read hashed"));
-            let _ = writeln!(text, "| `{file}` | {sha} |");
+            let _ = writeln!(text, "| `{row_path}` | {sha} |");
         }
         self.write("reports/ios/device-checklist.md", text);
     }
@@ -336,6 +369,12 @@ interface selection {
 ## Scope-confirmation M5-D15 (tracked; требует подтверждения человека)
 
 M5-D15-CONFIRMED date=2026-12-21 W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b
+
+## Work packages
+
+| WP | Объём | Статус | Ссылка/артефакт |
+|---|---|---|---|
+| M5a-01 | Ядро | review | crates/fastform-api |
 
 ## Приёмка милстоуна
 
@@ -933,12 +972,32 @@ fn release_check_unsigned_ci_mode_marks_no_go() {
     assert!(rendered.contains("NO-GO"));
 
     // Unsigned CI mode does not turn the TestFlight/scope gate into ok either.
+    let testflight = report.gate("scope.testflight").expect("testflight gate");
+    assert_eq!(testflight.status, Status::Unsigned);
+    assert_eq!(testflight.status.label(), "UNSIGNED");
+    assert!(
+        testflight.detail.contains("UNSIGNED"),
+        "scope.testflight detail must be marked UNSIGNED: {}",
+        testflight.detail
+    );
     assert!(
         report
             .gates
             .iter()
             .any(|gate| gate.status == Status::Unsigned),
         "at least one gate must carry UNSIGNED"
+    );
+
+    // The CLI entry point also fails closed in unsigned CI mode.
+    let missing = fixture.root().join("missing-root");
+    let args = xtask::release_check::Args {
+        root: missing,
+        ci_unsigned: true,
+    };
+    let error = xtask::release_check::run(&args).expect_err("ci-unsigned run must exit non-zero");
+    assert!(
+        error.to_string().contains("NO-GO"),
+        "run() must report NO-GO: {error}"
     );
     assert_go(&fixture.report());
 }
@@ -1075,6 +1134,26 @@ fn release_check_requires_golden_bless_record() {
     mutate("blessed_at", json!("not-a-date"));
     mutate("canvas_human_bless", json!("pending"));
     mutate("documents", json!({}));
+    let doc_hash = record["documents"]["documents/doc.fastform"].clone();
+    let duplicate_documents = json!({
+        "documents/doc.fastform": doc_hash,
+        "golden/documents/doc.fastform": doc_hash,
+    });
+    mutate("documents", duplicate_documents);
+    let duplicate_report = fixture.report();
+    assert_gate_no_go(&duplicate_report, "human.golden_bless");
+    assert!(
+        duplicate_report
+            .gate("human.golden_bless")
+            .expect("gate")
+            .detail
+            .contains("duplicate normalized"),
+        "duplicate normalized keys must be rejected explicitly: {}",
+        duplicate_report
+            .gate("human.golden_bless")
+            .expect("gate")
+            .detail
+    );
     fixture.write(record_rel, &record_text);
 
     // A golden document that disagrees with the manifest fails too.
@@ -1132,6 +1211,10 @@ fn release_check_rejects_accepted_status() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "scope override fixture plus strict status negation and confirmation-placement matrix"
+)]
 fn release_check_requires_explicit_scope_override_signoff() {
     let fixture = Fixture::new();
     let report = fixture.report();
@@ -1181,12 +1264,78 @@ fn release_check_requires_explicit_scope_override_signoff() {
     assert_gate_no_go(&fixture.report(), "scope.d15");
     fixture.write("plan/milestones/M5.md", &m5);
 
-    // A confirmation missing any required decision is rejected.
+    // Scope status is exact and fail-closed: negations and unknown text fail.
+    let scope_row = "| Scope M5-D15 | явно подтверждены W3→M6, P7b excluded, TestFlight | §12.5 | запись решения в M5.md | человек | confirmed 2026-12-21 |";
+    assert!(m5.contains(scope_row));
+    for bad_status in [
+        "not confirmed 2026-12-21",
+        "not confirmed",
+        "confirmed 2026-12-21 pending",
+        "confirmed 2026-12-21 extra",
+        "NO-GO confirmed 2026-12-21",
+        "confirmed 2026-12-20",
+        "ok",
+    ] {
+        let bad = m5.replacen(
+            scope_row,
+            &format!(
+                "| Scope M5-D15 | явно подтверждены W3→M6, P7b excluded, TestFlight | §12.5 | запись решения в M5.md | человек | {bad_status} |"
+            ),
+            1,
+        );
+        assert_ne!(bad, m5);
+        fixture.write("plan/milestones/M5.md", &bad);
+        assert_gate_no_go(&fixture.report(), "scope.d15");
+    }
+    fixture.write("plan/milestones/M5.md", &m5);
+
+    // A missing `## Work packages` section fails closed for scope.p7b.
+    let no_work_packages = m5.replacen("## Work packages", "## Packages", 1);
+    assert_ne!(no_work_packages, m5);
+    fixture.write("plan/milestones/M5.md", &no_work_packages);
+    let report = fixture.report();
+    assert_gate_no_go(&report, "scope.p7b");
+    assert!(
+        report
+            .gate("scope.p7b")
+            .expect("gate")
+            .detail
+            .contains("`## Work packages` section is missing"),
+        "missing section must be named: {}",
+        report.gate("scope.p7b").expect("gate").detail
+    );
+    fixture.write("plan/milestones/M5.md", &m5);
+
+    // A confirmation line must start at column 0, without indentation.
+    let indented = m5.replacen(confirmation, &format!("  {confirmation}"), 1);
+    assert_ne!(indented, m5);
+    fixture.write("plan/milestones/M5.md", &indented);
+    let report = fixture.report();
+    for gate in ["scope.d15", "scope.p7b", "scope.w3", "scope.testflight"] {
+        assert_gate_no_go(&report, gate);
+    }
+    assert!(
+        report
+            .gate("scope.d15")
+            .expect("gate")
+            .detail
+            .contains("column 0"),
+        "indented confirmation must be rejected explicitly: {}",
+        report.gate("scope.d15").expect("gate").detail
+    );
+    fixture.write("plan/milestones/M5.md", &m5);
+
+    // A confirmation missing any required decision or with an invalid date is rejected.
     for incomplete in [
         "M5-D15-CONFIRMED date=2026-12-21 P7b_DocumentQueue=excluded TestFlight=b D7=b",
         "M5-D15-CONFIRMED date=2026-12-21 W3=M6 TestFlight=b D7=b",
         "M5-D15-CONFIRMED date=2026-12-21 W3=M6 P7b_DocumentQueue=excluded D7=b",
         "M5-D15-CONFIRMED date=bad W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b",
+        "M5-D15-CONFIRMED date=2026-02-30 W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b",
+        "M5-D15-CONFIRMED date=2025-02-29 W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b",
+        "M5-D15-CONFIRMED date=2026-04-31 W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b",
+        "M5-D15-CONFIRMED date=2026-13-01 W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b",
+        "M5-D15-CONFIRMED date=2026-12-00 W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b",
         "M5-D15-CONFIRMED date=2026-12-21 W3=M5 P7b_DocumentQueue=excluded TestFlight=b D7=b",
     ] {
         let broken = m5.replacen(confirmation, incomplete, 1);
@@ -1212,6 +1361,25 @@ fn release_check_rejects_silent_testflight_deferral() {
     assert_ne!(silent, m5);
     fixture.write("plan/milestones/M5.md", &silent);
     assert_gate_no_go(&fixture.report(), "scope.testflight");
+    fixture.write("plan/milestones/M5.md", &m5);
+
+    // Negated or malformed D7=b status also fails closed.
+    for bad_status in [
+        "not deferred (D7=b, confirmed 2026-12-21)",
+        "deferred (D7=b, confirmed 2026-02-30)",
+        "confirmed (D7=b, confirmed 2026-12-21)",
+        "deferred (D7=b, confirmed)",
+    ] {
+        let bad = m5.replacen(
+            "| TestFlight | D7=b подтверждён | M5-D7/M5-D15 | запись | человек | deferred (D7=b, confirmed 2026-12-21) |",
+            &format!(
+                "| TestFlight | D7=b подтверждён | M5-D7/M5-D15 | запись | человек | {bad_status} |"
+            ),
+            1,
+        );
+        fixture.write("plan/milestones/M5.md", &bad);
+        assert_gate_no_go(&fixture.report(), "scope.testflight");
+    }
     fixture.write("plan/milestones/M5.md", &m5);
 
     // Unconfirmed D7 with deferred is NO-GO even if the row looks confirmed.
@@ -1268,14 +1436,28 @@ fn release_check_rejects_silent_testflight_deferral() {
     assert_gate_ok(&report, "scope.d15");
     assert_gate_ok(&report, "scope.testflight");
 
-    // D7=a with pending TestFlight still fails.
-    let d7a_pending = d7a_accepted.replacen(
-        "| TestFlight | D7=a принят | M5-D7/M5-D15 | запись | человек | accepted (2026-12-22) |",
-        "| TestFlight | D7=a принят | M5-D7/M5-D15 | запись | человек | pending |",
-        1,
-    );
-    fixture.write("plan/milestones/M5.md", &d7a_pending);
-    assert_gate_no_go(&fixture.report(), "scope.testflight");
+    // D7=a only accepts the exact dated `accepted (YYYY-MM-DD)` form.
+    for bad_status in [
+        "not accepted",
+        "не принята",
+        "accepted",
+        "not accepted (2026-12-22)",
+        "accepted (2026-02-30)",
+        "accepted (2026-12-22) pending",
+        "ok",
+        "pending",
+    ] {
+        let bad = d7a_accepted.replacen(
+            "| TestFlight | D7=a принят | M5-D7/M5-D15 | запись | человек | accepted (2026-12-22) |",
+            &format!(
+                "| TestFlight | D7=a принят | M5-D7/M5-D15 | запись | человек | {bad_status} |"
+            ),
+            1,
+        );
+        assert_ne!(bad, d7a_accepted);
+        fixture.write("plan/milestones/M5.md", &bad);
+        assert_gate_no_go(&fixture.report(), "scope.testflight");
+    }
 
     fixture.write("plan/milestones/M5.md", &m5);
     assert_go(&fixture.report());
@@ -1330,7 +1512,14 @@ fn release_check_does_not_accept_w3_or_w1ad_proxy() {
     fixture.write("plan/milestones/M5.md", &m5);
 
     // W1-AΔ cannot be closed by proxy, host or device rows either.
-    for bad_status in ["ok", "proxy-ok", "measured", "closed", "device-ok"] {
+    for bad_status in [
+        "ok",
+        "proxy-ok",
+        "measured",
+        "closed",
+        "device-ok",
+        "Inherited",
+    ] {
         let bad = m5.replacen(
             w1ad_row,
             &format!(
@@ -1356,4 +1545,326 @@ fn release_check_does_not_accept_w3_or_w1ad_proxy() {
     assert!(report.honesty.contains("cannot prove human authorship"));
     assert_eq!(report.honesty, HONESTY);
     assert_go(&report);
+}
+
+#[test]
+fn release_check_rc_size_archive_matches_file_and_tree_size() {
+    let fixture = Fixture::new();
+    assert_go(&fixture.report());
+
+    let size = fixture.read("reports/ios/rc-size.csv");
+    let ipa = b"fixture-ipa-archive-bytes";
+    let ipa_row = format!(
+        "r1,archive,archive,ipa_bytes,{},bytes,sha256:{};path=reports/ios/archive/FastFormDemo.ipa",
+        ipa.len(),
+        sha256_hex(ipa)
+    );
+    assert!(size.contains(&ipa_row));
+
+    // A file archive whose recorded byte size disagrees with the file fails.
+    let wrong_size = size.replacen(
+        &ipa_row,
+        &format!(
+            "r1,archive,archive,ipa_bytes,{},bytes,sha256:{};path=reports/ios/archive/FastFormDemo.ipa",
+            ipa.len() + 1,
+            sha256_hex(ipa)
+        ),
+        1,
+    );
+    assert_ne!(wrong_size, size);
+    fixture.write("reports/ios/rc-size.csv", &wrong_size);
+    let report = fixture.report();
+    assert_gate_no_go(&report, "device.rc_size");
+    assert!(
+        report
+            .gate("device.rc_size")
+            .expect("gate")
+            .detail
+            .contains("archive size mismatch"),
+        "file size mismatch must be explicit: {}",
+        report.gate("device.rc_size").expect("gate").detail
+    );
+    fixture.write("reports/ios/rc-size.csv", &size);
+
+    // A directory `.app` archive uses the documented deterministic tree digest
+    // and total regular-file size; both must match.
+    let app_rel = "reports/ios/archive/FastFormDemo.app";
+    fixture.write(&format!("{app_rel}/Info.plist"), b"fixture app plist\n");
+    fixture.write(&format!("{app_rel}/FastFormDemo"), b"fixture app binary\n");
+    let (tree_digest, tree_size) = tree_digest_and_size(&fixture.root().join(app_rel));
+    let tree_row = format!(
+        "r2,archive,archive,app_bytes,{tree_size},bytes,sha256:{tree_digest};path={app_rel}"
+    );
+    let with_tree = format!("{size}{tree_row}\n");
+    fixture.write("reports/ios/rc-size.csv", &with_tree);
+    assert_gate_ok(&fixture.report(), "device.rc_size");
+
+    let wrong_tree_size = with_tree.replacen(
+        &tree_row,
+        &format!(
+            "r2,archive,archive,app_bytes,{},bytes,sha256:{tree_digest};path={app_rel}",
+            tree_size + 1
+        ),
+        1,
+    );
+    assert_ne!(wrong_tree_size, with_tree);
+    fixture.write("reports/ios/rc-size.csv", &wrong_tree_size);
+    let report = fixture.report();
+    assert_gate_no_go(&report, "device.rc_size");
+    assert!(
+        report
+            .gate("device.rc_size")
+            .expect("gate")
+            .detail
+            .contains("archive size mismatch"),
+        "tree size mismatch must be explicit: {}",
+        report.gate("device.rc_size").expect("gate").detail
+    );
+
+    let wrong_tree_digest = with_tree.replacen(
+        &tree_row,
+        &format!(
+            "r2,archive,archive,app_bytes,{tree_size},bytes,sha256:{};path={app_rel}",
+            "0".repeat(64)
+        ),
+        1,
+    );
+    fixture.write("reports/ios/rc-size.csv", &wrong_tree_digest);
+    let report = fixture.report();
+    assert_gate_no_go(&report, "device.rc_size");
+    assert!(
+        report
+            .gate("device.rc_size")
+            .expect("gate")
+            .detail
+            .contains("archive sha256 mismatch"),
+        "tree sha mismatch must be explicit: {}",
+        report.gate("device.rc_size").expect("gate").detail
+    );
+
+    fixture.write("reports/ios/rc-size.csv", &size);
+    assert_go(&fixture.report());
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "archive and footprint threshold matrix shares one fixture builder"
+)]
+fn release_check_rc_size_footprint_convention_and_caps() {
+    let fixture = Fixture::new();
+    let size = fixture.read("reports/ios/rc-size.csv");
+    let import_line =
+        "r1,footprint,device,phys_footprint,1000000,bytes,instruments:import:import.trace\n";
+    let general_line =
+        "r1,footprint,device,phys_footprint,2000000,bytes,instruments:memory.trace\n";
+    assert!(size.contains(import_line));
+    assert!(size.contains(general_line));
+    assert_gate_ok(&fixture.report(), "device.rc_size");
+
+    // Every footprint row is checked: a general row may exceed 96 MiB up to 250 MiB.
+    let hundred_mib = 100 * 1024 * 1024u64;
+    let general_100 = format!(
+        "r1,footprint,device,phys_footprint,{hundred_mib},bytes,instruments:memory.trace\n"
+    );
+    fixture.write(
+        "reports/ios/rc-size.csv",
+        size.replacen(general_line, &general_100, 1),
+    );
+    assert_gate_ok(&fixture.report(), "device.rc_size");
+
+    // General footprint above 250 MiB fails.
+    let over_general = format!(
+        "r1,footprint,device,phys_footprint,{},bytes,instruments:memory.trace\n",
+        250 * 1024 * 1024 + 1
+    );
+    fixture.write(
+        "reports/ios/rc-size.csv",
+        size.replacen(general_line, &over_general, 1),
+    );
+    let report = fixture.report();
+    assert_gate_no_go(&report, "device.rc_size");
+    assert!(
+        report
+            .gate("device.rc_size")
+            .expect("gate")
+            .detail
+            .contains("250 MiB"),
+        "general cap must be named: {}",
+        report.gate("device.rc_size").expect("gate").detail
+    );
+
+    // Import footprint above 96 MiB fails, even under the general 250 MiB cap.
+    let over_import = format!(
+        "r1,footprint,device,phys_footprint,{},bytes,instruments:import:import.trace\n",
+        96 * 1024 * 1024 + 1
+    );
+    fixture.write(
+        "reports/ios/rc-size.csv",
+        size.replacen(import_line, &over_import, 1),
+    );
+    let report = fixture.report();
+    assert_gate_no_go(&report, "device.rc_size");
+    assert!(
+        report
+            .gate("device.rc_size")
+            .expect("gate")
+            .detail
+            .contains("96 MiB"),
+        "import cap must be named: {}",
+        report.gate("device.rc_size").expect("gate").detail
+    );
+
+    // At exactly 96 MiB the import row passes.
+    let at_import_cap = format!(
+        "r1,footprint,device,phys_footprint,{},bytes,instruments:import:import.trace\n",
+        96 * 1024 * 1024
+    );
+    fixture.write(
+        "reports/ios/rc-size.csv",
+        size.replacen(import_line, &at_import_cap, 1),
+    );
+    assert_gate_ok(&fixture.report(), "device.rc_size");
+
+    // A bare `import` substring without the explicit `import:` prefix is ambiguous.
+    for ambiguous in [
+        "instruments:import.trace",
+        "instruments:my-import.trace",
+        "instruments:IMPORT.trace",
+    ] {
+        let bad = format!("r1,footprint,device,phys_footprint,1000000,bytes,{ambiguous}\n");
+        fixture.write(
+            "reports/ios/rc-size.csv",
+            size.replacen(import_line, &bad, 1),
+        );
+        let report = fixture.report();
+        assert_gate_no_go(&report, "device.rc_size");
+        assert!(
+            report
+                .gate("device.rc_size")
+                .expect("gate")
+                .detail
+                .contains("ambiguous"),
+            "ambiguous provenance, not threshold, must be rejected: {}",
+            report.gate("device.rc_size").expect("gate").detail
+        );
+    }
+
+    // An empty import trace name is rejected.
+    let empty_import = "r1,footprint,device,phys_footprint,1000000,bytes,instruments:import:\n";
+    fixture.write(
+        "reports/ios/rc-size.csv",
+        size.replacen(import_line, empty_import, 1),
+    );
+    assert_gate_no_go(&fixture.report(), "device.rc_size");
+
+    // A missing import marker fails closed.
+    fixture.write("reports/ios/rc-size.csv", size.replacen(import_line, "", 1));
+    let report = fixture.report();
+    assert_gate_no_go(&report, "device.rc_size");
+    assert!(
+        report
+            .gate("device.rc_size")
+            .expect("gate")
+            .detail
+            .contains("no incremental import footprint row"),
+        "missing import row must be explicit: {}",
+        report.gate("device.rc_size").expect("gate").detail
+    );
+
+    fixture.write("reports/ios/rc-size.csv", &size);
+    assert_go(&fixture.report());
+}
+
+#[test]
+fn release_check_rejects_checklist_path_traversal_and_symlinks() {
+    let fixture = Fixture::new();
+    assert_go(&fixture.report());
+    let checklist = fixture.read("reports/ios/device-checklist.md");
+    fixture.write("outside-target.txt", b"outside fixture\n");
+    let outside_sha = sha256_hex(b"outside fixture\n");
+
+    for injection in [
+        format!("| `reports/ios/../outside-target.txt` | {outside_sha} |\n"),
+        format!("| `reports/ios/../*` | {outside_sha} |\n"),
+        format!("| `reports/ios//outside-target.txt` | {outside_sha} |\n"),
+        format!("| `/outside-target.txt` | {outside_sha} |\n"),
+    ] {
+        let bad = format!("{checklist}{injection}");
+        fixture.write("reports/ios/device-checklist.md", &bad);
+        let report = fixture.report();
+        assert_gate_no_go(&report, "human.artifact_sha");
+        let detail = &report.gate("human.artifact_sha").expect("gate").detail;
+        assert!(
+            detail.contains("path must")
+                || detail.contains("..")
+                || detail.contains("repository-relative"),
+            "traversal/absolute path must be rejected explicitly: {detail}"
+        );
+    }
+    fixture.write("reports/ios/device-checklist.md", &checklist);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        // A direct symlink row is rejected.
+        let direct_link = fixture.root().join("reports/ios/escape.bin");
+        symlink(fixture.root().join("outside-target.txt"), &direct_link).expect("symlink");
+        let bad = format!("{checklist}| `reports/ios/escape.bin` | {outside_sha} |\n");
+        fixture.write("reports/ios/device-checklist.md", &bad);
+        let report = fixture.report();
+        assert_gate_no_go(&report, "human.artifact_sha");
+        assert!(
+            report
+                .gate("human.artifact_sha")
+                .expect("gate")
+                .detail
+                .contains("symlink"),
+            "direct symlink must be rejected explicitly: {}",
+            report.gate("human.artifact_sha").expect("gate").detail
+        );
+        std::fs::remove_file(&direct_link).expect("remove direct symlink");
+
+        // A symlink matching the baseline `*.png` glob is rejected.
+        let glob_link = fixture.root().join("reports/ios/escape.png");
+        symlink(fixture.root().join("outside-target.txt"), &glob_link).expect("symlink");
+        fixture.write("reports/ios/device-checklist.md", &checklist);
+        let report = fixture.report();
+        assert_gate_no_go(&report, "human.artifact_sha");
+        assert!(
+            report
+                .gate("human.artifact_sha")
+                .expect("gate")
+                .detail
+                .contains("symlink"),
+            "glob symlink must be rejected explicitly: {}",
+            report.gate("human.artifact_sha").expect("gate").detail
+        );
+        std::fs::remove_file(&glob_link).expect("remove glob symlink");
+
+        // A symlinked directory matching a glob is rejected.
+        let outside_dir = fixture.root().join("outside-dir");
+        std::fs::create_dir_all(&outside_dir).expect("mkdir outside");
+        std::fs::write(outside_dir.join("shot.png"), b"outside png\n").expect("write outside png");
+        let dir_link = fixture.root().join("reports/ios/linkdir");
+        symlink(&outside_dir, &dir_link).expect("symlink dir");
+        let bad = format!("{checklist}| `reports/ios/linkdir/*.png` | {outside_sha} |\n");
+        fixture.write("reports/ios/device-checklist.md", &bad);
+        let report = fixture.report();
+        assert_gate_no_go(&report, "human.artifact_sha");
+        assert!(
+            report
+                .gate("human.artifact_sha")
+                .expect("gate")
+                .detail
+                .contains("symlink"),
+            "symlink directory must be rejected explicitly: {}",
+            report.gate("human.artifact_sha").expect("gate").detail
+        );
+        std::fs::remove_file(&dir_link).expect("remove dir symlink");
+    }
+
+    fixture.write("reports/ios/device-checklist.md", &checklist);
+    assert_go(&fixture.report());
 }

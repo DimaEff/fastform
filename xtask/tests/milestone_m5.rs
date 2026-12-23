@@ -9,8 +9,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
 use walkdir::WalkDir;
+
+use xtask::release_check::{measure_artifact, table_rows};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -101,182 +102,9 @@ impl Milestone {
     }
 }
 
-fn table_rows(section: &str) -> Vec<Vec<String>> {
-    section
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with('|'))
-        .map(|line| {
-            line.trim_matches('|')
-                .split('|')
-                .map(|cell| cell.trim().to_owned())
-                .collect::<Vec<_>>()
-        })
-        .filter(|cells| {
-            !cells
-                .iter()
-                .all(|cell| cell.chars().all(|ch| ch == '-' || ch == ':' || ch == ' '))
-        })
-        .collect()
-}
-
-struct Csv {
-    columns: Vec<String>,
-    rows: Vec<Vec<String>>,
-}
-
-impl Csv {
-    fn parse(path: &Path) -> Self {
-        let text =
-            std::fs::read_to_string(path).unwrap_or_else(|_| panic!("read {}", path.display()));
-        let mut lines = text.lines().filter(|line| !line.is_empty());
-        let header = lines.next().expect("a CSV has a header");
-        let columns = header.split(',').map(str::to_owned).collect::<Vec<_>>();
-        let mut rows = Vec::new();
-        for line in lines {
-            let cells = line.split(',').map(str::to_owned).collect::<Vec<_>>();
-            assert_eq!(
-                cells.len(),
-                columns.len(),
-                "{}: malformed row {line}",
-                path.display()
-            );
-            rows.push(cells);
-        }
-        Self { columns, rows }
-    }
-
-    fn index(&self, name: &str) -> usize {
-        self.columns
-            .iter()
-            .position(|column| column == name)
-            .unwrap_or_else(|| panic!("CSV has no column {name}: {:?}", self.columns))
-    }
-
-    fn cell(&self, row: usize, name: &str) -> &str {
-        &self.rows[row][self.index(name)]
-    }
-
-    fn column(&self, name: &str) -> Vec<&str> {
-        let index = self.index(name);
-        self.rows.iter().map(|row| row[index].as_str()).collect()
-    }
-}
-
-fn csv_measure(csv: &Csv, spec: &str) -> usize {
-    if spec == "rows" {
-        return csv.rows.len();
-    }
-    if spec == "mismatches" {
-        return (0..csv.rows.len())
-            .filter(|row| csv.cell(*row, "outcome") != csv.cell(*row, "expected"))
-            .count();
-    }
-    if let Some(name) = spec.strip_prefix("distinct:") {
-        return csv.column(name).into_iter().collect::<BTreeSet<_>>().len();
-    }
-    if let Some(name) = spec.strip_prefix("column:") {
-        assert_eq!(
-            csv.rows.len(),
-            1,
-            "`{spec}` needs exactly one data row, got {}",
-            csv.rows.len()
-        );
-        return csv
-            .cell(0, name)
-            .parse()
-            .unwrap_or_else(|_| panic!("{name} is not a number"));
-    }
-    if let Some(name) = spec.strip_prefix("sum:") {
-        return csv
-            .column(name)
-            .into_iter()
-            .map(|value| {
-                value
-                    .parse::<usize>()
-                    .unwrap_or_else(|_| panic!("{name} is not a number: {value}"))
-            })
-            .sum();
-    }
-    if let Some(rest) = spec.strip_prefix("percentile:") {
-        let (name, percentile) = rest
-            .rsplit_once(':')
-            .unwrap_or_else(|| panic!("`{spec}` is not percentile:<column>:<p>"));
-        let percentile = percentile
-            .parse::<usize>()
-            .unwrap_or_else(|_| panic!("`{percentile}` is not a percentile"));
-        assert!(
-            (1..=100).contains(&percentile),
-            "percentile {percentile} is out of range"
-        );
-        let mut values = csv
-            .column(name)
-            .into_iter()
-            .map(|value| {
-                value
-                    .parse::<usize>()
-                    .unwrap_or_else(|_| panic!("{name} is not a number: {value}"))
-            })
-            .collect::<Vec<_>>();
-        assert!(!values.is_empty(), "`{spec}` needs data rows");
-        values.sort_unstable();
-        let rank = (percentile * values.len()).div_ceil(100).max(1);
-        return values[rank - 1];
-    }
-    panic!("unknown CSV measure `{spec}`");
-}
-
-fn measure(artifact_path: &Path, measure: &str) -> usize {
-    if measure == "files" {
-        assert!(
-            artifact_path.is_dir(),
-            "`files` needs a directory: {}",
-            artifact_path.display()
-        );
-        return WalkDir::new(artifact_path)
-            .into_iter()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_file())
-            .count();
-    }
-    let text = std::fs::read_to_string(artifact_path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", artifact_path.display()));
-
-    if artifact_path.extension().is_some_and(|ext| ext == "csv") {
-        return csv_measure(&Csv::parse(artifact_path), measure);
-    }
-    if artifact_path.extension().is_some_and(|ext| ext == "json") {
-        let Some(pointer) = measure.strip_prefix("json-len:") else {
-            panic!("unknown JSON measure `{measure}`");
-        };
-        let value: Value = serde_json::from_str(&text)
-            .unwrap_or_else(|error| panic!("parse {}: {error}", artifact_path.display()));
-        let target = value
-            .pointer(pointer)
-            .unwrap_or_else(|| panic!("{}: pointer {pointer} is missing", artifact_path.display()));
-        return match target {
-            Value::Array(items) => items.len(),
-            Value::Object(map) => map.len(),
-            other => panic!(
-                "{}: pointer {pointer} is not an array/object: {other}",
-                artifact_path.display()
-            ),
-        };
-    }
-    if artifact_path.extension().is_some_and(|ext| ext == "toml") {
-        let Some(key) = measure.strip_prefix("toml-array:") else {
-            panic!("unknown TOML measure `{measure}`");
-        };
-        let value: toml::Value = toml::from_str(&text)
-            .unwrap_or_else(|error| panic!("parse {}: {error}", artifact_path.display()));
-        return value
-            .get(key)
-            .and_then(toml::Value::as_array)
-            .unwrap_or_else(|| panic!("{}: `{key}` is not an array", artifact_path.display()))
-            .len();
-    }
-    panic!("unsupported artifact `{}`", artifact_path.display());
-}
+// Markdown table and milestone measure/CSV/percentile parsing reuse the
+// production helpers exposed by `xtask::release_check`; this test keeps only
+// the independent milestone document checks below.
 
 /// Markdown link targets in the document (not anchors or external URLs).
 fn markdown_links(text: &str) -> Vec<String> {
@@ -504,7 +332,13 @@ fn plan_m5_numbers_cite_existing_artifacts() {
             number.text,
             number.artifact
         );
-        let recomputed = measure(&path, &number.measure);
+        let recomputed = measure_artifact(&root(), &number.artifact, &number.measure)
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{}: measure `{}` on {} failed: {error}",
+                    number.text, number.measure, number.artifact
+                )
+            });
         assert_eq!(
             recomputed, number.n,
             "{}: {} disagrees with {}",
@@ -677,7 +511,8 @@ fn m5_does_not_include_p7b_or_document_queue() {
         if !base.exists() {
             continue;
         }
-        for entry in WalkDir::new(&base).into_iter().filter_map(Result::ok) {
+        for entry in WalkDir::new(&base) {
+            let entry = entry.unwrap_or_else(|error| panic!("{}: {error}", base.display()));
             if !entry.file_type().is_file() {
                 continue;
             }
