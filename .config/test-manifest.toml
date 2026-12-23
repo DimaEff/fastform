@@ -1153,6 +1153,24 @@ red_status = "not-applicable"
 reason = "tooling: M4 milestone package gates"
 
 [[test]]
+path = "xtask/tests/milestone_m5.rs"
+sha256 = "3c88008ba1ca8eebe71b64e5b4d7993c2092b3478bcb2ac497a9826a1e569a6c"
+kind = "integration"
+invariant = "milestone_m5"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M5 milestone package gates"
+
+[[test]]
+path = "xtask/tests/release_check.rs"
+sha256 = "feab7df1b924d2e80d1668b07bc82c2ac18f85c9df14f5675e2ea5c25d1cf773"
+kind = "integration"
+invariant = "release_check"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M5 release-check gate"
+
+[[test]]
 path = "xtask/tests/slot_contracts.rs"
 sha256 = "8e9f46396fb0c087846f98d64d80ca0bb559465dfd2febcf3eb386a3d4efb16b"
 kind = "integration"
