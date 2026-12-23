@@ -13,6 +13,7 @@ extern crate alloc;
 
 pub mod bench;
 pub mod geometry;
+pub mod rc_bench;
 
 /// Asserts that two byte slices are byte-for-byte identical.
 ///

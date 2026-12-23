@@ -253,6 +253,15 @@ red_status = "not-applicable"
 reason = "tooling: conformance harness"
 
 [[test]]
+path = "crates/fastform-conformance/tests/rc_bench.rs"
+sha256 = "6c182d947fca7a7264016a12a80a731855ddbad097638954f9ff84549a904f42"
+kind = "integration"
+invariant = "rc_bench"
+red_commit = ""
+red_status = "not-applicable"
+reason = "tooling: M5 rc host bench"
+
+[[test]]
 path = "crates/fastform-conformance/tests/replica_two_process.rs"
 sha256 = "4ede1bd9ba6e4bd489634debd14db06bded974c279cd06bea32ff69dec115e00"
 kind = "integration"
