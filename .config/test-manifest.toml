@@ -1073,7 +1073,7 @@ reason = "tooling: M4 D6 capability manifest acceptance gate"
 
 [[test]]
 path = "xtask/tests/codegen_ui.rs"
-sha256 = "034f3339931ab3aa5ce89e47059153ee6731c0f863f6da093a32c98ecf8c7e03"
+sha256 = "65f2b1b8e7e41258482430b9790e35ebd331f73a8a2d27b4f11213b3fbe6bfa1"
 kind = "integration"
 invariant = "codegen_ui"
 red_commit = ""
