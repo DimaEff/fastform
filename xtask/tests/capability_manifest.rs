@@ -320,6 +320,10 @@ fn no_device_model_strings_in_manifests() {
         let text = fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
             .to_lowercase();
+        // `ipados` is the closed `os.platform` enum token (design/50 §11.1,
+        // crash schema), not a device-model string; strip that exact OS token
+        // so the `ipad` rule still catches device-model references.
+        let text = text.replace("ipados", "");
         for word in banned {
             assert!(
                 !text.contains(word),

@@ -1064,7 +1064,7 @@ reason = "greenfield: M2 brush"
 
 [[test]]
 path = "xtask/tests/capability_manifest.rs"
-sha256 = "07650af2e4b74ee7d337f87b33ab4095ebea82f883be8b894f4d9152e2f0a9f5"
+sha256 = "5088f7876bdf473efc9dee46de14a68c2de4c98710a08a2ed02f170426ab0846"
 kind = "integration"
 invariant = "capability_manifest"
 red_commit = ""
