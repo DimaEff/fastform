@@ -9,7 +9,7 @@ pub enum CrashCode {
     /// Process died without a clean marker.
     #[serde(rename = "crash.unclean")]
     CrashUnclean,
-    /// MetricKit delivered a crash diagnostic on the next launch.
+    /// `MetricKit` delivered a crash diagnostic on the next launch.
     #[serde(rename = "crash.metrickit")]
     CrashMetricKit,
     /// A fixed exception marker was consumed on the next launch.
@@ -82,8 +82,11 @@ impl CrashCode {
 
     /// Normalizes any token; unknown or unverified tokens become `crash.unknown`.
     #[must_use]
-    pub fn normalize(_token: &str) -> Self {
-        Self::CrashUnknown
+    pub fn normalize(token: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|code| code.as_str() == token)
+            .unwrap_or(Self::CrashUnknown)
     }
 }
 
@@ -93,7 +96,7 @@ pub enum CrashKind {
     /// No clean or backgrounded marker was left for the previous boot.
     #[serde(rename = "unclean_exit")]
     UncleanExit,
-    /// An OS crash report delivered by MetricKit.
+    /// An OS crash report delivered by `MetricKit`.
     #[serde(rename = "os_crash")]
     OsCrash,
     /// A Rust panic observed through the FFI status boundary.
@@ -184,8 +187,11 @@ impl CrashPlatform {
 
     /// Normalizes a platform string; unknown strings become `unknown`.
     #[must_use]
-    pub fn normalize(_token: &str) -> Self {
-        Self::Unknown
+    pub fn normalize(token: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|platform| platform.as_str() == token)
+            .unwrap_or(Self::Unknown)
     }
 }
 

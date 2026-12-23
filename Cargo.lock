@@ -1479,6 +1479,7 @@ dependencies = [
  "clap",
  "fastform-api",
  "fastform-compose",
+ "fastform-diagnostics",
  "predicates",
  "serde",
  "serde_json",

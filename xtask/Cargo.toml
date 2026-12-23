@@ -19,6 +19,7 @@ clap = { version = "4", default-features = false, features = [
 ] }
 fastform-api = { version = "0.1.0", path = "../crates/fastform-api" }
 fastform-compose = { version = "0.1.0", path = "../crates/fastform-compose" }
+fastform-diagnostics = { version = "0.1.0", path = "../crates/fastform-diagnostics" }
 serde = { version = "1", default-features = false, features = [
   "derive",
   "std",

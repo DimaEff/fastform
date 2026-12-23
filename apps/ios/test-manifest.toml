@@ -1547,3 +1547,93 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/ExportAcceptanceTests.swift"
 name = "testCanvasGoldenBlessMatchesRecordedHumanDecision"
 sha256 = "03d5d1397f92d8fd7b697d011607a8eb21938967a93ec050bdcce87bea5f29a9"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testCrashRecordNeverContainsPiiOrPathsAllPaths"
+sha256 = "231e3ab6f86e6a5270a0fdd2486358e8b108994a9abdce03fb8a2ac66921f430"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testCrashLogRotationBoundsRecordsAndBytes"
+sha256 = "46ca252a15cd0761de0cff5de9b9cc68b64d19fee5aa6fb122b2bc5d63529770"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testCrashLogConcurrentWritesAreSerialized"
+sha256 = "0b19da5b158bb6e2ced80a406bb9f7ff0f7e91bd54bea258a2e0db10c1615e5f"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testCrashWriterFailureDoesNotCrashOrBlock"
+sha256 = "6dfe96856be2abe355e44e8b7421c019db599f1f6af7a3a94925a43526b55f84"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testCrashSwiftDictionaryMatchesJsonSchema"
+sha256 = "6c6773bd58222cff0326071898c4cbf0c9af0dfcda53214c96cb97788e7cf8d8"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testUncleanMarkerStateTransitions"
+sha256 = "bdc90cd76b747f9a2d6819ccbbff72574d2faa23086400dacdb78624ed21d9a4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testUncleanMarkerBackgroundedKillIsNotUnclean"
+sha256 = "4c5ef6078a6e575701bfaa52473690c3436f573be242609dd8437384393dc3d3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testUncleanMarkerActiveKillIsUnclean"
+sha256 = "e7f96b3572080ddae1dd7767d0a1456cb3837dd973341de5a788e779630a7bbf"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testUncleanMarkerNoDocumentDoesNotCreateRecord"
+sha256 = "2ebbd96819a29b9f70879c3ae2d3aa08649ded88cdb7291ba11b7b97bc403ee8"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testCleanWrittenOnlyOnExplicitTermination"
+sha256 = "3d0a78246bf9bb757a8dd9ecc4b51935170dfc67b0aaea5671b54594b1700673"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testBackgroundAlwaysWritesBackgroundedEvenWhenSaveFails"
+sha256 = "61c632650621a7ba655d18698b37559ad4622c91d4afe81b06b55e44b93fb4a6"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testExceptionMarkerIsFixedSizeAndSignalSafe"
+sha256 = "bdae6495ca14d15c6a1d0e15520237b30bafe1ce0cfb4324bbcc1256e3b05739"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testMetricKitCaptureStoresNoPayload"
+sha256 = "09a1d665014936e16fedb545e3e1a85f0083955b98190aab06e80ca97a754b59"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testPoisonedStatusWritesPanicCodeWithoutStrings"
+sha256 = "bd92c13cbd311bae1dff57340bdf08f0b52c334a1d199c092222ceabf64fbd17"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/CrashLogTests.swift"
+name = "testCrashLogDoesNotTouchStoreBootOrDocument"
+sha256 = "e474509f4b3e3e3cf4eea03e6a5bd17fa2970b67f8a06069dd8231f27c800bef"

@@ -189,7 +189,7 @@ fn check_contracts(root: &Path) -> Vec<Violation> {
     if !schema_dir.is_dir() && !root.join(".git").exists() {
         return Vec::new();
     }
-    let files = match fastform_compose::generated_files(root) {
+    let mut files = match fastform_compose::generated_files(root) {
         Ok(files) => files,
         Err(error) => {
             return vec![violation(format!(
@@ -197,6 +197,10 @@ fn check_contracts(root: &Path) -> Vec<Violation> {
             ))];
         }
     };
+    files.push((
+        PathBuf::from(fastform_diagnostics::CRASH_SCHEMA_PATH),
+        fastform_diagnostics::crash_schema(),
+    ));
     let mut violations = Vec::new();
     for (relative, expected) in files {
         let path = root.join(relative);

@@ -415,6 +415,24 @@ red_status = "not-applicable"
 reason = "greenfield: M2 core"
 
 [[test]]
+path = "crates/fastform-diagnostics/src/code.rs"
+sha256 = "7c02b6b66f9e720545ecb533a015a310ebb43f2182e74e35a9e7e08ecb9c7d1c"
+kind = "unit"
+invariant = "code"
+red_commit = "a0779ae5b1e11ad4631bf4efa3501ee3fb51579f"
+red_status = "commit"
+reason = ""
+
+[[test]]
+path = "crates/fastform-diagnostics/src/lib.rs"
+sha256 = "23ec0c7b4fd289eeb0fb9db6829bd8ac0486eddcfded943f1c070ea291133890"
+kind = "unit"
+invariant = "lib"
+red_commit = "a0779ae5b1e11ad4631bf4efa3501ee3fb51579f"
+red_status = "commit"
+reason = ""
+
+[[test]]
 path = "crates/fastform-ffi/src/brush.rs"
 sha256 = "24fa1e5ccde3f6dc1d4f77817766151c0de9233437c58cc38058e170de22e0f9"
 kind = "unit"

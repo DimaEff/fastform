@@ -37,6 +37,10 @@ fn write_generated(root: &Path) {
         fs::create_dir_all(parent).expect("schema directory is created");
         fs::write(path, contents).expect("generated file is written");
     }
+    let crash = root.join(fastform_diagnostics::CRASH_SCHEMA_PATH);
+    let crash_parent = crash.parent().expect("crash schema has a parent");
+    fs::create_dir_all(crash_parent).expect("crash schema directory is created");
+    fs::write(crash, fastform_diagnostics::crash_schema()).expect("crash schema is written");
 }
 
 /// Path of the plugin schema inside `root`.
@@ -111,6 +115,35 @@ fn ffi_header_renders_deterministically() {
     let second = xtask::codegen::render_ffi_header(&root).expect("header renders");
     assert_eq!(first, second);
     assert!(first.ends_with(b"\n"), "the header ends with a newline");
+}
+
+#[test]
+fn crash_schema_generated_matches_codegen() {
+    let root = repository_root();
+    let rendered = fastform_diagnostics::crash_schema();
+    assert_eq!(rendered, fastform_diagnostics::crash_schema());
+    assert!(rendered.ends_with('\n'), "crash schema ends with a newline");
+    let committed = fs::read_to_string(root.join(fastform_diagnostics::CRASH_SCHEMA_PATH))
+        .expect("committed crash schema is readable");
+    assert_eq!(committed, rendered, "contracts/schema/crash.json is stale");
+
+    let stale = tempfile::tempdir().expect("temporary directory");
+    write_generated(stale.path());
+    let stale_path = stale.path().join(fastform_diagnostics::CRASH_SCHEMA_PATH);
+    fs::write(&stale_path, "{}\n").expect("crash schema is overwritten");
+    let violations = xtask::codegen::check(stale.path()).expect("check runs");
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "codegen");
+    assert_eq!(violations[0].path, stale_path);
+
+    let missing = tempfile::tempdir().expect("temporary directory");
+    write_generated(missing.path());
+    let missing_path = missing.path().join(fastform_diagnostics::CRASH_SCHEMA_PATH);
+    fs::remove_file(&missing_path).expect("crash schema is removed");
+    let violations = xtask::codegen::check(missing.path()).expect("check runs");
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].rule, "codegen");
+    assert_eq!(violations[0].path, missing_path);
 }
 
 #[test]
