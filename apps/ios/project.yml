@@ -29,10 +29,14 @@ targets:
       - path: Bridging
       - path: Assets.xcassets
         optional: true
+      - path: Support/PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.fastform.spike
         PRODUCT_NAME: FastFormDemo
+        MARKETING_VERSION: "0.5.0"
+        CURRENT_PROJECT_VERSION: "5"
         INFOPLIST_FILE: Support/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/Bridging/FastForm-Bridging-Header.h
         HEADER_SEARCH_PATHS:

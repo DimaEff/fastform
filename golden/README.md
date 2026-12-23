@@ -41,10 +41,53 @@ GOLDEN_BLESS=human cargo run -q -p xtask -- golden bless
 `GOLDEN_BLESS`, кроме `human`. Агент не благословляет эталоны и не правит манифест
 вручную: изменение golden-данных — отдельное решение человека, видимое в диффе.
 
+## Кандидаты, human bless и `golden-bless.json` (M5)
+
+Кандидаты golden-документов D1–D3 готовит агент вне `golden/`, иначе `compare`
+падает на лишнем файле:
+
+- `reports/rc/golden-candidates/documents/*.fastform` + `documents.blake3` — не
+  эталон и не blessed; до переноса агент гоняет только
+  `FASTFORM_GOLDEN_CANDIDATES=1 cargo run -q -p xtask -- golden-cross --suite documents`
+  (x86_64/aarch64/wasm32), не `--suite all`: `inputs/geometry/` пуст, и `--suite all`
+  fail-closed до документированного human geometry bless.
+
+Порядок human bless (`design/50 §12.2`):
+
+1. Человек ревьюит байты кандидатов и переносит одобренные файлы в
+   `golden/documents/`.
+2. Человек запускает `GOLDEN_BLESS=human cargo run -q -p xtask -- golden bless` —
+   пересобирается `golden/manifest.blake3`.
+3. Человек благословляет canvas golden `apps/ios/Tests/Conformance/canvas-golden-ios.json`:
+   `"human_bless": "blessed"` (SSIM ≥0.995); до этого — `pending`.
+4. Человек создаёт tracked `reports/ios/golden-bless.json` — machine-checkable запись
+   человеческого bless со схемой `fastform.golden-bless/1`:
+   - `schema`: `"fastform.golden-bless/1"`;
+   - `blessed_by`: `"human"`;
+   - `blessed_at`: ISO-дата (`YYYY-MM-DD`);
+   - `manifest_blake3`: BLAKE3-хеш байтов `golden/manifest.blake3`;
+   - `documents`: объект `{<path>: <blake3>}` — записи `golden/documents/*` из
+     манифеста;
+   - `canvas_human_bless`: `"blessed"`;
+   - `canvas_golden_sha256`: SHA-256 файла `canvas-golden-ios.json`.
+5. После записи bless агент отдельным `test-change` обновляет pinned
+   `ExportAcceptanceTests`/`RendererConformanceTests` (pending→blessed); простая
+   правка текста без записи bless не принимается.
+
+Наличие только `golden/documents/*` и манифеста не заменяет запись:
+`release-check` сверяет `reports/ios/golden-bless.json` с `manifest.blake3`,
+записями `documents` и SHA-256 canvas golden (`design/50 §12.4`).
+
+Правка этого корневого `README.md` — документация, а не golden-данные: `xtask golden
+compare` исключает только `<root>/README.md`; `golden/manifest.blake3` и
+`golden/documents/**` при этом не меняются. Вложенные `README.md` в `inputs/`,
+`documents/` и `images/` остаются хешируемыми данными.
+
 ## Каталоги
 
 - `inputs/` — входные документы и сценарии, по которым считаются эталоны.
-- `documents/` — эталонные документы (канонические деревья и результаты операций).
+- `documents/` — эталонные документы (канонические деревья и результаты операций);
+  D1–D3 после human bless приходят сюда из `reports/rc/golden-candidates/documents/`.
 - `images/` — эталонные изображения. Порог MSSIM и pinned-устройство появятся на L4/L5;
   до этого каталог пуст и удерживается в git через `.gitkeep`.
 

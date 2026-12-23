@@ -1,25 +1,82 @@
-# `reports/ios/` — приёмка iPad (Task 22, `design/48 §7.3–7.4`)
+# `reports/ios/` — приёмка iPad (M4 + M5, `design/48 §7.3–7.4`, `design/50 §12`)
 
 ## Статус: ожидает человека
 
 Агент не имеет iPad Air и не подменяет device-прогон симулятором. В этом
 каталоге **нет** выдуманных CSV, трейсов, скриншотов или чисел p95: device
 артефакты предоставляет человек, числа сводит агент только из этих
-артефактов (`plan/59`, таблица «Agent vs human»).
+артефактов (`design/50 §12.7`).
 
-- p95 10k (committed rebuild, incremental edit, selection preview ≤ 16.7 мс;
-  hit-test ≤ 1 мс; tool update ≤ 2 мс; save ≤ 16.7 мс/1k и ≤ 100 мс/10k; open
-  parse ≤ 100 мс/10k) — **device-only**, `PerformanceTests` на симуляторе
-  пропускается (`XCTSkip`) и не засчитывается как прохождение.
-- Симулятор — только proxy и явно помечается; `mise run ios-test` /
-  `mise run ios-accept` на нём не являются device-приёмкой.
+- Host-артефакты агента лежат в `reports/rc/` (`w2.csv`, `t0_batch.csv`,
+  `restyle_replay.csv`, `preview_replay.csv`, `import_finish.csv`,
+  `memory_host.csv`); все они помечены `proxy` и не заменяют device-гейт.
+- Пороги `target=device` считаются только для строк с `target=device`;
+  `proxy`/`simulator`/`host`/`ci` для device-гейтов отклоняются. Симулятор —
+  только proxy и явно помечается; `mise run ios-test` / `mise run ios-accept`
+  на нём не являются device-приёмкой.
 - Canvas golden (pixel/SSIM против эталона, D4 дизайна 41) ждёт
-  человеческой подписи; `canvas-golden-ios.json` остаётся
-  `"human_bless": "pending"`.
-- M3 остаётся `status: review` и не объявляется signed; P7a gate закрыт
-  ADR-0003 + pinned fixture (path B), это не подпись M3.
+  человеческой подписи; `apps/ios/Tests/Conformance/canvas-golden-ios.json`
+  остаётся `"human_bless": "pending"` (SSIM ≥0.995). Golden-документы D1–D3
+  пока только кандидаты в `reports/rc/golden-candidates/documents/` и не
+  blessed.
+- M3 и M4 остаются `status: review` и не объявляются signed; P7a gate закрыт
+  ADR-0003 + pinned fixture (path B), это не подпись M3. Подпись M3/M4
+  добавляется только человеком в `plan/milestones/{M3,M4}.md`.
+- TestFlight и Scope M5-D15 не подтверждены человеком: строки TestFlight и
+  scope override в go/no-go — NO-GO до записи с датой в отслеживаемом
+  `plan/milestones/M5.md` (`RELEASING.md`).
 
-## Что нужно предоставить (человек)
+## Форматы device-артефактов (`design/50 §12.1`)
+
+Один артефакт — своя схема; generic-заголовок отклоняется.
+
+### `metrics.csv`
+
+Заголовок: `run,target,metric,scope,sample,duration_ns`.
+
+- `target`: `device` для device-гейтов (только реальный iPad); `simulator`,
+  `host`, `ci`, `proxy` — не device.
+- `metric` — точное CSV-имя (`SignpostMetric.rawValue`): `w1a.latency`,
+  `w8.cold_start`, `w8.activation`, `w8.first_stroke`, `canvas.frame`,
+  `scene.build`, `scene.rebuild`, `edit.incremental`, `selection.preview`,
+  `hit_test`, `tool.update`, `doc.save`, `doc.open`, `edit.restyle`,
+  `stroke.preview_replay`, `import.resource.finish`, `export`.
+  Диагностические имена signpost'ов (`acceptance.w1a`, `app.launch`,
+  `app.first_frame`, `app.activation`, `stroke.first_ink`) в CSV не пишутся;
+  `app.first_frame` — diagnostic event без CSV-строки.
+- `scope` — точные строки producer'ов: `strokes=10000`, `strokes=1000`,
+  `samples=2000`, `samples=5000`, `import`, а для W1-A/W8 — ровно пять
+  документированных значений: `w1a.cold`, `w1a.warm`, `w8.cold_start`,
+  `w8.activation`, `w8.first_stroke` (не `10k`/`1k`).
+- `duration_ns` — наносекунды; `sample` — индекс сэмпла в прогоне.
+
+### `push.csv`
+
+Точный формат `PushLog`: `run,target,stroke,push,samples,duration_ns`.
+
+- Device-гейт берёт строки `samples=480` и `target=device`; `stroke`/`push` —
+  индексы, процентили считаются по `duration_ns`.
+- Порог: push 480 p99 ≤ 0.8 мс. Это T0 native batch, **не W3**; W3 в M5 не
+  измеряется и не принимается как закрытая proxy/device-строкой.
+
+### `rc-size.csv`
+
+Заголовок: `run,kind,target,metric,value,unit,provenance`. Два вида строк
+разделены; `duration_ns`/сэмплы здесь не используются.
+
+- `kind=footprint`: `metric=phys_footprint`, `value` — байты, `unit=bytes`,
+  `target=device`, `provenance=instruments:<trace/имя>`; порог footprint
+  ≤250 МиБ (10k, 10 минут рисования).
+- `kind=archive`: `metric=app_bytes|ipa_bytes`, `value` — байты, `unit=bytes`,
+  `target=archive` (или `ios`), `provenance=sha256:<64hex>;path=<repo-relative
+  путь к .app/.ipa/архиву>`; порог `.app`/`.ipa` ≤50 МБ.
+
+## Протокол device-прогона
+
+Подготовка: `mise run ios-ffi`, `cd apps/ios && xcodegen generate`,
+`xcodebuild ... -allowProvisioningUpdates build`, установка через
+`xcrun devicectl device install app` (см. `apps/ios/README.md`). Идентификатор
+устройства — `xcrun devicectl list devices`.
 
 1. **Фикстуры** (детерминированные, seed 7):
 
@@ -34,31 +91,55 @@
    документ через публичный stroke FFI. Неизвестные seed/size отклоняются
    генератором.
 
-2. **Device-тесты p95** на физическом iPad Air (`xcodebuild test` с
-   приложением на устройстве). Тесты пишут сырые сэмплы в
-   `Documents/metrics.csv` (заголовок
-   `run,target,metric,scope,sample,duration_ns`; `target=device`) и
-   `os_signpost`-интервалы `dev.fastform.spike/pointsOfInterest`
-   (`scene.rebuild`, `edit.incremental`, `selection.preview`, `hit_test`,
-   `tool.update`, `doc.save`, `doc.open`, `export`, `canvas.frame`,
-   `scene.build`).
+2. **W1-A** (Air 60 Гц): 30 штрихов cold и 30 штрихов warm (30 strokes/cell);
+   delivered touch time → `CAMetalLayer.presentedTime`; `metrics.csv`:
+   `metric=w1a.latency`, `scope=w1a.cold` / `w1a.warm`, `target=device`;
+   signpost `acceptance.w1a`; порог p95 ≤55 мс, p99 ≤60 мс; приложить trace.
 
-3. **Metal System Trace / Instruments trace** (`*.trace`) с устройства и
-   скриншоты (`*.png`) ключевых состояний. Приложить к отчёту без
-   переименования чисел.
+3. **W8**: 10 холодных запусков подряд (10 cold launches) через скрипт;
+   `metrics.csv`: `metric=w8.cold_start` (`scope=w8.cold_start`),
+   `metric=w8.activation` (`scope=w8.activation`), `metric=w8.first_stroke`
+   (`scope=w8.first_stroke`); diagnostic signposts `app.launch`,
+   `app.first_frame` (без CSV-строки), `app.activation`, `stroke.first_ink`;
+   пороги: cold start ≤400 мс, первый штрих ≤500 мс от активации.
 
-4. **`push.csv`** из `Documents/push.csv` (заголовок
-   `run,target,stroke,push,samples,duration_ns`, `design/46 §6.1`).
+4. **W4 / M4-бюджеты** (`PerformanceTests` на устройстве, только device):
+   `scene.rebuild`, `edit.incremental`, `selection.preview` — `strokes=10000`,
+   ≤16.7 мс; `hit_test` — ≤1 мс; `tool.update` — ≤2 мс; `doc.save` —
+   `strokes=1000` ≤16.7 мс и `strokes=10000` ≤100 мс; `doc.open` —
+   `strokes=10000`, ≤100 мс. Существующие `canvas.frame`, `scene.build`,
+   `export` пишутся в ту же схему. Симулятор пропускается (`XCTSkip`).
+   При превышении save/open — **стоп и ADR**, а не `DocumentQueue` в импровизации.
 
-5. **Чек-лист §7.4** — заполнить `device-checklist.md`: pressure/tilt/hover,
-   palm rejection, два пальца + Pencil, squeeze/double-tap/barrel roll, 60 Гц,
-   safe areas/rotation/Stage Manager, цвет/контраст, память/нагрев 10 минут,
-   Files save/open/share sheet, VoiceOver.
+5. **M5-пробы** (те же writer'ы, `target=device`):
+   - `edit.restyle`, `scope=samples=5000`, p95 ≤16.7 мс (T0 replay, не W3);
+   - `stroke.preview_replay`, `scope=samples=2000` (чанкованный
+     `ff_stroke_push`), p95 ≤4 мс, иначе tail fallback;
+   - `import.resource.finish`, `scope=import`, p95 ≤16.7 мс; Incremental
+     footprint ≤96 МиБ (`rc-size.csv` `kind=footprint`);
+   - `push.csv`: `samples=480`, p99 ≤0.8 мс.
 
-## Как снять артефакты с устройства
+6. **M5-сценарий** (ручной, вместе с 12 пунктами §7.4 в
+   `device-checklist.md`): pixel erase (pixel eraser `Split`/`Mask`),
+   restyle уже нарисованных штрихов, live import изображения, export frame
+   (PNG/PDF, пустой документ — Export disabled), double-tap / Pencil Pro
+   squeeze / barrel roll, два пальца + Pencil, поворот/Stage Manager,
+   save/open через Files, VoiceOver/Dynamic Type, 10 минут рисования.
+
+7. **Trace + PNG**: Metal System Trace / Instruments (`*.trace`) с устройства
+   (W1-A, W8, W4, память/import) и скриншоты (`*.png`) ключевых состояний и
+   M5-сценария. Числа не переименовывать.
+
+8. **Подпись и SHA**: в `device-checklist.md` человек вписывает дату,
+   тестировщика, ссылки и SHA-256 для `metrics.csv`, `push.csv`,
+   `rc-size.csv`, `*.trace`, `*.png`, `golden-bless.json`; все пункты
+   остаются `pending` до ручной проверки. `release-check` сверяет sha256, но
+   не может доказать авторство артефактов — `go/no-go` подписывает человек.
+
+### Как снять артефакты с устройства
 
 ```sh
-# из apps/ios/README.md; идентификатор устройства — из xcrun devicectl list devices
+# идентификатор устройства — из xcrun devicectl list devices
 xcrun devicectl device copy from \
   --device "$DEVICE_ID" \
   --domain-type appDataContainer \
@@ -73,20 +154,65 @@ xcrun devicectl device copy from \
   --destination ./reports/ios/push.csv
 ```
 
-Положить `*.trace`, `*.png` и подписанный `device-checklist.md` рядом.
-Если budget превышен: зафиксировать число и fallback (committed frame +
-selection sub-frame/outline, commit на gesture end) в отчёте; M5
-`DocumentQueue` — только при нарушении save/open.
+Trace/PNG снимаются через Instruments/Xcode Organizer (или `xcrun devicectl
+device capture --help`). Crash log локален:
+`Library/Application Support/FastForm/diagnostics/crashes.jsonl` копируется
+вручную при разборе инцидента; правила — `docs/incidents.md`.
+
+## Human bless: golden и canvas
+
+Порядок (`design/50 §12.2`, `golden/README.md`):
+
+1. **Кандидаты (агент)**: `reports/rc/golden-candidates/documents/*.fastform`
+   + `documents.blake3` — не эталон и лежит вне `golden/`. До bless агент
+   гоняет только `FASTFORM_GOLDEN_CANDIDATES=1 cargo run -q -p xtask --
+   golden-cross --suite documents` (x86_64/aarch64/wasm32), не `--suite all`:
+   `golden/inputs/geometry/` пуст, `--suite all` fail-closed до
+   документированного human geometry bless.
+2. **Ревью и перенос (человек)**: человек ревьюит байты, переносит одобренные
+   файлы в `golden/documents/` и запускает `GOLDEN_BLESS=human cargo run -q -p
+   xtask -- golden bless` (пересобирает `golden/manifest.blake3`; агент его
+   не правит).
+3. **Canvas golden (человек)**: `canvas-golden-ios.json` переводится в
+   `"human_bless": "blessed"` (SSIM ≥0.995); до этого — `pending`.
+4. **Запись bless (человек)**: создаётся tracked `reports/ios/golden-bless.json`
+   со схемой `fastform.golden-bless/1`; поля:
+
+   ```json
+   {
+     "schema": "fastform.golden-bless/1",
+     "blessed_by": "human",
+     "blessed_at": "<ISO date>",
+     "manifest_blake3": "<BLAKE3 bytes of golden/manifest.blake3>",
+     "documents": { "<path>": "<blake3>" },
+     "canvas_human_bless": "blessed",
+     "canvas_golden_sha256": "<sha256 of canvas-golden-ios.json>"
+   }
+   ```
+
+   `documents` — записи `golden/documents/*` из манифеста;
+   `canvas_golden_sha256` — SHA-256 файла
+   `apps/ios/Tests/Conformance/canvas-golden-ios.json`. Наличие только
+   манифеста/файлов не заменяет запись: `release-check` сверяет её с
+   манифестом и canvas golden.
+5. **Follow-up агента (M5b-H, `test-change`)**: после human bless — обновление
+   pinned `ExportAcceptanceTests`/`RendererConformanceTests` (pending→blessed).
+   В M5b-03 это не выполняется.
 
 ## Состав каталога после human-прогона
 
 | Файл | Кто | Назначение |
 |---|---|---|
-| `metrics.csv` | человек (с устройства) | сырые p95-сэмплы `PerformanceTests` |
-| `push.csv` | человек (с устройства) | `ff_stroke_push` p95, `design/46 §6.1` |
+| `metrics.csv` | человек (с устройства) | сырые сэмплы W1-A, W8, W4, M5-проб; `design/50 §12.1` |
+| `push.csv` | человек (с устройства) | `PushLog`, push 480 p99; T0 native batch, не W3 |
+| `rc-size.csv` | человек (с устройства/архива) | `kind=footprint` (≤250 МиБ) и `kind=archive` (≤50 МБ) с provenance |
 | `*.trace` | человек (Instruments) | Metal System Trace / Time Profiler |
-| `*.png` | человек | скриншоты состояний/чек-листа |
-| `device-checklist.md` | человек | заполненный чек-лист §7.4 |
+| `*.png` | человек | скриншоты состояний, M5-сценария и чек-листа |
+| `device-checklist.md` | человек | заполненный чек-лист §7.4 + M5-сценарий + SHA |
+| `golden-bless.json` | человек | tracked machine-checkable human bless record |
 | `README.md` | агент | эта инструкция и честный статус |
 
-Ни один из перечисленных человеческих файлов не создаётся агентом.
+Host-артефакты `reports/rc/{w2,t0_batch,restyle_replay,preview_replay,import_finish,memory_host}.csv`
+— агентские, все с `scope=proxy` (у `t0_batch.csv` колонки `scope` нет по
+схеме: `run,brush,samples,push,duration_ns`, `samples=480`). Ни один
+человеческий файл из таблицы не создаётся агентом.
