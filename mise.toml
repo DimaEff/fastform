@@ -202,3 +202,11 @@ cargo run -q -p xtask -- mutants-gate
 
 [tasks.mutants-gate]
 run = "cargo run -q -p xtask -- mutants-gate"
+
+# Local L4 release gate (`design/50 §12.4`). Strict by default: a signed
+# archive, device artifacts, human signatures and the tracked scope
+# confirmation are required. `--ci-unsigned` is a compile check only: signing
+# and TestFlight gates stay UNSIGNED and the task always exits NO-GO.
+[tasks.release-check]
+description = "Run the local L4 release gate (strict; --ci-unsigned is NO-GO)"
+run = "cargo run -q -p xtask -- release-check"

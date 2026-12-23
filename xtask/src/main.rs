@@ -41,6 +41,8 @@ enum Command {
     Hooks(xtask::hooks::Args),
     /// Check agent documents.
     Agents(xtask::agents::Args),
+    /// Run the local L4 release gate (strict by default; `--ci-unsigned` is NO-GO).
+    ReleaseCheck(xtask::release_check::Args),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -59,5 +61,6 @@ fn main() -> anyhow::Result<()> {
         Command::Ios(args) => xtask::ios::run(&args),
         Command::Hooks(args) => xtask::hooks::run(&args),
         Command::Agents(args) => xtask::agents::run(&args),
+        Command::ReleaseCheck(args) => xtask::release_check::run(&args),
     }
 }

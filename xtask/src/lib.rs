@@ -17,6 +17,7 @@ pub mod ios;
 pub mod manifest;
 pub mod mutants;
 pub mod red_check;
+pub mod release_check;
 pub mod store_tests_csv;
 pub mod tasks;
 pub mod test_diff_guard;
