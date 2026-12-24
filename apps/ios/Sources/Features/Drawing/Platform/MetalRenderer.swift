@@ -194,8 +194,14 @@ final class MetalRenderer {
     // MARK: - Frame
 
     /// Encodes and presents one frame into the drawable owned by
-    /// `CAMetalDisplayLink` (calling `nextDrawable` would throw).
-    func draw(uniforms: SIMD4<Float>, drawable: CAMetalDrawable) {
+    /// `CAMetalDisplayLink` (calling `nextDrawable` would throw). When
+    /// provided, `onPresented` runs after the drawable is actually presented
+    /// so W1-A can read `CAMetalDrawable.presentedTime`.
+    func draw(
+        uniforms: SIMD4<Float>,
+        drawable: CAMetalDrawable,
+        onPresented: ((CAMetalDrawable) -> Void)? = nil
+    ) {
         inFlight.wait()
 
         guard let commandBuffer = commandQueue.makeCommandBuffer() else {
@@ -248,6 +254,17 @@ final class MetalRenderer {
         encoder.endEncoding()
 
         commandBuffer.present(drawable)
+        #if !targetEnvironment(simulator)
+        if let onPresented {
+            drawable.addPresentedHandler { presented in
+                if let drawable = presented as? CAMetalDrawable {
+                    onPresented(drawable)
+                }
+            }
+        }
+        #else
+        _ = onPresented
+        #endif
         commandBuffer.addCompletedHandler { [inFlight] _ in
             inFlight.signal()
         }

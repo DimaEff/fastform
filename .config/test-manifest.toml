@@ -1163,7 +1163,7 @@ reason = "tooling: M5 milestone package gates"
 
 [[test]]
 path = "xtask/tests/release_check.rs"
-sha256 = "f0dd23eb81ff46560269de8f5ae865f2344949d19304a02348b1cebb53a2a2c3"
+sha256 = "0885cd6c25dfbc4bc70882fd8a4f538553c25d49ec674b2ab8ab4d8c2562a62d"
 kind = "integration"
 invariant = "release_check"
 red_commit = ""

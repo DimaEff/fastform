@@ -185,6 +185,53 @@ final class DispatchDocumentScheduler: DocumentScheduling {
     }
 }
 
+/// One in-flight save attempt. Raw file-I/O completion is recorded on the
+/// I/O thread and signalled separately from owner-thread finalization so a
+/// synchronous lifecycle save can settle an already-running attempt without
+/// deadlocking the owner thread.
+private final class DocumentSaveAttempt {
+    let generation: UInt64
+    let completion: ((Result<Void, Error>) -> Void)?
+
+    private let lock = NSLock()
+    private let ioSignal = DispatchSemaphore(value: 0)
+    private var result: Result<Void, Error>?
+    private var finalized = false
+
+    init(
+        generation: UInt64,
+        completion: ((Result<Void, Error>) -> Void)?
+    ) {
+        self.generation = generation
+        self.completion = completion
+    }
+
+    /// Stores the raw I/O outcome once and wakes a lifecycle waiter.
+    func storeIO(_ result: Result<Void, Error>) {
+        lock.lock()
+        guard self.result == nil else {
+            lock.unlock()
+            return
+        }
+        self.result = result
+        lock.unlock()
+        ioSignal.signal()
+    }
+
+    func waitForIO() {
+        ioSignal.wait()
+    }
+
+    /// Claims owner-thread finalization exactly once.
+    func claimFinalization() -> Result<Void, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finalized, let result else { return nil }
+        finalized = true
+        return result
+    }
+}
+
 /// The per-document save lifecycle (`design/48 §2.13`):
 ///
 /// - `clean | dirty | saving | failed`;
@@ -218,6 +265,7 @@ final class DocumentSession {
     private var debounceToken: DocumentCancelToken?
     private var isSaving = false
     private var pendingDirtyWhileSaving = false
+    private var activeAttempt: DocumentSaveAttempt?
     private var observers: [(DocumentSession) -> Void] = []
 
     init(
@@ -283,6 +331,57 @@ final class DocumentSession {
         performSave(completion: nil)
     }
 
+    /// Synchronous lifecycle save for scene background/termination
+    /// (`design/50 §11.2`): returns only after pending changes are on disk,
+    /// or `false` when the save failed. An in-flight save is awaited and
+    /// finalized on the owner thread before deciding whether another write
+    /// is needed.
+    func saveForLifecycle() -> Bool {
+        cancelPendingAutosave()
+        if let activeAttempt {
+            activeAttempt.waitForIO()
+            completeAttempt(activeAttempt)
+        }
+        guard state == .dirty || state == .failed else {
+            return state == .clean
+        }
+
+        isSaving = true
+        state = .saving
+        lastErrorKey = nil
+        lastErrorStatus = nil
+        notifyObservers()
+
+        let save: PreparedSave
+        do {
+            save = try prepareSave()
+        } catch {
+            failSave(error, completion: nil)
+            return false
+        }
+
+        let attempt = DocumentSaveAttempt(
+            generation: save.generation,
+            completion: nil
+        )
+        activeAttempt = attempt
+        do {
+            try io.executeAndWait {
+                try Self.writeFiles(
+                    save,
+                    libraryRoot: self.libraryRoot,
+                    fileSystem: self.fileSystem
+                )
+            }
+            attempt.storeIO(.success(()))
+        } catch {
+            attempt.storeIO(.failure(error))
+        }
+        completeAttempt(attempt)
+        cancelPendingAutosave()
+        return state == .clean
+    }
+
     /// Saves immediately, bypassing the autosave debounce.
     func saveNow(completion: ((Result<Void, Error>) -> Void)? = nil) {
         cancelPendingAutosave()
@@ -329,6 +428,56 @@ final class DocumentSession {
         }
     }
 
+    private struct PreparedSave {
+        let generation: UInt64
+        let documentBytes: [UInt8]
+        let replicaData: Data
+        let thumbnailPNG: Data
+        let snapshot: DocumentMeta
+    }
+
+    private func prepareSave() throws -> PreparedSave {
+        let generation = readGeneration()
+        let bounds = readBounds() ?? RectRef(x: 0, y: 0, w: 0, h: 0)
+        // `ff_doc_save`/`ff_doc_replica` stay on the owner thread.
+        let documentBytes = try encodeDocument()
+        let replica = try readReplica()
+        // Offscreen thumbnail render happens on the owner thread; the PNG
+        // write goes off-main below.
+        let thumbnailPNG = renderThumbnail(bounds, generation)
+        let replicaData = try replica.jsonData()
+        return PreparedSave(
+            generation: generation,
+            documentBytes: documentBytes,
+            replicaData: replicaData,
+            thumbnailPNG: thumbnailPNG,
+            snapshot: meta
+        )
+    }
+
+    private static func writeFiles(
+        _ save: PreparedSave,
+        libraryRoot: URL,
+        fileSystem: DocumentFileSystem
+    ) throws {
+        let documentURL = save.snapshot.documentFileURL(in: libraryRoot)
+        let replicaURL = save.snapshot.replicaURL(in: libraryRoot)
+        let thumbnailURL = save.snapshot.thumbnailURL(in: libraryRoot)
+        try fileSystem.createDirectory(at: documentURL.deletingLastPathComponent())
+        try fileSystem.createDirectory(at: thumbnailURL.deletingLastPathComponent())
+        let tempURL = try fileSystem.makeTemporaryURL(in: documentURL.deletingLastPathComponent())
+        do {
+            try fileSystem.write(Data(save.documentBytes), to: tempURL)
+            try fileSystem.fsync(tempURL)
+            try fileSystem.rename(tempURL, to: documentURL)
+        } catch {
+            try? fileSystem.remove(tempURL)
+            throw error
+        }
+        try fileSystem.write(save.replicaData, to: replicaURL)
+        try fileSystem.write(save.thumbnailPNG, to: thumbnailURL)
+    }
+
     private func performSave(completion: ((Result<Void, Error>) -> Void)?) {
         if isSaving {
             pendingDirtyWhileSaving = true
@@ -340,50 +489,49 @@ final class DocumentSession {
         lastErrorStatus = nil
         notifyObservers()
 
-        let generation = readGeneration()
-        let bounds = readBounds() ?? RectRef(x: 0, y: 0, w: 0, h: 0)
-        let documentBytes: [UInt8]
-        let replica: DocumentReplica
-        let thumbnailPNG: Data
-        let replicaData: Data
+        let save: PreparedSave
         do {
-            // `ff_doc_save`/`ff_doc_replica` stay on the owner thread.
-            documentBytes = try encodeDocument()
-            replica = try readReplica()
-            // Offscreen thumbnail render happens on the owner thread; the PNG
-            // write goes off-main below.
-            thumbnailPNG = renderThumbnail(bounds, generation)
-            replicaData = try replica.jsonData()
+            save = try prepareSave()
         } catch {
             failSave(error, completion: completion)
             return
         }
-
-        let snapshot = meta
-        let documentURL = snapshot.documentFileURL(in: libraryRoot)
-        let replicaURL = snapshot.replicaURL(in: libraryRoot)
-        let thumbnailURL = snapshot.thumbnailURL(in: libraryRoot)
+        let attempt = DocumentSaveAttempt(
+            generation: save.generation,
+            completion: completion
+        )
+        activeAttempt = attempt
         let fileSystem = self.fileSystem
 
         io.execute({
-            try fileSystem.createDirectory(at: documentURL.deletingLastPathComponent())
-            try fileSystem.createDirectory(at: thumbnailURL.deletingLastPathComponent())
-            let tempURL = try fileSystem.makeTemporaryURL(in: documentURL.deletingLastPathComponent())
+            let result: Result<Void, Error>
             do {
-                try fileSystem.write(Data(documentBytes), to: tempURL)
-                try fileSystem.fsync(tempURL)
-                try fileSystem.rename(tempURL, to: documentURL)
+                try Self.writeFiles(
+                    save,
+                    libraryRoot: self.libraryRoot,
+                    fileSystem: fileSystem
+                )
+                result = .success(())
             } catch {
-                try? fileSystem.remove(tempURL)
-                throw error
+                result = .failure(error)
             }
-            try fileSystem.write(replicaData, to: replicaURL)
-            try fileSystem.write(thumbnailPNG, to: thumbnailURL)
-        }, completion: { [weak self] result in
+            attempt.storeIO(result)
+        }, completion: { [weak self] _ in
             self?.deliverOnOwner {
-                self?.finishSave(result, generation: generation, completion: completion)
+                self?.completeAttempt(attempt)
             }
         })
+    }
+
+    private func completeAttempt(_ attempt: DocumentSaveAttempt) {
+        guard activeAttempt === attempt else { return }
+        activeAttempt = nil
+        guard let result = attempt.claimFinalization() else { return }
+        finishSave(
+            result,
+            generation: attempt.generation,
+            completion: attempt.completion
+        )
     }
 
     private func finishSave(

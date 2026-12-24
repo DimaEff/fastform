@@ -1642,7 +1642,7 @@ sha256 = "e474509f4b3e3e3cf4eea03e6a5bd17fa2970b67f8a06069dd8231f27c800bef"
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/AcceptanceProbeTests.swift"
 name = "testLatencyProbeEmitsCsvSchemaWithInjectedTimes"
-sha256 = "f9e79b29dc2f4842c62dc4a8e3ead11657ca79b399f54e375d256988eb32df81"
+sha256 = "c118036e7a5ae38eaaed21688c183096e51e65dda60df17202ee40d5177131cb"
 
 [[test]]
 target = "FastFormDemoTests"
@@ -1661,3 +1661,99 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/AcceptanceProbeTests.swift"
 name = "testPushLogHeaderAndRows"
 sha256 = "98d1461830747944691eb8d99be828e704ffd921a6a2f789d8f8a0a6cb84f57c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testAcceptanceModeRequiresExplicitOptInAndInactiveWritesNoCsv"
+sha256 = "dc2581ec4dfccc4dba1123480f9e9d2491720f772175d5e4d570e143a052df52"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testW1AScopeIsClosedEnumAndConfiguredScopeSelectsRow"
+sha256 = "12c3ffc8b4683108e908f683b4cf7d337abf9309557c1af638e3eb0585d3ead5"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testActiveHarnessWiresW8AndProbeMetricsWithInjectedClock"
+sha256 = "a215ab50d1cd5018b12e1dd8c02ba0e69533286e730dfd156024066f825c35d3"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testProxyTargetAcceptedAndUnknownTargetFallsBack"
+sha256 = "1b957afd2f771a9b402b019d6de16d13386bf6bcbe22468dfdb3e0c5b81b90d4"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testProbeWiringRejectsInvalidPreviewSamplesAndBounds"
+sha256 = "7e255dbe8f23355ee7fafcf2406d05d19ad6cf1b1a335e2f71ee595921e23c35"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testActivationOrderingAndW8Idempotence"
+sha256 = "77479a51597b1ef08ab8ed8ad7624af7cccc15ad8f2d743efa9a97132cac79f8"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testConcurrentProbeRecordsAreSerialized"
+sha256 = "27be5356b365bbc6c59f72c18ff61895a897a12c7175dc09f4fe3915740c4430"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testPreviewRestyleAndImportAdaptersRecordRealTimingsWhenActive"
+sha256 = "28885daae631943f508e9e61b043bdd9d6f774495bac896b46b13a0873958629"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testAppEnvironmentLaunchWithoutDocumentCreatesNoMarkerOrUncleanRecord"
+sha256 = "5728291b5d96d1ae010ab411448f9f9e9420df60e17b9dccfcc018d949735e20"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testAppEnvironmentConsumesExceptionMarkerAndDetectsUncleanLaunch"
+sha256 = "1457bd76663f2b9005661d50c0fc795d1e2c7329b4082ccf0f5753e6b52141fe"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testAppEnvironmentBackgroundSaveFailureWritesBackgroundedAndSaveFailed"
+sha256 = "24170ed499cadb751426fba865d7ed8f41b467be4465b5405a686816275b28c9"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testAppEnvironmentBackgroundSaveSuccessAndDocumentCloseLifecycle"
+sha256 = "1388ee41bc30297f7b9df0c9ffa222f4dfe57c433b58788b018d320b824f2525"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testAppEnvironmentActiveHarnessStartsLaunchAndActivation"
+sha256 = "c541285fb895f999c34df93bc4dcebc770267f896e018fd20979d83a1bf53c53"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testDocumentSessionSaveForLifecyclePersistsAndReportsFailure"
+sha256 = "acc74b20b8eed91b5e20b71be035e1cfc59256730aa9973e133bdc2ae33d50bd"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testDocumentSessionSaveForLifecycleSettlesInFlightSave"
+sha256 = "392237bf6b04e4c2d5627775db0655b5b88e5795b090948a774dabf68d14838e"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
+name = "testCanvasPresenterNotifiesDocumentSessionHooks"
+sha256 = "1afbe48439b32c09224288b7ad8c44d9d0438e051a06e0e699fa04610b947e62"

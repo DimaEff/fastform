@@ -11,9 +11,11 @@ final class ResourceAddAdapter: DocumentResourceAdding {
     private static let chunkBytes = 64 * 1024
 
     private let bridge: FastForm
+    private let acceptance: AcceptanceHarness
 
-    init(bridge: FastForm) {
+    init(bridge: FastForm, acceptance: AcceptanceHarness = .inactive) {
         self.bridge = bridge
+        self.acceptance = acceptance
     }
 
     @MainActor
@@ -62,8 +64,12 @@ final class ResourceAddAdapter: DocumentResourceAdding {
                 }
             }
             var id = [UInt8](repeating: 0, count: 32)
+            let startNs = acceptance.beginMeasurement()
             let finishStatus = id.withUnsafeMutableBufferPointer { buffer in
                 ff_resource_add_finish(writer, buffer.baseAddress)
+            }
+            if let startNs, let endNs = acceptance.timestamp() {
+                acceptance.recordImportFinish(startNs: startNs, endNs: endNs)
             }
             consumed = true
             guard finishStatus == FfCode.ok else {

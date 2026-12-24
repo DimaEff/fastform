@@ -10,6 +10,8 @@
 - Host-артефакты агента лежат в `reports/rc/` (`w2.csv`, `t0_batch.csv`,
   `restyle_replay.csv`, `preview_replay.csv`, `import_finish.csv`,
   `memory_host.csv`); все они помечены `proxy` и не заменяют device-гейт.
+  В `memory_host.csv` фаза `baseline` обязательна и парсится, но исключена из
+  incremental cap ≤96 МиБ: порог считается по `off_main`/`owner`/`finish`.
 - Пороги `target=device` считаются только для строк с `target=device`;
   `proxy`/`simulator`/`host`/`ci` для device-гейтов отклоняются. Симулятор —
   только proxy и явно помечается; `mise run ios-test` / `mise run ios-accept`
@@ -47,7 +49,9 @@
 - `scope` — точные строки producer'ов: `strokes=10000`, `strokes=1000`,
   `samples=2000`, `samples=5000`, `import`, а для W1-A/W8 — ровно пять
   документированных значений: `w1a.cold`, `w1a.warm`, `w8.cold_start`,
-  `w8.activation`, `w8.first_stroke` (не `10k`/`1k`).
+  `w8.activation`, `w8.first_stroke` (не `10k`/`1k`). Для `canvas.frame`,
+  `scene.build` и `export` принимается только `strokes=10000`: это
+  документированный producer-scope, остальные известные scopes отклоняются.
 - `duration_ns` — наносекунды; `sample` — индекс сэмпла в прогоне.
 
 ### `push.csv`
@@ -77,9 +81,12 @@
     или с пустым именем после `import:` отклоняется fail-closed.
 - `kind=archive`: `metric=app_bytes|ipa_bytes`, `value` — байты, `unit=bytes`,
   `target=archive` (или `ios`), `provenance=sha256:<64hex>;path=<repo-relative
-  путь к .app/.ipa/архиву>`; порог `.app`/`.ipa` ≤50 МБ. `value` обязан
-  совпадать с фактическим размером файла или дерева по `path` (mismatch →
-  NO-GO), как и `sha256`.
+  путь к .app/.ipa/архиву>`; порог `.app`/`.ipa` ≤50 МБ. `path` обязан лежать
+  под `target/` или `reports/ios/archive/` и заканчиваться на `.app`, `.ipa`
+  или `.xcarchive`. Симлинки отклоняются до метаданных/хеширования: и в любом
+  компоненте пути, и внутри дерева архива. `value` обязан совпадать с
+  фактическим размером файла или дерева по `path` (mismatch → NO-GO), как и
+  `sha256`.
 
 #### Как воспроизвести digest и размер `.app`/`.ipa`
 
@@ -87,9 +94,9 @@
 
 - **Файл** (`.ipa` или файл архива): `sha256` — SHA-256 байтов файла;
   размер — длина файла в байтах. Это `sha256sum <file>`.
-- **Каталог** (`.app`): берутся только обычные файлы (симлинки не
-  раскрываются и не входят), относительный путь внутри каталога пишется с
-  `/`, список сортируется лексикографически по UTF-8 байтам относительного
+- **Каталог** (`.app`): допустимы только обычные файлы; любой симлинк в дереве
+  отклоняет проверку до хеширования. Относительный путь внутри каталога пишется
+  с `/`, список сортируется лексикографически по UTF-8 байтам относительного
   пути; digest считается по конкатенации
   `relpath(UTF-8) || 0x00 || file_bytes || 0x00` для каждого файла;
   размер — сумма длин содержимого файлов. Пустой каталог недопустим.
@@ -103,16 +110,22 @@ python3 - "$PATH" <<'PY'
 import hashlib, os, sys
 
 path = sys.argv[1]
+if os.path.islink(path):
+    raise SystemExit(f"{path}: symlinks are rejected")
 if os.path.isfile(path):
     with open(path, "rb") as handle:
         content = handle.read()
     digest, size = hashlib.sha256(content).hexdigest(), len(content)
 else:
     files = []
-    for root, _dirs, names in os.walk(path, followlinks=False):
+    for root, dirs, names in os.walk(path, followlinks=False):
+        for name in names + dirs:
+            full = os.path.join(root, name)
+            if os.path.islink(full):
+                raise SystemExit(f"{full}: symlinks are rejected")
         for name in names:
             full = os.path.join(root, name)
-            if os.path.isfile(full) and not os.path.islink(full):
+            if os.path.isfile(full):
                 rel = os.path.relpath(full, path).replace(os.sep, "/")
                 files.append((rel, full))
     if not files:
@@ -146,6 +159,50 @@ repo-relative строго внутри `reports/ios/` (без абсолютн�
 канонического пути за `reports/ios` отклоняются fail-closed; совпавшие файлы
 должны иметь записанный SHA-256.
 
+#### Проверка статусов checklist
+
+`human.checklist` считает незакрытыми только статусные элементы:
+Markdown-чекбоксы `- [ ]` / `* [ ]` / `+ [ ]` и последнюю (статусную) ячейку
+строки таблицы, где есть `[ ]` или `pending` (регистр не важен). Статическая
+проза со словом `pending` или `[ ]` вне статусной ячейки не блокирует GO;
+строка подписи человека проверяется отдельно.
+
+### Acceptance-режим приложения (opt-in)
+
+Приложение пишет `Documents/metrics.csv` только в явном acceptance-режиме:
+переменная окружения `FASTFORM_ACCEPTANCE=1` или launch argument
+`--acceptance`. В обычном запуске `AcceptanceHarness` неактивен и CSV не
+создаёт; ошибки записи диагностики локальны и молчаливы. W1-A scope задаётся
+`FASTFORM_W1A_SCOPE=w1a.cold` или `FASTFORM_W1A_SCOPE=w1a.warm` (по умолчанию
+`w1a.cold`; любое другое значение fail-closed — harness неактивен).
+
+Что именно измеряется и где проводка:
+
+- **crash lifecycle**: на старте потребляется `exception_marker.bin`
+  (`CrashCapture.recordExceptionMarker()`), затем `.launch` (unclean detection),
+  регистрируется `CrashMetricKitSubscriber`; marker документа создаётся только
+  для реальной открытой сессии (`documentOpened`/`documentClosed`), поэтому
+  запуск/завершение без документа не даёт ложного `unclean_exit`; на
+  background/willTerminate вызывается save hook документа, ошибка сохранения
+  всё равно оставляет `backgrounded` marker и пишет `save.failed`.
+- **W8**: `beginLaunch` — самый ранний код приложения (`AppEnvironment.start`),
+  `markFirstFrame` — после фактического presented кадра, `beginActivation` — на
+  активации сцены, `markActivated` — когда UI готов, `markFirstInk` — на
+  presented первого штриха. Особенность: `beginLaunch` не включает время до
+  входа в код приложения (dyld/SpringBoard/загрузка процесса), поэтому это
+  измерение «от старта кода приложения», а не полный cold start ОС.
+- **W1-A**: delivered touch timestamp (`MetalCanvasView`) → `CAMetalLayer.presentedTime`
+  в presented handler после `present`/`commit` (`MetalRenderer`), только на
+  устройстве; на симуляторе ветка no-op и W1-A-строки не фабрикуются.
+- **`edit.restyle`**: тайминг вокруг `ff_edit_restyle` в `DocumentEditingAdapter`.
+- **`stroke.preview_replay`**: тайминг replay в `StrokePreviewScratch.preview`
+  с реальным числом сэмплов (допустимо 1…2000, иначе строка не пишется).
+- **`import.resource.finish`**: тайминг вокруг `ff_resource_add_finish` в
+  `ResourceAddAdapter`.
+- Буферы сбрасываются на background/terminate и после probe-событий.
+- На устройстве `CAMetalLayer.presentedTime`/`addPresentedHandler` доступны
+  только в device SDK; без физического iPad W1-A runtime-путь не проверяется.
+
 ## Протокол device-прогона
 
 Подготовка: `mise run ios-ffi`, `cd apps/ios && xcodegen generate`,
@@ -167,23 +224,27 @@ repo-relative строго внутри `reports/ios/` (без абсолютн�
    генератором.
 
 2. **W1-A** (Air 60 Гц): 30 штрихов cold и 30 штрихов warm (30 strokes/cell);
+   запуск с `FASTFORM_ACCEPTANCE=1` и `FASTFORM_W1A_SCOPE=w1a.cold` / `w1a.warm`;
    delivered touch time → `CAMetalLayer.presentedTime`; `metrics.csv`:
    `metric=w1a.latency`, `scope=w1a.cold` / `w1a.warm`, `target=device`;
    signpost `acceptance.w1a`; порог p95 ≤55 мс, p99 ≤60 мс; приложить trace.
 
-3. **W8**: 10 холодных запусков подряд (10 cold launches) через скрипт;
-   `metrics.csv`: `metric=w8.cold_start` (`scope=w8.cold_start`),
-   `metric=w8.activation` (`scope=w8.activation`), `metric=w8.first_stroke`
-   (`scope=w8.first_stroke`); diagnostic signposts `app.launch`,
-   `app.first_frame` (без CSV-строки), `app.activation`, `stroke.first_ink`;
-   пороги: cold start ≤400 мс, первый штрих ≤500 мс от активации.
+3. **W8**: 10 холодных запусков подряд (10 cold launches) через скрипт с
+   `FASTFORM_ACCEPTANCE=1`; `metrics.csv`: `metric=w8.cold_start`
+   (`scope=w8.cold_start`), `metric=w8.activation` (`scope=w8.activation`),
+   `metric=w8.first_stroke` (`scope=w8.first_stroke`); diagnostic signposts
+   `app.launch`, `app.first_frame` (без CSV-строки), `app.activation`,
+   `stroke.first_ink`; пороги: cold start ≤400 мс, первый штрих ≤500 мс от
+   активации. `beginLaunch` стартует в коде приложения, не в ОС-загрузчике
+   (см. ограничение выше).
 
 4. **W4 / M4-бюджеты** (`PerformanceTests` на устройстве, только device):
    `scene.rebuild`, `edit.incremental`, `selection.preview` — `strokes=10000`,
    ≤16.7 мс; `hit_test` — ≤1 мс; `tool.update` — ≤2 мс; `doc.save` —
    `strokes=1000` ≤16.7 мс и `strokes=10000` ≤100 мс; `doc.open` —
    `strokes=10000`, ≤100 мс. Существующие `canvas.frame`, `scene.build`,
-   `export` пишутся в ту же схему. Симулятор пропускается (`XCTSkip`).
+   `export` пишутся в ту же схему и принимаются только со scope
+   `strokes=10000`. Симулятор пропускается (`XCTSkip`).
    При превышении save/open — **стоп и ADR**, а не `DocumentQueue` в импровизации.
 
 5. **M5-пробы** (те же writer'ы, `target=device`):
@@ -208,8 +269,9 @@ repo-relative строго внутри `reports/ios/` (без абсолютн�
 8. **Подпись и SHA**: в `device-checklist.md` человек вписывает дату,
    тестировщика, ссылки и SHA-256 для `metrics.csv`, `push.csv`,
    `rc-size.csv`, `*.trace`, `*.png`, `golden-bless.json`; все пункты
-   остаются `pending` до ручной проверки. `release-check` сверяет sha256, но
-   не может доказать авторство артефактов — `go/no-go` подписывает человек.
+   остаются не отмеченными (`[ ]`) до ручной проверки. `release-check` сверяет
+   sha256, но не может доказать авторство артефактов — `go/no-go` подписывает
+   человек.
 
 ### Как снять артефакты с устройства
 

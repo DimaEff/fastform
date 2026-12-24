@@ -1,12 +1,18 @@
 import Dispatch
 import Foundation
 
+/// Closed W1-A scope choice: only the two documented scopes are representable.
+enum AcceptanceW1AScope: String, CaseIterable, Equatable, Sendable {
+    case cold = "w1a.cold"
+    case warm = "w1a.warm"
+}
+
 /// Documented `scope` values for `reports/ios/metrics.csv` (`design/50 §12.1`).
 /// W1-A and W8 scopes are documented in `reports/ios/README.md`; the
 /// producer scopes are fixed by the design table.
 enum AcceptanceScope {
-    static let w1aCold = "w1a.cold"
-    static let w1aWarm = "w1a.warm"
+    static let w1aCold = AcceptanceW1AScope.cold.rawValue
+    static let w1aWarm = AcceptanceW1AScope.warm.rawValue
     static let w8ColdStart = "w8.cold_start"
     static let w8Activation = "w8.activation"
     static let w8FirstStroke = "w8.first_stroke"
@@ -220,7 +226,7 @@ struct AcceptanceProbe {
     mutating func recordW1ALatency(
         deliveredTouchNs: UInt64,
         presentedNs: UInt64,
-        scope: String = AcceptanceScope.w1aCold
+        scope: AcceptanceW1AScope = .cold
     ) {
         let duration = Self.elapsed(from: deliveredTouchNs, to: presentedNs)
         emit(
@@ -230,7 +236,11 @@ struct AcceptanceProbe {
                 durationNs: duration
             )
         )
-        recorder.record(.w1aLatency, durationNs: duration, scope: scope)
+        recorder.record(
+            .w1aLatency,
+            durationNs: duration,
+            scope: scope.rawValue
+        )
     }
 
     /// Records one restyle replay (`samples=5000`, p95 ≤16.7 ms).
@@ -383,12 +393,14 @@ enum AcceptanceCsvSchema {
     )
     /// Labels accepted in the `target` column. Only `device` is a device gate
     /// target (`isDeviceGateTarget`); the schema itself accepts host/simulator
-    /// and CI labels so non-device rows remain readable and clearly marked.
+    /// and proxy/CI labels so non-device rows remain readable and clearly
+    /// marked.
     static let allowedTargets: Set<String> = [
         "device",
         "simulator",
         "host",
         "ci",
+        "proxy",
     ]
 
     static func parse(_ text: String) throws -> [AcceptanceCsvRow] {

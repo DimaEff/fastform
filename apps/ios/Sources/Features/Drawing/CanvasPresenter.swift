@@ -15,6 +15,11 @@ final class CanvasPresenter: ObservableObject {
     private let cameraStore: UserDefaults
     /// System undo bridge (`design/48 §2.12`); cleared on open/switch.
     let undoManager: UndoManager
+    /// Process acceptance harness; `.inactive` in normal runs.
+    let acceptance: AcceptanceHarness
+    /// App-shell document-session lifecycle hooks (`design/50 §11.2`).
+    var onDocumentSessionOpened: ((@escaping () -> Bool) -> Void)?
+    var onDocumentSessionClosed: (() -> Void)?
 
     private(set) var documentRef: String
     @Published private(set) var camera: Camera = Camera()
@@ -91,7 +96,10 @@ final class CanvasPresenter: ObservableObject {
         cameraStore: UserDefaults = .standard,
         target: InputTarget = .current,
         prefersPencilOnlyDrawing: Bool = InputPolicy.systemPrefersPencilOnlyDrawing(),
-        undoManager: UndoManager = UndoManager()
+        undoManager: UndoManager = UndoManager(),
+        acceptance: AcceptanceHarness = .inactive,
+        onDocumentSessionOpened: ((@escaping () -> Bool) -> Void)? = nil,
+        onDocumentSessionClosed: (() -> Void)? = nil
     ) {
         let resolvedBridge: FastForm?
         if let bridge {
@@ -102,9 +110,14 @@ final class CanvasPresenter: ObservableObject {
         self.bridge = resolvedBridge
         self.cameraStore = cameraStore
         self.undoManager = undoManager
+        self.acceptance = acceptance
+        self.onDocumentSessionOpened = onDocumentSessionOpened
+        self.onDocumentSessionClosed = onDocumentSessionClosed
         self.documentRef = resolvedBridge?.documentID ?? "untitled"
         self.sceneSync = resolvedBridge.map { SceneSync(source: $0) }
-        self.editing = resolvedBridge.map { DocumentEditingAdapter(bridge: $0) }
+        self.editing = resolvedBridge.map {
+            DocumentEditingAdapter(bridge: $0, acceptance: acceptance)
+        }
         let state = Self.loadInputState(from: cameraStore)
         self.inputPolicy = InputPolicy(
             target: target,
@@ -135,12 +148,17 @@ final class CanvasPresenter: ObservableObject {
         lastDialogKey = nil
         strokePlaceholderKey = nil
         previewScratch?.reset()
+        previewScratch = nil
 
         undoManager.removeAllActions()
-        documentSession = nil
+        if documentSession != nil {
+            documentSession?.cancelPendingAutosave()
+            documentSession = nil
+            onDocumentSessionClosed?()
+        }
         saveState = .clean
         bridge = newBridge
-        editing = DocumentEditingAdapter(bridge: newBridge)
+        editing = DocumentEditingAdapter(bridge: newBridge, acceptance: acceptance)
         editing?.setReadOnly(isReadOnly)
         sceneSync = SceneSync(source: newBridge)
         documentRef = newBridge.documentID
@@ -159,12 +177,26 @@ final class CanvasPresenter: ObservableObject {
     /// Attaches the save session owned by the library/screen for the current
     /// document and mirrors its state into `saveState`.
     func attach(documentSession session: DocumentSession) {
+        if let previous = documentSession, previous !== session {
+            previous.cancelPendingAutosave()
+            onDocumentSessionClosed?()
+        }
         documentSession = session
         saveState = session.state
         session.observe { [weak self] observed in
             guard let self else { return }
             self.saveState = observed.state
         }
+        onDocumentSessionOpened? { [weak self] in
+            self?.saveForLifecycle() ?? true
+        }
+    }
+
+    /// Synchronous save used by the crash lifecycle on background/terminate.
+    @discardableResult
+    func saveForLifecycle() -> Bool {
+        guard let documentSession else { return true }
+        return documentSession.saveForLifecycle()
     }
 
     /// Saves immediately (host `document.save` command).
@@ -368,8 +400,13 @@ final class CanvasPresenter: ObservableObject {
         pendingDialog = nil
         lastDialogKey = nil
         undoManager.removeAllActions()
-        documentSession?.cancelPendingAutosave()
-        documentSession = nil
+        previewScratch?.reset()
+        previewScratch = nil
+        if documentSession != nil {
+            documentSession?.cancelPendingAutosave()
+            documentSession = nil
+            onDocumentSessionClosed?()
+        }
         saveState = .clean
         do {
             try bridge.reset()
@@ -777,7 +814,10 @@ final class CanvasPresenter: ObservableObject {
     ) -> CanvasFrame? {
         guard predictionEnabled, let bridge else { return nil }
         if previewScratch == nil {
-            previewScratch = StrokePreviewScratch(bridge: bridge)
+            previewScratch = StrokePreviewScratch(
+                bridge: bridge,
+                acceptance: acceptance
+            )
         }
         return try? previewScratch?.preview(
             common: common,

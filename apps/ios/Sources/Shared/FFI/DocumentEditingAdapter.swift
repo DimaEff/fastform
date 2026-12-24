@@ -9,10 +9,16 @@ import Foundation
 /// never constructs, encodes or applies one.
 final class DocumentEditingAdapter: DocumentEditing {
     private let bridge: FastForm
+    private let acceptance: AcceptanceHarness
     private var readOnly: Bool
 
-    init(bridge: FastForm, readOnly: Bool = false) {
+    init(
+        bridge: FastForm,
+        readOnly: Bool = false,
+        acceptance: AcceptanceHarness = .inactive
+    ) {
         self.bridge = bridge
+        self.acceptance = acceptance
         self.readOnly = readOnly
     }
 
@@ -151,6 +157,17 @@ final class DocumentEditingAdapter: DocumentEditing {
         return try requireEdit(status, edit, operation: "ff_edit_ungroup")
     }
 
+    private func measuredRestyle(_ call: () -> Int32) -> Int32 {
+        guard let startNs = acceptance.beginMeasurement() else {
+            return call()
+        }
+        let status = call()
+        if let endNs = acceptance.timestamp() {
+            acceptance.recordRestyle(startNs: startNs, endNs: endNs)
+        }
+        return status
+    }
+
     private func restyle(
         doc: OpaquePointer,
         ids: [ObjIdRef],
@@ -168,22 +185,8 @@ final class DocumentEditingAdapter: DocumentEditing {
         case .preserve:
             rawStyle.extra = nil
             rawStyle.extra_len = 0
-            let status = rawIds.withUnsafeBufferPointer { buffer in
-                ff_edit_restyle(
-                    doc,
-                    buffer.baseAddress,
-                    buffer.count,
-                    &rawStyle,
-                    &edit
-                )
-            }
-            return try requireEdit(status, edit, operation: "ff_edit_restyle")
-        case .clear:
-            var sentinel: UInt8 = 0
-            let status = withUnsafePointer(to: &sentinel) { pointer in
-                rawStyle.extra = pointer
-                rawStyle.extra_len = 0
-                return rawIds.withUnsafeBufferPointer { buffer in
+            let status = measuredRestyle {
+                rawIds.withUnsafeBufferPointer { buffer in
                     ff_edit_restyle(
                         doc,
                         buffer.baseAddress,
@@ -194,15 +197,10 @@ final class DocumentEditingAdapter: DocumentEditing {
                 }
             }
             return try requireEdit(status, edit, operation: "ff_edit_restyle")
-        case .bytes(let data):
-            let bytes = [UInt8](data)
-            guard bytes.count <= 4096 else {
-                throw FastFormError(operation: "ff_edit_restyle", status: FfCode.limitExceeded)
-            }
+        case .clear:
             var sentinel: UInt8 = 0
-            let status: Int32
-            if bytes.isEmpty {
-                status = withUnsafePointer(to: &sentinel) { pointer in
+            let status = measuredRestyle {
+                withUnsafePointer(to: &sentinel) { pointer in
                     rawStyle.extra = pointer
                     rawStyle.extra_len = 0
                     return rawIds.withUnsafeBufferPointer { buffer in
@@ -215,18 +213,45 @@ final class DocumentEditingAdapter: DocumentEditing {
                         )
                     }
                 }
+            }
+            return try requireEdit(status, edit, operation: "ff_edit_restyle")
+        case .bytes(let data):
+            let bytes = [UInt8](data)
+            guard bytes.count <= 4096 else {
+                throw FastFormError(operation: "ff_edit_restyle", status: FfCode.limitExceeded)
+            }
+            var sentinel: UInt8 = 0
+            let status: Int32
+            if bytes.isEmpty {
+                status = measuredRestyle {
+                    withUnsafePointer(to: &sentinel) { pointer in
+                        rawStyle.extra = pointer
+                        rawStyle.extra_len = 0
+                        return rawIds.withUnsafeBufferPointer { buffer in
+                            ff_edit_restyle(
+                                doc,
+                                buffer.baseAddress,
+                                buffer.count,
+                                &rawStyle,
+                                &edit
+                            )
+                        }
+                    }
+                }
             } else {
-                status = bytes.withUnsafeBufferPointer { extra in
-                    rawStyle.extra = extra.baseAddress
-                    rawStyle.extra_len = extra.count
-                    return rawIds.withUnsafeBufferPointer { buffer in
-                        ff_edit_restyle(
-                            doc,
-                            buffer.baseAddress,
-                            buffer.count,
-                            &rawStyle,
-                            &edit
-                        )
+                status = measuredRestyle {
+                    bytes.withUnsafeBufferPointer { extra in
+                        rawStyle.extra = extra.baseAddress
+                        rawStyle.extra_len = extra.count
+                        return rawIds.withUnsafeBufferPointer { buffer in
+                            ff_edit_restyle(
+                                doc,
+                                buffer.baseAddress,
+                                buffer.count,
+                                &rawStyle,
+                                &edit
+                            )
+                        }
                     }
                 }
             }

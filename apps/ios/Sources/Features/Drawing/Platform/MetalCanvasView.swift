@@ -37,6 +37,10 @@ final class MetalCanvasView: UIView {
     private var activeBrushParams: BuiltBrushParams?
     private var activeSeed: UInt64?
     private var previewFrame: CanvasFrame?
+    private let w1aLock = NSLock()
+    private var currentStrokeToken: UInt64 = 0
+    private var reportedStrokeToken: UInt64 = 0
+    private var pendingStrokeTouchNs: UInt64?
 
     /// One single-touch selection gesture (`plan/59` Task 15): either a tool
     /// session (Tap/Marquee/Lasso), a handle transform or a move drag.
@@ -115,6 +119,13 @@ final class MetalCanvasView: UIView {
         }
         presenter.onInputPolicyChanged = { [weak self] policy in
             self?.gestureRouter.policy = policy
+        }
+        backend?.onPresented = { [weak self] drawable, touchNs, token in
+            self?.handlePresented(
+                drawable: drawable,
+                strokeTouchNs: touchNs,
+                strokeToken: token
+            )
         }
         gestureRouter.onAsyncEvent = { [weak self] event in
             self?.handleAsync(event)
@@ -260,9 +271,58 @@ final class MetalCanvasView: UIView {
             backend.applyActiveStroke(nil)
         }
 
+        backend.setStrokeTouch(activeStrokeTouchForPresentation())
         backend.setDrawable(drawable)
         backend.draw(camera: camera.cameraState)
         refreshAccessibilityElements()
+    }
+
+    private func activeStrokeTouchForPresentation() -> (ns: UInt64, token: UInt64)? {
+        w1aLock.lock()
+        defer { w1aLock.unlock() }
+        guard activeStroke != nil,
+              currentStrokeToken != 0,
+              currentStrokeToken != reportedStrokeToken,
+              let touchNs = pendingStrokeTouchNs
+        else {
+            return nil
+        }
+        return (ns: touchNs, token: currentStrokeToken)
+    }
+
+    private func handlePresented(
+        drawable: CAMetalDrawable,
+        strokeTouchNs: UInt64?,
+        strokeToken: UInt64
+    ) {
+        let acceptance = presenter?.acceptance
+        acceptance?.markFirstFrame()
+        guard let acceptance, let strokeTouchNs, strokeToken != 0 else { return }
+        #if targetEnvironment(simulator)
+        _ = drawable
+        _ = acceptance
+        _ = strokeToken
+        #else
+        w1aLock.lock()
+        let alreadyReported = reportedStrokeToken == strokeToken
+        w1aLock.unlock()
+        guard !alreadyReported else { return }
+        let presentedTime = drawable.presentedTime
+        guard presentedTime > 0 else { return }
+        w1aLock.lock()
+        if reportedStrokeToken == strokeToken {
+            w1aLock.unlock()
+            return
+        }
+        reportedStrokeToken = strokeToken
+        w1aLock.unlock()
+        let presentedNs = UInt64((presentedTime * 1_000_000_000).rounded())
+        acceptance.markFirstInk()
+        acceptance.recordW1ALatency(
+            deliveredTouchNs: strokeTouchNs,
+            presentedNs: presentedNs
+        )
+        #endif
     }
 
     // MARK: - Touch input
@@ -701,6 +761,13 @@ final class MetalCanvasView: UIView {
             activeBrushParams = common
             activeSeed = strokeSeed
             previewFrame = nil
+            w1aLock.lock()
+            currentStrokeToken &+= 1
+            if currentStrokeToken == 0 { currentStrokeToken = 1 }
+            pendingStrokeTouchNs = UInt64(
+                (max(0, touch.timestamp) * 1_000_000_000).rounded()
+            )
+            w1aLock.unlock()
             predictionController.begin(kind: kind)
             pushLog?.beginStroke()
 
@@ -838,6 +905,9 @@ final class MetalCanvasView: UIView {
         activeTouchID = nil
         activeKind = nil
         strokeInput = nil
+        w1aLock.lock()
+        pendingStrokeTouchNs = nil
+        w1aLock.unlock()
     }
 }
 

@@ -14,10 +14,12 @@ final class StrokePreviewScratch {
     static let maxTailSamples = 16
 
     private let bridge: FastForm
+    private let acceptance: AcceptanceHarness
     private var stroke: OpaquePointer?
 
-    init(bridge: FastForm) {
+    init(bridge: FastForm, acceptance: AcceptanceHarness = .inactive) {
         self.bridge = bridge
+        self.acceptance = acceptance
     }
 
     deinit {
@@ -134,19 +136,32 @@ final class StrokePreviewScratch {
         delivered: [SlotSample],
         tail: [SlotSample]
     ) throws -> CanvasFrame {
+        let startNs = acceptance.beginMeasurement()
         Signposts.event(.previewReplay)
         try begin(common: common, seed: seed)
         defer { reset() }
         try push(delivered)
+        var replaySamples = delivered.count
         if delivered.count < Self.maxSamples {
             let limit = min(Self.maxTailSamples, Self.maxSamples - delivered.count)
             let sanitized = Self.sanitizeTail(tail)
             let bounded = Array(sanitized.prefix(max(0, limit)))
             if !bounded.isEmpty {
                 try push(bounded)
+                replaySamples += bounded.count
             }
         }
         try flush()
-        return try geometry()
+        let frame = try geometry()
+        if let startNs,
+           let endNs = acceptance.timestamp(),
+           (1...Self.maxSamples).contains(replaySamples) {
+            acceptance.recordPreviewReplay(
+                startNs: startNs,
+                endNs: endNs,
+                samples: replaySamples
+            )
+        }
+        return frame
     }
 }

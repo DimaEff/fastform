@@ -155,12 +155,11 @@ fn scope_allowed_for_metric(metric: &str, scope: &str) -> bool {
         "w1a.latency" => matches!(scope, "w1a.cold" | "w1a.warm"),
         "w8.cold_start" | "w8.activation" | "w8.first_stroke" => scope == metric,
         "scene.rebuild" | "edit.incremental" | "selection.preview" | "hit_test" | "tool.update"
-        | "doc.open" => scope == "strokes=10000",
+        | "doc.open" | "canvas.frame" | "scene.build" | "export" => scope == "strokes=10000",
         "doc.save" => matches!(scope, "strokes=1000" | "strokes=10000"),
         "edit.restyle" => scope == "samples=5000",
         "stroke.preview_replay" => scope == "samples=2000",
         "import.resource.finish" => scope == "import",
-        "canvas.frame" | "scene.build" | "export" => ALLOWED_SCOPES.contains(&scope),
         _ => false,
     }
 }
@@ -334,6 +333,13 @@ fn tree_digest_and_size(path: &Path) -> Result<(String, u64), String> {
     let mut files = Vec::new();
     for entry in WalkDir::new(path) {
         let entry = entry.map_err(|error| format!("{}: {error}", path.display()))?;
+        if entry.file_type().is_symlink() {
+            return Err(format!(
+                "{}: archive tree contains symlink `{}`; symlinks are rejected",
+                path.display(),
+                entry.path().display()
+            ));
+        }
         if entry.file_type().is_file() {
             let relative = entry
                 .path()
@@ -507,17 +513,52 @@ pub(super) fn check_device_rc_size(root: &Path) -> Outcome {
                 if let Err(error) = validate_relative_path(path) {
                     return Err(format!("{RC_SIZE_ARTIFACT}:{line}: archive {error}"));
                 }
+                if !(path.starts_with("target/") || path.starts_with("reports/ios/archive/")) {
+                    return Err(format!(
+                        "{RC_SIZE_ARTIFACT}:{line}: archive provenance path `{path}` must live under `target/` or `reports/ios/archive/`"
+                    ));
+                }
+                let archive_extension = Path::new(path)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| {
+                        extension.eq_ignore_ascii_case("app")
+                            || extension.eq_ignore_ascii_case("ipa")
+                            || extension.eq_ignore_ascii_case("xcarchive")
+                    });
+                if !archive_extension {
+                    return Err(format!(
+                        "{RC_SIZE_ARTIFACT}:{line}: archive provenance path `{path}` must end with `.app`, `.ipa` or `.xcarchive`"
+                    ));
+                }
+                // Reject symlinks before any metadata/hashing call follows them.
+                let mut current = root.to_path_buf();
+                for component in path.split('/') {
+                    current.push(component);
+                    let metadata = std::fs::symlink_metadata(&current).map_err(|error| {
+                        format!(
+                            "{RC_SIZE_ARTIFACT}:{line}: archive provenance path `{path}` does not exist: {error}"
+                        )
+                    })?;
+                    if metadata.file_type().is_symlink() {
+                        return Err(format!(
+                            "{RC_SIZE_ARTIFACT}:{line}: archive provenance path `{path}` contains symlink component `{component}`; symlinks are rejected"
+                        ));
+                    }
+                }
                 let full = root.join(path);
-                let (actual, actual_size) = if full.is_file() {
-                    let size = std::fs::metadata(&full)
-                        .map_err(|error| format!("{}: {error}", full.display()))?
-                        .len();
-                    (file_sha256(root, path)?, size)
-                } else if full.is_dir() {
+                let metadata = std::fs::symlink_metadata(&full).map_err(|error| {
+                    format!(
+                        "{RC_SIZE_ARTIFACT}:{line}: archive provenance path `{path}` does not exist: {error}"
+                    )
+                })?;
+                let (actual, actual_size) = if metadata.file_type().is_file() {
+                    (file_sha256(root, path)?, metadata.len())
+                } else if metadata.file_type().is_dir() {
                     tree_digest_and_size(&full)?
                 } else {
                     return Err(format!(
-                        "{RC_SIZE_ARTIFACT}:{line}: archive provenance path `{path}` does not exist"
+                        "{RC_SIZE_ARTIFACT}:{line}: archive provenance path `{path}` is neither a regular file nor a directory"
                     ));
                 };
                 if actual != digest {

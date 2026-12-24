@@ -79,7 +79,15 @@ keeps it predictable. Archive/export/signing — `RELEASING.md`.
 - Crash log is local-only: `$APP_DATA/diagnostics/crashes.jsonl`
   (`Library/Application Support/FastForm/diagnostics/crashes.jsonl` on iOS)
   (`fastform.crash/1` closed codes, `0700`/`0600`, ≤2 KiB/record, ≤32 records,
-  ≤64 KiB; no network, no auto-upload, no PII/paths/document strings). See
+  ≤64 KiB; no network, no auto-upload, no PII/paths/document strings). The
+  process holds one `CrashLogWriter` and one `CrashLifecycleCoordinator` in
+  `AppEnvironment`: launch consumes `exception_marker.bin` and forwards
+  `.launch` (unclean detection), registers `CrashMetricKitSubscriber` when
+  MetricKit is available, tracks scene background/foreground/active/terminate,
+  and records `.documentOpened`/`.documentClosed` only for real document
+  sessions. On background/terminate the document save hook attempts to persist
+  pending changes; a failed save still writes the `backgrounded` marker and a
+  `save.failed` record. Failed writes stay silent and local. See
   `docs/incidents.md` for the incident template.
 - Push durations are appended to `Documents/push.csv`
   (`run,target,stroke,push,samples,duration_ns`) and bracketed with
@@ -88,10 +96,40 @@ keeps it predictable. Archive/export/signing — `RELEASING.md`.
 
 ## Diagnostics and measurement
 
-`PerformanceMetricsRecorder` writes raw samples to `Documents/metrics.csv`
-(header `run,target,metric,scope,sample,duration_ns`); `target=device` only on
-a real device. CSV metric names are `SignpostMetric.rawValue`, while the
-diagnostic signpost names in Instruments are `SignpostMetric.signpostName`:
+The app-owned `AcceptanceHarness` writes `Documents/metrics.csv` **only** in
+explicit acceptance mode: `FASTFORM_ACCEPTANCE=1` or the `--acceptance` launch
+argument. A normal launch keeps the harness inactive and creates no
+`metrics.csv`; write errors are local and silent. `FASTFORM_W1A_SCOPE` selects
+`w1a.cold` (default) or `w1a.warm`; any other value fails closed (harness
+inactive). `PerformanceMetricsRecorder` remains the lower-level writer used by
+the measurement tests and writes the same header
+`run,target,metric,scope,sample,duration_ns`; `target=device` only on a real
+device.
+
+Wired probes in the app:
+
+- **W8**: `beginLaunch` at the earliest app code (`AppEnvironment.start`),
+  `markFirstFrame` after a drawable is actually presented, `beginActivation`
+  on scene activation, `markActivated` when the canvas UI is ready,
+  `markFirstInk` on first stroke ink presentation. `beginLaunch` starts in
+  application code and cannot include dyld/SpringBoard/process-load time, so
+  `w8.cold_start` is “from app code entry”, not full OS cold start.
+- **W1-A**: delivered touch timestamp (`MetalCanvasView`) to
+  `CAMetalLayer.presentedTime` from the drawable presented handler
+  (`MetalRenderer`). The presented handler/presented time API is device-SDK
+  only; the simulator branch is a no-op and never fabricates a W1-A row.
+- **`edit.restyle`**: timing around `ff_edit_restyle` in
+  `DocumentEditingAdapter`.
+- **`stroke.preview_replay`**: timing in `StrokePreviewScratch.preview` with
+  the real replay sample count (1…2000; out-of-range writes no row).
+- **`import.resource.finish`**: timing around `ff_resource_add_finish` in
+  `ResourceAddAdapter`.
+
+Rows are flushed after probe events and on background/terminate. Signpost
+formats and host/device protocol live in `reports/ios/README.md`.
+
+CSV metric names are `SignpostMetric.rawValue`, while the diagnostic signpost
+names in Instruments are `SignpostMetric.signpostName`:
 
 | CSV `metric` | Diagnostic signpost |
 |---|---|

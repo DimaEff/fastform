@@ -12,8 +12,9 @@
   рисунка, stack trace, сырые crash-логи, скриншоты пользователя. При сомнении —
   не писать.
 - Источник — локальный crash log `$APP_DATA/diagnostics/crashes.jsonl` (схема
-  `fastform.crash/1`: `code`, `version`, `build`, `os`, `at`, `detail` без строк
-  документа; каталог `0700`, файл `0600`, запись ≤2 KiB, ≤32 записей, ≤64 KiB).
+  `fastform.crash/1`: `schema`, `kind`, `at_unix`, `app{version,build,api_version}`,
+  `os{platform,version}`, `state`, `code`; поля `detail` нет, строк документа и
+  путей нет; каталог `0700`, файл `0600`, запись ≤2 KiB, ≤32 записей, ≤64 KiB).
   Автоотправки и сетевых SDK нет; файл передаётся вручную (Files/`devicectl`).
 - Запись создаётся при **первом реальном инциденте** или **серии crash-записей**
   (повтор одного кода), а не при каждом подозрении.

@@ -14,11 +14,29 @@ const CHECKLIST: &str = "reports/ios/device-checklist.md";
 const CANVAS_GOLDEN: &str = "apps/ios/Tests/Conformance/canvas-golden-ios.json";
 const GOLDEN_BLESS: &str = "reports/ios/golden-bless.json";
 
+/// Only status/checkbox cells block GO: unchecked Markdown checkboxes and the
+/// last (status) cell of a table row. Static prose may mention the word.
+fn has_unchecked_item(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("- [ ]") || trimmed.starts_with("* [ ]") || trimmed.starts_with("+ [ ]")
+    {
+        return true;
+    }
+    let Some(cells) = parse_table_row(line) else {
+        return false;
+    };
+    cells.last().is_some_and(|status| {
+        let status = status.trim();
+        status.contains("[ ]") || status.to_lowercase().contains("pending")
+    })
+}
+
 fn check_human_checklist(root: &Path) -> Outcome {
     let text = read_text(root, CHECKLIST)?;
-    if text.to_lowercase().contains("pending") {
+    if let Some(line) = text.lines().find(|line| has_unchecked_item(line)) {
         return Err(format!(
-            "{CHECKLIST}: checklist still contains `pending`; every item must be checked by a human"
+            "{CHECKLIST}: checklist still contains an unchecked/pending item (`{}`); every item must be checked by a human",
+            line.trim()
         ));
     }
     let signature_line = text

@@ -66,12 +66,12 @@ final class AcceptanceProbeTests: XCTestCase {
         probe.recordW1ALatency(
             deliveredTouchNs: 400_000_000,
             presentedNs: 410_000_000,
-            scope: AcceptanceScope.w1aCold
+            scope: .cold
         )
         probe.recordW1ALatency(
             deliveredTouchNs: 420_000_000,
             presentedNs: 432_000_000,
-            scope: AcceptanceScope.w1aWarm
+            scope: .warm
         )
         probe.recordRestyle(startNs: 500_000_000, endNs: 512_000_000)
         probe.recordPreviewReplay(

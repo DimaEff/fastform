@@ -16,8 +16,13 @@ human bless, подписи M3/M4 и решение по TestFlight ожидаю
   изменения жестов платформы), предикция штриха, локальный crash log
   (`fastform.crash/1`, без сети/автоотправки).
 - **M5b** (приёмка и выпуск): acceptance probes/signposts и CSV-схемы (`metrics.csv`,
-  `push.csv`, `rc-size.csv`), host-proxy бенчи (`reports/rc/*.csv`), host golden
-  candidates (`reports/rc/golden-candidates/documents/`, не blessed), этот пакет
+  `push.csv`, `rc-size.csv`), app-owned `AcceptanceHarness` и проводка проб в
+  приложение (opt-in `FASTFORM_ACCEPTANCE=1`/`--acceptance`, W1-A с device
+  presentedTime, W8, `edit.restyle`, preview replay, import finish), проводка
+  crash lifecycle (`CrashLifecycleCoordinator`, потребление exception marker,
+  document markers с background save hook, MetricKit subscriber), host-proxy
+  бенчи (`reports/rc/*.csv`), host golden candidates
+  (`reports/rc/golden-candidates/documents/`, не blessed), этот пакет
   документов выпуска, `release-check` (M5b-04), версия `0.5.0`, privacy manifest,
   `RELEASING.md`, `docs/incidents.md`, `plan/milestones/M5.md`.
 - ABI: `ff_api_version = 3`; WIT `fastform:api@1.1.0`; `brush-eraser 0.2.0`.

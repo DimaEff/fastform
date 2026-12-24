@@ -1,8 +1,8 @@
 # Device checklist §7.4 + M5 — iPad Air
 
 **Статус: ожидает человека (не пройдено агентом).** Все пункты ниже остаются
-`[ ] pending` до ручной проверки на физическом iPad Air; агент не проставляет
-галочки и не вписывает числа.
+не отмеченными (`[ ]`) до ручной проверки на физическом iPad Air; агент не
+проставляет галочки и не вписывает числа.
 
 - Устройство: ______________________
 - iPadOS / build: ______________________
@@ -86,7 +86,7 @@ Golden bless (человек, порядок — `golden/README.md` и `reports/
 кандидаты `reports/rc/golden-candidates/documents/` → перенос в
 `golden/documents/` → `GOLDEN_BLESS=human cargo run -q -p xtask -- golden bless`
 → canvas golden `human_bless: blessed` → tracked `reports/ios/golden-bless.json`
-(`schema: fastform.golden-bless/1`). Всё это — `pending` до человека.
+(`schema: fastform.golden-bless/1`). Всё это — до человека.
 
 **Подпись человека:** ______________________ (M3 и M4 остаются
 `status: review`, пока не подписаны отдельно; эта подпись не делает M3/M4

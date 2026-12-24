@@ -264,7 +264,11 @@ fn check_host_memory(root: &Path) -> Outcome {
             csv.cell(row, "peak_bytes")?,
             &format!("{artifact}:{line}: peak_bytes"),
         )?;
-        max_peak = max_peak.max(peak);
+        // `baseline` is the process baseline before the incremental phase;
+        // it is required and parsed, but excluded from the incremental cap.
+        if phase != "baseline" {
+            max_peak = max_peak.max(peak);
+        }
     }
     let expected: BTreeSet<String> = expected_phases
         .iter()
@@ -280,7 +284,7 @@ fn check_host_memory(root: &Path) -> Outcome {
     let ok = max_peak <= 96 * MIB;
     let detail = host_detail(
         "memory_host[scope=proxy]",
-        "peak<=96MiB (100663296 bytes)",
+        "incremental peak<=96MiB (100663296 bytes; baseline excluded)",
         &format!("max={max_peak}bytes"),
         ok,
         n,

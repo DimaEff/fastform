@@ -140,10 +140,15 @@ enum PerformanceTarget {
 
     /// `target=device` is emitted only on an actual iOS device. On a host or
     /// simulator an injected target can narrow the label but never fabricates
-    /// a device row.
+    /// a device row, and an unknown label falls back to the actual target so
+    /// the writer cannot emit a row the CSV reader rejects.
     static func effective(_ requested: String?) -> String {
         let actual = current
-        guard let requested, !requested.isEmpty else { return actual }
+        guard let requested,
+              AcceptanceCsvSchema.allowedTargets.contains(requested)
+        else {
+            return actual
+        }
         if requested == "device" && actual != "device" {
             return actual
         }

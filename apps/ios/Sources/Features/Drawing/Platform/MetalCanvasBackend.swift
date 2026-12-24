@@ -12,6 +12,10 @@ final class MetalCanvasBackend: CanvasBackend {
 
     private var viewport = CanvasViewport()
     private var pendingDrawable: CAMetalDrawable?
+    private var pendingStrokeTouch: (ns: UInt64, token: UInt64)?
+    /// Called after a drawable is presented with the active stroke's touch
+    /// timestamp/token (nil when the frame carries no active-stroke ink).
+    var onPresented: ((CAMetalDrawable, UInt64?, UInt64) -> Void)?
 
     private(set) var isReady: Bool
 
@@ -48,21 +52,35 @@ final class MetalCanvasBackend: CanvasBackend {
         pendingDrawable = drawable
     }
 
+    func setStrokeTouch(_ touch: (ns: UInt64, token: UInt64)?) {
+        pendingStrokeTouch = touch
+    }
+
     func draw(camera: CameraState) {
         guard let drawable = pendingDrawable else { return }
         pendingDrawable = nil
+        let strokeTouch = pendingStrokeTouch
+        pendingStrokeTouch = nil
         let value = Camera(
             center: Vec2(x: camera.center.x, y: camera.center.y),
             zoom: camera.zoom
         )
         renderer.draw(
             uniforms: value.ndcTransform(viewSize: viewport.size),
-            drawable: drawable
+            drawable: drawable,
+            onPresented: { [weak self] presented in
+                self?.onPresented?(
+                    presented,
+                    strokeTouch?.ns,
+                    strokeTouch?.token ?? 0
+                )
+            }
         )
     }
 
     func invalidate() {
         pendingDrawable = nil
+        pendingStrokeTouch = nil
         renderer.invalidate()
     }
 }

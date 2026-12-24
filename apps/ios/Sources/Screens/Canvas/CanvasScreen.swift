@@ -71,7 +71,7 @@ private struct CanvasControlEventSink: ControlEventSink {
 /// The thin coordinator only composes views and owns the single
 /// `UiStateStore`; all domain state lives in `CanvasPresenter` and presenters.
 struct CanvasScreen: View {
-    @StateObject private var presenter = CanvasPresenter()
+    @StateObject private var presenter: CanvasPresenter
     @StateObject private var surfaceCache = CanvasSurfaceBuilderCache()
     @StateObject private var stateStore = UiStateStore()
     @StateObject private var tools = ToolStateStore()
@@ -90,10 +90,10 @@ struct CanvasScreen: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.scenePhase) private var scenePhase
 
     private let slotHost = SlotHost()
     private let locale: UiLocale
+    private let acceptance: AcceptanceHarness
     private let onboardingStore = OnboardingStore()
     /// App-layer composition seam for the library screen; Screens never
     /// reference sibling screens (`design/48 §6.2`).
@@ -104,12 +104,21 @@ struct CanvasScreen: View {
     init(
         locale: UiLocale = .en,
         settings: SettingsPresenter? = nil,
+        acceptance: AcceptanceHarness = .inactive,
+        onDocumentSessionOpened: ((@escaping () -> Bool) -> Void)? = nil,
+        onDocumentSessionClosed: (() -> Void)? = nil,
         libraryContent: (
             (@escaping (OpenedDocument) -> Void, @escaping () -> Void) -> AnyView
         )? = nil
     ) {
         self.locale = locale
+        self.acceptance = acceptance
         _settings = ObservedObject(wrappedValue: settings ?? SettingsPresenter())
+        _presenter = StateObject(wrappedValue: CanvasPresenter(
+            acceptance: acceptance,
+            onDocumentSessionOpened: onDocumentSessionOpened,
+            onDocumentSessionClosed: onDocumentSessionClosed
+        ))
         self.libraryContent = libraryContent
     }
 
@@ -350,6 +359,7 @@ struct CanvasScreen: View {
                 }
                 syncStore()
                 syncInspectorSelection()
+                acceptance.markActivated()
             }
             .onChange(of: presenter.generation) { _, _ in
                 configureSelection()
@@ -407,11 +417,6 @@ struct CanvasScreen: View {
             ) {
                 if let exportedURL = ui.exportedURL {
                     ShareSheet(url: exportedURL)
-                }
-            }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .background {
-                    presenter.applicationDidEnterBackground()
                 }
             }
         }
@@ -674,7 +679,7 @@ struct CanvasScreen: View {
         importer = ImportPresenter(
             picker: SystemDocumentPickerPresenter(),
             normalizer: ImageImportNormalizer(),
-            resources: ResourceAddAdapter(bridge: bridge),
+            resources: ResourceAddAdapter(bridge: bridge, acceptance: acceptance),
             editing: editing,
             onImportingChange: { importing in
                 stateStore.update { $0.importing = importing }

@@ -250,6 +250,7 @@ interface selection {
             ("w8.first_stroke", "w8.first_stroke", 10, 1_000_000),
             ("canvas.frame", "strokes=10000", 5, 1_000_000),
             ("scene.build", "strokes=10000", 5, 1_000_000),
+            ("export", "strokes=10000", 5, 1_000_000),
             ("scene.rebuild", "strokes=10000", 10, 1_000_000),
             ("edit.incremental", "strokes=10000", 10, 1_000_000),
             ("selection.preview", "strokes=10000", 10, 1_000_000),
@@ -626,12 +627,32 @@ fn release_check_validates_artifact_schemas_per_file() {
     let fixture = Fixture::new();
     assert_go(&fixture.report());
 
-    // metrics accepts the producer scopes and canvas.frame/scene.build.
+    // metrics accepts the producer scopes and canvas.frame/scene.build/export.
     let metrics = fixture.read("reports/ios/metrics.csv");
     assert!(metrics.contains(",canvas.frame,strokes=10000,"));
     assert!(metrics.contains(",scene.build,strokes=10000,"));
+    assert!(metrics.contains(",export,strokes=10000,"));
     assert!(metrics.contains(",doc.save,strokes=1000,"));
     assert_gate_ok(&fixture.report(), "device.metrics");
+
+    // canvas.frame/scene.build/export are documented producer-scope only.
+    for metric in ["canvas.frame", "scene.build", "export"] {
+        let wrong_scope = metrics.replacen(
+            &format!(",{metric},strokes=10000,"),
+            &format!(",{metric},strokes=1000,"),
+            1,
+        );
+        assert_ne!(wrong_scope, metrics);
+        fixture.write("reports/ios/metrics.csv", &wrong_scope);
+        let report = fixture.report();
+        assert_gate_no_go(&report, "device.metrics");
+        let detail = &report.gate("device.metrics").expect("gate").detail;
+        assert!(
+            detail.contains(metric) && detail.contains("does not use scope"),
+            "wrong scope for {metric} must be explicit: {detail}"
+        );
+    }
+    fixture.write("reports/ios/metrics.csv", &metrics);
 
     // Unknown metric and unknown scope are rejected.
     let unknown_metric = format!("{metrics}r1,device,app.launch,strokes=10000,0,1000\n");
@@ -919,7 +940,22 @@ fn release_check_validates_all_host_artifacts() {
     fixture.write("reports/rc/import_finish.csv", &import);
 
     let memory = fixture.read("reports/rc/memory_host.csv");
-    let over_memory = memory.replacen("0,baseline,4000,proxy", "0,baseline,100663297,proxy", 1);
+    // Baseline is parsed/required but excluded from the incremental cap.
+    let baseline_over = memory.replacen("0,baseline,4000,proxy", "0,baseline,100663297,proxy", 1);
+    fixture.write("reports/rc/memory_host.csv", &baseline_over);
+    let report = fixture.report();
+    assert_gate_ok(&report, "host.memory_host");
+    assert!(
+        report
+            .gate("host.memory_host")
+            .expect("gate")
+            .detail
+            .contains("baseline excluded"),
+        "baseline exclusion must be explicit: {}",
+        report.gate("host.memory_host").expect("gate").detail
+    );
+    // A non-baseline phase over 96 MiB still fails.
+    let over_memory = memory.replacen("0,off_main,1000,proxy", "0,off_main,100663297,proxy", 1);
     fixture.write("reports/rc/memory_host.csv", &over_memory);
     assert_gate_no_go(&fixture.report(), "host.memory_host");
     fixture.write("reports/rc/memory_host.csv", &memory);
@@ -1053,6 +1089,182 @@ fn release_check_fails_on_untriaged_mutants() {
     // Missing report fails closed.
     std::fs::remove_file(fixture.root().join("mutants.out/outcomes.json")).expect("remove report");
     assert_gate_no_go(&fixture.report(), "mutants.l3");
+}
+
+#[test]
+fn release_check_checklist_allows_prose_but_rejects_unchecked_status_cells() {
+    let fixture = Fixture::new();
+    assert_go(&fixture.report());
+    let checklist = fixture.read("reports/ios/device-checklist.md");
+
+    // Static prose may mention the word and show `[ ]` outside a status cell.
+    let prose = format!(
+        "{checklist}\nПримечание: слово pending в описании — не статус; запись `[ ]` вне чекбокса допустима.\n"
+    );
+    fixture.write("reports/ios/device-checklist.md", &prose);
+    assert_gate_ok(&fixture.report(), "human.checklist");
+
+    // Completed checkbox/status rows pass even when another cell says pending.
+    let done = format!(
+        "{checklist}- [x] выполнено\n| 20 | pending note in description | why | [x] done |\n"
+    );
+    fixture.write("reports/ios/device-checklist.md", &done);
+    assert_gate_ok(&fixture.report(), "human.checklist");
+
+    // Unchecked table status cells fail in every documented spelling.
+    for status_cell in ["[ ] pending", "[ ]", "pending", "Pending"] {
+        let bad = format!("{checklist}\n| 20 | item | why | {status_cell} |\n");
+        fixture.write("reports/ios/device-checklist.md", &bad);
+        assert_gate_no_go(&fixture.report(), "human.checklist");
+    }
+
+    // Unchecked Markdown checkboxes fail.
+    for item in ["- [ ] item", "  * [ ] item", "+ [ ] item"] {
+        let bad = format!("{checklist}{item}\n");
+        fixture.write("reports/ios/device-checklist.md", &bad);
+        assert_gate_no_go(&fixture.report(), "human.checklist");
+    }
+
+    fixture.write("reports/ios/device-checklist.md", &checklist);
+    assert_go(&fixture.report());
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "archive path/extension/symlink matrix shares one temp-dir fixture builder"
+)]
+fn release_check_rc_size_archive_rejects_non_archive_location_extension_and_symlinks() {
+    let fixture = Fixture::new();
+    assert_go(&fixture.report());
+    let size = fixture.read("reports/ios/rc-size.csv");
+    let ipa = b"fixture-ipa-archive-bytes";
+    let ipa_sha = sha256_hex(ipa);
+
+    // Repo-relative regular files outside the archive locations are rejected.
+    let outside_bytes = b"not an archive location";
+    let outside_sha = sha256_hex(outside_bytes);
+    fixture.write("reports/rc/FastFormDemo.ipa", outside_bytes);
+    let outside_row = format!(
+        "r9,archive,archive,ipa_bytes,{},bytes,sha256:{outside_sha};path=reports/rc/FastFormDemo.ipa\n",
+        outside_bytes.len()
+    );
+    fixture.write("reports/ios/rc-size.csv", format!("{size}{outside_row}"));
+    let report = fixture.report();
+    assert_gate_no_go(&report, "device.rc_size");
+    assert!(
+        report
+            .gate("device.rc_size")
+            .expect("gate")
+            .detail
+            .contains("must live under"),
+        "non-archive location must be explicit: {}",
+        report.gate("device.rc_size").expect("gate").detail
+    );
+
+    // Archive locations still require an archive-like extension.
+    fixture.write("reports/ios/archive/FastFormDemo.zip", outside_bytes);
+    let zip_row = format!(
+        "r9,archive,archive,ipa_bytes,{},bytes,sha256:{outside_sha};path=reports/ios/archive/FastFormDemo.zip\n",
+        outside_bytes.len()
+    );
+    fixture.write("reports/ios/rc-size.csv", format!("{size}{zip_row}"));
+    let report = fixture.report();
+    assert_gate_no_go(&report, "device.rc_size");
+    assert!(
+        report
+            .gate("device.rc_size")
+            .expect("gate")
+            .detail
+            .contains("must end with"),
+        "non-archive extension must be explicit: {}",
+        report.gate("device.rc_size").expect("gate").detail
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        // A symlinked archive file is rejected before hashing.
+        let link_rel = "reports/ios/archive/FastFormDemo-link.ipa";
+        symlink(
+            fixture.root().join("reports/ios/archive/FastFormDemo.ipa"),
+            fixture.root().join(link_rel),
+        )
+        .expect("symlink file");
+        let link_row = format!(
+            "r9,archive,archive,ipa_bytes,{},bytes,sha256:{ipa_sha};path={link_rel}\n",
+            ipa.len()
+        );
+        fixture.write("reports/ios/rc-size.csv", format!("{size}{link_row}"));
+        let report = fixture.report();
+        assert_gate_no_go(&report, "device.rc_size");
+        assert!(
+            report
+                .gate("device.rc_size")
+                .expect("gate")
+                .detail
+                .contains("symlink"),
+            "symlinked archive file must be rejected explicitly: {}",
+            report.gate("device.rc_size").expect("gate").detail
+        );
+        std::fs::remove_file(fixture.root().join(link_rel)).expect("remove file symlink");
+
+        // A symlinked path component is rejected before hashing.
+        let dir_link = "reports/ios/archive/nested";
+        symlink(
+            fixture.root().join("reports/ios/archive"),
+            fixture.root().join(dir_link),
+        )
+        .expect("symlink dir");
+        let nested_rel = "reports/ios/archive/nested/FastFormDemo.ipa";
+        let nested_row = format!(
+            "r9,archive,archive,ipa_bytes,{},bytes,sha256:{ipa_sha};path={nested_rel}\n",
+            ipa.len()
+        );
+        fixture.write("reports/ios/rc-size.csv", format!("{size}{nested_row}"));
+        let report = fixture.report();
+        assert_gate_no_go(&report, "device.rc_size");
+        assert!(
+            report
+                .gate("device.rc_size")
+                .expect("gate")
+                .detail
+                .contains("symlink component"),
+            "symlinked path component must be rejected explicitly: {}",
+            report.gate("device.rc_size").expect("gate").detail
+        );
+        std::fs::remove_file(fixture.root().join(dir_link)).expect("remove dir symlink");
+
+        // A symlink inside an archive tree is rejected before hashing.
+        let app_rel = "reports/ios/archive/Linked.app";
+        fixture.write(&format!("{app_rel}/Info.plist"), b"fixture\n");
+        fixture.write(&format!("{app_rel}/FastFormDemo"), b"binary\n");
+        let (tree_digest, tree_size) = tree_digest_and_size(&fixture.root().join(app_rel));
+        symlink(
+            fixture.root().join("outside-target.txt"),
+            fixture.root().join(format!("{app_rel}/leak")),
+        )
+        .expect("symlink in tree");
+        let tree_row = format!(
+            "r9,archive,archive,app_bytes,{tree_size},bytes,sha256:{tree_digest};path={app_rel}\n"
+        );
+        fixture.write("reports/ios/rc-size.csv", format!("{size}{tree_row}"));
+        let report = fixture.report();
+        assert_gate_no_go(&report, "device.rc_size");
+        assert!(
+            report
+                .gate("device.rc_size")
+                .expect("gate")
+                .detail
+                .contains("symlink"),
+            "symlink inside archive tree must be rejected explicitly: {}",
+            report.gate("device.rc_size").expect("gate").detail
+        );
+    }
+
+    fixture.write("reports/ios/rc-size.csv", &size);
+    assert_go(&fixture.report());
 }
 
 #[test]
