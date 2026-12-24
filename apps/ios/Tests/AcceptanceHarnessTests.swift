@@ -267,7 +267,7 @@ final class AcceptanceHarnessTests: XCTestCase {
             ]
         )
         let csvRows = try rows(in: directory)
-        XCTAssertEqual(csvRows.count, 8)
+        XCTAssertEqual(csvRows.count, 7)
         XCTAssertEqual(Set(csvRows.map(\.metric)), [
             "w1a.latency",
             "w8.cold_start",
@@ -504,7 +504,6 @@ final class AcceptanceHarnessTests: XCTestCase {
 
     func testAppEnvironmentLaunchWithoutDocumentCreatesNoMarkerOrUncleanRecord() throws {
         let root = makeTempDirectory("fastform-env-root")
-        let writer = CrashLogWriter(rootURL: root)
         let environment = AppEnvironment(
             acceptance: .inactive,
             rootURL: root,
@@ -514,6 +513,7 @@ final class AcceptanceHarnessTests: XCTestCase {
             bootID: "boot-1",
             registerMetricKit: false
         )
+        let writer = environment.crashWriter
         environment.start()
         environment.start()
         environment.sceneDidBecomeActive()
@@ -529,7 +529,16 @@ final class AcceptanceHarnessTests: XCTestCase {
 
     func testAppEnvironmentConsumesExceptionMarkerAndDetectsUncleanLaunch() throws {
         let root = makeTempDirectory("fastform-env-root")
-        let writer = CrashLogWriter(rootURL: root)
+        let environment = AppEnvironment(
+            acceptance: .inactive,
+            rootURL: root,
+            crashStorage: LocalCrashLogStorage(),
+            clock: FixedClock(1_000),
+            context: makeContext(),
+            bootID: "boot-2",
+            registerMetricKit: false
+        )
+        let writer = environment.crashWriter
         try writeMarker(
             CrashSessionMarker(state: .active, bootID: "prev-boot", atUnix: 900),
             to: writer
@@ -541,15 +550,6 @@ final class AcceptanceHarnessTests: XCTestCase {
         XCTAssertTrue(exceptionMarker.record(exceptionClass: "NSRangeException"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: exceptionURL.path))
 
-        let environment = AppEnvironment(
-            acceptance: .inactive,
-            rootURL: root,
-            crashStorage: LocalCrashLogStorage(),
-            clock: FixedClock(1_000),
-            context: makeContext(),
-            bootID: "boot-2",
-            registerMetricKit: false
-        )
         environment.start()
         flush(writer)
 
@@ -570,7 +570,6 @@ final class AcceptanceHarnessTests: XCTestCase {
 
     func testAppEnvironmentBackgroundSaveFailureWritesBackgroundedAndSaveFailed() throws {
         let root = makeTempDirectory("fastform-env-root")
-        let writer = CrashLogWriter(rootURL: root)
         let environment = AppEnvironment(
             acceptance: .inactive,
             rootURL: root,
@@ -580,6 +579,7 @@ final class AcceptanceHarnessTests: XCTestCase {
             bootID: "boot-1",
             registerMetricKit: false
         )
+        let writer = environment.crashWriter
         environment.start()
         var saveAttempts = 0
         environment.documentSessionOpened {
@@ -607,14 +607,14 @@ final class AcceptanceHarnessTests: XCTestCase {
             bootID: "boot-2",
             registerMetricKit: false
         )
+        let rebootedWriter = rebooted.crashWriter
         rebooted.start()
-        flush(writer)
-        XCTAssertFalse(try readRecords(writer).contains { $0.kind == .uncleanExit })
+        flush(rebootedWriter)
+        XCTAssertFalse(try readRecords(rebootedWriter).contains { $0.kind == .uncleanExit })
     }
 
     func testAppEnvironmentBackgroundSaveSuccessAndDocumentCloseLifecycle() throws {
         let root = makeTempDirectory("fastform-env-root")
-        let writer = CrashLogWriter(rootURL: root)
         let environment = AppEnvironment(
             acceptance: .inactive,
             rootURL: root,
@@ -624,6 +624,7 @@ final class AcceptanceHarnessTests: XCTestCase {
             bootID: "boot-1",
             registerMetricKit: false
         )
+        let writer = environment.crashWriter
         environment.start()
         var saveAttempts = 0
         environment.documentSessionOpened {
@@ -659,7 +660,9 @@ final class AcceptanceHarnessTests: XCTestCase {
     func testAppEnvironmentActiveHarnessStartsLaunchAndActivation() throws {
         let root = makeTempDirectory("fastform-env-root")
         let acceptanceDirectory = makeTempDirectory("fastform-env-acceptance")
-        let clock = ScriptedClock([1_000, 151_000, 200_000, 230_000])
+        let clock = ScriptedClock([
+            1_000, 151_000, 200_000, 230_000, 280_000,
+        ])
         let harness = AcceptanceHarness(
             mode: .active(.cold),
             directory: acceptanceDirectory,
@@ -687,7 +690,14 @@ final class AcceptanceHarnessTests: XCTestCase {
             csvRows.map(\.metric),
             ["w8.cold_start", "w8.activation", "w8.first_stroke"]
         )
-        XCTAssertEqual(csvRows.map(\.durationNs), [150_000, 30_000, 30_000])
+        XCTAssertEqual(
+            csvRows.map(\.durationNs),
+            [
+                199_000, // first frame 200_000 - launch start 1_000
+                79_000, // activated 230_000 - activation start 151_000
+                129_000, // first ink 280_000 - activation start 151_000
+            ]
+        )
     }
 
     // MARK: - Document lifecycle save

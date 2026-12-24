@@ -1678,7 +1678,7 @@ sha256 = "12c3ffc8b4683108e908f683b4cf7d337abf9309557c1af638e3eb0585d3ead5"
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
 name = "testActiveHarnessWiresW8AndProbeMetricsWithInjectedClock"
-sha256 = "a215ab50d1cd5018b12e1dd8c02ba0e69533286e730dfd156024066f825c35d3"
+sha256 = "8bb4a1263c10a79457151d287ef7450183619222ec5d0f267d3c8c84650af1b8"
 
 [[test]]
 target = "FastFormDemoTests"
@@ -1714,31 +1714,31 @@ sha256 = "28885daae631943f508e9e61b043bdd9d6f774495bac896b46b13a0873958629"
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
 name = "testAppEnvironmentLaunchWithoutDocumentCreatesNoMarkerOrUncleanRecord"
-sha256 = "5728291b5d96d1ae010ab411448f9f9e9420df60e17b9dccfcc018d949735e20"
+sha256 = "2666dbd747149f6855f78877d35bf1a19218b12e20e613d97ca87a22948dd046"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
 name = "testAppEnvironmentConsumesExceptionMarkerAndDetectsUncleanLaunch"
-sha256 = "1457bd76663f2b9005661d50c0fc795d1e2c7329b4082ccf0f5753e6b52141fe"
+sha256 = "433d95ccb5f197a027cd7ab3ffb0de6f0de7dbbff33df0943dd7ffb5838e6c15"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
 name = "testAppEnvironmentBackgroundSaveFailureWritesBackgroundedAndSaveFailed"
-sha256 = "24170ed499cadb751426fba865d7ed8f41b467be4465b5405a686816275b28c9"
+sha256 = "39e08d2d78697c44016f66773499f082683abc1eb2fa6d031a797866944ce3c4"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
 name = "testAppEnvironmentBackgroundSaveSuccessAndDocumentCloseLifecycle"
-sha256 = "1388ee41bc30297f7b9df0c9ffa222f4dfe57c433b58788b018d320b824f2525"
+sha256 = "ced1523d52a0a4be59b12191caac4fef1250305eb3c98d5469dbdd5976b4420a"
 
 [[test]]
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
 name = "testAppEnvironmentActiveHarnessStartsLaunchAndActivation"
-sha256 = "c541285fb895f999c34df93bc4dcebc770267f896e018fd20979d83a1bf53c53"
+sha256 = "6f024453daa8c2cddbb537b2630d1ff7badcc1ba983bfd02178be9fac7ad45c7"
 
 [[test]]
 target = "FastFormDemoTests"
