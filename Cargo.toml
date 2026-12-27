@@ -7,7 +7,7 @@ exclude = ["apps/ios", "spike"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
-license = "MIT OR Apache-2.0"
+license = "AGPL-3.0-or-later"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

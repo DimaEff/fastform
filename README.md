@@ -171,3 +171,8 @@ mise run ios-accept      # фикстуры + simulator-пакет (не device-
 - `AGENTS.md` — карта репозитория для агентов и команды проверок.
 - `spike/verdict.md`, `spike/STATE.md`, `spike/reports/` — замеры фазы S и их ограничения.
 - `reports/ios/README.md` — что именно должен предоставить человек для device-приёмки.
+
+## Лицензия
+
+Проект распространяется под GNU Affero General Public License v3.0 или любой более
+поздней версией (`AGPL-3.0-or-later`). Полный текст — [`LICENSE`](LICENSE).
