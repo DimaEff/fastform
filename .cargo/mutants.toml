@@ -11,9 +11,12 @@
 # rejected, so upgrading cargo-mutants is a deliberate code change, never a
 # silent denominator change.
 #
-# Scope: the three crates that carry the product contract. `fastform-core`
-# arrives in M1; listing it now records the intended scope. Nothing is
-# exempted: a survivor is either killed by a test or approved by a human in
+# Scope: the four strict crates required by design/50 §12.4 item 9 for the M5
+# L3 gate: `fastform-api`, `fastform-math`, `fastform-core`, and `xtask`
+# (design/42 §3.3: api/math 0 missed, core 0 untriaged, timeout = fail).
+# `mise run mutants` selects these crates explicitly with `-p`, because the
+# workspace `default-members` names only `fastform-api`. Nothing is exempted:
+# a survivor is either killed by a test or approved by a human in
 # `mutants/review.json` with a reason. `fastform-api` and `fastform-math`
 # cannot be approved at all.
 
@@ -21,6 +24,7 @@ examine_globs = [
   "crates/fastform-api/**",
   "crates/fastform-core/**",
   "crates/fastform-math/**",
+  "xtask/**",
 ]
 
 test_tool = "nextest"

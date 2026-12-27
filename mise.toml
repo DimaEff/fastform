@@ -192,7 +192,7 @@ if ! git rev-parse --verify --quiet "main^{commit}" >/dev/null; then
 fi
 if git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
     git diff "$base" > target/mutants.diff
-    cargo mutants --in-diff target/mutants.diff
+    cargo mutants --in-diff target/mutants.diff -p fastform-api -p fastform-math -p fastform-core -p xtask
 else
     echo "mutants: neither main nor origin/main resolves; no diff to test" >&2
     rm -f target/mutants.diff
