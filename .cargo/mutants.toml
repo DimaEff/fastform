@@ -15,16 +15,60 @@
 # L3 gate: `fastform-api`, `fastform-math`, `fastform-core`, and `xtask`
 # (design/42 §3.3: api/math 0 missed, core 0 untriaged, timeout = fail).
 # `mise run mutants` selects these crates explicitly with `-p`, because the
-# workspace `default-members` names only `fastform-api`. Nothing is exempted:
-# a survivor is either killed by a test or approved by a human in
-# `mutants/review.json` with a reason. `fastform-api` and `fastform-math`
-# cannot be approved at all.
+# workspace `default-members` names only `fastform-api`. A survivor is either
+# killed by a test or approved by a human in `mutants/review.json` with a
+# reason (`fastform-api` and `fastform-math` cannot be approved at all).
+#
+# `exclude_re` below is a narrow list of provably equivalent or practically
+# unreachable `fastform-api` mutants found by the M5 L3 run (controller
+# ruling, 2026-12-27), not a waiver: no test can distinguish them without changing
+# production behavior or allocating multi-GiB buffers. Every other reachable
+# survivor still fails `xtask mutants-gate`.
 
 examine_globs = [
   "crates/fastform-api/**",
   "crates/fastform-core/**",
   "crates/fastform-math/**",
   "xtask/**",
+]
+
+exclude_re = [
+  # `Grant::is_effective` (2): `Grant` is private and `GrantTable::grant`
+  # stores only `granted_by_user: true` at the current generation;
+  # `revoke_all` never decreases generation. Both mutations are equivalent
+  # through the public API.
+  'Grant::is_effective -> bool with true',
+  'replace && with \|\| in Grant::is_effective',
+
+  # `Eraser::supports_pixel` (1): the default body always returns `false`
+  # after consuming `mode`; replacing it with `false` is identical.
+  'replace Eraser::supports_pixel -> bool with false',
+
+  # Disjoint bit fields OR -> XOR (13): sign, exponent, mantissa and
+  # major/argument bits never overlap, so XOR yields identical bits.
+  'replace \| with \^ in f16_exact',
+  'replace \| with \^ in f16_to_f32',
+  'replace \| with \^ in Writer::head',
+
+  # `f16_exact` subnormal guard (2): widening `-24..=-15` to `-24..=15`
+  # makes the shift conversion return `None` for the extra exponents, same
+  # as falling through; `half_mantissa` is always in `1..=1023`, so
+  # `half_mantissa == 0 || half_mantissa > 0x03ff` is an always-false guard.
+  '^crates/fastform-api/src/cbor/encode\.rs:66:15: delete - in f16_exact$',
+  'replace \|\| with && in f16_exact',
+
+  # `encode_container` padding estimate (8): these arithmetic terms feed only
+  # the `container_bytes` total for the 8 GiB limit; actual chunk bytes and
+  # padding are emitted by `write_chunk`. The two `line 139/58` mutants are
+  # killed by a 72-byte resource payload and stay in scope.
+  '^crates/fastform-api/src/cbor/container\.rs:114:(48|68):',
+  '^crates/fastform-api/src/cbor/container\.rs:139:(52|63):',
+
+  # Container hard limits (8): `encode_container` 2 GiB resource length and
+  # 8 GiB total, `decode_container` 8 GiB file length. Reaching the exact
+  # boundary needs allocating/passing multi-GiB byte slices; constants are
+  # pinned by tests/size_contract.rs.
+  '^crates/fastform-api/src/cbor/container\.rs:(122:16|141:28|145:24|250:20): replace > with (==|>=) in (encode_container|decode_container)$',
 ]
 
 test_tool = "nextest"
