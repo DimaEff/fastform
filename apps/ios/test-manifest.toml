@@ -1126,7 +1126,7 @@ sha256 = "0b012635df23ae029f5ac7c72bbcb855ab2fa0e10ba4317f4b90956dada4c520"
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/PerformanceTests.swift"
 name = "testToolUpdateP95Under2ms"
-sha256 = "0b5c43590d2ac4192bba38e040beddb723ebad37ac14345a10361ae720f61783"
+sha256 = "a320f6556b3151a4f80bf440d7f995e66cff4282517783199c2c370e4dfcfdd5"
 
 [[test]]
 target = "FastFormDemoTests"
@@ -1138,7 +1138,7 @@ sha256 = "20f8f71af5e665fbc9655936c726084cb4550429f340de1c24c35f11e1e5fcff"
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/PerformanceTests.swift"
 name = "testOpenParseP95Under100msAt10k"
-sha256 = "027e3575ed0c9d21d1950176df9ee971897313b88ae51a76d65a4793efc999e0"
+sha256 = "1e12b9be56390a7898473b24a61e42b5bd96ac44bfe6f496dae7c0ab2e3a4937"
 
 [[test]]
 target = "FastFormDemoTests"
@@ -1757,3 +1757,51 @@ target = "FastFormDemoTests"
 file = "apps/ios/Tests/AcceptanceHarnessTests.swift"
 name = "testCanvasPresenterNotifiesDocumentSessionHooks"
 sha256 = "1afbe48439b32c09224288b7ad8c44d9d0438e051a06e0e699fa04610b947e62"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DeviceProbeTests.swift"
+name = "testRestyleReplay5000P95Under16_7msOnDevice"
+sha256 = "5dc15121a73d3cf501e0f598af9dde70289dd3943937d290977328f96c947465"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DeviceProbeTests.swift"
+name = "testPreviewReplay2000P95Under4msOnDevice"
+sha256 = "571809587b15d170b6e5a3834d20e8bb955a68b192a8fe02d93e48915673880c"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DeviceProbeTests.swift"
+name = "testImportResourceFinish24MiBP95Under16_7msOnDevice"
+sha256 = "df79fc0fea99f6170b7619cc14162542a9988cdcb76bd5b2a04aca684681f2cf"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/DeviceProbeTests.swift"
+name = "testT0Push480P99Under0_8msOnDevice"
+sha256 = "34c0db4f833d4ded7afa959ac4efe7bd6ab65be87a0afb1c0ea6ae6905cdaec1"
+
+[[test]]
+target = "FastFormDemoUITests"
+file = "apps/ios/UITests/DeviceAcceptanceUITests.swift"
+name = "testW1ACold30StrokesOnDevice"
+sha256 = "04678a69bc0c4b3a39822b465190311a58467dd78df5f7b20f3386b95e6869bf"
+
+[[test]]
+target = "FastFormDemoUITests"
+file = "apps/ios/UITests/DeviceAcceptanceUITests.swift"
+name = "testW1AWarm30StrokesOnDevice"
+sha256 = "9fdd5ea9a048a98cda35e2d5e0ba49074b1c1b03822b55cc60d9684dd6b1b38f"
+
+[[test]]
+target = "FastFormDemoUITests"
+file = "apps/ios/UITests/DeviceAcceptanceUITests.swift"
+name = "testW8TenColdLaunchesWithFirstStrokeOnDevice"
+sha256 = "d24cc5f1d737dd361290b13b0ec52a2ca32f8140ede22c84ddc1f07e03314972"
+
+[[test]]
+target = "FastFormDemoTests"
+file = "apps/ios/Tests/MetalCanvasDisplayLinkTests.swift"
+name = "testDisplayLinkDriverIsWiredToMetalCanvasView"
+sha256 = "9dd0079c5bb2057b3f9985f827d29defbb46807c680c68ff8d3d9a8480740547"

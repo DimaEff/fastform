@@ -67,6 +67,7 @@ final class MetalCanvasView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        displayDriver.canvas = self
         isMultipleTouchEnabled = true
         isOpaque = true
         backgroundColor = .white

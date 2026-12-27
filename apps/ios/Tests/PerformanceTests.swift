@@ -22,6 +22,20 @@ final class PerformanceTests: XCTestCase {
     private static let save10kBudgetMs = 100.0
     private static let openParse10kBudgetMs = 100.0
 
+    // MARK: - Trace holds
+
+    /// Optional pre-suite hold so Instruments can attach before the first
+    /// measured test starts (default 0: normal acceptance runs do not wait).
+    override class func setUp() {
+        super.setUp()
+        let seconds = ProcessInfo.processInfo.environment[
+            "FASTFORM_PERF_START_HOLD_S"
+        ].flatMap { Double($0) } ?? 0
+        if seconds > 0 {
+            Thread.sleep(forTimeInterval: seconds)
+        }
+    }
+
     // MARK: - Device gate
 
     private func requireDevice(_ name: String, budgetMs: Double) throws {
@@ -50,10 +64,23 @@ final class PerformanceTests: XCTestCase {
     /// ABI when the test runs self-contained on a device.
     private func fixture(strokes: Int) throws -> FastForm {
         let environmentKey = "FASTFORM_IOS_FIXTURE_\(strokes)"
+        let fileName = "ios-fixture-\(strokes)-seed7.fastform"
         if let configured = ProcessInfo.processInfo.environment[environmentKey],
            !configured.isEmpty,
            FileManager.default.fileExists(atPath: configured) {
             let data = try Data(contentsOf: URL(fileURLWithPath: configured))
+            return try FastForm.open(
+                bytes: Array(data),
+                replica: nil,
+                documentId: UUID()
+            )
+        }
+        if let inDocuments = FileManager.default.urls(
+            for: .documentDirectory,
+            in: .userDomainMask
+        ).first?.appendingPathComponent(fileName),
+           FileManager.default.fileExists(atPath: inDocuments.path) {
+            let data = try Data(contentsOf: inDocuments)
             return try FastForm.open(
                 bytes: Array(data),
                 replica: nil,
@@ -108,7 +135,7 @@ final class PerformanceTests: XCTestCase {
     }
 
     private func viewport() -> RectRef {
-        RectRef(x: 0, y: 0, w: 1_600, h: 2_000)
+        RectRef(x: 0, y: 0, w: 1_024, h: 1_366)
     }
 
     // MARK: - Device p95 budgets
@@ -331,6 +358,13 @@ final class PerformanceTests: XCTestCase {
             budgetNs(Self.toolUpdateBudgetMs),
             "ff_tool_update p95 \(value) ns exceeds 2 ms"
         )
+        if let holdMs = ProcessInfo.processInfo.environment[
+            "FASTFORM_PERF_END_HOLD_MS"
+        ].flatMap({ Double($0) }), holdMs > 0 {
+            withExtendedLifetime(bridge) {
+                Thread.sleep(forTimeInterval: holdMs / 1000)
+            }
+        }
     }
 
     private func saveP95(
@@ -394,6 +428,7 @@ final class PerformanceTests: XCTestCase {
         var durations: [UInt64] = []
         durations.reserveCapacity(Self.sampleCount)
 
+        var lastOpened: FastForm?
         for _ in 0..<Self.sampleCount {
             let measured = try Signposts.measure(.documentOpen) {
                 try FastForm.open(
@@ -409,6 +444,7 @@ final class PerformanceTests: XCTestCase {
                 durationNs: measured.durationNs,
                 scope: "strokes=10000"
             )
+            lastOpened = measured.value
         }
 
         let value = p95(durations)
@@ -417,5 +453,12 @@ final class PerformanceTests: XCTestCase {
             budgetNs(Self.openParse10kBudgetMs),
             "ff_doc_create 10k open parse p95 \(value) ns exceeds 100 ms"
         )
+        if let holdMs = ProcessInfo.processInfo.environment[
+            "FASTFORM_PERF_TRACE_HOLD_MS"
+        ].flatMap({ Double($0) }), holdMs > 0 {
+            withExtendedLifetime((source, lastOpened)) {
+                Thread.sleep(forTimeInterval: holdMs / 1000)
+            }
+        }
     }
 }

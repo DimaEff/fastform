@@ -8,4 +8,10 @@ extend-exclude = [
   "analysis/**",
   "spike/**",
   "plan/**",
+  "reports/ios/*.trace/**",
+  "reports/ios/*.csv",
+  "reports/rc/*.txt",
 ]
+
+[default.extend-words]
+UDID = "UDID"

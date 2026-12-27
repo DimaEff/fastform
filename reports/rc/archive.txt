@@ -1,0 +1,38 @@
+FastForm release archive (machine capture; human keys/signature not added)
+
+Date: 2026-12-27
+Host: macOS (worktree m0-standards)
+Project: apps/ios/FastFormDemo.xcodeproj
+Scheme: FastFormDemo
+Destination: generic/platform=iOS
+Archive path: target/FastFormDemo.xcarchive (gitignored)
+Command:
+  xcodebuild archive -project apps/ios/FastFormDemo.xcodeproj -scheme FastFormDemo -destination 'generic/platform=iOS' -archivePath target/FastFormDemo.xcarchive -allowProvisioningUpdates
+Result: ** ARCHIVE SUCCEEDED ** (exit 0)
+
+App: target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app
+Bundle identifier: dev.fastform.spike
+CFBundleShortVersionString: 0.5.0
+CFBundleVersion: 5
+Executable: FastFormDemo (arm64)
+
+Code signing (codesign -dv --verbose=2):
+  Identifier=dev.fastform.spike
+  Format=app bundle with Mach-O thin (arm64)
+  Authority=Apple Development: fominienkovd@mail.ru (9ZN2GGXHNM)
+  Authority=Apple Worldwide Developer Relations Certification Authority
+  Authority=Apple Root CA
+  TeamIdentifier=A68XWF77X2
+  Signed Time=27 Dec 2026 at 14:42:05
+  Total signatures=1
+
+Verification:
+  codesign --verify --deep --strict --verbose=2 target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app
+  -> valid on disk; satisfies its Designated Requirement
+
+Archive tree digest (release-check algorithm; regular files only, no symlinks):
+  files=9
+  sha256=5d1568c6210210fcff04aa270e17aac55e1f146b582d1ae921764782d2c98289
+  size=25173319 bytes (24.01 MiB)
+
+Distribution export / TestFlight upload / App Store Connect keys: NOT performed (human decision M5-D7; no keys or signature recorded here).

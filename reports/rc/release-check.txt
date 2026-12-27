@@ -1,0 +1,55 @@
+[release-check] $ cargo run -q -p xtask -- release-check
+machine.verify_l2                ok       ok: mise run verify-l2
+machine.nextest                  ok       ok: cargo nextest run --workspace --locked
+machine.doc_tests                ok       ok: cargo test --workspace --doc
+machine.codegen                  ok       ok: cargo run -q -p xtask -- codegen --check
+machine.test_manifest            ok       ok: cargo run -q -p xtask -- test-manifest check
+machine.agents                   ok       ok: cargo run -q -p xtask -- agents check
+machine.tasks                    ok       ok: cargo run -q -p xtask -- tasks check
+abi.ffi_smoke                    ok       ok: mise run ffi-smoke
+abi.wit_contracts                ok       ok: cargo test --locked -p fastform-conformance --test wit_contract
+abi.ff_api_version               ok       FF_API_VERSION=3; header declares ff_api_version; artifact crates/fastform-ffi/src/lib.rs
+abi.static_asserts               ok       5 design/49 static asserts present; artifact contracts/ffi/fastform.h sha256=da917e42f6dad522230b45b063901c62eac7283e1e61fc4edeb68ef0cbd80266
+abi.wit_package                  ok       WIT validates; package fastform:api@1.1.0; files=7
+abi.wit_selection                ok       contracts/wit/selection.wit: selection interface uses shared tool-error; sha256=641e15d4a184b5d02967a327fd18170773dab5f665d193a1350103aa1ff74160
+abi.crash_schema                 ok       contracts/schema/crash.json matches codegen; sha256=9aeca5e18968371f274b90a445f490680c8dcdc08c0a155b9ca7e8b50ca775d8
+abi.format_version               ok       format_version remains v1; artifact crates/fastform-api/src/cbor/decode.rs sha256=d58ca75fd9e6483f6ce6c7ebb209f5790e46df64edd3e00819b10b2e357ace1f
+abi.container_version            ok       CONTAINER_VERSION=1; artifact crates/fastform-api/src/cbor/container.rs sha256=5bd8abda19f6e7ea405694b6bced17d03a7e45e3ce2653adea0d6845e990a0a9
+milestone.m5_status              ok       plan/milestones/M5.md: status: review
+milestone.numbers                ok       10 number row(s) cite existing measured artifacts; gate: plan_m5_numbers_cite_existing_artifacts; artifact plan/milestones/M5.md sha256=90ab008f42cd9e0a8bae841e960534d37f85df708425c39a21d7ae4b24a18e37
+milestone.golden_candidates      ok       golden/ matches manifest; documents_in_golden=false; manifest sha256=14ef420b3da692a6e700e46ca3cf3112a3af9d1575f1a7650a6d06435c475333
+device.metrics                   NO-GO    w1a.latency[scope=w1a.cold]: threshold p95<=55ms, p99<=60ms; fact p95=65106541ns > 55000000ns (FAIL), p99=76963084ns > 60000000ns (FAIL); verdict FAIL; N=40; artifact reports/ios/metrics.csv; sha256=fba732251de1aa9167032b66b70b9f69cc98fc972cae8b72037f29566f1a0ce6
+w1a.latency[scope=w1a.warm]: threshold p95<=55ms, p99<=60ms; fact p95=64821000ns > 55000000ns (FAIL), p99=65357166ns > 60000000ns (FAIL); verdict FAIL; N=30; artifact reports/ios/metrics.csv; sha256=fba732251de1aa9167032b66b70b9f69cc98fc972cae8b72037f29566f1a0ce6
+w8.cold_start[scope=w8.cold_start]: threshold p100<=400ms; fact p100=428570875ns > 400000000ns (FAIL); verdict FAIL; N=12; artifact reports/ios/metrics.csv; sha256=fba732251de1aa9167032b66b70b9f69cc98fc972cae8b72037f29566f1a0ce6
+w8.first_stroke[scope=w8.first_stroke]: threshold p100<=500ms; fact p100=9166745166ns > 500000000ns (FAIL); verdict FAIL; N=12; artifact reports/ios/metrics.csv; sha256=fba732251de1aa9167032b66b70b9f69cc98fc972cae8b72037f29566f1a0ce6
+device.push                      ok       push[scope=samples=480]: threshold p99<=0.8ms (800000ns); fact p99=34792ns; verdict ok; N=900; artifact reports/ios/push.csv; sha256=46173e407d6ff232ada6f3538b7aa46c711e7722f073afce786daa69fc5179f0
+device.rc_size                   ok       footprint[target=device]: threshold <=250MiB, import<=96MiB; fact max=116492224bytes; verdict ok; N=2; artifact reports/ios/rc-size.csv; sha256=fb3fe0d967db2ea75cec7189d4fe78c60dc7d0fa035990cc72c1a8f11b4f4c86 | archive[target=archive|ios]: threshold <=50MB; fact max=25173319bytes; verdict ok; N=1; artifact reports/ios/rc-size.csv; sha256=fb3fe0d967db2ea75cec7189d4fe78c60dc7d0fa035990cc72c1a8f11b4f4c86
+host.w2                          ok       w2[scope=proxy]: threshold p99<=1us (1000ns); fact p99=84ns; verdict ok; N=3000; artifact reports/rc/w2.csv; sha256=dec7ce64c18c381bc480b0a71fc12bd08ed33af0a7bd0815b192708ffcdde1be
+host.t0_batch                    ok       t0_batch[samples=480]: threshold p99<=0.8ms (800000ns); fact p99=120833ns; verdict ok; N=240; artifact reports/rc/t0_batch.csv; sha256=8959888a0880bdfa47a43fabb9152cc18c999fc1ad2f41a438fcbc7e27fe93d2
+host.restyle_replay              ok       restyle_replay[samples=5000,scope=proxy]: threshold p95<=16.7ms (16700000ns); fact p95=648375ns; verdict ok; N=30; artifact reports/rc/restyle_replay.csv; sha256=c0cee124dce1d577bcfafbde028b527cdb1b0e4a51b28cf54c39625ddd7f40c9
+host.preview_replay              ok       preview_replay[samples=2000,scope=proxy]: threshold p95<=4ms (4000000ns); fact p95=245042ns; verdict ok; N=50; artifact reports/rc/preview_replay.csv; sha256=95d09df4d3df579857626ba4d3f7758db04357ccfe12b0fa0f08d0821f4dcc3a
+host.import_finish               ok       import_finish[scope=proxy]: threshold p95<=16.7ms (16700000ns); fact p95=10254750ns; verdict ok; N=20; artifact reports/rc/import_finish.csv; sha256=1411c5bb983f4626cbf9847494a1e2de9d2f3bd0dd248e09d22f5df65f89f640
+host.memory_host                 ok       memory_host[scope=proxy]: threshold incremental peak<=96MiB (100663296 bytes; baseline excluded); fact max=83886080bytes; verdict ok; N=4; artifact reports/rc/memory_host.csv; sha256=426662d90c5a83dd6ff7342d72e3c55ed2eea9ef440f3afdb9fcc0df7ed64da5
+human.checklist                  NO-GO    reports/ios/device-checklist.md: checklist still contains an unchecked/pending item (`| 1 | Pressure / tilt / hover Pencil | симулятор не отдаёт force/tilt | [ ] pending |`); every item must be checked by a human
+human.artifact_sha               NO-GO    reports/ios/device-checklist.md: SHA-256 placeholder for `reports/ios/metrics.csv`; human must record the hash
+human.canvas_golden              NO-GO    apps/ios/Tests/Conformance/canvas-golden-ios.json: human_bless is `pending`, expected `blessed`
+human.golden_bless               NO-GO    reports/ios/golden-bless.json: No such file or directory (os error 2)
+human.golden_documents           NO-GO    golden/manifest.blake3 has no documents/*.fastform entries
+human.m3_signed                  NO-GO    plan/milestones/M3.md: status: review; human signature `status: signed` required
+human.m4_signed                  NO-GO    plan/milestones/M4.md: status: review; human signature `status: signed` required
+scope.d15                        NO-GO    explicit dated M5-D15 confirmation missing in tracked plan/milestones/M5.md (expected line start `M5-D15-CONFIRMED date=YYYY-MM-DD W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b`); .superpowers is not tracked evidence
+scope.p7b                        NO-GO    explicit dated M5-D15 confirmation missing in tracked plan/milestones/M5.md (expected line start `M5-D15-CONFIRMED date=YYYY-MM-DD W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b`); .superpowers is not tracked evidence
+scope.w3                         NO-GO    W3 open (M6) requires confirmed M5-D15; explicit dated M5-D15 confirmation missing in tracked plan/milestones/M5.md (expected line start `M5-D15-CONFIRMED date=YYYY-MM-DD W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b`); .superpowers is not tracked evidence
+scope.w1ad                       ok       W1-AΔ remains inherited (not closed by M5 proxy/device); artifact ``spike/reports/latency-r5m.csv``
+scope.testflight                 NO-GO    TestFlight deferral requires explicit confirmed D7=b (M5-D15 not confirmed): explicit dated M5-D15 confirmation missing in tracked plan/milestones/M5.md (expected line start `M5-D15-CONFIRMED date=YYYY-MM-DD W3=M6 P7b_DocumentQueue=excluded TestFlight=b D7=b`); .superpowers is not tracked evidence
+build.ffi_lib                    ok       release aarch64-apple-ios libfastform_ffi.a present: target/aarch64-apple-ios/release/libfastform_ffi.a (52419048 bytes, sha256=c092225caf61cf67e424973d9e603d5801d3867dac188ba703fcaa20089b4104), apps/ios/Vendor/libfastform_ffi.a (52419048 bytes, sha256=c092225caf61cf67e424973d9e603d5801d3867dac188ba703fcaa20089b4104)
+build.archive                    ok       release app bundle present: target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app (inside .xcarchive: true)
+build.signing                    ok       target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app: codesign --verify --deep --strict ok; TeamIdentifier=A68XWF77X2; not ad-hoc
+build.info_plist                 NO-GO    target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app/Info.plist: not UTF-8: invalid utf-8 sequence of 1 bytes from index 8
+build.privacy                    ok       target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app/PrivacyInfo.xcprivacy: NSPrivacyTracking=false; sha256=3fe7471dabb2d5f675e17aac1ed417793996391564dda2ba5154cc27c41fd61f
+build.changelog                  NO-GO    target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app/Info.plist: not UTF-8: invalid utf-8 sequence of 1 bytes from index 8
+mutants.l3                       NO-GO    mutants-gate failed: ./mutants.out/outcomes.json: failed to read ./mutants.out/outcomes.json:0: mutants-report
+honesty: release-check verifies presence, schema, signature and hashes; it cannot prove human authorship of artifacts. Textual claims without an artifact are not evidence. Go/no-go is signed by a human.
+release-check: NO-GO
+Error: release-check: NO-GO (15 gate(s) not ok)
+[release-check] ERROR task failed

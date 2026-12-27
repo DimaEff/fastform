@@ -1,17 +1,35 @@
 # `reports/ios/` — приёмка iPad (M4 + M5, `design/48 §7.3–7.4`, `design/50 §12`)
 
-## Статус: ожидает человека
+## Статус: машинные device-артефакты собраны, человеческая приёмка ожидает человека
 
-Агент не имеет iPad Air и не подменяет device-прогон симулятором. В этом
-каталоге **нет** выдуманных CSV, трейсов, скриншотов или чисел p95: device
-артефакты предоставляет человек, числа сводит агент только из этих
-артефактов (`design/50 §12.7`).
+2026-12-27 к рабочей станции подключён физический iPad Air 11-inch (M3)
+(`iPad15,3`, iPadOS 27.2.1 build 24B156, UDID
+`00008122-000C184022DA801C`); агент снял реальные device-прогоны и
+машинные артефакты через Release XCTest/XCUITest и Instruments (подробно
+ниже). Это **не** человеческая приёмка §7.4 / M5-сценарий:
+`device-checklist.md` остаётся пустым (`[ ] pending`), подпись человека,
+golden/canvas bless, M3/M4 signatures, M5-D15/D7 и go/no-go не
+заполнены; строгий `release-check` остаётся NO-GO. Никакие числа не
+выдуманы; где gate не проходит, это записано как FAIL, а не подменено
+симулятором или фильтрацией строк.
+
+Агент не подменяет device-прогон симулятором и не фабрикует CSV, трейсы,
+скриншоты или числа p95: машинные device-артефакты получены с реального
+iPad, человеческие артефакты (заполненный `device-checklist.md`, подпись,
+`golden-bless.json`, human bless) остаются за человеком; числа сводятся
+только из артефактов (`design/50 §12.7`).
 
 - Host-артефакты агента лежат в `reports/rc/` (`w2.csv`, `t0_batch.csv`,
   `restyle_replay.csv`, `preview_replay.csv`, `import_finish.csv`,
   `memory_host.csv`); все они помечены `proxy` и не заменяют device-гейт.
   В `memory_host.csv` фаза `baseline` обязательна и парсится, но исключена из
   incremental cap ≤96 МиБ: порог считается по `off_main`/`owner`/`finish`.
+  `reports/rc/archive.txt` — машинный лог подписи архива;
+  `reports/rc/release-check.txt` — последний strict `release-check` (NO-GO:
+  W1A/W8 FAIL, binary Info.plist gate `build.info_plist`/`build.changelog`,
+  отсутствующий `mutants.out/outcomes.json`, человеческие и scope-гейты).
+  Эти отчёты — машинные capture, не человеческая подпись; `release-check`
+  остаётся NO-GO.
 - Пороги `target=device` считаются только для строк с `target=device`;
   `proxy`/`simulator`/`host`/`ci` для device-гейтов отклоняются. Симулятор —
   только proxy и явно помечается; `mise run ios-test` / `mise run ios-accept`
@@ -27,6 +45,114 @@
 - TestFlight и Scope M5-D15 не подтверждены человеком: строки TestFlight и
   scope override в go/no-go — NO-GO до записи с датой в отслеживаемом
   `plan/milestones/M5.md` (`RELEASING.md`).
+
+### Машинные device-артефакты 2026-12-27 (не human-приёмка)
+
+Устройство: iPad Air 11-inch (M3) (`iPad15,3`), iPadOS 27.2.1 (24B156),
+UDID `00008122-000C184022DA801C`; Release-приложение
+`dev.fastform.spike` 0.5.0 (5), arm64, подпись Apple Development (free
+team, Team `A68XWF77X2`). Прогоны шли через `xcodebuild test` /
+`test-without-building` (Release test bundle) и Instruments
+`xcrun xctrace record`; подключение к iPad — Wi-Fi/USB (`devicectl` видел
+`available (paired)`). Apple Pencil Pro сопряжён, но XCUITest синтезирует
+только finger touch, не Pencil hardware, поэтому W1-A/W8 числа ниже — это
+честные XCUITest-прогоны с FAIL там, где синтетика не проходит бюджет.
+
+- `metrics.csv` — чистый снимок 1006 data-строк Release-прогона **до**
+  trace-прогонов: 40×`w1a.latency`/`w1a.cold` (30 штрихов cold + 10
+  first-stroke строк W8), 30×`w1a.latency`/`w1a.warm`, 12×W8
+  (`w8.cold_start`, `w8.activation`, `w8.first_stroke`), 30×
+  `edit.restyle`/`samples=5000`, 50×`stroke.preview_replay`/`samples=2000`,
+  20×`import.resource.finish`/`import`, 800×`PerformanceTests`
+  (`scene.rebuild`, `edit.incremental`, `selection.preview`, `hit_test`,
+  `tool.update` по 100 на `strokes=10000`; `doc.save` 100×`strokes=1000` +
+  100×`strokes=10000`; `doc.open` 100×`strokes=10000`). Trace-прогоны ниже
+  дописали дополнительные строки в `Documents/metrics.csv` на устройстве;
+  они не включены в этот снимок и не смешаны с ним (снимок не фильтровался
+  задним числом).
+- W4/M4 и M5-пробы в чистом снимке проходят: `scene.rebuild` p95
+  2,408,583 ns; `edit.incremental` p95 3,558,666 ns; `selection.preview`
+  p95 113,042 ns; `hit_test` p95 1,084 ns; `tool.update` p95 382,125 ns;
+  `doc.save` p95 3,952,666 ns (1k) и 39,637,917 ns (10k); `doc.open` p95
+  11,038,167 ns; `edit.restyle` p95 370,333 ns; `stroke.preview_replay`
+  p95 179,042 ns; `import.resource.finish` p95 12,543,709 ns (24 MiB PNG,
+  без trace-hold, тест 0.272 s).
+- W1-A/W8 в чистом снимке — fail, не скрыто: `w1a.cold` N=40 p95
+  65,106,541 ns / p99 76,963,084 ns (бюджет p95≤55 ms, p99≤60 ms);
+  `w1a.warm` N=30 p95 64,821,000 ns / p99 65,357,166 ns; `w8.cold_start`
+  N=12 p95/p99/max 428,570,875 ns (первый запуск после установки; остальные
+  331–364 ms, но `release-check` считает max по всем строкам, поэтому FAIL
+  ≤400 ms); `w8.first_stroke` max 9,166,745,166 ns — синтетический drag
+  XCUITest добавляет секунды до/после касания, это не Pencil и не
+  человеческая приёмка; `w8.activation` N=12 присутствует.
+- `import-footprint.trace` — реальный Activity Monitor + Points of
+  Interest trace (PID приложения, 15 s) во время `testImportResourceFinish`
+  с `FASTFORM_IMPORT_TRACE_HOLD_MS=200`: baseline 44,140,384 B → peak
+  94,832,552 B → post 69,060,496 B; incremental `phys_footprint` =
+  50,692,168 B (48.34 MiB ≤96 MiB), записано в `rc-size.csv` как
+  `instruments:import:import-footprint.trace`. Важно: trace-прогон с
+  паузами дописал на устройство строки `import.resource.finish` с p95
+  30,072,042 ns (>16.7 ms) — это цена пауз для семплинга, они не входят в
+  чистый `metrics.csv`; чистый прогон без hold имеет p95 12,543,709 ns.
+- `footprint-10k.trace` — реальный Activity Monitor + Points of Interest
+  trace (PID приложения, 10 s) во время `testOpenParseP95Under100msAt10k` с
+  `FASTFORM_PERF_TRACE_HOLD_MS=15000`: peak 116,492,224 B (111.10 MiB
+  ≤250 MiB), steady ≈96.5 MB; записано в `rc-size.csv` как
+  `instruments:footprint-10k.trace`. Это workload open/parse 10k, **не**
+  10-минутный drawing soak ≤250 МиБ — человеческий 10-минутный прогон
+  остаётся незакрытым.
+- `w1a-cold.trace` — Time Profiler + Points of Interest (PID приложения,
+  46 s) во время `testW1ACold30StrokesOnDevice`; в trace есть signposts
+  `acceptance.w1a` и `stroke.first_ink`.
+- `w1a-warm.trace` — Time Profiler + Points of Interest (PID приложения,
+  45 s) во время `testW1AWarm30StrokesOnDevice` (hold 90 s, тест прошёл за
+  134.78 s); в trace есть `acceptance.w1a`. Trace attach снят уже после
+  старта/первого штриха, поэтому launch- и `stroke.first_ink` signposts в
+  нём отсутствуют; полный cold-набор есть в `w1a-cold.trace`.
+- `w8-launch.trace` — Time Profiler + Points of Interest, один
+  представительский cold launch через
+  `xcrun xctrace record --launch -- dev.fastform.spike` с
+  `FASTFORM_ACCEPTANCE=1` (10 s); в trace есть `app.launch`,
+  `app.first_frame`, `app.activation`. Это **не** 10-launch trace и без
+  `stroke.first_ink`: 10 холодных запусков покрыты чистыми строками W8 в
+  `metrics.csv`, `stroke.first_ink` есть в `w1a-cold.trace`; длинные
+  `--all-processes`-трейсы на устройстве зависали на финализации и были
+  убиты без сохранения (не выдаются за снятый артефакт).
+- `w4-performance.trace` — Time Profiler + Points of Interest (PID
+  приложения, 30 s) во время `PerformanceTests` с
+  `FASTFORM_PERF_START_HOLD_S=8` и `FASTFORM_PERF_END_HOLD_MS=60000`;
+  все 7 W4-тестов прошли; в trace есть signposts `scene.rebuild`,
+  `edit.incremental`, `selection.preview`, `hit_test`, `tool.update`,
+  `doc.save`, `doc.open` (attach после launch, поэтому `app.launch` нет).
+  Hold — только sleep тестового харнесса, чистые p95 в `metrics.csv` не
+  менялись.
+- `device-canvas-empty.png` — реальный скриншот iPad (normal launch):
+  пустой документ, 0 strokes, Export disabled, онбординг-карточка
+  «Nothing here yet». `device-canvas-30-strokes.png` — скриншот во время
+  W1A-warm trace-прогона после 30 синтетических finger-штрихов XCUITest
+  (не Pencil и не человеческий M5-сценарий; человеческий сценарий
+  остаётся pending).
+- `push.csv` — T0 native batch, запущен последним после UI-тестов на
+  реальном iPad (тест `testT0Push480P99Under0_8msOnDevice` прошёл за
+  0.081 s): 900 строк, один run (id в `push.csv`), target=device,
+  samples=480, 30 strokes × 30 pushes; min 30,625 ns, p99 34,792 ns,
+  max 37,042 ns
+  (бюджет p99 ≤800,000 ns). Это T0, не W3; human-подпись остаётся
+  человеку.
+- Trace-hold: тесты принимают opt-in env-переменные (по умолчанию 0/off)
+  `FASTFORM_IMPORT_TRACE_HOLD_MS` (import), `FASTFORM_PERF_TRACE_HOLD_MS`
+  (open parse; использован для `footprint-10k.trace`),
+  `FASTFORM_PERF_START_HOLD_S` и `FASTFORM_PERF_END_HOLD_MS` (W4 trace:
+  hold до suite и в конце `tool.update`), `FASTFORM_UI_TRACE_HOLD_S`
+  (W1A UI-тесты); они только удерживают процесс живым, пока Instruments
+  заканчивает съёмку, и не входят в чистый снимок `metrics.csv`
+  (trace-прогоны дописывают отдельные строки в `Documents/metrics.csv` на
+  устройстве, снимок не фильтровался и не смешивался с ними).
+- Системная настройка iPad «Only Draw with Apple Pencil» на время
+  XCUITest finger-прогонов временно выключалась и после UI-прогонов
+  восстановлена в ON (`value=1`) старым debug-хелпером до его удаления и
+  пересборки; в отслеживаемых исходниках и финальной Release-сборке
+  debug-хелперов нет.
 
 ## Форматы device-артефактов (`design/50 §12.1`)
 
@@ -340,16 +466,18 @@ device capture --help`). Crash log локален:
 
 | Файл | Кто | Назначение |
 |---|---|---|
-| `metrics.csv` | человек (с устройства) | сырые сэмплы W1-A, W8, W4, M5-проб; `design/50 §12.1` |
-| `push.csv` | человек (с устройства) | `PushLog`, push 480 p99; T0 native batch, не W3 |
-| `rc-size.csv` | человек (с устройства/архива) | `kind=footprint` (≤250 МиБ) и `kind=archive` (≤50 МБ) с provenance |
-| `*.trace` | человек (Instruments) | Metal System Trace / Time Profiler |
-| `*.png` | человек | скриншоты состояний, M5-сценария и чек-листа |
+| `metrics.csv` | машинный прогон 2026-12-27 (агент, реальный iPad); human-приёмка/подпись — человек | сырые сэмплы W1-A, W8, W4, M5-проб; `design/50 §12.1` |
+| `push.csv` | машинный прогон 2026-12-27 (агент, реальный iPad); подпись — человек | `PushLog`, push 480 p99; T0 native batch, не W3 |
+| `rc-size.csv` | машинный прогон 2026-12-27 (агент, реальный iPad/архив); подпись — человек | `kind=footprint` (≤250 МиБ) и `kind=archive` (≤50 МБ) с provenance |
+| `*.trace` | машинный прогон 2026-12-27 (агент, Instruments); human-ревью — человек | Instruments-трейсы W1-A/W8/W4/памяти/import |
+| `*.png` | машинные скриншоты состояний 2026-12-27 (агент, `devicectl`); M5-сценарий — человек | скриншоты ключевых состояний; человеческий M5-сценарий остаётся pending |
 | `device-checklist.md` | человек | заполненный чек-лист §7.4 + M5-сценарий + SHA |
 | `golden-bless.json` | человек | tracked machine-checkable human bless record |
 | `README.md` | агент | эта инструкция и честный статус |
 
 Host-артефакты `reports/rc/{w2,t0_batch,restyle_replay,preview_replay,import_finish,memory_host}.csv`
 — агентские, все с `scope=proxy` (у `t0_batch.csv` колонки `scope` нет по
-схеме: `run,brush,samples,push,duration_ns`, `samples=480`). Ни один
-человеческий файл из таблицы не создаётся агентом.
+схеме: `run,brush,samples,push,duration_ns`, `samples=480`). Машинные
+device-артефакты 2026-12-27 собраны агентом на реальном iPad и не выдаются
+за человеческую приёмку; `device-checklist.md` и `golden-bless.json` агентом
+не заполняются.

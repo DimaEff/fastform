@@ -1,0 +1,4 @@
+run,kind,target,metric,value,unit,provenance
+2026-12-27-import-footprint,footprint,device,phys_footprint,50692168,bytes,instruments:import:import-footprint.trace
+2026-12-27-footprint-10k,footprint,device,phys_footprint,116492224,bytes,instruments:footprint-10k.trace
+2026-12-27-archive,archive,archive,app_bytes,25173319,bytes,sha256:5d1568c6210210fcff04aa270e17aac55e1f146b582d1ae921764782d2c98289;path=target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app
