@@ -15,8 +15,12 @@ all-features = false
 ignore = []
 
 [licenses]
-# Permissive licenses only. GPL-3.0, AGPL-3.0, SSPL-1.0 and other copyleft
-# licenses are denied by omission from this list.
+# Permissive licenses only for third-party dependencies. GPL-3.0, AGPL-3.0,
+# SSPL-1.0 and other copyleft licenses are denied by omission from this list.
+# Workspace members are private (`publish = false`) and carry the project's
+# own AGPL-3.0-or-later license; `private.ignore` skips only those unpublished
+# workspace crates, never third-party dependencies.
+private = { ignore = true }
 allow = [
   "MIT",
   # `jsonschema` (runtime contract validation for `contracts/ui` and the
