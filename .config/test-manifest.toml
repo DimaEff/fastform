@@ -641,7 +641,7 @@ reason = "greenfield: M4 tool ABI (Task 4)"
 
 [[test]]
 path = "crates/fastform-math/src/lib.rs"
-sha256 = "d63800b2852dc628c4ab33ced0037d795b021bb3b85aa24e61faf2b6e49d28f4"
+sha256 = "3faad166c23fbf672d70cae7c06363b1c4811e65b3b9ed395624c28fd66b3b5e"
 kind = "unit"
 invariant = "lib"
 red_commit = ""

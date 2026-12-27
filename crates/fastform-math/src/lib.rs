@@ -437,6 +437,38 @@ mod tests {
     }
 
     #[test]
+    fn mat2x3_compose_multiplies_every_coefficient_term() {
+        // Every coefficient is nonzero and distinct, so each mutated `+`, `*`
+        // or `/` in one of the six formulas changes at least one entry.
+        let outer = Mat2x3::new([2.0, 5.0, 23.0, 29.0, 31.0, 37.0]);
+        let inner = Mat2x3::new([3.0, 11.0, 17.0, 7.0, 13.0, 19.0]);
+        let composed = outer.compose(inner);
+        assert_eq!(composed.m, [41.0, 87.0, 152.0, 304.0, 722.0, 1119.0]);
+        let point = Vec2::new(2.0, 3.0);
+        assert_eq!(
+            composed.transform_point(point),
+            outer.transform_point(inner.transform_point(point))
+        );
+    }
+
+    #[test]
+    fn rect_under_sheared_corners_use_both_max_x_edges() {
+        let rect = Rect::new(2.0, 1.0, 3.0, 4.0);
+        // x' = x - y: the (x + w, y) corner is the rightmost one.
+        let leaning_left = Mat2x3::new([1.0, -1.0, 0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(
+            rect_under(leaning_left, rect),
+            Rect::new(-3.0, 1.0, 7.0, 4.0)
+        );
+        // x' = x + y: the (x + w, y + h) corner is the rightmost one.
+        let leaning_right = Mat2x3::new([1.0, 1.0, 0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(
+            rect_under(leaning_right, rect),
+            Rect::new(3.0, 1.0, 7.0, 4.0)
+        );
+    }
+
+    #[test]
     fn rect_is_empty_when_either_side_is_zero() {
         assert!(Rect::new(1.0, 2.0, 0.0, 5.0).is_empty());
         assert!(Rect::new(1.0, 2.0, 5.0, 0.0).is_empty());
@@ -524,6 +556,138 @@ mod tests {
                 "{relative} still defines `{needle}`"
             );
         }
+    }
+
+    #[test]
+    fn point_segment_distance_zero_length_segment_at_nonzero_origin() {
+        let a = Vec2::new(10.0, 0.0);
+        let p = Vec2::new(13.0, 4.0);
+        assert_eq!(point_segment_distance(p, a, a).to_bits(), 5.0f32.to_bits());
+    }
+
+    #[test]
+    fn segment_segment_distance_keeps_nearby_segments_apart() {
+        // `c` lies inside the bounding box of `a`–`b` but off its line; the
+        // segments are disjoint, 1 / sqrt(2) apart.
+        let distance = segment_segment_distance(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 10.0),
+            Vec2::new(5.0, 6.0),
+            Vec2::new(5.0, 8.0),
+        );
+        assert_eq!(distance.to_bits(), 0x3f35_04f3);
+    }
+
+    #[test]
+    fn collinear_disjoint_vertical_segments_keep_their_gap() {
+        let a = Vec2::new(5.0, 0.0);
+        let b = Vec2::new(5.0, 10.0);
+        let above = Vec2::new(5.0, 15.0);
+        let further_above = Vec2::new(5.0, 20.0);
+        assert_eq!(
+            segment_segment_distance(a, b, above, further_above).to_bits(),
+            5.0f32.to_bits()
+        );
+        let below = Vec2::new(5.0, -5.0);
+        let further_below = Vec2::new(5.0, -10.0);
+        assert_eq!(
+            segment_segment_distance(a, b, below, further_below).to_bits(),
+            5.0f32.to_bits()
+        );
+    }
+
+    #[test]
+    fn segment_segment_distance_requires_strict_straddles_on_both_segments() {
+        // Segment c-d crosses the line of a-b at x = 11, beyond b, so only
+        // the second orientation pair straddles and the segments do not touch.
+        let distance = segment_segment_distance(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 0.0),
+            Vec2::new(14.0, 4.0),
+            Vec2::new(8.0, -4.0),
+        );
+        assert_eq!(distance.to_bits(), 0x3f4c_ccc5);
+    }
+
+    #[test]
+    fn segment_segment_distance_does_not_treat_zero_orientation_as_straddle() {
+        // In f32 an orientation can round to zero while the other endpoint of
+        // the same line sits just off it. A zero orientation is not a strict
+        // straddle, so these disjoint segments keep their computed distance.
+        let cases = [
+            // Extra `left >= 0.0`: (0, negative) on both calls.
+            (
+                Vec2::new(4.0, 4.0),
+                Vec2::new(2.0, 2.0),
+                Vec2::new(-5.000_000_5, -4.999_999_5),
+                Vec2::new(-4.000_001, -4.0),
+                0x4107_c3b7,
+            ),
+            // Extra `right <= 0.0`: (positive, 0) on both calls.
+            (
+                Vec2::new(1.0, -2.0),
+                Vec2::new(2.0, -4.0),
+                Vec2::new(-0.999_999_9, 1.999_999_9),
+                Vec2::new(-1.999_999_9, 4.0),
+                0x408f_1bbd,
+            ),
+            // Extra `left <= 0.0`: (0, positive) on both calls.
+            (
+                Vec2::new(3.0, 4.0),
+                Vec2::new(2.0, 1.0),
+                Vec2::new(0.0, -5.000_000_5),
+                Vec2::new(1.000_000_2, -2.0),
+                0x404a_62c2,
+            ),
+            // Extra `right >= 0.0`: (negative, 0) on both calls.
+            (
+                Vec2::new(1.0, -1.0),
+                Vec2::new(3.0, -3.0),
+                Vec2::new(-1.000_000_2, 1.000_000_1),
+                Vec2::new(-3.000_000_2, 3.000_000_2),
+                0x4035_04f4,
+            ),
+        ];
+        for (a, b, c, d, expected_bits) in cases {
+            let distance = segment_segment_distance(a, b, c, d);
+            assert_eq!(
+                distance.to_bits(),
+                expected_bits,
+                "a={a:?} b={b:?} c={c:?} d={d:?} distance={distance:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn touching_segments_return_exact_zero_with_inexact_projection() {
+        // From -7 to 6, the origin's projection is t = 7 / 13, which is not
+        // exactly representable in f32: `point_segment_distance` alone would
+        // report one ulp (4.7683716e-7). A touching endpoint must still
+        // return exactly 0.0 for each of the four zero-orientation branches.
+        let horizontal_start = Vec2::new(-7.0, 0.0);
+        let horizontal_end = Vec2::new(6.0, 0.0);
+        let above = Vec2::new(0.0, 5.0);
+        let touch = Vec2::new(0.0, 0.0);
+        // d on a-b (and c not on the line).
+        assert_eq!(
+            segment_segment_distance(horizontal_start, horizontal_end, above, touch).to_bits(),
+            0.0f32.to_bits()
+        );
+        // c on a-b.
+        assert_eq!(
+            segment_segment_distance(horizontal_start, horizontal_end, touch, above).to_bits(),
+            0.0f32.to_bits()
+        );
+        // a on c-d.
+        assert_eq!(
+            segment_segment_distance(touch, above, horizontal_start, horizontal_end).to_bits(),
+            0.0f32.to_bits()
+        );
+        // b on c-d.
+        assert_eq!(
+            segment_segment_distance(above, touch, horizontal_start, horizontal_end).to_bits(),
+            0.0f32.to_bits()
+        );
     }
 
     proptest! {
