@@ -59,23 +59,33 @@ pub(crate) fn f16_exact(value: f32) -> Option<u16> {
     if (-14..=15).contains(&unbiased) && mantissa.trailing_zeros() >= 13 {
         let half_exponent = u16::try_from(unbiased + 15).ok()?;
         let half_mantissa = u16::try_from(mantissa >> 13).ok()?;
-        return Some(sign | (half_exponent << 10) | half_mantissa);
+        return Some(sign + (half_exponent << 10) + half_mantissa);
     }
     // `f16` subnormals: value = m * 2^-24. `f32` = sign * 2^23+mant * 2^(e-23),
     // so m = (2^23+mant) * 2^(e+1); it must be an integer in `1..=1023`.
-    if (-24..=-15).contains(&unbiased) {
+    let shifted = unbiased + 24;
+    if (0..=9).contains(&shifted) {
         let shift = u32::try_from(-(unbiased + 1)).ok()?;
         if mantissa.trailing_zeros() < shift {
             return None;
         }
-        let significand = 0x0080_0000 | mantissa;
+        let significand = 0x0080_0000 + mantissa;
         let half_mantissa = u16::try_from(significand >> shift).ok()?;
-        if half_mantissa == 0 || half_mantissa > 0x03ff {
+        if half_mantissa > 0x03ff {
             return None;
         }
-        return Some(sign | half_mantissa);
+        return Some(sign + half_mantissa);
     }
     None
+}
+
+/// Rejects a document with more than [`MAX_OBJECTS`] live objects.
+fn check_object_count(count: usize) -> Result<(), CborError> {
+    if count > MAX_OBJECTS {
+        Err(CborError::LimitExceeded)
+    } else {
+        Ok(())
+    }
 }
 
 /// A canonical CBOR writer.
@@ -103,18 +113,18 @@ impl Writer {
     fn head(&mut self, major: u8, arg: u64) {
         let major = major << 0x05;
         if arg < 24 {
-            self.buf.push(major | arg as u8);
+            self.buf.push(major + arg as u8);
         } else if u8::try_from(arg).is_ok() {
-            self.buf.push(major | 0x18);
+            self.buf.push(major + 0x18);
             self.buf.push(arg as u8);
         } else if u16::try_from(arg).is_ok() {
-            self.buf.push(major | 0x19);
+            self.buf.push(major + 0x19);
             self.buf.extend_from_slice(&(arg as u16).to_be_bytes());
         } else if u32::try_from(arg).is_ok() {
-            self.buf.push(major | 0x1a);
+            self.buf.push(major + 0x1a);
             self.buf.extend_from_slice(&(arg as u32).to_be_bytes());
         } else {
-            self.buf.push(major | 0x1b);
+            self.buf.push(major + 0x1b);
             self.buf.extend_from_slice(&arg.to_be_bytes());
         }
     }
@@ -266,9 +276,7 @@ impl MapBuilder {
 /// [`CborError::Malformed`] for a negative bound, a non-zero reserved sample
 /// field or an invalid unknown entry.
 pub fn encode_document(document: &DecodedDocument) -> Result<Vec<u8>, CborError> {
-    if document.objects.len() > MAX_OBJECTS {
-        return Err(CborError::LimitExceeded);
-    }
+    check_object_count(document.objects.len())?;
     validate_resource_metas(&document.resources)?;
     let mut map = MapBuilder::new();
     map.put("header", |writer| write_header(writer, &document.header))?;
@@ -1186,12 +1194,26 @@ fn unavailable_reason_str(reason: UnavailableReason) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{MapBuilder, Writer, f16_exact};
-    use crate::MAX_RESOURCE_BYTES;
-    use crate::{
-        CborError, DecodedDocument, DocumentHeader, DocumentId, MediaType, ResourceId,
-        ResourceMeta, encode_document,
+    use super::{
+        MAX_OBJECTS, MapBuilder, Writer, check_object_count, f16_exact, write_bounds,
+        write_embedded, write_op, write_payload, write_payload_patch, write_plugin, write_samples,
+        write_style, write_unavailable,
     };
+    use crate::changeset::Op;
+    use crate::document::{
+        EmbeddedPayload, Payload, PluginPayload, PluginTypeId, UnavailablePayload,
+        UnavailableReason,
+    };
+    use crate::geometry::{Color, Sample, StrokeStyle};
+    use crate::id::{ActorId, ObjId};
+    use crate::patch::PayloadPatch;
+    use crate::version::PluginId;
+    use crate::{
+        CborError, DecodedDocument, DocumentHeader, DocumentId, MAX_OPAQUE_BYTES,
+        MAX_PAYLOAD_BYTES, MAX_RESOURCE_BYTES, MediaType, ResourceId, ResourceMeta,
+        encode_document,
+    };
+    use fastform_math::Rect;
 
     fn hex(bytes: &[u8]) -> alloc::string::String {
         use core::fmt::Write as _;
@@ -1374,5 +1396,209 @@ mod tests {
         let duplicate =
             document_with_resources(alloc::vec![resource_meta(1, 1), resource_meta(1, 1),]);
         assert_eq!(encode_document(&duplicate), Err(CborError::Malformed));
+    }
+
+    fn obj_id(actor: u64, counter: u64) -> ObjId {
+        ObjId::new(ActorId::new(actor).expect("valid actor"), counter).expect("valid object id")
+    }
+
+    fn plugin_payload(data_len: usize) -> PluginPayload {
+        PluginPayload {
+            type_id: PluginTypeId::new(
+                PluginId::new("com.example.widgets").expect("valid plugin id"),
+                "chart.bar",
+            )
+            .expect("valid plugin type"),
+            schema: 1,
+            provider: None,
+            data: alloc::vec![0_u8; data_len],
+            unknown: alloc::vec::Vec::new(),
+        }
+    }
+
+    #[test]
+    fn f16_exact_covers_signs_and_boundary_mantissas() {
+        assert_eq!(f16_exact(1.5), Some(0x3e00));
+        assert_eq!(f16_exact(-1.5), Some(0xbe00));
+        // Smallest positive subnormal (2^-24) and the largest subnormal (0x03ff).
+        assert_eq!(f16_exact(f32::from_bits(0x3380_0000)), Some(0x0001));
+        assert_eq!(f16_exact(f32::from_bits(0x387f_c000)), Some(0x03ff));
+        // Negative largest subnormal exercises the sign-stamped path.
+        assert_eq!(f16_exact(f32::from_bits(0xb87f_c000)), Some(0x83ff));
+        // 3 * 2^-24 has a non-zero mantissa in the subnormal significand.
+        assert_eq!(f16_exact(f32::from_bits(0x3440_0000)), Some(0x0003));
+        assert_eq!(f16_exact(f32::from_bits(0xb440_0000)), Some(0x8003));
+        // 2^-15 is the largest unbiased exponent in the subnormal range.
+        assert_eq!(f16_exact(f32::from_bits(0x3800_0000)), Some(0x0200));
+    }
+
+    #[test]
+    fn f16_exact_rejects_indivisible_subnormals() {
+        // Exponent -16 needs a shift of 15. A mantissa with 14 trailing zeros
+        // is not divisible by 2^15; one with 15 trailing zeros is.
+        assert_eq!(f16_exact(f32::from_bits(0x3780_4000)), None);
+        assert_eq!(f16_exact(f32::from_bits(0x3780_8000)), Some(0x0101));
+    }
+
+    #[test]
+    fn head_encodes_every_major_type_and_width() {
+        let cases: [(u64, u8, &str); 9] = [
+            (0, 0, ""),
+            (23, 23, ""),
+            (24, 0x18, "18"),
+            (255, 0x18, "ff"),
+            (256, 0x19, "0100"),
+            (65_535, 0x19, "ffff"),
+            (65_536, 0x1a, "00010000"),
+            (4_294_967_295, 0x1a, "ffffffff"),
+            (4_294_967_296, 0x1b, "0000000100000000"),
+        ];
+        for major in [0_u8, 1, 2, 3, 4, 5, 6, 7] {
+            let prefix = major << 5;
+            for (arg, marker, rest) in cases {
+                let mut writer = Writer::new();
+                writer.head(major, arg);
+                let expected = alloc::format!("{:02x}{rest}", prefix + marker);
+                assert_eq!(
+                    hex(&writer.into_bytes()),
+                    expected,
+                    "major {major}, arg {arg}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn object_count_helper_accepts_the_limit_and_rejects_one_more() {
+        assert_eq!(check_object_count(MAX_OBJECTS), Ok(()));
+        assert_eq!(
+            check_object_count(MAX_OBJECTS + 1),
+            Err(CborError::LimitExceeded)
+        );
+    }
+
+    #[test]
+    fn write_samples_accepts_exactly_one_megabyte_of_samples() {
+        // 32768 samples * 32 bytes = 1 MiB exactly.
+        let samples = alloc::vec![Sample::new(0.0, 0.0, 0.0, 0.0, 0.0, 0); 32_768];
+        let mut writer = Writer::new();
+        assert_eq!(write_samples(&mut writer, &samples), Ok(()));
+        // 5-byte byte-string head for a 1 MiB payload, then 1 MiB of records.
+        assert_eq!(writer.into_bytes().len(), 5 + MAX_PAYLOAD_BYTES);
+    }
+
+    #[test]
+    fn write_payload_accepts_exactly_one_megabyte() {
+        let probe = Payload::Plugin(plugin_payload(70_000));
+        let mut probe_writer = Writer::new();
+        write_payload(&mut probe_writer, &probe).expect("probe fits");
+        let overhead = probe_writer.into_bytes().len() - 70_000;
+        let data_len = MAX_PAYLOAD_BYTES - overhead;
+        assert!(data_len > 65_535, "same bstr width as the probe");
+
+        let payload = Payload::Plugin(plugin_payload(data_len));
+        let mut writer = Writer::new();
+        write_payload(&mut writer, &payload).expect("exact limit fits");
+        assert_eq!(writer.into_bytes().len(), MAX_PAYLOAD_BYTES);
+    }
+
+    #[test]
+    fn write_style_accepts_exactly_four_kib_of_extra() {
+        let style = StrokeStyle {
+            size: 1.0,
+            color: Color(0),
+            opacity: 1.0,
+            extra: alloc::vec![0_u8; MAX_OPAQUE_BYTES],
+        };
+        let mut writer = Writer::new();
+        assert_eq!(write_style(&mut writer, &style), Ok(()));
+    }
+
+    #[test]
+    fn write_embedded_accepts_exactly_four_kib_of_settings() {
+        let embedded = EmbeddedPayload {
+            media_type: MediaType::new("application/pdf").expect("valid media type"),
+            provider: None,
+            resource: resource_id(1),
+            natural: [1, 1],
+            poster: None,
+            settings: alloc::vec![0_u8; MAX_OPAQUE_BYTES],
+            unknown: alloc::vec::Vec::new(),
+        };
+        let mut map = MapBuilder::new();
+        assert_eq!(write_embedded(&mut map, &embedded), Ok(()));
+    }
+
+    #[test]
+    fn write_plugin_accepts_exactly_one_megabyte_of_data() {
+        let plugin = plugin_payload(MAX_PAYLOAD_BYTES);
+        let mut map = MapBuilder::new();
+        assert_eq!(write_plugin(&mut map, &plugin), Ok(()));
+    }
+
+    #[test]
+    fn write_unavailable_accepts_exactly_one_megabyte_of_original_bytes() {
+        let unavailable = UnavailablePayload {
+            original_type: alloc::string::String::from("future.type"),
+            original_bytes: alloc::vec![0_u8; MAX_PAYLOAD_BYTES],
+            reason: UnavailableReason::UnknownType,
+            unknown: alloc::vec::Vec::new(),
+        };
+        let mut map = MapBuilder::new();
+        assert_eq!(write_unavailable(&mut map, &unavailable), Ok(()));
+    }
+
+    #[test]
+    fn write_bounds_rejects_either_negative_dimension() {
+        let mut writer = Writer::new();
+        let negative_width = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: -1.0,
+            h: 1.0,
+        };
+        assert_eq!(
+            write_bounds(&mut writer, negative_width),
+            Err(CborError::Malformed)
+        );
+        let negative_height = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: -1.0,
+        };
+        assert_eq!(
+            write_bounds(&mut writer, negative_height),
+            Err(CborError::Malformed)
+        );
+    }
+
+    #[test]
+    fn write_op_accepts_ext_bytes_at_the_opaque_limit_on_either_side() {
+        let id = obj_id(1, 2);
+        let ns = PluginId::new("com.example.plugin").expect("valid plugin id");
+        let before = Op::Ext {
+            id,
+            ns: ns.clone(),
+            before: Some(alloc::vec![0_u8; MAX_OPAQUE_BYTES]),
+            after: None,
+        };
+        let mut writer = Writer::new();
+        assert_eq!(write_op(&mut writer, &before), Ok(()));
+        let after = Op::Ext {
+            id,
+            ns,
+            before: None,
+            after: Some(alloc::vec![0_u8; MAX_OPAQUE_BYTES]),
+        };
+        let mut writer = Writer::new();
+        assert_eq!(write_op(&mut writer, &after), Ok(()));
+    }
+
+    #[test]
+    fn write_payload_patch_accepts_exactly_four_kib_of_settings() {
+        let patch = PayloadPatch::EmbeddedSettings(alloc::vec![0_u8; MAX_OPAQUE_BYTES]);
+        let mut writer = Writer::new();
+        assert_eq!(write_payload_patch(&mut writer, &patch), Ok(()));
     }
 }

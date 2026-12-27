@@ -24,3 +24,20 @@ pub fn hash_count() -> u64 {
 pub(crate) fn record_hash() {
     HASH_COUNT.fetch_add(1, Ordering::SeqCst);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{hash_count, record_hash, reset_hash_count};
+
+    #[test]
+    fn hash_count_tracks_records_and_resets_to_zero() {
+        reset_hash_count();
+        assert_eq!(hash_count(), 0);
+        record_hash();
+        assert_eq!(hash_count(), 1);
+        record_hash();
+        assert_eq!(hash_count(), 2);
+        reset_hash_count();
+        assert_eq!(hash_count(), 0);
+    }
+}

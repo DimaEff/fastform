@@ -322,11 +322,11 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::{
-        BrushEngine, BrushError, BrushInfo, BrushParams, BrushResult, BrushStroke, CostHint,
-        FrameStats, GeometryBuf, replay_chunk_size, replay_stroke,
+        BrushEngine, BrushError, BrushInfo, BrushParams, BrushResolver, BrushResult, BrushStroke,
+        CostHint, FrameStats, GeometryBuf, replay_chunk_size, replay_stroke,
     };
     use crate::geometry::{Sample, Vertex};
-    use crate::version::PluginIdRef;
+    use crate::version::{PluginId, PluginIdRef, PluginRef, PrefixVersion};
 
     #[derive(Clone, Debug, PartialEq)]
     struct CallLog {
@@ -537,5 +537,20 @@ mod tests {
         assert_eq!(calls.pushes, alloc::vec![2, 0]);
         assert!(calls.aborted);
         assert!(!calls.finished);
+    }
+
+    #[test]
+    fn closure_brush_resolver_returns_the_closure_answer() {
+        let brush = PluginRef {
+            id: PluginId::new("com.example.brush").expect("valid plugin id"),
+            version: PrefixVersion::new(1, 2, 3),
+        };
+        let other = PluginRef {
+            id: PluginId::new("com.example.other").expect("valid plugin id"),
+            version: PrefixVersion::new(1, 2, 3),
+        };
+        let resolver = |candidate: &PluginRef| candidate == &brush;
+        assert!(BrushResolver::resolves(&resolver, &brush));
+        assert!(!BrushResolver::resolves(&resolver, &other));
     }
 }

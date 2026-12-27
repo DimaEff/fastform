@@ -173,8 +173,7 @@ pub trait Eraser: Send + Sync + 'static {
     /// must not silently accept a `Split`/`Mask` session. [`Self::plan_pixel`]
     /// returns [`ToolError::Unsupported`] by default; an empty valid plan is
     /// `Ok(EditPlan { ops: [], confidence: 1.0 })`, never the failure signal.
-    fn supports_pixel(&self, mode: EraseMode) -> bool {
-        let _ = mode;
+    fn supports_pixel(&self, _mode: EraseMode) -> bool {
         false
     }
 
@@ -336,7 +335,9 @@ pub trait SelectionSession: Send {
 mod tests {
     use alloc::vec::Vec;
 
-    use super::{EditPlan, EraseMode, Eraser, EraserId, Hit, Probe, ToolError};
+    use super::{
+        EditPlan, EraseMode, Eraser, EraserId, Hit, Probe, SelectMode, ToolCtx, ToolError, ToolId,
+    };
     use crate::document::{ActorRecord, DocumentHeader};
     use crate::docview::DocView;
     use crate::geometry::Sample;
@@ -461,5 +462,29 @@ mod tests {
         assert_eq!(result, Err(ToolError::Unsupported));
         let result = eraser.plan_pixel(&doc, &[], &path, EraseMode::Mask { strength: 1.0 }, 8.0);
         assert_eq!(result, Err(ToolError::Unsupported));
+    }
+
+    #[test]
+    fn tool_and_eraser_ids_expose_their_component_strings() {
+        assert_eq!(
+            EraserId("com.example.legacy").as_str(),
+            "com.example.legacy"
+        );
+        assert_eq!(LegacyEraser.id().as_str(), "com.example.legacy");
+        assert_eq!(ToolId("selection.lasso").as_str(), "selection.lasso");
+    }
+
+    #[test]
+    fn tool_context_debug_names_mode_and_tolerance() {
+        let doc = EmptyDoc::new();
+        let ctx = ToolCtx {
+            doc: &doc,
+            mode: SelectMode::Marquee,
+            tolerance: 8.0,
+        };
+        assert_eq!(
+            alloc::format!("{ctx:?}"),
+            "ToolCtx { mode: Marquee, tolerance: 8.0, .. }"
+        );
     }
 }

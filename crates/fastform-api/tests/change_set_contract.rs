@@ -14,7 +14,8 @@ use fastform_api::{
     OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginPayload, PluginRef,
     PluginTypeId, Precondition, PrefixVersion, Rect, ResourceError, ResourceId, ResourceMeta,
     ResourceView, Sample, SampleMode, Sampling, StrokePayload, StrokeStyle, Tombstone, TxId,
-    UnavailablePayload, UnavailableReason, decode_change_set, encode_change_set,
+    UnavailablePayload, UnavailableReason, decode_change_set, encode_change_set, is_canonical_cbor,
+    parent_world_for, world_transform_for,
 };
 
 fn actor(value: u64) -> ActorId {
@@ -86,9 +87,38 @@ fn change_set(origin: Origin, ops: Vec<Op>) -> ChangeSet {
 
 #[test]
 fn change_set_limits_are_enforced() {
+    let at_limit = change_set(
+        Origin::User,
+        (0..4096).map(|_| Op::Remove { id: oid(7, 2) }).collect(),
+    );
+    assert_eq!(at_limit.validate(), Ok(()));
     let ops = (0..=4096).map(|_| Op::Remove { id: oid(7, 2) }).collect();
     let cs = change_set(Origin::User, ops);
     assert_eq!(cs.validate(), Err(ErrorCode::LimitExceeded));
+}
+
+#[test]
+fn move_rejects_the_none_parent_and_its_own_id_as_parent() {
+    let id = oid(7, 2);
+    let pos = OrderKey::parse(b"V").expect("a valid order key");
+    let to_none = change_set(
+        Origin::User,
+        vec![Op::Move {
+            id,
+            parent: ObjId::NONE,
+            pos: pos.clone(),
+        }],
+    );
+    assert_eq!(to_none.validate(), Err(ErrorCode::Malformed));
+    let to_self = change_set(
+        Origin::User,
+        vec![Op::Move {
+            id,
+            parent: id,
+            pos,
+        }],
+    );
+    assert_eq!(to_self.validate(), Err(ErrorCode::Malformed));
 }
 
 #[test]
@@ -100,6 +130,10 @@ fn patch_field_limits_and_duplicates_are_rejected() {
         w: 1.0,
         h: 1.0,
     });
+    let at_limit = Patch {
+        fields: (0..16).map(|_| bounds.clone()).collect(),
+    };
+    assert_eq!(at_limit.validate(), Err(ErrorCode::Malformed));
     let too_many = Patch {
         fields: (0..=16).map(|_| bounds.clone()).collect(),
     };
@@ -827,4 +861,200 @@ fn docview_is_read_only() {
         resources: EmptyResources,
     };
     assert_eq!(read_through_shared_view(&view), 3);
+}
+
+#[test]
+fn patch_fields_have_distinct_variant_bits() {
+    let patch = Patch {
+        fields: vec![
+            FieldPatch::Transform(identity()),
+            FieldPatch::Bounds(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1.0,
+                h: 1.0,
+            }),
+            FieldPatch::Pos(OrderKey::parse(b"V").expect("a valid order key")),
+            FieldPatch::StrokeStyle(StrokeStyle {
+                size: 1.0,
+                color: fastform_api::Color(0),
+                opacity: 1.0,
+                extra: Vec::new(),
+            }),
+            FieldPatch::Payload(PayloadPatch::ImageSampling(Sampling::Linear)),
+        ],
+    };
+    assert_eq!(patch.validate(), Ok(()));
+}
+
+#[test]
+fn canonical_cbor_accepts_canonical_and_rejects_other_bytes() {
+    assert!(is_canonical_cbor(&[]));
+    assert!(is_canonical_cbor(&[0x01]));
+    assert!(is_canonical_cbor(&[0xa1, 0x61, b'a', 0x01]));
+    assert!(!is_canonical_cbor(&[0xff]));
+    assert!(!is_canonical_cbor(&[0x18, 0x17]));
+    assert!(!is_canonical_cbor(&[
+        0xa2, 0x61, b'b', 0x01, 0x61, b'a', 0x02
+    ]));
+    assert!(!is_canonical_cbor(&[0xfa, 0x3f, 0xc0, 0x00, 0x00]));
+}
+
+struct ParentWorldResources;
+
+impl ResourceView for ParentWorldResources {
+    fn len(&self, _id: ResourceId) -> Option<u64> {
+        None
+    }
+
+    fn read(&self, _id: ResourceId, _offset: u64, _dst: &mut [u8]) -> Result<usize, ResourceError> {
+        Err(ResourceError::Missing)
+    }
+}
+
+struct ParentWorldDoc {
+    header: DocumentHeader,
+    records: BTreeMap<ObjId, ObjectRecord>,
+    parents: BTreeMap<ObjId, ObjId>,
+    resources: ParentWorldResources,
+}
+
+impl DocView for ParentWorldDoc {
+    fn header(&self) -> &DocumentHeader {
+        &self.header
+    }
+
+    fn root(&self) -> ObjId {
+        ObjId::ROOT
+    }
+
+    fn object(&self, id: ObjId) -> Option<&ObjectRecord> {
+        self.records.get(&id)
+    }
+
+    fn children(&self, _parent: ObjId) -> &[ObjId] {
+        &[]
+    }
+
+    fn parent(&self, id: ObjId) -> Option<ObjId> {
+        self.parents.get(&id).copied()
+    }
+
+    fn generation(&self) -> u64 {
+        self.header.generation
+    }
+
+    fn resources(&self) -> &dyn ResourceView {
+        &self.resources
+    }
+}
+
+fn parent_world_translate(x: f32, y: f32) -> Mat2x3 {
+    Mat2x3 {
+        m: [1.0, 0.0, x, 0.0, 1.0, y],
+    }
+}
+
+fn parent_world_scale(value: f32) -> Mat2x3 {
+    Mat2x3 {
+        m: [value, 0.0, 0.0, 0.0, value, 0.0],
+    }
+}
+
+fn parent_world_doc(records: Vec<ObjectRecord>, parents: Vec<(ObjId, ObjId)>) -> ParentWorldDoc {
+    ParentWorldDoc {
+        header: DocumentHeader {
+            format_version: 1,
+            data_schema: 1,
+            document_id: DocumentId::new([0x01; 16]),
+            generation: 0,
+            lamport: 0,
+            frontier: Vec::new(),
+            actors: Vec::new(),
+            produced_by: Vec::new(),
+            requires: Vec::new(),
+            unknown: Vec::new(),
+        },
+        records: records
+            .into_iter()
+            .map(|record| (record.id, record))
+            .collect(),
+        parents: parents.into_iter().collect(),
+        resources: ParentWorldResources,
+    }
+}
+
+#[test]
+fn parent_world_composes_ancestors_and_excludes_root_and_missing_objects() {
+    let root = ObjId::ROOT;
+    let mut root_record = empty_object(oid(7, 999), root);
+    root_record.transform = parent_world_translate(100.0, 0.0);
+    let leaf = oid(7, 2);
+    let parent = oid(7, 3);
+    let grandparent = oid(7, 4);
+    let mut leaf_record = empty_object(leaf, parent);
+    leaf_record.transform = parent_world_translate(1.0, 1.0);
+    let mut parent_record = empty_object(parent, grandparent);
+    parent_record.transform = parent_world_scale(2.0);
+    let mut grandparent_record = empty_object(grandparent, root);
+    grandparent_record.transform = parent_world_translate(10.0, 0.0);
+    let view = parent_world_doc(
+        vec![
+            root_record.clone(),
+            leaf_record,
+            parent_record,
+            grandparent_record,
+        ],
+        vec![(leaf, parent), (parent, grandparent), (grandparent, root)],
+    );
+    let expected_parent_world = Mat2x3 {
+        m: [2.0, 0.0, 10.0, 0.0, 2.0, 0.0],
+    };
+    assert_eq!(parent_world_for(&view, leaf), expected_parent_world);
+    assert_eq!(
+        world_transform_for(&view, leaf),
+        Mat2x3 {
+            m: [2.0, 0.0, 12.0, 0.0, 2.0, 2.0],
+        }
+    );
+    assert_eq!(parent_world_for(&view, oid(7, 99)), Mat2x3::IDENTITY);
+    assert_eq!(world_transform_for(&view, oid(7, 99)), Mat2x3::IDENTITY);
+
+    // A top-level object's parent is the root: the root record is not an
+    // ancestor transform even when the view stores a non-identity root.
+    let mut top_record = empty_object(oid(7, 5), root);
+    top_record.transform = parent_world_translate(3.0, 4.0);
+    let top_view = parent_world_doc(vec![root_record, top_record.clone()], Vec::new());
+    assert_eq!(parent_world_for(&top_view, top_record.id), Mat2x3::IDENTITY);
+    assert_eq!(
+        world_transform_for(&top_view, top_record.id),
+        parent_world_translate(3.0, 4.0)
+    );
+}
+
+#[test]
+fn parent_world_stops_after_the_ancestor_depth_limit() {
+    let root = ObjId::ROOT;
+    // At most 64 ancestors are composed: the 65th ancestor is ignored.
+    let mut records = Vec::new();
+    let mut parents = Vec::new();
+    let ancestors: Vec<ObjId> = (0..65).map(|i| oid(7, 10 + i)).collect();
+    let deep_leaf = oid(7, 2);
+    let mut deep_leaf_record = empty_object(deep_leaf, ancestors[0]);
+    deep_leaf_record.transform = identity();
+    records.push(deep_leaf_record);
+    parents.push((deep_leaf, ancestors[0]));
+    for (index, &ancestor) in ancestors.iter().enumerate() {
+        let next = ancestors.get(index + 1).copied().unwrap_or(root);
+        let mut record = empty_object(ancestor, next);
+        record.transform = if index == 64 {
+            parent_world_translate(7.0, 0.0)
+        } else {
+            Mat2x3::IDENTITY
+        };
+        records.push(record);
+        parents.push((ancestor, next));
+    }
+    let deep_view = parent_world_doc(records, parents);
+    assert_eq!(parent_world_for(&deep_view, deep_leaf), Mat2x3::IDENTITY);
 }

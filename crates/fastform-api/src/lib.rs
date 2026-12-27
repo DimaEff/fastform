@@ -70,7 +70,7 @@ mod patch;
     reason = "the module owns the `Resource*` view types; the prefix is the contract name"
 )]
 mod resource;
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 pub mod test_hooks;
 #[allow(
     clippy::module_name_repetitions,

@@ -5,7 +5,8 @@
 
 use core::mem::{align_of, size_of};
 use fastform_api::{
-    ActorId, Color, DocumentId, Mat2x3, ObjId, Rect, Sample, Sampling, TxId, Vec2, Vertex,
+    ActorId, Color, DocumentId, MAX_DOCUMENT_BYTES, MAX_RESOURCE_ADD_BYTES, MAX_RESOURCE_BYTES,
+    Mat2x3, ObjId, Rect, Sample, Sampling, TxId, Vec2, Vertex,
 };
 
 #[test]
@@ -71,4 +72,11 @@ fn document_and_transaction_ids_round_trip() {
     };
     assert_eq!(tx.actor.get(), 9);
     assert_eq!(tx.seq, 1);
+}
+
+#[test]
+fn resource_limits_match_the_contract() {
+    assert_eq!(MAX_RESOURCE_BYTES, 2_147_483_648);
+    assert_eq!(MAX_DOCUMENT_BYTES, 8_589_934_592);
+    assert_eq!(MAX_RESOURCE_ADD_BYTES, 67_108_864);
 }

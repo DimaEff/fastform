@@ -7,12 +7,13 @@ use proptest::prelude::*;
 use fastform_api::{
     ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, CborError, ChangeRef, ChangeSet, Color,
     DecodedDocument, DocumentHeader, DocumentId, EmbeddedPayload, FieldPatch, GroupPayload,
-    ImagePayload, InterfaceName, InterfaceRef, MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3,
-    MediaType, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Patch, Payload, PayloadPatch,
-    PluginId, PluginPayload, PluginRef, PluginTypeId, Precondition, PrefixVersion, Rect,
-    ResourceBytes, ResourceId, Sample, SampleMode, Sampling, StrokePayload, StrokeStyle, Tombstone,
-    TxId, UnavailablePayload, UnavailableReason, decode_change_set, decode_container,
-    decode_document, document_digest, encode_change_set, encode_container, encode_document,
+    ImagePayload, InterfaceName, InterfaceRef, MAX_CHANGESET_BYTES, MAX_OPAQUE_BYTES, MAX_OPS,
+    MAX_PAYLOAD_BYTES, MAX_PAYLOAD_OVERHEAD, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op,
+    OrderKey, Origin, Patch, Payload, PayloadPatch, PluginId, PluginPayload, PluginRef,
+    PluginTypeId, Precondition, PrefixVersion, Rect, ResourceBytes, ResourceId, ResourceMeta,
+    Sample, SampleMode, Sampling, StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload,
+    UnavailableReason, decode_change_set, decode_container, decode_document, document_digest,
+    encode_change_set, encode_container, encode_document,
 };
 
 fn actor(value: u64) -> ActorId {
@@ -1120,4 +1121,105 @@ fn frozen_change_set_fixture_matches_the_encoder() {
         CHANGE_SET_CBOR
     );
     assert_canonical_with_cbor2(CHANGE_SET_CBOR);
+}
+
+/// Encodes `len` zero bytes as one canonical CBOR byte string.
+fn raw_bstr(len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(len + 5);
+    if len <= 65_535 {
+        out.push(0x59);
+        out.extend_from_slice(&u16::try_from(len).expect("u16 length").to_be_bytes());
+    } else {
+        out.push(0x5a);
+        out.extend_from_slice(&u32::try_from(len).expect("u32 length").to_be_bytes());
+    }
+    out.resize(out.len() + len, 0);
+    out
+}
+
+#[test]
+fn header_and_resource_unknown_fields_round_trip() {
+    let mut document = empty_document();
+    document.header.unknown = vec![("future".to_owned(), vec![0x01])];
+    document.resources = vec![ResourceMeta {
+        id: ResourceId::new([1; 32]),
+        media_type: MediaType::new("image/png").expect("valid media type"),
+        size: 4,
+        unknown: vec![("future".to_owned(), vec![0x01])],
+    }];
+    let bytes = encode_document(&document).expect("encode");
+    let decoded = decode_document(&bytes).expect("decode");
+    assert_eq!(decoded.header, document.header);
+    assert_eq!(decoded.resources, document.resources);
+}
+
+#[test]
+fn change_set_gesture_and_unknown_fields_round_trip() {
+    let mut change_set = fixture_change_set();
+    change_set.gesture = Some(TxId {
+        actor: actor(5),
+        seq: 7,
+    });
+    change_set.unknown = vec![("future".to_owned(), vec![0x01])];
+    let bytes = encode_change_set(&change_set).expect("encode");
+    let decoded = decode_change_set(&bytes).expect("decode");
+    assert_eq!(decoded.gesture, change_set.gesture);
+    assert_eq!(decoded.unknown, change_set.unknown);
+    assert_eq!(decoded, change_set);
+}
+
+#[test]
+fn object_ext_accepts_exactly_the_opaque_limit() {
+    let mut document = fixture_document();
+    let namespace = PluginId::new("com.example.plugin").expect("valid plugin id");
+    let opaque = vec![0_u8; MAX_OPAQUE_BYTES];
+    document.objects[0]
+        .ext
+        .insert(namespace.clone(), opaque.clone());
+    let bytes = encode_document(&document).expect("encode");
+    let decoded = decode_document(&bytes).expect("decode");
+    assert_eq!(decoded.objects[0].ext.get(&namespace), Some(&opaque));
+}
+
+#[test]
+fn change_set_accepts_exactly_max_ops() {
+    let mut change_set = fixture_change_set();
+    change_set.ops = (0..MAX_OPS)
+        .map(|_| Op::Remove { id: obj_id(1, 7) })
+        .collect();
+    let bytes = encode_change_set(&change_set).expect("encode");
+    let decoded = decode_change_set(&bytes).expect("decode");
+    assert_eq!(decoded.ops.len(), MAX_OPS);
+    assert_eq!(decoded.ops, change_set.ops);
+
+    change_set.ops.push(Op::Remove { id: obj_id(1, 7) });
+    assert!(matches!(
+        encode_change_set(&change_set),
+        Err(CborError::LimitExceeded)
+    ));
+}
+
+#[test]
+fn change_set_accepts_exactly_max_changeset_bytes() {
+    let mut change_set = fixture_change_set();
+    let key = "padding".to_owned();
+    change_set.unknown = vec![(key.clone(), raw_bstr(70_000))];
+    let probe = encode_change_set(&change_set).expect("probe encode");
+    let overhead = probe.len() - 70_000;
+    let pad_len = MAX_CHANGESET_BYTES - overhead;
+    assert!(pad_len > 65_535, "the padding must dominate the set");
+    change_set.unknown = vec![(key, raw_bstr(pad_len))];
+    let encoded = encode_change_set(&change_set).expect("encode at the limit");
+    assert_eq!(encoded.len(), MAX_CHANGESET_BYTES);
+    let decoded = decode_change_set(&encoded).expect("decode at the limit");
+    assert_eq!(decoded.unknown, change_set.unknown);
+
+    change_set.unknown = vec![(
+        "padding".to_owned(),
+        raw_bstr(MAX_CHANGESET_BYTES - overhead + 1),
+    )];
+    assert!(matches!(
+        encode_change_set(&change_set),
+        Err(CborError::LimitExceeded)
+    ));
 }

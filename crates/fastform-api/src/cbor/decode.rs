@@ -40,6 +40,15 @@ const MAX_OBJECTS: usize = 1_000_000;
 /// The maximum nesting depth accepted while skipping an unknown value.
 const MAX_DEPTH: usize = 64;
 
+/// Rejects a document collection with more than [`MAX_OBJECTS`] entries.
+fn check_object_count(count: usize) -> Result<(), CborError> {
+    if count > MAX_OBJECTS {
+        Err(CborError::LimitExceeded)
+    } else {
+        Ok(())
+    }
+}
+
 /// Canonicalises a decoded float: rejects non-finite values and normalises
 /// `-0.0` to `+0.0`.
 fn canonical_float(value: f32) -> Result<f32, CborError> {
@@ -60,8 +69,8 @@ fn f16_to_f32(bits: u16) -> f32 {
             let magnitude = f32::from(u16::try_from(mantissa).unwrap_or(0)) / 16_777_216.0;
             if sign == 0 { magnitude } else { -magnitude }
         }
-        (0x1f, _) => f32::from_bits(sign | 0x7f80_0000 | (mantissa << 13)),
-        (_, _) => f32::from_bits(sign | ((exponent + 127 - 15) << 23) | (mantissa << 13)),
+        (0x1f, _) => f32::from_bits(sign + 0x7f80_0000 + (mantissa << 13)),
+        (_, _) => f32::from_bits(sign + ((exponent + 127 - 15) << 23) + (mantissa << 13)),
     }
 }
 
@@ -703,9 +712,7 @@ fn decode_change_ref(reader: &mut Reader<'_>) -> Result<ChangeRef, CborError> {
 /// Decodes the object array.
 fn decode_objects(reader: &mut Reader<'_>) -> Result<Vec<ObjectRecord>, CborError> {
     let len = reader.array_len()?;
-    if len > MAX_OBJECTS {
-        return Err(CborError::LimitExceeded);
-    }
+    check_object_count(len)?;
     let mut objects = Vec::with_capacity(len);
     for _ in 0..len {
         objects.push(decode_object(reader)?);
@@ -1146,9 +1153,7 @@ fn decode_resource(reader: &mut Reader<'_>) -> Result<ResourceMeta, CborError> {
 /// Decodes the tombstone array.
 fn decode_tombstones(reader: &mut Reader<'_>) -> Result<Vec<Tombstone>, CborError> {
     let len = reader.array_len()?;
-    if len > MAX_OBJECTS {
-        return Err(CborError::LimitExceeded);
-    }
+    check_object_count(len)?;
     let mut tombstones = Vec::with_capacity(len);
     for _ in 0..len {
         tombstones.push(decode_tombstone(reader)?);
@@ -1469,11 +1474,22 @@ fn decode_payload_patch(reader: &mut Reader<'_>) -> Result<PayloadPatch, CborErr
 
 #[cfg(test)]
 mod tests {
-    use super::{CborError, Reader, entries, f16_to_f32, read_unknown_map};
-    use crate::MAX_RESOURCE_BYTES;
+    use super::{
+        CborError, MAX_DEPTH, MAX_OBJECTS, Reader, check_object_count, decode_bounds,
+        decode_embedded, decode_ext, decode_ops, decode_patch, decode_payload,
+        decode_payload_patch, decode_plugin, decode_preconditions, decode_reason_value,
+        decode_resources, decode_samples, decode_sampling_value, decode_style, entries, f16_to_f32,
+        optional_bytes, push_unknown, read_unknown_map,
+    };
+    use crate::Unknown;
+    use crate::changeset::{MAX_OPS, Op};
+    use crate::document::{Payload, UnavailableReason};
+    use crate::geometry::Sampling;
+    use crate::id::{ActorId, ObjId};
+    use crate::patch::{FieldPatch, PayloadPatch, SampleMode};
     use crate::{
-        DecodedDocument, DocumentHeader, DocumentId, MediaType, ResourceId, decode_document,
-        encode_document,
+        DecodedDocument, DocumentHeader, DocumentId, MAX_OPAQUE_BYTES, MAX_PAYLOAD_BYTES,
+        MAX_RESOURCE_BYTES, MediaType, ResourceId, decode_document, encode_document,
     };
 
     #[test]
@@ -1673,6 +1689,80 @@ mod tests {
         bytes
     }
 
+    fn cbor_bytes(len: usize, fill: u8) -> alloc::vec::Vec<u8> {
+        let mut out = cbor_head(2, u64::try_from(len).expect("len fits"));
+        out.resize(out.len() + len, fill);
+        out
+    }
+
+    fn map_bytes(entries: &[(&str, alloc::vec::Vec<u8>)]) -> alloc::vec::Vec<u8> {
+        let mut encoded: alloc::vec::Vec<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>)> = entries
+            .iter()
+            .map(|(key, value)| (cbor_text(key), value.clone()))
+            .collect();
+        encoded.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut out = cbor_head(5, u64::try_from(encoded.len()).expect("len fits"));
+        for (key, value) in encoded {
+            out.extend_from_slice(&key);
+            out.extend_from_slice(&value);
+        }
+        out
+    }
+
+    fn exact_payload(
+        kind: &'static str,
+        fields: &[(&'static str, alloc::vec::Vec<u8>)],
+    ) -> alloc::vec::Vec<u8> {
+        let mut entries: alloc::vec::Vec<(&'static str, alloc::vec::Vec<u8>)> =
+            alloc::vec![("kind", cbor_text(kind))];
+        for (key, value) in fields {
+            entries.push((*key, value.clone()));
+        }
+        entries.push(("padding", cbor_bytes(70_000, 0)));
+        let probe = map_bytes(&entries);
+        let overhead = probe.len() - 70_000;
+        let _ = entries.pop();
+        let pad_len = MAX_PAYLOAD_BYTES - overhead;
+        assert!(pad_len > 65_535, "same bstr width as the probe");
+        entries.push(("padding", cbor_bytes(pad_len, 0)));
+        let out = map_bytes(&entries);
+        assert_eq!(out.len(), MAX_PAYLOAD_BYTES);
+        out
+    }
+
+    fn style_bytes() -> alloc::vec::Vec<u8> {
+        map_bytes(&[
+            ("size", alloc::vec![0xf9, 0x3c, 0x00]),
+            ("color", alloc::vec![0x00]),
+            ("opacity", alloc::vec![0xf9, 0x3c, 0x00]),
+            ("extra", alloc::vec![0x40]),
+        ])
+    }
+
+    fn natural_bytes() -> alloc::vec::Vec<u8> {
+        let mut out = cbor_head(4, 2);
+        out.extend_from_slice(&cbor_head(0, 1));
+        out.extend_from_slice(&cbor_head(0, 1));
+        out
+    }
+
+    fn plugin_type_bytes() -> alloc::vec::Vec<u8> {
+        map_bytes(&[
+            ("plugin", cbor_text("com.example.widgets")),
+            ("name", cbor_text("chart.bar")),
+        ])
+    }
+
+    fn bounds_value(width: f32, height: f32) -> alloc::vec::Vec<u8> {
+        let mut payload = alloc::vec::Vec::new();
+        for value in [0.0_f32, 0.0, width, height] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut out = cbor_head(2, 16);
+        out.extend_from_slice(&payload);
+        out
+    }
+
     #[test]
     fn resource_format_limits_enforced_in_codec() {
         let baseline = baseline_document();
@@ -1747,5 +1837,423 @@ mod tests {
             MAX_RESOURCE_BYTES + 1,
         )]));
         assert_eq!(decode_document(&oversized), Err(CborError::LimitExceeded));
+    }
+
+    #[test]
+    fn f16_to_f32_covers_signs_subnormals_and_specials() {
+        assert_eq!(f16_to_f32(0x3e00).to_bits(), 0x3fc0_0000);
+        assert_eq!(f16_to_f32(0xbe00).to_bits(), 0xbfc0_0000);
+        assert_eq!(f16_to_f32(0x0001).to_bits(), 0x3380_0000);
+        assert_eq!(f16_to_f32(0x8001).to_bits(), 0xb380_0000);
+        assert_eq!(f16_to_f32(0x7e00).to_bits(), 0x7fc0_0000);
+        assert_eq!(f16_to_f32(0xfe00).to_bits(), 0xffc0_0000);
+        assert_eq!(f16_to_f32(0x7bff).to_bits(), 0x477f_e000);
+    }
+
+    #[test]
+    fn reader_remaining_tracks_position_and_bounds_map_len() {
+        let mut reader = Reader::new(&[0x00, 0x01, 0x02]);
+        assert_eq!(reader.remaining(), 3);
+        let _ = reader.take(1).expect("take one");
+        assert_eq!(reader.remaining(), 2);
+
+        let mut exact = Reader::new(&[0xa1, 0x01]);
+        assert_eq!(exact.map_len(), Ok(1));
+        let mut too_many = Reader::new(&[0xa2, 0x01]);
+        assert_eq!(too_many.map_len(), Err(CborError::Malformed));
+    }
+
+    #[test]
+    fn skip_value_enforces_the_depth_limit_exactly() {
+        let mut allowed = Reader::new(&[0x00]);
+        assert_eq!(allowed.skip_value(MAX_DEPTH), Ok(()));
+        let mut rejected = Reader::new(&[0x00]);
+        assert_eq!(
+            rejected.skip_value(MAX_DEPTH + 1),
+            Err(CborError::LimitExceeded)
+        );
+
+        let mut arrays = alloc::vec![0x81_u8; 65];
+        arrays.push(0x00);
+        assert_eq!(
+            Reader::new(&arrays).skip_value(0),
+            Err(CborError::LimitExceeded)
+        );
+        let mut arrays_ok = alloc::vec![0x81_u8; 64];
+        arrays_ok.push(0x00);
+        assert_eq!(Reader::new(&arrays_ok).skip_value(0), Ok(()));
+
+        let mut maps = alloc::vec::Vec::new();
+        for _ in 0..65 {
+            maps.extend_from_slice(&[0xa1, 0x01]);
+        }
+        maps.push(0x00);
+        assert_eq!(
+            Reader::new(&maps).skip_value(0),
+            Err(CborError::LimitExceeded)
+        );
+
+        let mut tags = alloc::vec![0xc0_u8; 65];
+        tags.push(0x00);
+        assert_eq!(
+            Reader::new(&tags).skip_value(0),
+            Err(CborError::LimitExceeded)
+        );
+        let mut tags_ok = alloc::vec![0xc0_u8; 64];
+        tags_ok.push(0x00);
+        assert_eq!(Reader::new(&tags_ok).skip_value(0), Ok(()));
+    }
+
+    #[test]
+    fn skip_value_accepts_exact_map_remaining_and_skips_tags_and_f64() {
+        let mut map = Reader::new(&[0xa1, 0x01, 0x02]);
+        assert_eq!(map.skip_value(0), Ok(()));
+        assert!(map.done());
+
+        let mut tag = Reader::new(&[0xc0, 0x00]);
+        assert_eq!(tag.skip_value(0), Ok(()));
+        assert!(tag.done());
+
+        let mut f64 = Reader::new(&[0xfb, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(f64.skip_value(0), Ok(()));
+        assert!(f64.done());
+    }
+
+    #[test]
+    fn push_unknown_accepts_distinct_keys_and_rejects_duplicates() {
+        let mut unknown = Unknown::new();
+        assert_eq!(push_unknown(&mut unknown, "b", &[0x01]), Ok(()));
+        assert_eq!(push_unknown(&mut unknown, "a", &[0x02]), Ok(()));
+        assert_eq!(unknown.len(), 2);
+        assert_eq!(
+            push_unknown(&mut unknown, "a", &[0x03]),
+            Err(CborError::Malformed)
+        );
+    }
+
+    #[test]
+    fn object_count_helper_accepts_the_limit_and_rejects_one_more() {
+        assert_eq!(check_object_count(MAX_OBJECTS), Ok(()));
+        assert_eq!(
+            check_object_count(MAX_OBJECTS + 1),
+            Err(CborError::LimitExceeded)
+        );
+    }
+
+    #[test]
+    fn decode_ext_accepts_exactly_four_kib_per_namespace() {
+        let value = cbor_bytes(MAX_OPAQUE_BYTES, 0);
+        let mut map = cbor_head(5, 1);
+        map.extend_from_slice(&cbor_text("com.example.plugin"));
+        map.extend_from_slice(&value);
+        let ext = decode_ext(&mut Reader::new(&map)).expect("exact limit decodes");
+        assert_eq!(ext.len(), 1);
+        assert_eq!(
+            ext.values().next().map(alloc::vec::Vec::len),
+            Some(MAX_OPAQUE_BYTES)
+        );
+    }
+
+    #[test]
+    fn decode_bounds_rejects_either_negative_dimension() {
+        let negative_width = bounds_value(-1.0, 1.0);
+        assert_eq!(
+            decode_bounds(&mut Reader::new(&negative_width)),
+            Err(CborError::Malformed)
+        );
+        let negative_height = bounds_value(1.0, -1.0);
+        assert_eq!(
+            decode_bounds(&mut Reader::new(&negative_height)),
+            Err(CborError::Malformed)
+        );
+    }
+
+    #[test]
+    fn decode_samples_accepts_exactly_one_megabyte() {
+        let bytes = cbor_bytes(MAX_PAYLOAD_BYTES, 0);
+        let mut reader = Reader::new(&bytes);
+        let samples = decode_samples(&mut reader).expect("exact limit decodes");
+        assert_eq!(samples.len(), 32_768);
+        assert!(reader.done());
+    }
+
+    #[test]
+    fn decode_payload_enforces_the_limit_for_each_known_kind() {
+        let stroke = exact_payload(
+            "stroke",
+            &[
+                ("brush", cbor_text("com.example.brush@1.0.0")),
+                ("seed", alloc::vec![0x00]),
+                ("samples", cbor_bytes(0, 0)),
+                ("style", style_bytes()),
+            ],
+        );
+        match decode_payload(&stroke) {
+            Ok(Payload::Stroke(_)) => {}
+            other => panic!("unexpected stroke decode: {other:?}"),
+        }
+
+        let image = exact_payload(
+            "image",
+            &[
+                ("resource", cbor_bytes32(&[1; 32])),
+                ("natural", natural_bytes()),
+                ("sampling", cbor_text("linear")),
+            ],
+        );
+        match decode_payload(&image) {
+            Ok(Payload::Image(_)) => {}
+            other => panic!("unexpected image decode: {other:?}"),
+        }
+
+        let group = exact_payload("group", &[]);
+        match decode_payload(&group) {
+            Ok(Payload::Group(_)) => {}
+            other => panic!("unexpected group decode: {other:?}"),
+        }
+
+        let embedded = exact_payload(
+            "embedded",
+            &[
+                ("media_type", cbor_text("application/pdf")),
+                ("resource", cbor_bytes32(&[1; 32])),
+                ("natural", natural_bytes()),
+                ("settings", cbor_bytes(0, 0)),
+            ],
+        );
+        match decode_payload(&embedded) {
+            Ok(Payload::Embedded(_)) => {}
+            other => panic!("unexpected embedded decode: {other:?}"),
+        }
+
+        let plugin = exact_payload(
+            "plugin",
+            &[
+                ("type_id", plugin_type_bytes()),
+                ("schema", alloc::vec![0x01]),
+                ("data", cbor_bytes(0, 0)),
+            ],
+        );
+        match decode_payload(&plugin) {
+            Ok(Payload::Plugin(_)) => {}
+            other => panic!("unexpected plugin decode: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decode_style_accepts_exactly_four_kib_of_extra() {
+        let style_map = map_bytes(&[
+            ("size", alloc::vec![0xf9, 0x3c, 0x00]),
+            ("color", alloc::vec![0x00]),
+            ("opacity", alloc::vec![0xf9, 0x3c, 0x00]),
+            ("extra", cbor_bytes(MAX_OPAQUE_BYTES, 0)),
+        ]);
+        let style = decode_style(&mut Reader::new(&style_map)).expect("exact limit decodes");
+        assert_eq!(style.extra.len(), MAX_OPAQUE_BYTES);
+    }
+
+    #[test]
+    fn decode_embedded_accepts_exactly_four_kib_of_settings() {
+        let media_type = cbor_text("application/pdf");
+        let resource = cbor_bytes32(&[1; 32]);
+        let natural = natural_bytes();
+        let settings = cbor_bytes(MAX_OPAQUE_BYTES, 0);
+        let fields = [
+            ("media_type", media_type.as_slice()),
+            ("resource", resource.as_slice()),
+            ("natural", natural.as_slice()),
+            ("settings", settings.as_slice()),
+        ];
+        match decode_embedded(&fields) {
+            Ok(Payload::Embedded(embedded)) => {
+                assert_eq!(embedded.settings.len(), MAX_OPAQUE_BYTES);
+            }
+            other => panic!("unexpected embedded decode: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decode_plugin_accepts_exactly_one_megabyte_of_data() {
+        let type_id = plugin_type_bytes();
+        let schema = alloc::vec![0x01];
+        let data = cbor_bytes(MAX_PAYLOAD_BYTES, 0);
+        let fields = [
+            ("type_id", type_id.as_slice()),
+            ("schema", schema.as_slice()),
+            ("data", data.as_slice()),
+        ];
+        match decode_plugin(&fields) {
+            Ok(Payload::Plugin(plugin)) => {
+                assert_eq!(plugin.data.len(), MAX_PAYLOAD_BYTES);
+            }
+            other => panic!("unexpected plugin decode: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sampling_and_reason_values_decode_every_variant() {
+        for (text, expected) in [
+            ("nearest", Sampling::Nearest),
+            ("linear", Sampling::Linear),
+            ("mipmap", Sampling::Mipmap),
+        ] {
+            let raw = cbor_text(text);
+            assert_eq!(decode_sampling_value(&raw), Ok(expected), "{text}");
+        }
+        let invalid = cbor_text("bilinear");
+        assert_eq!(decode_sampling_value(&invalid), Err(CborError::Malformed));
+
+        for (text, expected) in [
+            ("unknown-type", UnavailableReason::UnknownType),
+            ("provider-missing", UnavailableReason::ProviderMissing),
+            ("schema-mismatch", UnavailableReason::SchemaMismatch),
+        ] {
+            let raw = cbor_text(text);
+            assert_eq!(decode_reason_value(&raw), Ok(expected), "{text}");
+        }
+        let invalid = cbor_text("other");
+        assert_eq!(decode_reason_value(&invalid), Err(CborError::Malformed));
+    }
+
+    #[test]
+    fn decode_resources_accepts_exactly_the_resource_limit() {
+        let entries: alloc::vec::Vec<alloc::vec::Vec<u8>> = (0..4096_u32)
+            .map(|seed| resource_entry(&id(seed), "image/png", 1))
+            .collect();
+        let bytes = resource_array(&entries);
+        let resources = decode_resources(&mut Reader::new(&bytes)).expect("4096 decode");
+        assert_eq!(resources.len(), 4096);
+        assert_eq!(resources[4095].id, ResourceId::new(id(4095)));
+    }
+
+    #[test]
+    fn decode_preconditions_accepts_exactly_max_ops() {
+        let mut precondition = cbor_head(5, 2);
+        precondition.extend_from_slice(&cbor_text("k"));
+        precondition.extend_from_slice(&cbor_text("doc_rev"));
+        precondition.extend_from_slice(&cbor_text("rev"));
+        precondition.push(0x00);
+        let mut bytes = cbor_head(4, u64::try_from(MAX_OPS).expect("ops fit"));
+        for _ in 0..MAX_OPS {
+            bytes.extend_from_slice(&precondition);
+        }
+        let pre = decode_preconditions(&mut Reader::new(&bytes)).expect("4096 decode");
+        assert_eq!(pre.len(), MAX_OPS);
+        assert_eq!(pre[0], crate::changeset::Precondition::DocRev { rev: 0 });
+    }
+
+    #[test]
+    fn decode_ops_accepts_exactly_max_ops() {
+        let mut id_bytes = [0_u8; 16];
+        id_bytes[..8].copy_from_slice(&1_u64.to_be_bytes());
+        id_bytes[8..].copy_from_slice(&2_u64.to_be_bytes());
+        let mut op = cbor_head(5, 2);
+        op.extend_from_slice(&cbor_text("k"));
+        op.extend_from_slice(&cbor_text("remove"));
+        op.extend_from_slice(&cbor_text("id"));
+        op.extend_from_slice(&cbor_head(2, 16));
+        op.extend_from_slice(&id_bytes);
+        let mut bytes = cbor_head(4, u64::try_from(MAX_OPS).expect("ops fit"));
+        for _ in 0..MAX_OPS {
+            bytes.extend_from_slice(&op);
+        }
+        let ops = decode_ops(&mut Reader::new(&bytes)).expect("4096 decode");
+        assert_eq!(ops.len(), MAX_OPS);
+        assert_eq!(
+            ops[0],
+            Op::Remove {
+                id: ObjId::new(ActorId::new(1).expect("valid actor"), 2).expect("valid object id"),
+            }
+        );
+    }
+
+    #[test]
+    fn optional_bytes_accepts_exactly_four_kib() {
+        let value = cbor_bytes(MAX_OPAQUE_BYTES, 0);
+        let entries = [("before", value.as_slice())];
+        let decoded = optional_bytes(&entries, "before").expect("exact limit decodes");
+        assert_eq!(decoded.map(|bytes| bytes.len()), Some(MAX_OPAQUE_BYTES));
+        assert_eq!(optional_bytes(&entries, "after"), Ok(None));
+    }
+
+    #[test]
+    fn decode_patch_reads_all_field_variants() {
+        let payload = map_bytes(&[
+            ("k", cbor_text("image-sampling")),
+            ("sampling", cbor_text("nearest")),
+        ]);
+        let mut transform = cbor_head(2, 24);
+        for value in [1.0_f32, 0.0, 0.0, 0.0, 1.0, 0.0] {
+            transform.extend_from_slice(&value.to_le_bytes());
+        }
+        let patch_map = map_bytes(&[
+            ("pos", cbor_text("V")),
+            ("bounds", bounds_value(2.0, 3.0)),
+            ("payload", payload),
+            ("transform", transform),
+            ("stroke_style", style_bytes()),
+        ]);
+        let patch = decode_patch(&mut Reader::new(&patch_map)).expect("all fields decode");
+        assert_eq!(patch.fields.len(), 5);
+        assert!(matches!(&patch.fields[0], FieldPatch::Pos(_)));
+        assert!(matches!(&patch.fields[1], FieldPatch::Bounds(_)));
+        assert!(matches!(
+            &patch.fields[2],
+            FieldPatch::Payload(PayloadPatch::ImageSampling(Sampling::Nearest))
+        ));
+        assert!(matches!(&patch.fields[3], FieldPatch::Transform(_)));
+        assert!(matches!(&patch.fields[4], FieldPatch::StrokeStyle(_)));
+    }
+
+    #[test]
+    fn decode_patch_maps_validation_limit_to_limit_exceeded() {
+        let mut payload_patch = cbor_head(5, 3);
+        payload_patch.extend_from_slice(&cbor_text("k"));
+        payload_patch.extend_from_slice(&cbor_text("stroke-samples"));
+        payload_patch.extend_from_slice(&cbor_text("mode"));
+        payload_patch.extend_from_slice(&cbor_text("append"));
+        payload_patch.extend_from_slice(&cbor_text("samples"));
+        payload_patch.extend_from_slice(&cbor_bytes(MAX_PAYLOAD_BYTES, 0));
+        let mut patch_map = cbor_head(5, 1);
+        patch_map.extend_from_slice(&cbor_text("payload"));
+        patch_map.extend_from_slice(&payload_patch);
+        assert_eq!(
+            decode_patch(&mut Reader::new(&patch_map)),
+            Err(CborError::LimitExceeded)
+        );
+    }
+
+    #[test]
+    fn decode_payload_patch_reads_replace_and_accepts_exact_settings_limit() {
+        let mut replace_map = cbor_head(5, 3);
+        replace_map.extend_from_slice(&cbor_text("k"));
+        replace_map.extend_from_slice(&cbor_text("stroke-samples"));
+        replace_map.extend_from_slice(&cbor_text("mode"));
+        replace_map.extend_from_slice(&cbor_text("replace"));
+        replace_map.extend_from_slice(&cbor_text("samples"));
+        replace_map.extend_from_slice(&cbor_bytes(0, 0));
+        let decoded =
+            decode_payload_patch(&mut Reader::new(&replace_map)).expect("replace decodes");
+        match decoded {
+            PayloadPatch::StrokeSamples { samples, mode } => {
+                assert_eq!(samples.len(), 0);
+                assert_eq!(mode, SampleMode::Replace);
+            }
+            other => panic!("unexpected payload patch: {other:?}"),
+        }
+
+        let mut settings_map = cbor_head(5, 2);
+        settings_map.extend_from_slice(&cbor_text("k"));
+        settings_map.extend_from_slice(&cbor_text("embedded-settings"));
+        settings_map.extend_from_slice(&cbor_text("settings"));
+        settings_map.extend_from_slice(&cbor_bytes(MAX_OPAQUE_BYTES, 0));
+        let decoded = decode_payload_patch(&mut Reader::new(&settings_map))
+            .expect("exact settings limit decodes");
+        match decoded {
+            PayloadPatch::EmbeddedSettings(settings) => {
+                assert_eq!(settings.len(), MAX_OPAQUE_BYTES);
+            }
+            other => panic!("unexpected payload patch: {other:?}"),
+        }
     }
 }

@@ -2,7 +2,7 @@ version = 1
 
 [[test]]
 path = "crates/fastform-api/src/brush.rs"
-sha256 = "a0cac5a4ec08b63aa599d55e3517e13ed56327a709dd8fb5c135551815c3cfd1"
+sha256 = "c0e8843075a6850f4c055e2ea5e7f0a890e51e8c9df55f174c99ad596cd733c3"
 kind = "unit"
 invariant = "brush"
 red_commit = "d6f55c5eda3e4a64137c7a4fcddf4c1dc57722cd"
@@ -10,8 +10,17 @@ red_status = "commit"
 reason = ""
 
 [[test]]
+path = "crates/fastform-api/src/capability.rs"
+sha256 = "9c92ca1af7eee242f3b31cab4fab344ec850ba5b1c25189997afacdf9b3a6258"
+kind = "unit"
+invariant = "capability"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: capability.rs is absent at M1 base 5281b19; inline tests cover private grant helpers of the greenfield fastform-api crate for the mutation gate"
+
+[[test]]
 path = "crates/fastform-api/src/cbor/container.rs"
-sha256 = "5bd8abda19f6e7ea405694b6bced17d03a7e45e3ce2653adea0d6845e990a0a9"
+sha256 = "36b8062025dc9a505b5fc21ec28500c028b8330733e60e478009c553f026ca2e"
 kind = "unit"
 invariant = "container"
 red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
@@ -20,7 +29,7 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-api/src/cbor/decode.rs"
-sha256 = "d58ca75fd9e6483f6ce6c7ebb209f5790e46df64edd3e00819b10b2e357ace1f"
+sha256 = "89062b928ef6bee8fc2a33196d7537bb8fd2b31663ca44e8c9901364d65983cd"
 kind = "unit"
 invariant = "decode"
 red_commit = ""
@@ -29,7 +38,7 @@ reason = "greenfield: M1 cbor"
 
 [[test]]
 path = "crates/fastform-api/src/cbor/encode.rs"
-sha256 = "909e456e8a64d7207b51c613235a3e63148112cc2093176b1a93849346d8571e"
+sha256 = "f4d35c29f33bf17f04653c3abf83d02a687acb412cddc159660c2781d6fea68c"
 kind = "unit"
 invariant = "encode"
 red_commit = ""
@@ -64,8 +73,17 @@ red_status = "not-applicable"
 reason = "greenfield: M1 api scalars"
 
 [[test]]
+path = "crates/fastform-api/src/test_hooks.rs"
+sha256 = "0990cce3caddbc53d83339b212f18cab11bcd0bbf5664374483805c096de10e8"
+kind = "unit"
+invariant = "test_hooks"
+red_commit = ""
+red_status = "not-applicable"
+reason = "greenfield: test_hooks.rs is absent at M1 base 5281b19; inline tests cover private test-hooks helpers of the greenfield fastform-api crate for the mutation gate"
+
+[[test]]
 path = "crates/fastform-api/src/tools.rs"
-sha256 = "b80c246a87a2e2658a25ab4de6b418e84223df9493c16ea43e0e3219065d101b"
+sha256 = "4c9d250eb246adcdd0e79931ff93c268f025e22bf086408730f1198f00b6f3f2"
 kind = "unit"
 invariant = "tools"
 red_commit = "ef44ef1698e356dc9ba514bd3801aed393357a3e"
@@ -83,7 +101,7 @@ reason = "greenfield: M1 api scalars"
 
 [[test]]
 path = "crates/fastform-api/tests/cbor_canonical.rs"
-sha256 = "cc1360853083ce11020471b7c364cfdeccd41d231b943d8b61d39b4b90c32500"
+sha256 = "53520ae6cbf196b52ac5d808974f1b624307d70e50e9bd93640bf1555a191c46"
 kind = "integration"
 invariant = "cbor_canonical"
 red_commit = ""
@@ -92,7 +110,7 @@ reason = "greenfield: M1 cbor"
 
 [[test]]
 path = "crates/fastform-api/tests/change_set_contract.rs"
-sha256 = "1842d31ae2c7a0834cffbbac6edee589710887f97810c8bdbe33cf128cf7d3df"
+sha256 = "3a18e1da8e71e5ca5c7823d187dee0e205e6e89cb8f76c3c8e8eaf323ed43a45"
 kind = "integration"
 invariant = "change_set_contract"
 red_commit = ""
@@ -137,7 +155,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-api/tests/size_contract.rs"
-sha256 = "47b031e4eb7651ffb67b0cfa01d38f160e225a978dc378e72c4226d9450824ee"
+sha256 = "2fe8d21decc6f25773361006e99b0cabe10bd3755157257115d3ed8f3454ff5e"
 kind = "integration"
 invariant = "size_contract"
 red_commit = ""
@@ -1163,7 +1181,7 @@ reason = "tooling: M5 milestone package gates"
 
 [[test]]
 path = "xtask/tests/release_check.rs"
-sha256 = "0885cd6c25dfbc4bc70882fd8a4f538553c25d49ec674b2ab8ab4d8c2562a62d"
+sha256 = "ec92d8d70092c50a9743270ff74ceaf045e2bfd16b2cecd3bd871ff915a35407"
 kind = "integration"
 invariant = "release_check"
 red_commit = ""
