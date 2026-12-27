@@ -1312,7 +1312,7 @@ sha256 = "00d35164ccbc1b193b0c7258d47220ee3c42ba9531b1ec625d6acdefb1a807fc"
 target = "FastFormDemoTests"
 file = "apps/ios/Tests/UiBindingTests.swift"
 name = "testStrokeStyleAdapterReadsAndDraftsExtra"
-sha256 = "da41f471a5ab2ccdb6753da5d93e059bf1e26fe9db28358ef0951647d63dc04e"
+sha256 = "33a78588c740ca1826c7da0aad98b5f9cf9210e16197badde29a4c42f2b20c85"
 
 [[test]]
 target = "FastFormDemoTests"

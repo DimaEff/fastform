@@ -526,7 +526,9 @@ final class UiBindingTests: XCTestCase {
         )
 
         // Features/Inspector stays FFI-free: it only sees the neutral
-        // protocols.
+        // protocols. A physical device cannot read the macOS checkout, so
+        // the source scan runs on the simulator where #filePath is local.
+        #if targetEnvironment(simulator)
         let inspectorURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -542,5 +544,6 @@ final class UiBindingTests: XCTestCase {
             XCTAssertFalse(text.contains("ff_brush_params"))
             XCTAssertFalse(text.contains("FastForm"))
         }
+        #endif
     }
 }

@@ -368,11 +368,11 @@ private enum CanonicalCborMap {
             }
         }
 
-        private mutating func take(_ count: Int) throws -> ArraySlice<UInt8> {
+        private mutating func take(_ count: Int) throws -> [UInt8] {
             guard count >= 0, count <= bytes.count - offset else {
                 throw CanonicalCborMap.invalid()
             }
-            let slice = bytes[offset..<(offset + count)]
+            let slice = Array(bytes[offset..<(offset + count)])
             offset += count
             return slice
         }
