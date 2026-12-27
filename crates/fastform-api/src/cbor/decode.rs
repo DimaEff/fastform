@@ -40,15 +40,6 @@ const MAX_OBJECTS: usize = 1_000_000;
 /// The maximum nesting depth accepted while skipping an unknown value.
 const MAX_DEPTH: usize = 64;
 
-/// Rejects a document collection with more than [`MAX_OBJECTS`] entries.
-fn check_object_count(count: usize) -> Result<(), CborError> {
-    if count > MAX_OBJECTS {
-        Err(CborError::LimitExceeded)
-    } else {
-        Ok(())
-    }
-}
-
 /// Canonicalises a decoded float: rejects non-finite values and normalises
 /// `-0.0` to `+0.0`.
 fn canonical_float(value: f32) -> Result<f32, CborError> {
@@ -69,8 +60,8 @@ fn f16_to_f32(bits: u16) -> f32 {
             let magnitude = f32::from(u16::try_from(mantissa).unwrap_or(0)) / 16_777_216.0;
             if sign == 0 { magnitude } else { -magnitude }
         }
-        (0x1f, _) => f32::from_bits(sign + 0x7f80_0000 + (mantissa << 13)),
-        (_, _) => f32::from_bits(sign + ((exponent + 127 - 15) << 23) + (mantissa << 13)),
+        (0x1f, _) => f32::from_bits(sign | 0x7f80_0000 | (mantissa << 13)),
+        (_, _) => f32::from_bits(sign | ((exponent + 127 - 15) << 23) | (mantissa << 13)),
     }
 }
 
@@ -712,7 +703,9 @@ fn decode_change_ref(reader: &mut Reader<'_>) -> Result<ChangeRef, CborError> {
 /// Decodes the object array.
 fn decode_objects(reader: &mut Reader<'_>) -> Result<Vec<ObjectRecord>, CborError> {
     let len = reader.array_len()?;
-    check_object_count(len)?;
+    if len > MAX_OBJECTS {
+        return Err(CborError::LimitExceeded);
+    }
     let mut objects = Vec::with_capacity(len);
     for _ in 0..len {
         objects.push(decode_object(reader)?);
@@ -1153,7 +1146,9 @@ fn decode_resource(reader: &mut Reader<'_>) -> Result<ResourceMeta, CborError> {
 /// Decodes the tombstone array.
 fn decode_tombstones(reader: &mut Reader<'_>) -> Result<Vec<Tombstone>, CborError> {
     let len = reader.array_len()?;
-    check_object_count(len)?;
+    if len > MAX_OBJECTS {
+        return Err(CborError::LimitExceeded);
+    }
     let mut tombstones = Vec::with_capacity(len);
     for _ in 0..len {
         tombstones.push(decode_tombstone(reader)?);
@@ -1475,10 +1470,10 @@ fn decode_payload_patch(reader: &mut Reader<'_>) -> Result<PayloadPatch, CborErr
 #[cfg(test)]
 mod tests {
     use super::{
-        CborError, MAX_DEPTH, MAX_OBJECTS, Reader, check_object_count, decode_bounds,
-        decode_embedded, decode_ext, decode_ops, decode_patch, decode_payload,
-        decode_payload_patch, decode_plugin, decode_preconditions, decode_reason_value,
-        decode_resources, decode_samples, decode_sampling_value, decode_style, entries, f16_to_f32,
+        CborError, MAX_DEPTH, MAX_OBJECTS, Reader, decode_bounds, decode_embedded, decode_ext,
+        decode_objects, decode_ops, decode_patch, decode_payload, decode_payload_patch,
+        decode_plugin, decode_preconditions, decode_reason_value, decode_resources, decode_samples,
+        decode_sampling_value, decode_style, decode_tombstones, entries, f16_to_f32,
         optional_bytes, push_unknown, read_unknown_map,
     };
     use crate::Unknown;
@@ -1932,10 +1927,28 @@ mod tests {
     }
 
     #[test]
-    fn object_count_helper_accepts_the_limit_and_rejects_one_more() {
-        assert_eq!(check_object_count(MAX_OBJECTS), Ok(()));
+    fn decode_objects_and_tombstones_enforce_the_object_count_limit() {
+        let mut array = cbor_head(4, u64::try_from(MAX_OBJECTS).expect("limit fits"));
+        array.resize(array.len() + MAX_OBJECTS, 0);
+        // At the limit the count check passes and the first item fails to
+        // parse; one more would be rejected before parsing.
         assert_eq!(
-            check_object_count(MAX_OBJECTS + 1),
+            decode_objects(&mut Reader::new(&array)),
+            Err(CborError::Malformed)
+        );
+        assert_eq!(
+            decode_tombstones(&mut Reader::new(&array)),
+            Err(CborError::Malformed)
+        );
+
+        let mut over = cbor_head(4, u64::try_from(MAX_OBJECTS + 1).expect("limit fits"));
+        over.resize(over.len() + MAX_OBJECTS + 1, 0);
+        assert_eq!(
+            decode_objects(&mut Reader::new(&over)),
+            Err(CborError::LimitExceeded)
+        );
+        assert_eq!(
+            decode_tombstones(&mut Reader::new(&over)),
             Err(CborError::LimitExceeded)
         );
     }

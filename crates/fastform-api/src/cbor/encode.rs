@@ -59,33 +59,23 @@ pub(crate) fn f16_exact(value: f32) -> Option<u16> {
     if (-14..=15).contains(&unbiased) && mantissa.trailing_zeros() >= 13 {
         let half_exponent = u16::try_from(unbiased + 15).ok()?;
         let half_mantissa = u16::try_from(mantissa >> 13).ok()?;
-        return Some(sign + (half_exponent << 10) + half_mantissa);
+        return Some(sign | (half_exponent << 10) | half_mantissa);
     }
     // `f16` subnormals: value = m * 2^-24. `f32` = sign * 2^23+mant * 2^(e-23),
     // so m = (2^23+mant) * 2^(e+1); it must be an integer in `1..=1023`.
-    let shifted = unbiased + 24;
-    if (0..=9).contains(&shifted) {
+    if (-24..=-15).contains(&unbiased) {
         let shift = u32::try_from(-(unbiased + 1)).ok()?;
         if mantissa.trailing_zeros() < shift {
             return None;
         }
-        let significand = 0x0080_0000 + mantissa;
+        let significand = 0x0080_0000 | mantissa;
         let half_mantissa = u16::try_from(significand >> shift).ok()?;
-        if half_mantissa > 0x03ff {
+        if half_mantissa == 0 || half_mantissa > 0x03ff {
             return None;
         }
-        return Some(sign + half_mantissa);
+        return Some(sign | half_mantissa);
     }
     None
-}
-
-/// Rejects a document with more than [`MAX_OBJECTS`] live objects.
-fn check_object_count(count: usize) -> Result<(), CborError> {
-    if count > MAX_OBJECTS {
-        Err(CborError::LimitExceeded)
-    } else {
-        Ok(())
-    }
 }
 
 /// A canonical CBOR writer.
@@ -113,18 +103,18 @@ impl Writer {
     fn head(&mut self, major: u8, arg: u64) {
         let major = major << 0x05;
         if arg < 24 {
-            self.buf.push(major + arg as u8);
+            self.buf.push(major | arg as u8);
         } else if u8::try_from(arg).is_ok() {
-            self.buf.push(major + 0x18);
+            self.buf.push(major | 0x18);
             self.buf.push(arg as u8);
         } else if u16::try_from(arg).is_ok() {
-            self.buf.push(major + 0x19);
+            self.buf.push(major | 0x19);
             self.buf.extend_from_slice(&(arg as u16).to_be_bytes());
         } else if u32::try_from(arg).is_ok() {
-            self.buf.push(major + 0x1a);
+            self.buf.push(major | 0x1a);
             self.buf.extend_from_slice(&(arg as u32).to_be_bytes());
         } else {
-            self.buf.push(major + 0x1b);
+            self.buf.push(major | 0x1b);
             self.buf.extend_from_slice(&arg.to_be_bytes());
         }
     }
@@ -276,7 +266,9 @@ impl MapBuilder {
 /// [`CborError::Malformed`] for a negative bound, a non-zero reserved sample
 /// field or an invalid unknown entry.
 pub fn encode_document(document: &DecodedDocument) -> Result<Vec<u8>, CborError> {
-    check_object_count(document.objects.len())?;
+    if document.objects.len() > MAX_OBJECTS {
+        return Err(CborError::LimitExceeded);
+    }
     validate_resource_metas(&document.resources)?;
     let mut map = MapBuilder::new();
     map.put("header", |writer| write_header(writer, &document.header))?;
@@ -1195,14 +1187,14 @@ fn unavailable_reason_str(reason: UnavailableReason) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_OBJECTS, MapBuilder, Writer, check_object_count, f16_exact, write_bounds,
-        write_embedded, write_op, write_payload, write_payload_patch, write_plugin, write_samples,
-        write_style, write_unavailable,
+        MAX_OBJECTS, MapBuilder, Writer, f16_exact, write_bounds, write_embedded, write_op,
+        write_payload, write_payload_patch, write_plugin, write_samples, write_style,
+        write_unavailable,
     };
     use crate::changeset::Op;
     use crate::document::{
-        EmbeddedPayload, Payload, PluginPayload, PluginTypeId, UnavailablePayload,
-        UnavailableReason,
+        EmbeddedPayload, GroupPayload, ObjStamp, ObjectRecord, Payload, PluginPayload,
+        PluginTypeId, UnavailablePayload, UnavailableReason,
     };
     use crate::geometry::{Color, Sample, StrokeStyle};
     use crate::id::{ActorId, ObjId};
@@ -1469,12 +1461,39 @@ mod tests {
     }
 
     #[test]
-    fn object_count_helper_accepts_the_limit_and_rejects_one_more() {
-        assert_eq!(check_object_count(MAX_OBJECTS), Ok(()));
-        assert_eq!(
-            check_object_count(MAX_OBJECTS + 1),
-            Err(CborError::LimitExceeded)
-        );
+    fn encode_document_enforces_the_object_count_limit() {
+        use alloc::collections::BTreeMap;
+
+        use crate::OrderKey;
+
+        let object = ObjectRecord {
+            id: obj_id(1, 2),
+            parent: ObjId::ROOT,
+            pos: OrderKey::parse(b"V").expect("valid order key"),
+            at: ObjStamp {
+                lamport: 1,
+                actor: ActorId::new(1).expect("valid actor"),
+            },
+            transform: fastform_math::Mat2x3::IDENTITY,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: -1.0,
+                h: 1.0,
+            },
+            payload: Payload::Group(GroupPayload {
+                unknown: alloc::vec::Vec::new(),
+            }),
+            ext: BTreeMap::new(),
+            unknown: alloc::vec::Vec::new(),
+        };
+        let mut document = document_with_resources(alloc::vec::Vec::new());
+        document.objects = alloc::vec![object.clone(); MAX_OBJECTS];
+        // At the limit the count check passes and encoding reaches the invalid
+        // bounds; one more object is rejected before encoding.
+        assert_eq!(encode_document(&document), Err(CborError::Malformed));
+        document.objects.push(object);
+        assert_eq!(encode_document(&document), Err(CborError::LimitExceeded));
     }
 
     #[test]

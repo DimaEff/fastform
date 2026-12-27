@@ -130,10 +130,15 @@ fn patch_field_limits_and_duplicates_are_rejected() {
         w: 1.0,
         h: 1.0,
     });
-    let at_limit = Patch {
+    // Sixteen duplicate fields are within the count limit, so they are
+    // rejected by the duplicate-field rule rather than LimitExceeded.
+    let sixteen_duplicate_fields = Patch {
         fields: (0..16).map(|_| bounds.clone()).collect(),
     };
-    assert_eq!(at_limit.validate(), Err(ErrorCode::Malformed));
+    assert_eq!(
+        sixteen_duplicate_fields.validate(),
+        Err(ErrorCode::Malformed)
+    );
     let too_many = Patch {
         fields: (0..=16).map(|_| bounds.clone()).collect(),
     };

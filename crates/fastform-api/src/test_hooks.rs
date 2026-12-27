@@ -1,8 +1,9 @@
 //! Dev-only counters for resource-add tests (`design/50 §4.3`).
 //!
-//! The module is compiled only with the `test-hooks` Cargo feature, which is
-//! enabled solely through dev-dependencies. `ResourceId::of_bytes` increments
-//! the counter under the same `cfg`, so production builds carry no hook.
+//! The module is compiled under `cfg(test)` or the `test-hooks` Cargo feature;
+//! `test-hooks` is enabled solely through dev-dependencies. `ResourceId::of_bytes`
+//! increments the counter under the same gates, so non-test production builds
+//! carry no hook and release behavior is unchanged.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -23,21 +24,4 @@ pub fn hash_count() -> u64 {
 /// Records one `ResourceId::of_bytes` call.
 pub(crate) fn record_hash() {
     HASH_COUNT.fetch_add(1, Ordering::SeqCst);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{hash_count, record_hash, reset_hash_count};
-
-    #[test]
-    fn hash_count_tracks_records_and_resets_to_zero() {
-        reset_hash_count();
-        assert_eq!(hash_count(), 0);
-        record_hash();
-        assert_eq!(hash_count(), 1);
-        record_hash();
-        assert_eq!(hash_count(), 2);
-        reset_hash_count();
-        assert_eq!(hash_count(), 0);
-    }
 }

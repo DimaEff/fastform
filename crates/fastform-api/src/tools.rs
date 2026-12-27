@@ -173,7 +173,8 @@ pub trait Eraser: Send + Sync + 'static {
     /// must not silently accept a `Split`/`Mask` session. [`Self::plan_pixel`]
     /// returns [`ToolError::Unsupported`] by default; an empty valid plan is
     /// `Ok(EditPlan { ops: [], confidence: 1.0 })`, never the failure signal.
-    fn supports_pixel(&self, _mode: EraseMode) -> bool {
+    fn supports_pixel(&self, mode: EraseMode) -> bool {
+        let _ = mode;
         false
     }
 

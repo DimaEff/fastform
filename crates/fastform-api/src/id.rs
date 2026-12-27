@@ -166,4 +166,18 @@ mod tests {
         assert_eq!(tx.seq, 42);
         assert_eq!(tx, TxId { actor, seq: 42 });
     }
+
+    #[test]
+    fn test_hooks_hash_count_tracks_records_and_resets_to_zero() {
+        use crate::test_hooks::{hash_count, record_hash, reset_hash_count};
+
+        reset_hash_count();
+        assert_eq!(hash_count(), 0);
+        record_hash();
+        assert_eq!(hash_count(), 1);
+        record_hash();
+        assert_eq!(hash_count(), 2);
+        reset_hash_count();
+        assert_eq!(hash_count(), 0);
+    }
 }

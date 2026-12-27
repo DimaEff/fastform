@@ -111,7 +111,7 @@ pub fn encode_container(
         .map_err(|_| ContainerError::LengthMismatch)?
         .checked_add(chunk_header)
         .and_then(|total| total.checked_add(document_len))
-        .and_then(|total| total.checked_add(chunk_padding(document_len)))
+        .and_then(|total| total.checked_add((8 - document_len % 8) % 8))
         .ok_or(ContainerError::Document(CborError::LimitExceeded))?;
     for resource in &resources {
         let len =
@@ -119,7 +119,7 @@ pub fn encode_container(
         if len == 0 {
             return Err(ContainerError::Malformed);
         }
-        if resource_size_exceeds_limit(len) {
+        if len > MAX_RESOURCE_BYTES {
             return Err(ContainerError::Document(CborError::LimitExceeded));
         }
         if let Some(meta) = document
@@ -136,13 +136,13 @@ pub fn encode_container(
         container_bytes = container_bytes
             .checked_add(chunk_header)
             .and_then(|total| total.checked_add(len))
-            .and_then(|total| total.checked_add(chunk_padding(len)))
+            .and_then(|total| total.checked_add((8 - len % 8) % 8))
             .ok_or(ContainerError::Document(CborError::LimitExceeded))?;
-        if document_size_exceeds_limit(container_bytes) {
+        if container_bytes > MAX_DOCUMENT_BYTES {
             return Err(ContainerError::Document(CborError::LimitExceeded));
         }
     }
-    if document_size_exceeds_limit(container_bytes) {
+    if container_bytes > MAX_DOCUMENT_BYTES {
         return Err(ContainerError::Document(CborError::LimitExceeded));
     }
     let mut file = Vec::new();
@@ -169,35 +169,6 @@ pub fn encode_container(
     let file_length = u64::try_from(file.len()).map_err(|_| ContainerError::LengthMismatch)?;
     file[8..16].copy_from_slice(&file_length.to_le_bytes());
     Ok(file)
-}
-
-/// Zero padding needed to align `len` bytes to an 8-byte boundary.
-fn chunk_padding(len: u64) -> u64 {
-    (8 - len % 8) % 8
-}
-
-/// Whether a resource payload exceeds the encoded resource byte limit.
-fn resource_size_exceeds_limit(len: u64) -> bool {
-    len > MAX_RESOURCE_BYTES
-}
-
-/// Whether the accounted container size exceeds the encoded document byte limit.
-fn document_size_exceeds_limit(total: u64) -> bool {
-    total > MAX_DOCUMENT_BYTES
-}
-
-/// Validates the declared file length against the actual bytes and the limit.
-fn check_file_length(file_length: u64, actual: u64) -> Result<(), ContainerError> {
-    if file_length > actual {
-        return Err(ContainerError::LengthMismatch);
-    }
-    if file_length < actual {
-        return Err(ContainerError::TrailingBytes);
-    }
-    if file_length > MAX_DOCUMENT_BYTES {
-        return Err(ContainerError::Document(CborError::LimitExceeded));
-    }
-    Ok(())
 }
 
 /// Appends one chunk with its zero padding.
@@ -270,7 +241,15 @@ pub fn decode_container(bytes: &[u8]) -> Result<DecodedContainer, ContainerError
             .map_err(|_| ContainerError::Malformed)?,
     );
     let actual = u64::try_from(bytes.len()).map_err(|_| ContainerError::LengthMismatch)?;
-    check_file_length(file_length, actual)?;
+    if file_length > actual {
+        return Err(ContainerError::LengthMismatch);
+    }
+    if file_length < actual {
+        return Err(ContainerError::TrailingBytes);
+    }
+    if file_length > MAX_DOCUMENT_BYTES {
+        return Err(ContainerError::Document(CborError::LimitExceeded));
+    }
     let mut position = FILE_HEADER_LEN;
     let mut document = None;
     let mut resources = Vec::new();
@@ -404,10 +383,9 @@ pub fn decode_container(bytes: &[u8]) -> Result<DecodedContainer, ContainerError
 mod tests {
     use super::{
         CHUNK_DOCUMENT, CHUNK_RESOURCE, CODEC_STORE, CONTAINER_VERSION, ContainerError, MAGIC,
-        check_file_length, chunk_padding, decode_container, document_size_exceeds_limit,
-        encode_container, resource_size_exceeds_limit, write_chunk,
+        decode_container, encode_container, write_chunk,
     };
-    use crate::resource::{MAX_DOCUMENT_BYTES, MAX_RESOURCE_BYTES};
+    use crate::resource::MAX_RESOURCE_BYTES;
     use crate::{
         CborError, DecodedDocument, DocumentHeader, DocumentId, MediaType, ResourceBytes,
         ResourceId, ResourceMeta, encode_document,
@@ -615,51 +593,6 @@ mod tests {
     }
 
     #[test]
-    fn padding_and_size_helpers_hold_their_boundaries() {
-        for (len, expected) in [
-            (0, 0),
-            (1, 7),
-            (2, 6),
-            (3, 5),
-            (4, 4),
-            (5, 3),
-            (6, 2),
-            (7, 1),
-            (8, 0),
-            (9, 7),
-            (15, 1),
-            (16, 0),
-        ] {
-            assert_eq!(chunk_padding(len), expected, "padding for len {len}");
-        }
-
-        assert!(!resource_size_exceeds_limit(0));
-        assert!(!resource_size_exceeds_limit(MAX_RESOURCE_BYTES));
-        assert!(resource_size_exceeds_limit(MAX_RESOURCE_BYTES + 1));
-        assert!(!document_size_exceeds_limit(0));
-        assert!(!document_size_exceeds_limit(MAX_DOCUMENT_BYTES));
-        assert!(document_size_exceeds_limit(MAX_DOCUMENT_BYTES + 1));
-    }
-
-    #[test]
-    fn file_length_check_covers_mismatch_trailing_and_limit() {
-        assert_eq!(
-            check_file_length(10, 9),
-            Err(ContainerError::LengthMismatch)
-        );
-        assert_eq!(check_file_length(9, 10), Err(ContainerError::TrailingBytes));
-        assert_eq!(check_file_length(9, 9), Ok(()));
-        assert_eq!(
-            check_file_length(MAX_DOCUMENT_BYTES, MAX_DOCUMENT_BYTES),
-            Ok(())
-        );
-        assert_eq!(
-            check_file_length(MAX_DOCUMENT_BYTES + 1, MAX_DOCUMENT_BYTES + 1),
-            Err(ContainerError::Document(CborError::LimitExceeded))
-        );
-    }
-
-    #[test]
     fn decode_rejects_short_and_newer_file_headers() {
         let mut short = header_bytes(CONTAINER_VERSION, 16);
         short.truncate(15);
@@ -753,6 +686,15 @@ mod tests {
     #[test]
     fn decode_rejects_padding_past_the_end() {
         let mut chunk = raw_chunk(CHUNK_DOCUMENT, CODEC_STORE, [0; 32], 1, 1);
+        chunk.push(0);
+        let container = raw_container(&chunk);
+        assert_eq!(
+            decode_container(&container),
+            Err(ContainerError::LengthMismatch)
+        );
+
+        // One more trailing zero fits the mutated `(8 + 1) % 8 == 1` padding
+        // but is still short of the real seven-byte pad.
         chunk.push(0);
         let container = raw_container(&chunk);
         assert_eq!(

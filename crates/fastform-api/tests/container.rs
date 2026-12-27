@@ -83,6 +83,79 @@ fn container_round_trips_with_sorted_resources() {
 }
 
 #[test]
+fn encoded_container_pads_every_chunk_payload_to_eight_bytes() {
+    let mut document_residues = std::collections::BTreeSet::new();
+    let mut resource_residues = std::collections::BTreeSet::new();
+    for extra in 0_u8..=7 {
+        let mut payload = vec![0x80 | extra; usize::from(extra) + 1];
+        payload[0] = extra + 1;
+        let resource = resource(&payload);
+        let mut doc = document(vec![metadata(&resource)]);
+        let mut value = vec![0x40 + extra];
+        value.resize(usize::from(extra) + 1, 0);
+        doc.unknown = vec![(String::from("pad"), value)];
+
+        let bytes = encode_container(&doc, std::slice::from_ref(&resource)).expect("encode");
+        assert_eq!(bytes.len() % 8, 0);
+
+        let document_len = usize::try_from(u64::from_le_bytes(
+            bytes[16 + 48..16 + 56].try_into().expect("len"),
+        ))
+        .expect("fits");
+        let document_pad = (8 - document_len % 8) % 8;
+        let document_payload = 16 + 56;
+        assert!(
+            bytes[document_payload + document_len..document_payload + document_len + document_pad]
+                .iter()
+                .all(|&byte| byte == 0),
+            "document padding must be zero"
+        );
+
+        let resource_chunk = document_payload + document_len + document_pad;
+        let resource_len = usize::try_from(u64::from_le_bytes(
+            bytes[resource_chunk + 48..resource_chunk + 56]
+                .try_into()
+                .expect("len"),
+        ))
+        .expect("fits");
+        let resource_pad = (8 - resource_len % 8) % 8;
+        let resource_payload = resource_chunk + 56;
+        assert_eq!(resource_len, payload.len());
+        assert_eq!(
+            &bytes[resource_payload..resource_payload + resource_len],
+            payload
+        );
+        assert!(
+            bytes[resource_payload + resource_len..resource_payload + resource_len + resource_pad]
+                .iter()
+                .all(|&byte| byte == 0),
+            "resource padding must be zero"
+        );
+        assert_eq!(resource_payload + resource_len + resource_pad, bytes.len());
+
+        let decoded = decode_container(&bytes).expect("decode");
+        assert_eq!(decoded.document, doc);
+        assert_eq!(decoded.resources, vec![resource]);
+        document_residues.insert(document_len % 8);
+        resource_residues.insert(resource_len % 8);
+    }
+    assert_eq!(document_residues.len(), 8);
+    assert_eq!(resource_residues.len(), 8);
+}
+
+#[test]
+fn encoded_container_handles_resource_payloads_longer_than_one_padding_block() {
+    let payload = vec![0xab_u8; 72];
+    let resource = resource(&payload);
+    let doc = document(vec![metadata(&resource)]);
+    let bytes = encode_container(&doc, std::slice::from_ref(&resource)).expect("encode");
+    assert_eq!(bytes.len() % 8, 0);
+    let decoded = decode_container(&bytes).expect("decode");
+    assert_eq!(decoded.document, doc);
+    assert_eq!(decoded.resources, vec![resource]);
+}
+
+#[test]
 fn resources_are_sorted_by_id_on_encode() {
     let low = resource(b"aaa");
     let high = resource(b"zzz");
