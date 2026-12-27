@@ -893,6 +893,210 @@ fn release_check_verifies_signed_app_and_rejects_unsigned_strict() {
     assert_go(&fixture.report());
 }
 
+enum BinaryFixtureValue {
+    Ascii(String),
+    Utf16(String),
+    Bool(bool),
+}
+
+fn encode_plist_count(out: &mut Vec<u8>, major: u8, count: usize) {
+    if count < 15 {
+        let low = u8::try_from(count).expect("short fixture count fits in a nibble");
+        out.push((major << 4) | low);
+        return;
+    }
+    assert!(
+        count <= 0xFF,
+        "fixture count must fit one inline integer byte"
+    );
+    out.push((major << 4) | 0x0F);
+    out.push(0x10);
+    out.push(u8::try_from(count).expect("fixture count fits in u8"));
+}
+
+fn encode_plist_string(out: &mut Vec<u8>, text: &str, utf16: bool) {
+    let count = text.chars().count();
+    if utf16 {
+        encode_plist_count(out, 0x6, count);
+        for unit in text.encode_utf16() {
+            out.extend_from_slice(&unit.to_be_bytes());
+        }
+    } else {
+        assert!(text.is_ascii(), "ASCII fixture string must be ASCII");
+        encode_plist_count(out, 0x5, text.len());
+        out.extend_from_slice(text.as_bytes());
+    }
+}
+
+/// Builds a `bplist00` dictionary with enough entries to force extended
+/// markers, matching the shape Xcode writes for a real app bundle.
+fn binary_plist(entries: &[(&str, BinaryFixtureValue)]) -> Vec<u8> {
+    let refs_size = 1usize;
+    let mut objects: Vec<Vec<u8>> = Vec::new();
+    // Object references are one byte each in these fixtures.
+    let count = entries.len();
+    let mut dict_header = Vec::new();
+    encode_plist_count(&mut dict_header, 0xD, count);
+    let mut dict_body = dict_header;
+    for index in 0..count {
+        let key_ref = 1 + index * 2;
+        dict_body.push(u8::try_from(key_ref).expect("fixture object ref fits in u8"));
+    }
+    for index in 0..count {
+        let value_ref = 2 + index * 2;
+        dict_body.push(u8::try_from(value_ref).expect("fixture object ref fits in u8"));
+    }
+    objects.push(dict_body);
+    for (key, value) in entries {
+        let mut key_bytes = Vec::new();
+        if key.is_ascii() {
+            encode_plist_string(&mut key_bytes, key, false);
+        } else {
+            encode_plist_string(&mut key_bytes, key, true);
+        }
+        objects.push(key_bytes);
+        let mut value_bytes = Vec::new();
+        match value {
+            BinaryFixtureValue::Ascii(text) => {
+                encode_plist_string(&mut value_bytes, text, false);
+            }
+            BinaryFixtureValue::Utf16(text) => {
+                encode_plist_string(&mut value_bytes, text, true);
+            }
+            BinaryFixtureValue::Bool(flag) => value_bytes.push(if *flag { 0x09 } else { 0x08 }),
+        }
+        objects.push(value_bytes);
+    }
+
+    let offset_int_size = 2usize;
+    let mut body = Vec::new();
+    let mut offsets = Vec::with_capacity(objects.len());
+    let mut offset = 8usize;
+    for object in &objects {
+        assert!(offset <= 0xFFFF, "fixture offset fits in two bytes");
+        offsets.push(u16::try_from(offset).expect("fixture offset fits in u16"));
+        body.extend_from_slice(object);
+        offset += object.len();
+    }
+    let offset_table_offset = offset;
+    let mut bytes = b"bplist00".to_vec();
+    bytes.extend_from_slice(&body);
+    assert_eq!(bytes.len(), offset_table_offset);
+    for entry in offsets {
+        bytes.extend_from_slice(&entry.to_be_bytes());
+    }
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.push(u8::try_from(offset_int_size).expect("offset size fits u8"));
+    bytes.push(u8::try_from(refs_size).expect("ref size fits u8"));
+    bytes.extend_from_slice(
+        &u64::try_from(objects.len())
+            .expect("object count")
+            .to_be_bytes(),
+    );
+    bytes.extend_from_slice(&0u64.to_be_bytes());
+    bytes.extend_from_slice(
+        &u64::try_from(offset_table_offset)
+            .expect("offset table offset")
+            .to_be_bytes(),
+    );
+    bytes
+}
+
+fn binary_info_plist(version: &str, build: &str, encryption: Option<bool>) -> Vec<u8> {
+    let mut entries = vec![
+        (
+            "DummyExtendedKeyLongerThanTwentyThreeCharacters",
+            BinaryFixtureValue::Ascii("dummy".to_owned()),
+        ),
+        (
+            "DummyКлюч",
+            BinaryFixtureValue::Ascii("unicode-dummy".to_owned()),
+        ),
+        (
+            "CFBundleShortVersionString",
+            BinaryFixtureValue::Ascii(version.to_owned()),
+        ),
+        (
+            "CFBundleVersion",
+            BinaryFixtureValue::Ascii(build.to_owned()),
+        ),
+        (
+            "CFBundleDisplayName",
+            BinaryFixtureValue::Utf16("Форма".to_owned()),
+        ),
+    ];
+    if let Some(flag) = encryption {
+        entries.push((
+            "ITSAppUsesNonExemptEncryption",
+            BinaryFixtureValue::Bool(flag),
+        ));
+    }
+    let dummy_keys = [
+        "DummyKey00",
+        "DummyKey01",
+        "DummyKey02",
+        "DummyKey03",
+        "DummyKey04",
+        "DummyKey05",
+        "DummyKey06",
+        "DummyKey07",
+        "DummyKey08",
+    ];
+    for (index, key) in dummy_keys.into_iter().enumerate() {
+        entries.push((key, BinaryFixtureValue::Ascii(format!("value-{index}"))));
+    }
+    binary_plist(&entries)
+}
+
+#[test]
+fn release_check_reads_binary_plist_app_manifest() {
+    let fixture = Fixture::new();
+    let app = "target/FastFormDemo.xcarchive/Products/Applications/FastFormDemo.app";
+    let plist_rel = format!("{app}/Info.plist");
+    let binary = binary_info_plist("0.5.0", "5", Some(false));
+    fixture.write(&plist_rel, &binary);
+
+    let report = fixture.report();
+    assert_gate_ok(&report, "build.info_plist");
+    assert_gate_ok(&report, "build.changelog");
+    assert_go(&report);
+
+    // Binary plist version and build feed the same validation as XML.
+    fixture.write(&plist_rel, binary_info_plist("1.5.0", "5", Some(false)));
+    let report = fixture.report();
+    assert_gate_no_go(&report, "build.info_plist");
+    assert_gate_no_go(&report, "build.changelog");
+    fixture.write(&plist_rel, binary_info_plist("0.5.0", "five", Some(false)));
+    assert_gate_no_go(&fixture.report(), "build.info_plist");
+    fixture.write(&plist_rel, binary_info_plist("0.5.0", "5", None));
+    let report = fixture.report();
+    assert_gate_no_go(&report, "build.info_plist");
+    assert!(
+        report
+            .gate("build.info_plist")
+            .expect("gate")
+            .detail
+            .contains("ITSAppUsesNonExemptEncryption"),
+        "missing encryption flag must be explicit: {}",
+        report.gate("build.info_plist").expect("gate").detail
+    );
+
+    // Malformed binary plists fail closed through both gates.
+    for malformed in [b"bplist00".to_vec(), b"bplist00garbage".to_vec(), {
+        let mut truncated = binary_info_plist("0.5.0", "5", Some(false));
+        truncated.truncate(truncated.len() - 7);
+        truncated
+    }] {
+        fixture.write(&plist_rel, &malformed);
+        let report = fixture.report();
+        assert_gate_no_go(&report, "build.info_plist");
+        assert_gate_no_go(&report, "build.changelog");
+    }
+
+    fixture.write(&plist_rel, &binary);
+    assert_go(&fixture.report());
+}
+
 #[test]
 fn release_check_validates_all_host_artifacts() {
     let fixture = Fixture::new();

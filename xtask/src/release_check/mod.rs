@@ -17,6 +17,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 mod abi;
+mod binary_plist;
 mod build;
 mod cli;
 mod device;

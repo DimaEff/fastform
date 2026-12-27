@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use super::binary_plist::{self, PlistValue};
 use super::support::{file_sha256, read_bytes, read_text, sha256_hex};
 use super::{External, Gate, Outcome, Signature, Status, push_outcome};
 
@@ -20,13 +21,6 @@ fn app_rel(root: &Path, app: &Path) -> String {
         .unwrap_or(app)
         .to_string_lossy()
         .replace('\\', "/")
-}
-
-#[derive(Debug, Clone)]
-enum PlistValue {
-    String(String),
-    Bool(bool),
-    Other,
 }
 
 fn plist_value(xml: &str, key: &str) -> Option<PlistValue> {
@@ -59,13 +53,29 @@ fn is_version_0xy(value: &str) -> bool {
             .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-fn plist_string(xml: &str, key: &str) -> Result<String, String> {
-    match plist_value(xml, key) {
+fn plist_string(value: Option<PlistValue>, key: &str) -> Result<String, String> {
+    match value {
         Some(PlistValue::String(value)) => Ok(value),
         Some(PlistValue::Bool(_)) => Err(format!("{key} is a boolean, expected a string")),
         Some(PlistValue::Other) => Err(format!("{key} has an unsupported plist type")),
         None => Err(format!("{key} is missing")),
     }
+}
+
+/// Reads one top-level key from an XML or binary `bplist00` property list.
+fn read_plist_value(root: &Path, rel: &str, key: &str) -> Result<Option<PlistValue>, String> {
+    let bytes = read_bytes(root, rel)?;
+    if bytes.starts_with(b"bplist") {
+        return binary_plist::value(&bytes, key).map_err(|error| format!("binary plist: {error}"));
+    }
+    let xml = std::str::from_utf8(&bytes)
+        .map_err(|_| "property list is neither XML nor binary plist".to_owned())?;
+    Ok(plist_value(xml, key))
+}
+
+fn read_plist_string(root: &Path, rel: &str, key: &str) -> Result<String, String> {
+    let value = read_plist_value(root, rel, key).map_err(|error| format!("{rel}: {error}"))?;
+    plist_string(value, key).map_err(|error| format!("{rel}: {error}"))
 }
 
 fn check_build_ffi(root: &Path) -> Outcome {
@@ -167,22 +177,21 @@ fn check_build_info_plist(root: &Path) -> Outcome {
         .ok_or_else(|| "no .xcarchive/.app release bundle found".to_owned())?;
     let rel = app_rel(root, &app);
     let plist_rel = format!("{rel}/Info.plist");
-    let xml = read_text(root, &plist_rel)?;
-    let version = plist_string(&xml, "CFBundleShortVersionString")
-        .map_err(|error| format!("{plist_rel}: {error}"))?;
+    let version = read_plist_string(root, &plist_rel, "CFBundleShortVersionString")?;
     if !is_version_0xy(&version) {
         return Err(format!(
             "{plist_rel}: CFBundleShortVersionString `{version}` must be 0.x.y (e.g. 0.5.0)"
         ));
     }
-    let build =
-        plist_string(&xml, "CFBundleVersion").map_err(|error| format!("{plist_rel}: {error}"))?;
+    let build = read_plist_string(root, &plist_rel, "CFBundleVersion")?;
     if build.is_empty() || !build.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(format!(
             "{plist_rel}: CFBundleVersion `{build}` must be numeric"
         ));
     }
-    match plist_value(&xml, "ITSAppUsesNonExemptEncryption") {
+    match read_plist_value(root, &plist_rel, "ITSAppUsesNonExemptEncryption")
+        .map_err(|error| format!("{plist_rel}: {error}"))?
+    {
         Some(PlistValue::Bool(_)) => {}
         Some(PlistValue::String(value)) => {
             if !matches!(value.as_str(), "false" | "true" | "NO" | "YES") {
@@ -235,11 +244,8 @@ fn check_build_changelog(root: &Path) -> Outcome {
         .ok_or_else(|| "no .xcarchive/.app release bundle found".to_owned())?;
     let rel = app_rel(root, &app);
     let plist_rel = format!("{rel}/Info.plist");
-    let xml = read_text(root, &plist_rel)?;
-    let version = plist_string(&xml, "CFBundleShortVersionString")
-        .map_err(|error| format!("{plist_rel}: {error}"))?;
-    let build =
-        plist_string(&xml, "CFBundleVersion").map_err(|error| format!("{plist_rel}: {error}"))?;
+    let version = read_plist_string(root, &plist_rel, "CFBundleShortVersionString")?;
+    let build = read_plist_string(root, &plist_rel, "CFBundleVersion")?;
     let changelog = read_text(root, "CHANGELOG.md")?;
     let mut found = None;
     for line in changelog.lines() {
