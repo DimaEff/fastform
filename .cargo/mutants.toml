@@ -20,10 +20,11 @@
 # reason (`fastform-api` and `fastform-math` cannot be approved at all).
 #
 # `exclude_re` below is a narrow list of provably equivalent or practically
-# unreachable `fastform-api` mutants found by the M5 L3 run (controller
-# ruling, 2026-12-27), not a waiver: no test can distinguish them without changing
-# production behavior or allocating multi-GiB buffers. Every other reachable
-# survivor still fails `xtask mutants-gate`.
+# unreachable `fastform-api` and `fastform-math` mutants found by the M5 L3
+# run (controller ruling, 2026-12-27/28), not a waiver: no test can
+# distinguish them without changing production behavior or allocating
+# multi-GiB buffers. Every other reachable survivor still fails
+# `xtask mutants-gate`.
 
 examine_globs = [
   "crates/fastform-api/**",
@@ -69,6 +70,12 @@ exclude_re = [
   # boundary needs allocating/passing multi-GiB byte slices; constants are
   # pinned by tests/size_contract.rs.
   '^crates/fastform-api/src/cbor/container\.rs:(122:16|141:28|145:24|250:20): replace > with (==|>=) in (encode_container|decode_container)$',
+
+  # `segment_segment_distance` candidate assignment (3): `if candidate < best
+  # { best = candidate; }` is bit-identical with `<=`. Both values come from
+  # `point_segment_distance` (`sqrt(x*x + y*y)`, never `-0.0`); equal finite or
+  # `+inf` values store the same bits and `NaN` makes both comparisons false.
+  '^crates/fastform-math/src/lib\.rs:(163:18|167:18|171:18): replace < with <= in segment_segment_distance$',
 ]
 
 test_tool = "nextest"
