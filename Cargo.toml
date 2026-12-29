@@ -24,3 +24,10 @@ allow_attributes_without_reason = "deny"
 # check proves the inheritance, and this cargo lint catches it at compile time.
 [workspace.lints.cargo]
 missing_lints_inheritance = "deny"
+
+# Tests are deterministic CPU-bound helpers; optimizing test targets keeps the
+# full fastform-core suite (including the 2048-object edit_group operation-limit
+# cases) well inside cargo-mutants' per-mutant timeout without changing any
+# production profile.
+[profile.test]
+opt-level = 1

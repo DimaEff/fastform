@@ -1,10 +1,4 @@
 [profile.default]
-# cargo-mutants runs up to eight nextest suites concurrently. Running one test
-# at a time per suite avoids multiplying test processes on the same cores, and
-# makes the measured baseline duration (and therefore cargo-mutants' automatic
-# per-mutant timeout) reflect the full sequential suite instead of a faster
-# parallel subset.
-test-threads = 1
 slow-timeout = { period = "30s", terminate-after = 2 }
 
 # design/42 runs L2/L3 with `--profile ci`; keep it identical until CI needs
