@@ -1,4 +1,8 @@
 [profile.default]
+# cargo-mutants runs up to eight nextest suites concurrently; capping each
+# suite keeps CPU-bound tests inside its per-mutant timeout instead of turning
+# ordinary survivors into spurious timeouts.
+test-threads = 2
 slow-timeout = { period = "30s", terminate-after = 2 }
 
 # design/42 runs L2/L3 with `--profile ci`; keep it identical until CI needs
