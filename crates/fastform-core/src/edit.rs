@@ -1085,9 +1085,10 @@ mod tests {
 
     use fastform_api::{
         ActorId, ActorRecord, Color, DecodedDocument, DocView, DocumentHeader, DocumentId,
-        GroupPayload, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Payload,
-        PluginId, PluginRef, PrefixVersion, Rect, Sample, Sampling, StrokePayload, StrokeStyle,
-        encode_document, is_canonical_cbor, parent_world_for, rect_under,
+        FieldPatch, GroupPayload, Mat2x3, MediaType, ObjId, ObjStamp, ObjectRecord, Op, OrderKey,
+        Payload, PluginId, PluginRef, PrefixVersion, Rect, ResourceId, ResourceMeta, Sample,
+        Sampling, StrokePayload, StrokeStyle, encode_document, is_canonical_cbor, parent_world_for,
+        rect_under,
     };
     use fastform_math::{Vec2, cos, sin};
     use proptest::prelude::*;
@@ -1262,14 +1263,57 @@ mod tests {
     }
 
     fn seeded(records: Vec<ObjectRecord>) -> Document {
+        seeded_with_resources(records, Vec::new())
+    }
+
+    fn seeded_with_resources(records: Vec<ObjectRecord>, resources: Vec<ResourceMeta>) -> Document {
         let decoded = DecodedDocument {
             header: header(),
             objects: records,
             tombstones: Vec::new(),
-            resources: Vec::new(),
+            resources,
             unknown: Vec::new(),
         };
         Document::from_decoded(decoded, Vec::new()).expect("seeded document opens")
+    }
+
+    fn stroke_at(
+        counter: u64,
+        transform: Mat2x3,
+        bounds: Rect,
+        samples: Vec<Sample>,
+    ) -> ObjectRecord {
+        let mut record = stroke(counter, transform, samples, style(2.0, 1.0, Vec::new()));
+        record.bounds = bounds;
+        record
+    }
+
+    fn restyle_bounds(transform: Mat2x3, bounds: Rect, samples: Vec<Sample>, local: Rect) -> Rect {
+        let mut doc = seeded(vec![stroke_at(2, transform, bounds, samples)]);
+        let change = doc
+            .edit_restyle(
+                &[id(2)],
+                &update(5.0),
+                &resolve_pencil,
+                &mut |_record, _payload, _style| Ok(local),
+            )
+            .expect("restyle builds");
+        match &change.ops[0] {
+            Op::Modify { patch, .. } => match &patch.fields[1] {
+                FieldPatch::Bounds(bounds) => *bounds,
+                other => panic!("expected bounds patch, got {other:?}"),
+            },
+            other => panic!("expected one Modify, got {other:?}"),
+        }
+    }
+
+    fn resource_meta(id: ResourceId, media: &str, size: u64) -> ResourceMeta {
+        ResourceMeta {
+            id,
+            media_type: MediaType::new(media).expect("valid media type"),
+            size,
+            unknown: Vec::new(),
+        }
     }
 
     fn object_state(doc: &Document) -> Vec<u8> {
@@ -1962,5 +2006,375 @@ mod tests {
             prop_assert_eq!(replay_calls.get(), 0);
             assert_unchanged(&doc, &before);
         }
+    }
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one observable-mutation regression scenario"
+    )]
+    fn restyle_bounds_cover_samples_expands_each_edge_and_ignores_nonfinite() {
+        let bounds = Rect::new(10.0, 20.0, 4.0, 6.0);
+        let inside = restyle_bounds(
+            Mat2x3::IDENTITY,
+            bounds,
+            vec![sample(12.0, 23.0, 0)],
+            bounds,
+        );
+        assert_eq!(inside, bounds, "covered samples preserve bounds exactly");
+        assert_eq!(inside.x.to_bits(), bounds.x.to_bits());
+        assert_eq!(inside.y.to_bits(), bounds.y.to_bits());
+        assert_eq!(inside.w.to_bits(), bounds.w.to_bits());
+        assert_eq!(inside.h.to_bits(), bounds.h.to_bits());
+
+        let left = restyle_bounds(Mat2x3::IDENTITY, bounds, vec![sample(8.0, 23.0, 0)], bounds);
+        assert_eq!(left, Rect::new(8.0, 20.0, 6.0, 6.0));
+        let right = restyle_bounds(
+            Mat2x3::IDENTITY,
+            bounds,
+            vec![sample(15.0, 23.0, 0)],
+            bounds,
+        );
+        assert_eq!(right, Rect::new(10.0, 20.0, 5.0, 6.0));
+        let top = restyle_bounds(
+            Mat2x3::IDENTITY,
+            bounds,
+            vec![sample(12.0, 18.0, 0)],
+            bounds,
+        );
+        assert_eq!(top, Rect::new(10.0, 18.0, 4.0, 8.0));
+        let bottom = restyle_bounds(
+            Mat2x3::IDENTITY,
+            bounds,
+            vec![sample(12.0, 27.0, 0)],
+            bounds,
+        );
+        assert_eq!(bottom, Rect::new(10.0, 20.0, 4.0, 7.0));
+
+        for samples in [
+            vec![sample(f32::NAN, 100.0, 0)],
+            vec![sample(100.0, f32::NAN, 0)],
+            vec![sample(f32::INFINITY, 100.0, 0)],
+            vec![sample(100.0, f32::NEG_INFINITY, 0)],
+        ] {
+            let unchanged = restyle_bounds(Mat2x3::IDENTITY, bounds, samples, bounds);
+            assert_eq!(unchanged, bounds);
+            assert_eq!(unchanged.x.to_bits(), bounds.x.to_bits());
+            assert_eq!(unchanged.y.to_bits(), bounds.y.to_bits());
+        }
+
+        let local = Rect::new(0.0, 0.0, 1.0, 1.0);
+        let x_overflow = Mat2x3::new([1e30, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        let x_overflow_bounds = rect_under(x_overflow, local);
+        assert!(x_overflow_bounds.w.is_finite() && x_overflow_bounds.h.is_finite());
+        let x_overflow_unchanged = restyle_bounds(
+            x_overflow,
+            x_overflow_bounds,
+            vec![sample(1e20, 0.0, 0)],
+            local,
+        );
+        assert_eq!(x_overflow_unchanged, x_overflow_bounds);
+        let y_overflow = Mat2x3::new([1.0, 0.0, 0.0, 0.0, 1e30, 0.0]);
+        let y_overflow_bounds = rect_under(y_overflow, local);
+        assert!(y_overflow_bounds.w.is_finite() && y_overflow_bounds.h.is_finite());
+        let y_overflow_unchanged = restyle_bounds(
+            y_overflow,
+            y_overflow_bounds,
+            vec![sample(0.0, 1e20, 0)],
+            local,
+        );
+        assert_eq!(y_overflow_unchanged, y_overflow_bounds);
+
+        let x_zero_transform = Mat2x3::new([1.0, 0.0, -0.0, 0.0, 1.0, 0.0]);
+        let x_local = Rect::new(0.0, -10.0, 10.0, 20.0);
+        let x_expected = rect_under(x_zero_transform, x_local);
+        let x_bounds = restyle_bounds(
+            x_zero_transform,
+            x_expected,
+            vec![sample(-0.0, -1.0, 0)],
+            x_local,
+        );
+        assert_eq!(x_expected.x.to_bits(), 0);
+        assert_eq!(x_bounds, x_expected);
+        assert_eq!(x_bounds.x.to_bits(), 0, "the bounds keep positive zero");
+
+        let y_zero_transform = Mat2x3::new([1.0, 0.0, 0.0, 0.0, 1.0, -0.0]);
+        let y_local = Rect::new(-10.0, 0.0, 20.0, 20.0);
+        let y_expected = rect_under(y_zero_transform, y_local);
+        let y_bounds = restyle_bounds(
+            y_zero_transform,
+            y_expected,
+            vec![sample(-1.0, -0.0, 0)],
+            y_local,
+        );
+        assert_eq!(y_expected.y.to_bits(), 0);
+        assert_eq!(y_bounds, y_expected);
+        assert_eq!(y_bounds.y.to_bits(), 0, "the bounds keep positive zero");
+
+        let edge_local = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let right_zero_transform = Mat2x3::new([1.0, 0.0, 0.0, -0.0, 1.0, -0.0]);
+        let right_zero_expected = rect_under(right_zero_transform, edge_local);
+        assert_eq!(right_zero_expected.y.to_bits(), 0);
+        let right_zero_bounds = restyle_bounds(
+            right_zero_transform,
+            right_zero_expected,
+            vec![sample(10.0, -0.0, 0)],
+            edge_local,
+        );
+        assert_eq!(right_zero_bounds, right_zero_expected);
+        assert_eq!(
+            right_zero_bounds.y.to_bits(),
+            0,
+            "a sample on the right edge keeps positive zero y"
+        );
+
+        let bottom_zero_transform = Mat2x3::new([1.0, -0.0, -0.0, 0.0, 1.0, 0.0]);
+        let bottom_zero_expected = rect_under(bottom_zero_transform, edge_local);
+        assert_eq!(bottom_zero_expected.x.to_bits(), 0);
+        let bottom_zero_bounds = restyle_bounds(
+            bottom_zero_transform,
+            bottom_zero_expected,
+            vec![sample(-0.0, 10.0, 0)],
+            edge_local,
+        );
+        assert_eq!(bottom_zero_bounds, bottom_zero_expected);
+        assert_eq!(
+            bottom_zero_bounds.x.to_bits(),
+            0,
+            "a sample on the bottom edge keeps positive zero x"
+        );
+    }
+
+    fn restyle_accepts_the_exact_id_and_style_boundaries() {
+        let samples = vec![sample(0.0, 0.0, 0), sample(5.0, 0.0, 1)];
+        let local = Rect::new(-2.0, -2.0, 10.0, 6.0);
+        let mut doc = seeded(vec![stroke(
+            2,
+            Mat2x3::IDENTITY,
+            samples,
+            style(2.0, 1.0, Vec::new()),
+        )]);
+        let ids = vec![id(2); 256];
+        let change = doc
+            .edit_restyle(&ids, &update(1024.0), &resolve_pencil, &mut |_, _, _| {
+                Ok(local)
+            })
+            .expect("the 256-id restyle builds");
+        assert_eq!(change.ops.len(), 1);
+        assert_eq!(
+            doc.edit_restyle(
+                &vec![id(2); 257],
+                &update(1024.0),
+                &resolve_pencil,
+                &mut |_, _, _| Ok(local),
+            ),
+            Err(ApplyError::LimitExceeded { limit: "ids" })
+        );
+        assert_eq!(
+            doc.edit_restyle(
+                &[id(2)],
+                &update(1025.0),
+                &resolve_pencil,
+                &mut |_, _, _| Ok(local),
+            ),
+            Err(ApplyError::InvalidArgument)
+        );
+        assert_eq!(
+            doc.edit_restyle(&[id(2)], &update(0.0), &resolve_pencil, &mut |_, _, _| Ok(
+                local
+            ),),
+            Err(ApplyError::InvalidArgument)
+        );
+        for opacity in [-0.1_f32, 1.1, f32::NAN, f32::INFINITY] {
+            let mut bad_opacity = update(5.0);
+            bad_opacity.opacity = opacity;
+            assert_eq!(
+                doc.edit_restyle(&[id(2)], &bad_opacity, &resolve_pencil, &mut |_, _, _| Ok(
+                    local
+                )),
+                Err(ApplyError::InvalidArgument),
+                "opacity {opacity} is rejected"
+            );
+        }
+
+        let mut canonical = vec![0x59, 0x0f, 0xfd];
+        canonical.resize(4096, 0);
+        assert!(is_canonical_cbor(&canonical));
+        let replace = |extra: Vec<u8>, doc: &mut Document| {
+            let update = StrokeStyleUpdate {
+                size: 6.0,
+                opacity: 0.8,
+                color: Color(0x1122_3344),
+                extra: StrokeExtra::Replace(extra),
+            };
+            doc.edit_restyle(&[id(2)], &update, &resolve_pencil, &mut |_, _, _| Ok(local))
+        };
+        assert!(replace(Vec::new(), &mut doc).is_ok());
+        assert!(replace(vec![0xa1, 0x61, b'a', 0x01], &mut doc).is_ok());
+        assert!(replace(canonical, &mut doc).is_ok());
+        assert_eq!(
+            replace(vec![0xff], &mut doc),
+            Err(ApplyError::InvalidArgument)
+        );
+        assert_eq!(
+            replace(vec![0; 4097], &mut doc),
+            Err(ApplyError::LimitExceeded { limit: "style" })
+        );
+    }
+
+    fn insert_checks_natural_dims_frames_and_media() {
+        let png = MediaType::new("image/png").expect("valid media");
+        let pdf = MediaType::new("application/pdf").expect("valid media");
+        let mut doc = Document::new(header(), actor(), 1, 2).expect("document");
+        let image = doc
+            .add_resource(png, b"image".to_vec())
+            .expect("image resource");
+        let pdf_resource = doc
+            .add_resource(pdf, b"pdf".to_vec())
+            .expect("pdf resource");
+        let frame = Rect::new(0.0, 0.0, 10.0, 10.0);
+
+        assert_eq!(
+            doc.edit_insert_image(pdf_resource, [64, 32], frame, Sampling::Linear),
+            Err(ApplyError::Unsupported)
+        );
+        for natural in [[0, 64], [64, 0], [65_536, 64], [64, 65_536], [0, 0]] {
+            assert_eq!(
+                doc.edit_insert_image(image, natural, frame, Sampling::Linear),
+                Err(ApplyError::InvalidArgument),
+                "natural {natural:?}"
+            );
+        }
+        for natural in [[1, 1], [65_535, 65_535]] {
+            assert!(
+                doc.edit_insert_image(image, natural, frame, Sampling::Linear)
+                    .is_ok(),
+                "natural {natural:?}"
+            );
+        }
+
+        for bad_frame in [
+            Rect::new(f32::NAN, 0.0, 10.0, 10.0),
+            Rect::new(0.0, f32::INFINITY, 10.0, 10.0),
+            Rect::new(0.0, 0.0, f32::NAN, 10.0),
+            Rect::new(0.0, 0.0, 10.0, f32::NEG_INFINITY),
+            Rect::new(0.0, 0.0, 0.0, 10.0),
+            Rect::new(0.0, 0.0, 10.0, 0.0),
+            Rect::new(0.0, 0.0, 8193.0, 1.0),
+            Rect::new(0.0, 0.0, 1.0, 8193.0),
+            Rect::new(0.0, 0.0, 8192.0, 2049.0),
+        ] {
+            assert_eq!(
+                doc.edit_insert_image(image, [64, 32], bad_frame, Sampling::Linear),
+                Err(ApplyError::InvalidArgument),
+                "frame {bad_frame:?}"
+            );
+        }
+        for good_frame in [
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            Rect::new(0.0, 0.0, 8192.0, 2048.0),
+            Rect::new(0.0, 0.0, 8192.0, 1024.0),
+            Rect::new(0.0, 0.0, 1024.0, 8192.0),
+            Rect::new(0.0, 0.0, 4096.0, 4096.0),
+        ] {
+            assert!(
+                doc.edit_insert_image(image, [1, 1], good_frame, Sampling::Linear)
+                    .is_ok(),
+                "frame {good_frame:?}"
+            );
+        }
+    }
+
+    fn embedded_insert_checks_poster_media_and_size_limit() {
+        let main = ResourceId::new([1; 32]);
+        let pdf = ResourceId::new([2; 32]);
+        let exact = ResourceId::new([3; 32]);
+        let over = ResourceId::new([4; 32]);
+        let mut doc = seeded_with_resources(
+            Vec::new(),
+            vec![
+                resource_meta(main, "application/octet-stream", 1),
+                resource_meta(pdf, "application/pdf", 10),
+                resource_meta(exact, "image/png", 1_048_576),
+                resource_meta(over, "image/webp", 1_048_577),
+            ],
+        );
+        let media = MediaType::new("application/pdf").expect("valid media");
+        let frame = Rect::new(0.0, 0.0, 100.0, 50.0);
+        assert_eq!(
+            doc.edit_insert_embedded(media.clone(), main, [64, 32], Some(pdf), frame),
+            Err(ApplyError::Unsupported)
+        );
+        assert_eq!(
+            doc.edit_insert_embedded(media.clone(), main, [64, 32], Some(over), frame),
+            Err(ApplyError::LimitExceeded { limit: "poster" })
+        );
+        let (change, object_id) = doc
+            .edit_insert_embedded(media.clone(), main, [64, 32], Some(exact), frame)
+            .expect("a poster at the exact cap is accepted");
+        assert_eq!(change.ops.len(), 1);
+        doc.apply(&change).expect("embedded insert applies");
+        let info = doc.object_info(object_id).expect("inserted object");
+        assert_eq!(info.kind, crate::ObjectKind::Embedded);
+        let (change, _) = doc
+            .edit_insert_embedded(media, main, [64, 32], None, frame)
+            .expect("an embedded insert without a poster builds");
+        assert_eq!(change.ops.len(), 1);
+
+        let non_image = ResourceId::new([5; 32]);
+        let mut doc = seeded_with_resources(
+            Vec::new(),
+            vec![
+                resource_meta(main, "application/octet-stream", 1),
+                resource_meta(non_image, "application/pdf", 10),
+            ],
+        );
+        assert_eq!(
+            doc.edit_insert_image(non_image, [64, 32], frame, Sampling::Linear),
+            Err(ApplyError::Unsupported)
+        );
+    }
+
+    fn restyle_rejects_each_invalid_bounds_component() {
+        let samples = vec![sample(0.0, 0.0, 0), sample(5.0, 0.0, 1)];
+        let mut doc = seeded(vec![stroke(
+            2,
+            Mat2x3::IDENTITY,
+            samples,
+            style(2.0, 1.0, Vec::new()),
+        )]);
+        let before = snapshot(&doc);
+        for bad in [
+            Rect::new(f32::NAN, 0.0, 10.0, 10.0),
+            Rect::new(0.0, f32::NAN, 10.0, 10.0),
+            Rect::new(0.0, 0.0, f32::INFINITY, 10.0),
+            Rect::new(0.0, 0.0, 10.0, f32::INFINITY),
+            Rect::new(0.0, 0.0, -1.0, 10.0),
+            Rect::new(0.0, 0.0, 10.0, -1.0),
+        ] {
+            let result =
+                doc.edit_restyle(&[id(2)], &update(5.0), &resolve_pencil, &mut |_, _, _| {
+                    Ok(bad)
+                });
+            assert_eq!(
+                result,
+                Err(ApplyError::InvalidArgument),
+                "local bounds {bad:?}"
+            );
+            assert_unchanged(&doc, &before);
+        }
+    }
+
+    fn edits_reject_a_poisoned_document() {
+        let mut doc = seeded(vec![group(2, Mat2x3::IDENTITY)]);
+        doc.poisoned = true;
+        assert_eq!(doc.edit_delete(&[id(2)]), Err(ApplyError::Poisoned));
+    }
+    #[test]
+    fn added_mutation_guard_cases() {
+        edits_reject_a_poisoned_document();
+        embedded_insert_checks_poster_media_and_size_limit();
+        insert_checks_natural_dims_frames_and_media();
+        restyle_accepts_the_exact_id_and_style_boundaries();
+        restyle_bounds_cover_samples_expands_each_edge_and_ignores_nonfinite();
+        restyle_rejects_each_invalid_bounds_component();
     }
 }

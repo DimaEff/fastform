@@ -21,12 +21,14 @@ fn random_rect(rng: &mut SplitMix64) -> Rect {
 
 #[test]
 fn an_empty_document_has_no_hits() {
+    support::watchdog();
     let mut doc = support::document();
     assert_eq!(doc.query(rect(-1.0, -1.0, 2.0, 2.0)), Vec::<ObjId>::new());
 }
 
 #[test]
 fn query_returns_live_objects_sorted_by_id() {
+    support::watchdog();
     let mut doc = support::document();
     let mut driver = Driver::remote();
     let ids: Vec<ObjId> = (0..5).map(|_| driver.id()).collect();
@@ -53,6 +55,7 @@ fn query_returns_live_objects_sorted_by_id() {
 
 #[test]
 fn query_reflects_a_change_without_an_explicit_rebuild() {
+    support::watchdog();
     let mut doc = support::document();
     let mut driver = Driver::remote();
     let near = driver.id();
@@ -123,6 +126,7 @@ fn query_reflects_a_change_without_an_explicit_rebuild() {
 
 #[test]
 fn a_nested_transform_moves_the_world_aabb() {
+    support::watchdog();
     let mut doc = support::document();
     let mut driver = Driver::remote();
     let parent = driver.id();
@@ -170,6 +174,7 @@ proptest! {
             40..=40,
         ),
     ) {
+        support::watchdog_for(std::time::Duration::from_secs(8));
         let mut doc = support::document();
         let mut driver = Driver::remote();
         let mut rng = SplitMix64::new(decisions[0].1 ^ decisions[0].2);
@@ -283,4 +288,210 @@ fn depth(doc: &Document, mut id: ObjId) -> usize {
         depth += 1;
     }
     depth
+}
+
+fn query_covers_every_leaf_when_the_tree_has_several_leaves() {
+    support::watchdog();
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let ids: Vec<ObjId> = (0..17).map(|_| driver.id()).collect();
+    let ops: Vec<Op> = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| Op::Add {
+            object: group_object(
+                *id,
+                ObjId::ROOT,
+                &key_for(u64::try_from(index).expect("fits")),
+                support::identity(),
+                rect(0.0, 0.0, 10.0, 10.0),
+            ),
+        })
+        .collect();
+    driver.apply(&mut doc, ops).expect("adds apply");
+
+    let hits = doc.query(rect(0.0, 0.0, 10.0, 10.0));
+    let mut expected = ids;
+    expected.sort_unstable();
+    assert_eq!(hits, expected);
+}
+
+fn debug_check_accepts_a_dirty_index_and_the_next_query_rebuilds_it() {
+    support::watchdog();
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let id = driver.id();
+    driver
+        .apply(
+            &mut doc,
+            vec![Op::Add {
+                object: group_object(
+                    id,
+                    ObjId::ROOT,
+                    "A",
+                    support::identity(),
+                    rect(0.0, 0.0, 10.0, 10.0),
+                ),
+            }],
+        )
+        .expect("the add applies");
+    assert_eq!(doc.query(rect(0.0, 0.0, 1.0, 1.0)), vec![id]);
+    doc.debug_check().expect("clean index is valid");
+
+    driver
+        .apply(
+            &mut doc,
+            vec![Op::Modify {
+                id,
+                patch: support::patch(FieldPatch::Bounds(rect(100.0, 100.0, 10.0, 10.0))),
+            }],
+        )
+        .expect("the modify applies");
+    doc.debug_check().expect("dirty index is legal");
+    assert_eq!(doc.query(rect(0.0, 0.0, 1.0, 1.0)), Vec::<ObjId>::new());
+    assert_eq!(
+        doc.query(rect(100.0, 100.0, 1.0, 1.0)),
+        vec![id],
+        "the query rebuilt the index after the modify"
+    );
+    doc.debug_check().expect("rebuilt index is valid");
+}
+
+fn hit_test_sanitizes_non_positive_and_non_finite_tolerance() {
+    support::watchdog();
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let near = driver.id();
+    let far = driver.id();
+    driver
+        .apply(
+            &mut doc,
+            vec![
+                Op::Add {
+                    object: group_object(
+                        near,
+                        ObjId::ROOT,
+                        "A",
+                        support::identity(),
+                        rect(0.0, 0.0, 10.0, 10.0),
+                    ),
+                },
+                Op::Add {
+                    object: group_object(
+                        far,
+                        ObjId::ROOT,
+                        "B",
+                        support::identity(),
+                        rect(100.0, 100.0, 10.0, 10.0),
+                    ),
+                },
+            ],
+        )
+        .expect("adds apply");
+    let center = fastform_api::Vec2::new(5.0, 5.0);
+    let border = fastform_api::Vec2::new(0.0, 5.0);
+
+    assert_eq!(doc.hit_test(border, 0.0), vec![near]);
+    assert_eq!(doc.hit_test(center, f32::INFINITY), vec![near]);
+    assert_eq!(doc.hit_test(border, -1.0), vec![near]);
+    assert_eq!(doc.hit_test(center, f32::NAN), vec![near]);
+}
+
+fn hit_test_query_rect_uses_linear_tolerance_padding() {
+    support::watchdog();
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let id = driver.id();
+    driver
+        .apply(
+            &mut doc,
+            vec![Op::Add {
+                object: group_object(
+                    id,
+                    ObjId::ROOT,
+                    "A",
+                    support::identity(),
+                    rect(95.0, 95.0, 10.0, 10.0),
+                ),
+            }],
+        )
+        .expect("the add applies");
+
+    // The point lies inside the object; the query rectangle must cover it.
+    assert_eq!(
+        doc.hit_test(fastform_api::Vec2::new(100.0, 100.0), 8.0),
+        vec![id]
+    );
+
+    // A point exactly on the tolerance border of a distant object.
+    let mut near = support::document();
+    let mut driver = Driver::remote();
+    let object = driver.id();
+    driver
+        .apply(
+            &mut near,
+            vec![Op::Add {
+                object: group_object(
+                    object,
+                    ObjId::ROOT,
+                    "A",
+                    support::identity(),
+                    rect(10.0, 10.0, 10.0, 10.0),
+                ),
+            }],
+        )
+        .expect("the add applies");
+    assert_eq!(
+        near.hit_test(fastform_api::Vec2::new(9.5, 15.0), 0.5),
+        vec![object]
+    );
+    assert_eq!(
+        near.hit_test(fastform_api::Vec2::new(15.0, 9.5), 0.5),
+        vec![object]
+    );
+}
+
+fn hit_test_expands_the_upper_edge_by_addition_not_multiplication() {
+    support::watchdog();
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let target = driver.id();
+    let anchor = driver.id();
+    driver
+        .apply(
+            &mut doc,
+            vec![
+                Op::Add {
+                    object: group_object(
+                        target,
+                        ObjId::ROOT,
+                        "A",
+                        support::identity(),
+                        rect(10.0, 10.0, 10.0, 10.0),
+                    ),
+                },
+                Op::Add {
+                    object: group_object(
+                        anchor,
+                        ObjId::ROOT,
+                        "B",
+                        support::identity(),
+                        rect(0.0, 0.0, 30.0, 10.0),
+                    ),
+                },
+            ],
+        )
+        .expect("adds apply");
+
+    // `target` ends at x = 20; tolerance 8 reaches x = 28, not x = 160.
+    let hits = doc.hit_test(fastform_api::Vec2::new(28.5, 15.0), 8.0);
+    assert_eq!(hits, vec![anchor]);
+}
+#[test]
+fn added_mutation_guard_cases() {
+    debug_check_accepts_a_dirty_index_and_the_next_query_rebuilds_it();
+    hit_test_expands_the_upper_edge_by_addition_not_multiplication();
+    hit_test_query_rect_uses_linear_tolerance_padding();
+    hit_test_sanitizes_non_positive_and_non_finite_tolerance();
+    query_covers_every_leaf_when_the_tree_has_several_leaves();
 }

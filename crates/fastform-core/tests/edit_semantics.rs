@@ -14,9 +14,10 @@ use std::collections::BTreeMap;
 use fastform_api::{
     ActorId, ActorRecord, DecodedDocument, DocView, DocumentHeader, DocumentId, GroupPayload,
     ImagePayload, Mat2x3, ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Payload, Rect, ResourceId,
-    Sampling,
+    Sampling, Vec2,
 };
 use fastform_core::{ApplyError, Arrange, Document, Transform, TransformKind};
+use fastform_math::{cos, sin};
 
 const DOCUMENT_ID: [u8; 16] = [11; 16];
 
@@ -79,7 +80,7 @@ fn open(objects: Vec<ObjectRecord>) -> Document {
             id: actor(),
             name: None,
             color: None,
-            next_counter: 1_000,
+            next_counter: 1_000_000,
         }],
         produced_by: Vec::new(),
         requires: Vec::new(),
@@ -169,6 +170,12 @@ fn normalize_selection_dedupes_and_drops_descendants() {
         doc.normalize_selection(&[parent, id(99)]),
         Err(ApplyError::NotFound)
     );
+    for bad in [ObjId::ROOT, ObjId::NONE] {
+        assert_eq!(
+            doc.normalize_selection(&[parent, bad]),
+            Err(ApplyError::NotFound)
+        );
+    }
 }
 
 #[test]
@@ -790,6 +797,20 @@ fn reorder_non_contiguous_preserves_block_order() {
 
     let mut doc = open(objects());
     let change = doc
+        .edit_reorder(&[c], Arrange::Forward)
+        .expect("single later forward builds");
+    doc.apply(&change).expect("single later forward applies");
+    assert_eq!(doc.children(ObjId::ROOT), &[a, b, d, c]);
+
+    let mut doc = open(objects());
+    let change = doc
+        .edit_reorder(&[c], Arrange::Backward)
+        .expect("single later backward builds");
+    doc.apply(&change).expect("single later backward applies");
+    assert_eq!(doc.children(ObjId::ROOT), &[a, c, b, d]);
+
+    let mut doc = open(objects());
+    let change = doc
         .edit_reorder(&[b, c], Arrange::Front)
         .expect("front builds");
     doc.apply(&change).expect("front applies");
@@ -856,26 +877,511 @@ fn similarity_transform_is_a_single_change_set_and_one_undo() {
 
 #[test]
 fn edit_ops_limit_is_enforced_without_mutation() {
-    let mut objects = Vec::new();
-    for value in 0..4097_u64 {
-        let object_id = id(value + 2);
-        let pos = support::key_for(value);
+    // One parent with 4096 children: deleting the parent cascades into 4097
+    // removals (one over `MAX_OPS`) while selection normalization stays O(1).
+    let parent = id(2);
+    let mut objects = vec![record(
+        parent,
+        ObjId::ROOT,
+        &support::key_for(0),
+        Mat2x3::IDENTITY,
+        Rect::new(0.0, 0.0, 1.0, 1.0),
+    )];
+    for value in 0..4096_u64 {
         objects.push(record(
-            object_id,
-            ObjId::ROOT,
-            &pos,
+            id(value + 3),
+            parent,
+            &support::key_for(value + 1),
             Mat2x3::IDENTITY,
             Rect::new(0.0, 0.0, 1.0, 1.0),
         ));
     }
-    let ids: Vec<ObjId> = objects.iter().map(|object| object.id).collect();
     let mut doc = open(objects);
 
     assert_eq!(
-        doc.edit_delete(&ids),
+        doc.edit_delete(&[parent]),
         Err(ApplyError::LimitExceeded { limit: "ops" })
     );
     assert_eq!(doc.object_count(), 4097);
     assert_eq!(doc.generation(), 0);
-    assert_eq!(doc.children(ObjId::ROOT).len(), 4097);
+    assert_eq!(doc.children(ObjId::ROOT).len(), 1);
+    assert_eq!(doc.children(parent).len(), 4096);
+}
+
+fn scale_and_rotate_use_a_nonzero_world_pivot() {
+    let target = id(2);
+    let mut scale_doc = open(vec![record(
+        target,
+        ObjId::ROOT,
+        "A",
+        Mat2x3::IDENTITY,
+        Rect::new(10.0, 20.0, 2.0, 1.0),
+    )]);
+    let mut scale = transform(TransformKind::Scale);
+    scale.sx = 2.0;
+    scale.sy = 3.0;
+    scale.pivot_x = 10.0;
+    scale.pivot_y = 20.0;
+    let change = scale_doc
+        .edit_transform(&[target], &scale)
+        .expect("scale builds");
+    scale_doc.apply(&change).expect("scale applies");
+    let object = scale_doc.object(target).expect("scaled object");
+    assert_mat(object.transform, [2.0, 0.0, -10.0, 0.0, 3.0, -40.0]);
+    assert_rect(object.bounds, [10.0, 20.0, 4.0, 3.0]);
+
+    let mut rotate_doc = open(vec![record(
+        target,
+        ObjId::ROOT,
+        "A",
+        Mat2x3::IDENTITY,
+        Rect::new(10.0, 20.0, 2.0, 1.0),
+    )]);
+    let mut rotate = transform(TransformKind::Rotate);
+    rotate.angle_rad = 0.7;
+    rotate.pivot_x = 10.0;
+    rotate.pivot_y = 20.0;
+    let change = rotate_doc
+        .edit_transform(&[target], &rotate)
+        .expect("rotate builds");
+    rotate_doc.apply(&change).expect("rotate applies");
+    let object = rotate_doc.object(target).expect("rotated object");
+    let cosine = cos(0.7);
+    let sine = sin(0.7);
+    let expected = [
+        cosine,
+        -sine,
+        10.0 - cosine * 10.0 + sine * 20.0,
+        sine,
+        cosine,
+        20.0 - sine * 10.0 - cosine * 20.0,
+    ];
+    assert_mat(object.transform, expected);
+    let pivot = object.transform.transform_point(Vec2::new(10.0, 20.0));
+    assert!((pivot.x - 10.0).abs() < 1e-4);
+    assert!((pivot.y - 20.0).abs() < 1e-4);
+    let [min_x, min_y, max_x, max_y] =
+        support::rect_aabb(object.transform, Rect::new(10.0, 20.0, 2.0, 1.0));
+    assert_rect(object.bounds, [min_x, min_y, max_x - min_x, max_y - min_y]);
+}
+
+fn transform_rejects_nonfinite_results_on_each_guard_branch() {
+    let huge = Mat2x3::new([1e30, 0.0, 0.0, 0.0, 3e29, 0.0]);
+    let mut scale = transform(TransformKind::Scale);
+    scale.sx = 1e30;
+    scale.sy = 1e30;
+
+    let mut doc = open(vec![record(
+        id(2),
+        ObjId::ROOT,
+        "A",
+        huge,
+        Rect::new(0.0, 0.0, 0.0, 0.0),
+    )]);
+    assert_eq!(
+        doc.edit_transform(&[id(2)], &scale),
+        Err(ApplyError::InvalidArgument)
+    );
+
+    let mut doc = open(vec![record(
+        id(2),
+        ObjId::ROOT,
+        "A",
+        Mat2x3::IDENTITY,
+        Rect::new(0.0, 0.0, 1e30, 1e30),
+    )]);
+    assert_eq!(
+        doc.edit_transform(&[id(2)], &scale),
+        Err(ApplyError::InvalidArgument)
+    );
+}
+
+fn group_and_ungroup_reject_nonfinite_results_on_each_guard_branch() {
+    let huge = Mat2x3::new([1e30, 0.0, 0.0, 0.0, 1e30, 0.0]);
+    let parent = id(2);
+    let child = id(3);
+    let sibling = id(4);
+
+    let mut doc = open(vec![
+        record(
+            parent,
+            ObjId::ROOT,
+            "A",
+            huge,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+        ),
+        record(child, parent, "A", huge, Rect::new(0.0, 0.0, 0.0, 0.0)),
+        record(
+            sibling,
+            ObjId::ROOT,
+            "B",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+    ]);
+    assert!(matches!(
+        doc.edit_group(&[child, sibling]),
+        Err(ApplyError::InvalidArgument)
+    ));
+
+    let mut doc = open(vec![
+        record(
+            parent,
+            ObjId::ROOT,
+            "A",
+            huge,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+        ),
+        record(
+            child,
+            parent,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1e30, 1e30),
+        ),
+        record(
+            sibling,
+            ObjId::ROOT,
+            "B",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+    ]);
+    assert!(matches!(
+        doc.edit_group(&[child, sibling]),
+        Err(ApplyError::InvalidArgument)
+    ));
+
+    let mut doc = open(vec![
+        record(
+            parent,
+            ObjId::ROOT,
+            "A",
+            huge,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+        ),
+        record(child, parent, "A", huge, Rect::new(0.0, 0.0, 0.0, 0.0)),
+    ]);
+    assert_eq!(doc.edit_ungroup(parent), Err(ApplyError::InvalidArgument));
+
+    let mut doc = open(vec![
+        record(
+            parent,
+            ObjId::ROOT,
+            "A",
+            huge,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+        ),
+        record(
+            child,
+            parent,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1e30, 1e30),
+        ),
+    ]);
+    assert_eq!(doc.edit_ungroup(parent), Err(ApplyError::InvalidArgument));
+}
+
+fn group_bounds_union_tracks_both_extents() {
+    fn group_bounds(left: Rect, right: Rect) -> Rect {
+        let a = id(2);
+        let b = id(3);
+        let mut doc = open(vec![
+            record(a, ObjId::ROOT, "A", Mat2x3::IDENTITY, left),
+            record(b, ObjId::ROOT, "B", Mat2x3::IDENTITY, right),
+        ]);
+        let (change, group_id) = doc.edit_group(&[a, b]).expect("group builds");
+        doc.apply(&change).expect("group applies");
+        doc.object_info(group_id).expect("group info").bounds_parent
+    }
+
+    assert_rect(
+        group_bounds(
+            Rect::new(10.0, 10.0, 20.0, 20.0),
+            Rect::new(1.0, 2.0, 5.0, 5.0),
+        ),
+        [1.0, 2.0, 29.0, 28.0],
+    );
+    assert_rect(
+        group_bounds(
+            Rect::new(1.0, 2.0, 5.0, 5.0),
+            Rect::new(40.0, 40.0, 20.0, 20.0),
+        ),
+        [1.0, 2.0, 59.0, 58.0],
+    );
+}
+
+fn transform_under_scaled_parent_uses_the_parent_world_inverse() {
+    let parent = id(2);
+    let child = id(3);
+    let mut doc = open(vec![
+        record(
+            parent,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::new([2.0, 0.0, 0.0, 0.0, 3.0, 0.0]),
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+        ),
+        record(
+            child,
+            parent,
+            "A",
+            Mat2x3::new([1.0, 0.0, 2.0, 0.0, 1.0, 3.0]),
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+    ]);
+    let before = doc.object_info(child).expect("child info").bounds_world;
+    let mut pan = transform(TransformKind::Translate);
+    pan.dx = 5.0;
+    pan.dy = 7.0;
+    let change = doc
+        .edit_transform(&[child], &pan)
+        .expect("world translate builds");
+    doc.apply(&change).expect("world translate applies");
+    let object = doc.object(child).expect("child");
+    assert_mat(object.transform, [1.0, 0.0, 4.5, 0.0, 1.0, 16.0 / 3.0]);
+    let after = doc.object_info(child).expect("child info").bounds_world;
+    assert_rect(after, [before.x + 5.0, before.y + 7.0, before.w, before.h]);
+}
+
+fn transform_inverts_a_full_parent_matrix() {
+    let parent = id(2);
+    let child = id(3);
+    let parent_matrix = Mat2x3::new([2.0, 1.0, 10.0, 2.0, 5.0, 20.0]);
+    let child_matrix = Mat2x3::new([1.5, 0.2, 3.0, -0.1, 0.7, 4.0]);
+    let mut doc = open(vec![
+        record(
+            parent,
+            ObjId::ROOT,
+            "A",
+            parent_matrix,
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+        ),
+        record(
+            child,
+            parent,
+            "A",
+            child_matrix,
+            Rect::new(1.0, 2.0, 3.0, 4.0),
+        ),
+    ]);
+    let before_bounds = doc.object_info(child).expect("child info").bounds_world;
+    let before_world = parent_matrix.compose(child_matrix);
+    let world = Mat2x3::new([1.0, 0.0, 5.0, 0.0, 1.0, 7.0]);
+    let expected_world = world.compose(before_world);
+    let mut pan = transform(TransformKind::Translate);
+    pan.dx = 5.0;
+    pan.dy = 7.0;
+    let change = doc
+        .edit_transform(&[child], &pan)
+        .expect("world translate under parent builds");
+    doc.apply(&change)
+        .expect("world translate under parent applies");
+    let object = doc.object(child).expect("child");
+    let after_world = parent_matrix.compose(object.transform);
+    assert_mat(after_world, expected_world.m);
+    let after_bounds = doc.object_info(child).expect("child info").bounds_world;
+    assert_rect(
+        after_bounds,
+        [
+            before_bounds.x + 5.0,
+            before_bounds.y + 7.0,
+            before_bounds.w,
+            before_bounds.h,
+        ],
+    );
+}
+
+fn ungroup_places_children_before_the_next_sibling_bound() {
+    let previous = id(4);
+    let group = id(2);
+    let next = id(5);
+    let child = id(3);
+    let mut doc = open(vec![
+        record(
+            previous,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+        record(
+            group,
+            ObjId::ROOT,
+            "M",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+        ),
+        record(
+            next,
+            ObjId::ROOT,
+            "Q",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+        record(
+            child,
+            group,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+    ]);
+    let expected = OrderKey::between(Some(&key("A")), Some(&key("Q"))).expect("key between");
+    let wrong = OrderKey::between(Some(&key("A")), Some(&key("M"))).expect("key between");
+    assert_ne!(expected, wrong);
+    let change = doc.edit_ungroup(group).expect("ungroup builds");
+    assert_eq!(change.ops.len(), 2);
+    match &change.ops[0] {
+        Op::Move {
+            id: moved,
+            parent,
+            pos,
+        } => {
+            assert_eq!(*moved, child);
+            assert_eq!(*parent, ObjId::ROOT);
+            assert_eq!(pos, &expected);
+        }
+        other => panic!("expected one Move, got {other:?}"),
+    }
+    assert_eq!(change.ops[1], Op::Remove { id: group });
+    doc.apply(&change).expect("ungroup applies");
+    let object = doc.object(child).expect("child is live");
+    assert_eq!(object.parent, ObjId::ROOT);
+    assert_eq!(object.pos, expected);
+}
+
+fn delete_accepts_exactly_the_operation_limit() {
+    let parent = id(2);
+    let mut objects = vec![record(
+        parent,
+        ObjId::ROOT,
+        "A",
+        Mat2x3::IDENTITY,
+        Rect::new(0.0, 0.0, 1.0, 1.0),
+    )];
+    for index in 0..4095_u64 {
+        objects.push(record(
+            id(index + 3),
+            parent,
+            &support::key_for(index),
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ));
+    }
+    let mut doc = open(objects);
+    let change = doc.edit_delete(&[parent]).expect("4096 removals build");
+    assert_eq!(change.ops.len(), 4096);
+}
+
+fn transform_rejects_a_parent_whose_determinant_overflows() {
+    let parent = id(2);
+    let child = id(3);
+    let huge = Mat2x3::new([1e30, 0.0, 0.0, 0.0, 1e30, 0.0]);
+    let mut doc = open(vec![
+        record(
+            parent,
+            ObjId::ROOT,
+            "A",
+            huge,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+        ),
+        record(
+            child,
+            parent,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+    ]);
+    let mut pan = transform(TransformKind::Translate);
+    pan.dx = 1.0;
+    assert_eq!(
+        doc.edit_transform(&[child], &pan),
+        Err(ApplyError::InvalidArgument)
+    );
+    assert_eq!(doc.generation(), 0);
+}
+
+fn ungroup_accepts_exactly_the_operation_limit_with_long_previous_key() {
+    let group = id(2);
+    let previous = id(4);
+    let previous_key = "0".repeat(OrderKey::MAX_LEN);
+    let mut objects = vec![
+        record(
+            group,
+            ObjId::ROOT,
+            "1",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+        record(
+            previous,
+            ObjId::ROOT,
+            &previous_key,
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+    ];
+    for index in 0..4095_u64 {
+        objects.push(record(
+            id(index + 5),
+            group,
+            &support::key_for(index),
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ));
+    }
+    let mut doc = open(objects);
+    let change = doc
+        .edit_ungroup(group)
+        .expect("4096 ungroup operations build");
+    assert_eq!(change.ops.len(), 4096);
+}
+
+fn ungroup_checks_the_operation_limit_before_composing_huge_transforms() {
+    let huge = Mat2x3::new([1e30, 0.0, 0.0, 0.0, 1e30, 0.0]);
+    let group = id(2);
+    let previous = id(2051);
+    let previous_key = "0".repeat(OrderKey::MAX_LEN);
+    let mut objects = vec![
+        record(group, ObjId::ROOT, "1", huge, Rect::new(0.0, 0.0, 1.0, 1.0)),
+        record(
+            previous,
+            ObjId::ROOT,
+            &previous_key,
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        ),
+    ];
+    for index in 0..2048_u64 {
+        let transform = if index == 0 { huge } else { Mat2x3::IDENTITY };
+        objects.push(record(
+            id(index + 3),
+            group,
+            &support::key_for(index),
+            transform,
+            Rect::new(0.0, 0.0, 0.0, 0.0),
+        ));
+    }
+    let mut doc = open(objects);
+    assert_eq!(
+        doc.edit_ungroup(group),
+        Err(ApplyError::LimitExceeded { limit: "ops" })
+    );
+}
+#[test]
+fn added_mutation_guard_cases() {
+    delete_accepts_exactly_the_operation_limit();
+    group_and_ungroup_reject_nonfinite_results_on_each_guard_branch();
+    group_bounds_union_tracks_both_extents();
+    scale_and_rotate_use_a_nonzero_world_pivot();
+    transform_inverts_a_full_parent_matrix();
+    transform_rejects_a_parent_whose_determinant_overflows();
+    transform_rejects_nonfinite_results_on_each_guard_branch();
+    transform_under_scaled_parent_uses_the_parent_world_inverse();
+    ungroup_accepts_exactly_the_operation_limit_with_long_previous_key();
+    ungroup_checks_the_operation_limit_before_composing_huge_transforms();
+    ungroup_places_children_before_the_next_sibling_bound();
 }

@@ -29,6 +29,7 @@ fn seed(doc: &mut Document, driver: &mut Driver) -> ObjId {
 
 #[test]
 fn a_failing_op_leaves_state_generation_history_and_index_untouched() {
+    support::watchdog();
     let mut doc = support::document();
     let mut driver = Driver::remote();
     let present = seed(&mut doc, &mut driver);

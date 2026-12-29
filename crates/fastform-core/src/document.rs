@@ -1459,16 +1459,21 @@ fn build_children(
 mod tests {
     extern crate std;
 
-    use super::Document;
+    use super::{DIRTY_REBUILD_THRESHOLD, DirtyEntry, Document, StrokeCommit, object_flags};
+    use crate::Replica;
+    use crate::error::InvariantError;
     use alloc::collections::BTreeMap;
+    use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
     use fastform_api::{
-        ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, ChangeSet, Color, DecodedDocument,
-        DocView, DocumentHeader, DocumentId, GroupPayload, Mat2x3, MediaType, ObjId, ObjStamp,
-        ObjectRecord, Op, OrderKey, Origin, Payload, PluginId, PluginRef, PrefixVersion, Rect,
-        ResourceId, Sample, Sampling, StrokePayload, StrokeStyle, TxId, decode_container,
-        encode_container,
+        ActorId, ActorRecord, Base, CHANGESET_SCHEMA_V1, ChangeRef, ChangeSet, Color,
+        DecodedDocument, DocView, DocumentHeader, DocumentId, EmbeddedPayload, GroupPayload,
+        ImagePayload, MAX_DOCUMENT_BYTES, MAX_OPAQUE_BYTES, MAX_PAYLOAD_BYTES, Mat2x3, MediaType,
+        ObjId, ObjStamp, ObjectRecord, Op, OrderKey, Origin, Payload, PluginId, PluginPayload,
+        PluginRef, PluginTypeId, PrefixVersion, Rect, ResourceId, ResourceMeta, Sample, Sampling,
+        StrokePayload, StrokeStyle, Tombstone, TxId, UnavailablePayload, UnavailableReason,
+        decode_container, encode_container,
     };
     use std::sync::Mutex;
 
@@ -1884,12 +1889,20 @@ mod tests {
             Err(crate::ApplyError::InvalidArgument)
         );
 
-        for seed in 0..4095_u32 {
-            let mut bytes = [0_u8; 8];
-            bytes[..4].copy_from_slice(&seed.to_le_bytes());
-            doc.add_resource(png.clone(), bytes.to_vec())
-                .expect("resource below the cap");
+        for seed in 0..4094_u32 {
+            let mut bytes = [0_u8; 32];
+            bytes[..4].copy_from_slice(&seed.to_be_bytes());
+            doc.resources.push(ResourceMeta {
+                id: ResourceId::new(bytes),
+                media_type: png.clone(),
+                size: 1,
+                unknown: Vec::new(),
+            });
         }
+        doc.resources.sort_by_key(|meta| meta.id);
+        assert_eq!(doc.resources.len(), 4095);
+        doc.add_resource(png.clone(), b"below-cap".to_vec())
+            .expect("resource below the cap");
         assert_eq!(doc.resources.len(), 4096);
         // 4097th distinct resource is rejected.
         assert!(matches!(
@@ -1897,6 +1910,1179 @@ mod tests {
             Err(crate::ApplyError::LimitExceeded { .. })
         ));
         assert_eq!(doc.resource_meta(id).map(|meta| meta.size), Some(4));
+    }
+
+    fn watchdog() {
+        use std::sync::Once;
+        static START: Once = Once::new();
+        const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+        START.call_once(|| {
+            std::thread::spawn(|| {
+                std::thread::sleep(DEADLINE);
+                std::eprintln!("test watchdog: deadline exceeded, aborting");
+                std::process::abort();
+            });
+        });
+    }
+
+    fn plugin_ref() -> PluginRef {
+        PluginRef {
+            id: PluginId::new("com.example.plugin").expect("valid plugin id"),
+            version: PrefixVersion::new(1, 2, 3),
+        }
+    }
+
+    fn plugin_type() -> PluginTypeId {
+        PluginTypeId::new(
+            PluginId::new("com.example.plugin").expect("valid plugin id"),
+            "thing",
+        )
+        .expect("valid type name")
+    }
+
+    fn decoded(objects: Vec<ObjectRecord>, tombstones: Vec<Tombstone>) -> DecodedDocument {
+        DecodedDocument {
+            header: header(),
+            objects,
+            tombstones,
+            resources: Vec::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn try_open(decoded: DecodedDocument) -> Result<Document, crate::ApplyError> {
+        Document::from_decoded(decoded, Vec::new())
+    }
+
+    fn record_with_payload(payload: Payload) -> ObjectRecord {
+        let mut record = group(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        record.payload = payload;
+        record
+    }
+
+    fn embedded_payload(settings: Vec<u8>, unknown: Vec<(String, Vec<u8>)>) -> EmbeddedPayload {
+        EmbeddedPayload {
+            media_type: MediaType::new("application/pdf").expect("valid media type"),
+            provider: None,
+            resource: ResourceId::new([1; 32]),
+            natural: [640, 480],
+            poster: None,
+            settings,
+            unknown,
+        }
+    }
+
+    fn plugin_payload(
+        type_id: PluginTypeId,
+        schema: u16,
+        data: Vec<u8>,
+        unknown: Vec<(String, Vec<u8>)>,
+    ) -> PluginPayload {
+        PluginPayload {
+            type_id,
+            schema,
+            provider: None,
+            data,
+            unknown,
+        }
+    }
+
+    fn chain(depth: usize) -> Result<Document, crate::ApplyError> {
+        let mut objects = Vec::new();
+        for index in 0..depth {
+            let counter = u64::try_from(index).expect("fits") + 2;
+            let parent = if index == 0 {
+                ObjId::ROOT
+            } else {
+                id(counter - 1)
+            };
+            objects.push(group(
+                counter,
+                parent,
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ));
+        }
+        try_open(decoded(objects, Vec::new()))
+    }
+
+    fn from_decoded_next_seq_follows_only_local_frontier_leaves() {
+        let mut h = header();
+        let remote_actor = ActorId::new(2).expect("valid actor");
+        h.actors.push(ActorRecord {
+            id: remote_actor,
+            name: None,
+            color: None,
+            next_counter: 100,
+        });
+        h.frontier = vec![
+            ChangeRef {
+                tx: TxId {
+                    actor: actor(),
+                    seq: 5,
+                },
+                lamport: 5,
+            },
+            ChangeRef {
+                tx: TxId {
+                    actor: remote_actor,
+                    seq: 9,
+                },
+                lamport: 9,
+            },
+        ];
+        let doc = Document::from_decoded(
+            DecodedDocument {
+                header: h,
+                objects: Vec::new(),
+                tombstones: Vec::new(),
+                resources: Vec::new(),
+                unknown: Vec::new(),
+            },
+            Vec::new(),
+        )
+        .expect("document opens");
+        assert_eq!(doc.replica().next_seq, 6);
+    }
+
+    fn max_counter_for_accounts_for_objects_and_tombstones_of_the_replica_actor() {
+        let replica_actor = ActorId::new(2).expect("valid actor");
+
+        // Objects alone: another actor's live object must not hide the
+        // replica actor's highest counter.
+        let replica_object = ObjId::new(replica_actor, 7).expect("valid id");
+        let other_object = id(2);
+        let mut object_record = group(
+            7,
+            ObjId::ROOT,
+            "B",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        object_record.id = replica_object;
+        object_record.at.actor = replica_actor;
+        let other_record = group(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        let replica = Replica {
+            actor: replica_actor,
+            next_seq: 4,
+            next_op: 5,
+        };
+        let doc = Document::create_ex(
+            decoded(vec![other_record, object_record], Vec::new()),
+            Vec::new(),
+            Some(replica),
+        )
+        .expect("opens with sidecar");
+        let record = doc
+            .header()
+            .actors
+            .iter()
+            .find(|record| record.id == replica_actor)
+            .expect("actor appended");
+        assert_eq!(
+            record.next_counter, 8,
+            "object {other_object:?} does not win"
+        );
+
+        // Tombstones alone: another actor's tombstone must not hide the
+        // replica actor's removed id counter.
+        let mut tombstone_record = group(
+            3,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        tombstone_record.id = ObjId::new(replica_actor, 3).expect("valid id");
+        tombstone_record.at.actor = replica_actor;
+        let mut other_object = group(
+            20,
+            ObjId::ROOT,
+            "C",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        other_object.at.actor = actor();
+        let removed_replica_id = ObjId::new(replica_actor, 9).expect("valid id");
+        let removed_other_id = id(15);
+        let tombstones = vec![
+            Tombstone {
+                id: removed_other_id,
+                at: ObjStamp {
+                    lamport: 1,
+                    actor: actor(),
+                },
+            },
+            Tombstone {
+                id: removed_replica_id,
+                at: ObjStamp {
+                    lamport: 1,
+                    actor: replica_actor,
+                },
+            },
+        ];
+        let doc = Document::create_ex(
+            decoded(vec![other_object, tombstone_record], tombstones),
+            Vec::new(),
+            Some(replica),
+        )
+        .expect("opens with sidecar");
+        let record = doc
+            .header()
+            .actors
+            .iter()
+            .find(|record| record.id == replica_actor)
+            .expect("actor appended");
+        assert_eq!(record.next_counter, 10);
+    }
+
+    fn resource_add_enforces_the_document_bytes_budget() {
+        let png = MediaType::new("image/png").expect("valid media type");
+        let existing_id = ResourceId::new([9; 32]);
+
+        let exact_meta = ResourceMeta {
+            id: existing_id,
+            media_type: png.clone(),
+            size: MAX_DOCUMENT_BYTES - 1,
+            unknown: Vec::new(),
+        };
+        let decoded = DecodedDocument {
+            header: header(),
+            objects: Vec::new(),
+            tombstones: Vec::new(),
+            resources: vec![exact_meta.clone()],
+            unknown: Vec::new(),
+        };
+        let mut doc = Document::from_decoded(decoded, Vec::new()).expect("opens");
+        let added = doc
+            .add_resource(png.clone(), b"x".to_vec())
+            .expect("exact total is accepted");
+        assert_eq!(doc.resources.len(), 2);
+        assert_eq!(doc.resource_meta(added).map(|meta| meta.size), Some(1));
+
+        let over_meta = ResourceMeta {
+            id: existing_id,
+            media_type: png.clone(),
+            size: MAX_DOCUMENT_BYTES,
+            unknown: Vec::new(),
+        };
+        let decoded = DecodedDocument {
+            header: header(),
+            objects: Vec::new(),
+            tombstones: Vec::new(),
+            resources: vec![over_meta],
+            unknown: Vec::new(),
+        };
+        let mut doc = Document::from_decoded(decoded, Vec::new()).expect("opens");
+        assert_eq!(
+            doc.add_resource(png, b"x".to_vec()),
+            Err(crate::ApplyError::LimitExceeded {
+                limit: "document_bytes"
+            })
+        );
+        assert_eq!(doc.resources.len(), 1);
+        assert!(doc.resource_bytes.is_empty());
+    }
+
+    fn object_flags_bit_values_are_fixed() {
+        assert_eq!(object_flags::CAN_EDIT, 1);
+        assert_eq!(object_flags::CAN_RESIZE, 2);
+        assert_eq!(object_flags::CAN_BIND, 4);
+        assert_eq!(object_flags::AVAILABLE, 8);
+        assert_eq!(object_flags::MISSING_BRUSH, 16);
+        assert_eq!(object_flags::TRUNCATED, 32);
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one observable-mutation regression scenario"
+    )]
+    fn object_info_reports_payload_fields_and_flags() {
+        let resource = ResourceId::new([1; 32]);
+        let poster = ResourceId::new([2; 32]);
+        let stroke = stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0)],
+        );
+        let mut image = group(
+            3,
+            ObjId::ROOT,
+            "B",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        image.payload = Payload::Image(ImagePayload {
+            resource,
+            natural: [64, 32],
+            sampling: Sampling::Linear,
+            unknown: Vec::new(),
+        });
+        let group_record = group(
+            4,
+            ObjId::ROOT,
+            "C",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        let mut embedded = group(
+            5,
+            ObjId::ROOT,
+            "D",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        embedded.payload = Payload::Embedded(EmbeddedPayload {
+            media_type: MediaType::new("application/pdf").expect("valid media type"),
+            provider: Some(plugin_ref()),
+            resource,
+            natural: [640, 480],
+            poster: Some(poster),
+            settings: Vec::new(),
+            unknown: Vec::new(),
+        });
+        let mut plugin = group(
+            6,
+            ObjId::ROOT,
+            "E",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        plugin.payload = Payload::Plugin(PluginPayload {
+            type_id: plugin_type(),
+            schema: 7,
+            provider: Some(plugin_ref()),
+            data: Vec::new(),
+            unknown: Vec::new(),
+        });
+        let mut unavailable = group(
+            7,
+            ObjId::ROOT,
+            "F",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        unavailable.payload = Payload::Unavailable(UnavailablePayload {
+            original_type: String::from("x.y:z"),
+            original_bytes: Vec::new(),
+            reason: UnavailableReason::ProviderMissing,
+            unknown: Vec::new(),
+        });
+        let doc = open(vec![
+            stroke,
+            image,
+            group_record,
+            embedded,
+            plugin,
+            unavailable,
+        ]);
+
+        let info = doc.object_info(id(2)).expect("stroke info");
+        assert_eq!(info.kind, super::ObjectKind::Stroke);
+        assert_eq!(info.flags, 11);
+        assert_eq!(info.brush_id, "com.fastform.brush.pencil");
+        assert_eq!(info.brush_version, PrefixVersion::new(0, 1, 0));
+
+        let info = doc.object_info(id(3)).expect("image info");
+        assert_eq!(info.kind, super::ObjectKind::Image);
+        assert_eq!(info.flags, 11);
+        assert_eq!(info.natural_wh, [64, 32]);
+        assert_eq!(info.resource_id, Some(resource));
+
+        let info = doc.object_info(id(4)).expect("group info");
+        assert_eq!(info.kind, super::ObjectKind::Group);
+        assert_eq!(info.flags, 11);
+
+        let info = doc.object_info(id(5)).expect("embedded info");
+        assert_eq!(info.kind, super::ObjectKind::Embedded);
+        assert_eq!(info.flags, 10);
+        assert_eq!(info.media_type, "application/pdf");
+        assert_eq!(info.provider_id, "com.example.plugin");
+        assert_eq!(info.provider_version, PrefixVersion::new(1, 2, 3));
+        assert_eq!(info.natural_wh, [640, 480]);
+        assert_eq!(info.resource_id, Some(resource));
+        assert_eq!(info.poster_id, Some(poster));
+
+        let info = doc.object_info(id(6)).expect("plugin info");
+        assert_eq!(info.kind, super::ObjectKind::Plugin);
+        assert_eq!(info.flags, 10);
+        assert_eq!(info.type_id, "com.example.plugin:thing");
+        assert_eq!(info.schema, 7);
+        assert_eq!(info.provider_id, "com.example.plugin");
+        assert_eq!(info.provider_version, PrefixVersion::new(1, 2, 3));
+
+        let info = doc.object_info(id(7)).expect("unavailable info");
+        assert_eq!(info.kind, super::ObjectKind::Unavailable);
+        assert_eq!(info.flags, 0);
+        assert_eq!(info.original_type, "x.y:z");
+        assert_eq!(info.unavailable_reason, 1);
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one observable-mutation regression scenario"
+    )]
+    fn build_stroke_change_covers_samples_with_finite_points_and_limits() {
+        let mut doc = Document::new(header(), actor(), 1, 2).expect("document");
+        let brush = PluginRef {
+            id: PluginId::new("com.fastform.brush.pencil").expect("valid brush id"),
+            version: PrefixVersion::new(0, 1, 0),
+        };
+        let style = StrokeStyle {
+            size: 2.0,
+            color: Color(0xff00_0000),
+            opacity: 1.0,
+            extra: Vec::new(),
+        };
+        let bounds = Rect::new(10.0, 20.0, 4.0, 6.0);
+        let samples = vec![
+            Sample::new(12.0, 22.0, 0.5, 0.0, 0.0, 0),
+            Sample::new(f32::INFINITY, 30.0, 0.5, 0.0, 0.0, 1),
+            Sample::new(12.0, f32::NEG_INFINITY, 0.5, 0.0, 0.0, 2),
+            Sample::new(20.0, 30.0, 0.5, 0.0, 0.0, 3),
+        ];
+        let commit = StrokeCommit {
+            brush: brush.clone(),
+            seed: 1,
+            samples: &samples,
+            style: &style,
+            bounds,
+        };
+        let set = doc.build_stroke_change(&commit).expect("builds");
+        let Op::Add { object } = &set.ops[0] else {
+            panic!("one add");
+        };
+        assert_eq!(object.bounds, Rect::new(10.0, 20.0, 10.0, 10.0));
+
+        // A sample inside the bounds must leave the width and height intact,
+        // exercising the right/bottom edge arithmetic on its own.
+        let inside = vec![Sample::new(12.0, 22.0, 0.5, 0.0, 0.0, 0)];
+        let commit = StrokeCommit {
+            brush: brush.clone(),
+            seed: 1,
+            samples: &inside,
+            style: &style,
+            bounds,
+        };
+        let set = doc.build_stroke_change(&commit).expect("builds");
+        let Op::Add { object } = &set.ops[0] else {
+            panic!("one add");
+        };
+        assert_eq!(object.bounds, bounds);
+
+        // Exact sample budget: 32,736 samples plus the 1,024 framing bytes.
+        let max_samples = (MAX_PAYLOAD_BYTES - 1024) / core::mem::size_of::<Sample>();
+        assert_eq!(max_samples, 32_736);
+        let samples_at_limit = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); max_samples];
+        let commit = StrokeCommit {
+            brush: brush.clone(),
+            seed: 1,
+            samples: &samples_at_limit,
+            style: &style,
+            bounds,
+        };
+        assert!(doc.build_stroke_change(&commit).is_ok());
+        let samples_over = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); max_samples + 1];
+        let commit = StrokeCommit {
+            brush,
+            seed: 1,
+            samples: &samples_over,
+            style: &style,
+            bounds,
+        };
+        assert_eq!(
+            doc.build_stroke_change(&commit).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "samples" })
+        );
+
+        // Exact style extra budget and the combined sample + extra budget.
+        let style_exact = StrokeStyle {
+            size: 2.0,
+            color: Color(0xff00_0000),
+            opacity: 1.0,
+            extra: vec![0; MAX_OPAQUE_BYTES],
+        };
+        let empty: Vec<Sample> = Vec::new();
+        let commit = StrokeCommit {
+            brush: plugin_ref_stroke_brush(),
+            seed: 1,
+            samples: &empty,
+            style: &style_exact,
+            bounds,
+        };
+        assert!(doc.build_stroke_change(&commit).is_ok());
+        let mut style_over = style_exact.clone();
+        style_over.extra.push(0);
+        let commit = StrokeCommit {
+            brush: plugin_ref_stroke_brush(),
+            seed: 1,
+            samples: &empty,
+            style: &style_over,
+            bounds,
+        };
+        assert_eq!(
+            doc.build_stroke_change(&commit).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "style" })
+        );
+
+        let samples_with_extra = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); 32_608];
+        let commit = StrokeCommit {
+            brush: plugin_ref_stroke_brush(),
+            seed: 1,
+            samples: &samples_with_extra,
+            style: &style_exact,
+            bounds,
+        };
+        assert!(doc.build_stroke_change(&commit).is_ok());
+        let samples_with_extra_over = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); 32_609];
+        let commit = StrokeCommit {
+            brush: plugin_ref_stroke_brush(),
+            seed: 1,
+            samples: &samples_with_extra_over,
+            style: &style_exact,
+            bounds,
+        };
+        assert_eq!(
+            doc.build_stroke_change(&commit).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "samples" })
+        );
+    }
+
+    fn plugin_ref_stroke_brush() -> PluginRef {
+        PluginRef {
+            id: PluginId::new("com.fastform.brush.pencil").expect("valid brush id"),
+            version: PrefixVersion::new(0, 1, 0),
+        }
+    }
+
+    fn debug_check_detects_invalid_bounds_and_size_limits() {
+        watchdog();
+        let base = || {
+            open(vec![group(
+                2,
+                ObjId::ROOT,
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            )])
+        };
+        let good = base();
+        assert_eq!(good.debug_check(), Ok(()));
+        let invalid_bounds = [
+            Rect::new(f32::NAN, 0.0, 1.0, 1.0),
+            Rect::new(0.0, f32::NAN, 1.0, 1.0),
+            Rect::new(0.0, 0.0, f32::NAN, 1.0),
+            Rect::new(0.0, 0.0, 1.0, f32::NAN),
+            Rect::new(0.0, 0.0, -1.0, 1.0),
+            Rect::new(0.0, 0.0, 1.0, -1.0),
+        ];
+        for bad in invalid_bounds {
+            let mut doc = base();
+            doc.objects.get_mut(&id(2)).expect("record").bounds = bad;
+            assert_eq!(doc.debug_check(), Err(InvariantError::BoundsInvalid));
+        }
+
+        let mut record = group(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        record.ext.insert(
+            PluginId::new("com.example.plugin").expect("valid plugin"),
+            vec![0; MAX_OPAQUE_BYTES],
+        );
+        let mut doc = open(vec![record]);
+        assert_eq!(doc.debug_check(), Ok(()));
+        doc.objects
+            .get_mut(&id(2))
+            .expect("record")
+            .ext
+            .get_mut(&PluginId::new("com.example.plugin").expect("valid plugin"))
+            .expect("ext")
+            .push(0);
+        assert_eq!(doc.debug_check(), Err(InvariantError::OpaqueTooLarge));
+
+        let max_samples = (MAX_PAYLOAD_BYTES - 1024) / core::mem::size_of::<Sample>();
+        let stroke = stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); max_samples],
+        );
+        let mut doc = open(vec![stroke]);
+        assert_eq!(doc.debug_check(), Ok(()));
+        let Payload::Stroke(stroke) = &mut doc.objects.get_mut(&id(2)).expect("record").payload
+        else {
+            panic!("stroke");
+        };
+        stroke.samples.push(Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0));
+        assert_eq!(doc.debug_check(), Err(InvariantError::SamplesTooLarge));
+
+        let mut stroke = stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0)],
+        );
+        if let Payload::Stroke(payload) = &mut stroke.payload {
+            payload.style.extra = vec![0; MAX_OPAQUE_BYTES];
+        }
+        let mut doc = open(vec![stroke]);
+        assert_eq!(doc.debug_check(), Ok(()));
+        let Payload::Stroke(stroke) = &mut doc.objects.get_mut(&id(2)).expect("record").payload
+        else {
+            panic!("stroke");
+        };
+        stroke.style.extra.push(0);
+        assert_eq!(doc.debug_check(), Err(InvariantError::OpaqueTooLarge));
+
+        let mut doc = open(vec![stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0)],
+        )]);
+        let Payload::Stroke(stroke) = &mut doc.objects.get_mut(&id(2)).expect("record").payload
+        else {
+            panic!("stroke");
+        };
+        stroke.samples[0]._reserved = 1.0;
+        assert_eq!(doc.debug_check(), Err(InvariantError::SampleReserved));
+    }
+
+    fn debug_check_detects_parent_and_tombstone_invariants() {
+        watchdog();
+        // Self-parent: a valid-looking child map but a cycle through the
+        // record itself.
+        let mut doc = open(vec![
+            group(
+                2,
+                ObjId::ROOT,
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+            group(
+                3,
+                ObjId::ROOT,
+                "B",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+        ]);
+        doc.objects.get_mut(&id(2)).expect("record").parent = id(2);
+        doc.children
+            .get_mut(&ObjId::ROOT)
+            .expect("root")
+            .retain(|child| *child != id(2));
+        doc.children.insert(id(2), vec![id(2)]);
+        assert_eq!(doc.debug_check(), Err(InvariantError::ParentNotLive));
+
+        let mut doc = open(vec![group(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        )]);
+        doc.header.lamport = 1;
+        doc.lamport = 1;
+        doc.tombstones.insert(
+            ObjId::NONE,
+            ObjStamp {
+                lamport: 1,
+                actor: actor(),
+            },
+        );
+        assert_eq!(doc.debug_check(), Err(InvariantError::TombstoneInvalid));
+
+        let mut doc = open(vec![group(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        )]);
+        doc.tombstones.insert(
+            id(50),
+            ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+        );
+        assert_eq!(doc.debug_check(), Err(InvariantError::TombstoneInvalid));
+
+        let mut doc = open(vec![group(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        )]);
+        doc.header.lamport = 1;
+        doc.lamport = 1;
+        doc.tombstones.insert(
+            id(50),
+            ObjStamp {
+                lamport: 1,
+                actor: ActorId::new(9).expect("valid actor"),
+            },
+        );
+        assert_eq!(doc.debug_check(), Err(InvariantError::TombstoneInvalid));
+    }
+
+    fn debug_check_detects_a_stale_index_entry_with_the_same_length() {
+        watchdog();
+        let mut doc = open(vec![group(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        )]);
+        doc.ensure_index();
+        assert_eq!(doc.debug_check(), Ok(()));
+        doc.index.entries[0].id = id(99);
+        assert_eq!(doc.debug_check(), Err(InvariantError::IndexMismatch));
+    }
+
+    fn debug_check_enforces_depth_and_cycles() {
+        watchdog();
+        let doc = chain(64).expect("depth 64 is valid");
+        assert_eq!(doc.debug_check(), Ok(()));
+
+        let mut doc = chain(64).expect("depth 64 is valid");
+        let mut leaf = group(
+            66,
+            id(65),
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        leaf.at.lamport = 0;
+        doc.objects.insert(id(66), leaf);
+        doc.children.entry(id(65)).or_default().push(id(66));
+        assert_eq!(doc.debug_check(), Err(InvariantError::DepthExceeded));
+
+        let mut doc = open(vec![
+            group(
+                2,
+                ObjId::ROOT,
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+            group(
+                3,
+                ObjId::ROOT,
+                "B",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+        ]);
+        doc.objects.get_mut(&id(2)).expect("record").parent = id(3);
+        doc.objects.get_mut(&id(3)).expect("record").parent = id(2);
+        doc.children.get_mut(&ObjId::ROOT).expect("root").clear();
+        doc.children.insert(id(2), vec![id(3)]);
+        doc.children.insert(id(3), vec![id(2)]);
+        assert_eq!(doc.debug_check(), Err(InvariantError::Cycle));
+    }
+
+    fn header_validation_rejects_versions_duplicates_and_small_counters() {
+        let mut h = header();
+        h.format_version = 0;
+        assert_eq!(
+            Document::new(h, actor(), 1, 2).err(),
+            Some(crate::ApplyError::Unsupported)
+        );
+        let mut h = header();
+        h.format_version = 2;
+        assert_eq!(
+            Document::new(h, actor(), 1, 2).err(),
+            Some(crate::ApplyError::Unsupported)
+        );
+        let mut h = header();
+        let duplicate = h.actors[0].clone();
+        h.actors.push(duplicate);
+        assert_eq!(
+            Document::new(h, actor(), 1, 2).err(),
+            Some(crate::ApplyError::Malformed)
+        );
+        for next_counter in [0, 1] {
+            let mut h = header();
+            h.actors[0].next_counter = next_counter;
+            assert_eq!(
+                Document::new(h, actor(), 1, 2).err(),
+                Some(crate::ApplyError::Malformed)
+            );
+        }
+        assert!(Document::new(header(), actor(), 1, 2).is_ok());
+    }
+
+    fn tree_validation_rejects_reserved_object_ids() {
+        let mut reserved = group(
+            2,
+            ObjId::ROOT,
+            "B",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        reserved.id = ObjId::ROOT;
+        reserved.parent = id(3);
+        let normal = group(
+            3,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        assert_eq!(
+            try_open(decoded(vec![reserved, normal], Vec::new())).err(),
+            Some(crate::ApplyError::Conflict)
+        );
+
+        let mut reserved = group(
+            2,
+            ObjId::ROOT,
+            "B",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        reserved.id = ObjId::NONE;
+        reserved.parent = id(3);
+        let normal = group(
+            3,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        assert_eq!(
+            try_open(decoded(vec![reserved, normal], Vec::new())).err(),
+            Some(crate::ApplyError::Conflict)
+        );
+    }
+
+    fn legacy_record_validation_checks_finite_fields_and_ext_budget() {
+        let base = group(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        let mut cases = Vec::new();
+        let mut record = base.clone();
+        record.transform = Mat2x3::new([f32::NAN, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        cases.push(record);
+        for bounds in [
+            Rect::new(f32::NAN, 0.0, 1.0, 1.0),
+            Rect::new(0.0, f32::NAN, 1.0, 1.0),
+            Rect::new(0.0, 0.0, f32::NAN, 1.0),
+            Rect::new(0.0, 0.0, 1.0, f32::NAN),
+            Rect::new(0.0, 0.0, -1.0, 1.0),
+            Rect::new(0.0, 0.0, 1.0, -1.0),
+        ] {
+            let mut record = base.clone();
+            record.bounds = bounds;
+            cases.push(record);
+        }
+        for record in cases {
+            assert_eq!(
+                try_open(decoded(vec![record], Vec::new())).err(),
+                Some(crate::ApplyError::Malformed)
+            );
+        }
+
+        let mut record = base.clone();
+        let plugin = PluginId::new("com.example.plugin").expect("valid plugin");
+        record.ext.insert(plugin.clone(), vec![0; MAX_OPAQUE_BYTES]);
+        assert!(try_open(decoded(vec![record.clone()], Vec::new())).is_ok());
+        record.ext.get_mut(&plugin).expect("ext").push(0);
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "ext" })
+        );
+    }
+
+    fn payload_validation_checks_stroke_style_and_sample_budgets() {
+        let base = stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            Vec::new(),
+        );
+        for (size, opacity) in [(f32::NAN, 1.0), (2.0, f32::INFINITY)] {
+            let mut record = base.clone();
+            let Payload::Stroke(stroke) = &mut record.payload else {
+                panic!("stroke");
+            };
+            stroke.style.size = size;
+            stroke.style.opacity = opacity;
+            assert_eq!(
+                try_open(decoded(vec![record], Vec::new())).err(),
+                Some(crate::ApplyError::Malformed)
+            );
+        }
+
+        let mut record = base.clone();
+        let Payload::Stroke(stroke) = &mut record.payload else {
+            panic!("stroke");
+        };
+        stroke.style.extra = vec![0; MAX_OPAQUE_BYTES];
+        assert!(try_open(decoded(vec![record.clone()], Vec::new())).is_ok());
+        let Payload::Stroke(stroke) = &mut record.payload else {
+            panic!("stroke");
+        };
+        stroke.style.extra.push(0);
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "style" })
+        );
+
+        let max_samples = (MAX_PAYLOAD_BYTES - 1024) / core::mem::size_of::<Sample>();
+        let exact = stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); max_samples],
+        );
+        assert!(try_open(decoded(vec![exact], Vec::new())).is_ok());
+        let over = stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); max_samples + 1],
+        );
+        assert_eq!(
+            try_open(decoded(vec![over], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "payload" })
+        );
+
+        let mut record = base;
+        let Payload::Stroke(stroke) = &mut record.payload else {
+            panic!("stroke");
+        };
+        stroke.samples.push(Sample {
+            _reserved: 1.0,
+            ..Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0)
+        });
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::Malformed)
+        );
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one observable-mutation regression scenario"
+    )]
+    fn payload_validation_checks_embedded_plugin_and_other_budgets() {
+        let huge_unknown = || vec![(String::from("x"), vec![0; 1_048_000])];
+
+        let record = record_with_payload(Payload::Embedded(embedded_payload(
+            vec![0; MAX_OPAQUE_BYTES],
+            Vec::new(),
+        )));
+        assert!(try_open(decoded(vec![record], Vec::new())).is_ok());
+        let record = record_with_payload(Payload::Embedded(embedded_payload(
+            vec![0; MAX_OPAQUE_BYTES + 1],
+            Vec::new(),
+        )));
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "payload" })
+        );
+        let record = record_with_payload(Payload::Embedded(embedded_payload(
+            Vec::new(),
+            huge_unknown(),
+        )));
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "payload" })
+        );
+
+        let valid = plugin_payload(plugin_type(), 1, Vec::new(), Vec::new());
+        assert!(
+            try_open(decoded(
+                vec![record_with_payload(Payload::Plugin(valid.clone()))],
+                Vec::new()
+            ))
+            .is_ok()
+        );
+        let record = record_with_payload(Payload::Plugin(plugin_payload(
+            plugin_type(),
+            0,
+            Vec::new(),
+            Vec::new(),
+        )));
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::Malformed)
+        );
+        let invalid_type = PluginTypeId {
+            plugin: PluginId::new("com.example.plugin").expect("valid plugin id"),
+            name: String::from("Bad Name"),
+        };
+        let record = record_with_payload(Payload::Plugin(plugin_payload(
+            invalid_type,
+            1,
+            Vec::new(),
+            Vec::new(),
+        )));
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::Malformed)
+        );
+        let record = record_with_payload(Payload::Plugin(plugin_payload(
+            plugin_type(),
+            1,
+            vec![0; MAX_PAYLOAD_BYTES],
+            Vec::new(),
+        )));
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "payload" })
+        );
+        let record = record_with_payload(Payload::Plugin(plugin_payload(
+            plugin_type(),
+            1,
+            Vec::new(),
+            huge_unknown(),
+        )));
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "payload" })
+        );
+
+        let record = record_with_payload(Payload::Image(ImagePayload {
+            resource: ResourceId::new([1; 32]),
+            natural: [1, 1],
+            sampling: Sampling::Nearest,
+            unknown: huge_unknown(),
+        }));
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "payload" })
+        );
+        let record = record_with_payload(Payload::Group(GroupPayload {
+            unknown: huge_unknown(),
+        }));
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "payload" })
+        );
+        let record = record_with_payload(Payload::Unavailable(UnavailablePayload {
+            original_type: String::from("x.y:z"),
+            original_bytes: vec![0; MAX_PAYLOAD_BYTES],
+            reason: UnavailableReason::UnknownType,
+            unknown: Vec::new(),
+        }));
+        assert_eq!(
+            try_open(decoded(vec![record], Vec::new())).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "payload" })
+        );
+    }
+
+    fn union_bounds_uses_nonzero_minimum_coordinates() {
+        let doc = open(vec![
+            group(
+                2,
+                ObjId::ROOT,
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(10.0, 20.0, 4.0, 6.0),
+            ),
+            group(
+                3,
+                ObjId::ROOT,
+                "B",
+                Mat2x3::IDENTITY,
+                Rect::new(30.0, 50.0, 2.0, 3.0),
+            ),
+        ]);
+        assert_eq!(doc.bounds(), Some(Rect::new(10.0, 20.0, 22.0, 33.0)));
+    }
+
+    fn depth_limits_and_cycles_are_rejected_on_open() {
+        watchdog();
+        assert!(chain(64).is_ok());
+        assert_eq!(
+            chain(65).err(),
+            Some(crate::ApplyError::LimitExceeded { limit: "depth" })
+        );
+        let cycle = vec![
+            group(
+                2,
+                id(3),
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+            group(
+                3,
+                id(2),
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+        ];
+        assert_eq!(
+            try_open(decoded(cycle, Vec::new())).err(),
+            Some(crate::ApplyError::Conflict)
+        );
+    }
+
+    fn tree_validation_checks_self_parent_before_later_record_errors() {
+        let self_parent = group(
+            2,
+            id(2),
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        let mut malformed = group(
+            3,
+            ObjId::ROOT,
+            "B",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        );
+        malformed.transform = Mat2x3::new([f32::NAN, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(
+            try_open(decoded(vec![self_parent, malformed], Vec::new())).err(),
+            Some(crate::ApplyError::Conflict)
+        );
     }
 
     #[test]
@@ -1954,5 +3140,48 @@ mod tests {
         let (decoded, resources) = doc.to_decoded();
         assert_eq!(decoded.resources.len(), 1);
         assert_eq!(resources.len(), 1);
+    }
+
+    fn dirty_since_reports_full_rebuild_above_the_changed_id_threshold() {
+        for count in [1023_usize, 1024, 1025] {
+            let mut doc = open(Vec::new());
+            doc.header.generation = 1;
+            doc.dirty_journal.push(DirtyEntry {
+                generation: 1,
+                full_rebuild: false,
+                changed: (0..count)
+                    .map(|index| id(u64::try_from(index).expect("fits") + 2))
+                    .collect(),
+            });
+            let report = doc.dirty_since(0);
+            assert_eq!(report.changed.len(), count);
+            assert_eq!(
+                report.full_rebuild,
+                count > DIRTY_REBUILD_THRESHOLD,
+                "count {count}"
+            );
+        }
+    }
+    #[test]
+    fn added_mutation_guard_cases() {
+        build_stroke_change_covers_samples_with_finite_points_and_limits();
+        debug_check_detects_a_stale_index_entry_with_the_same_length();
+        debug_check_detects_invalid_bounds_and_size_limits();
+        debug_check_detects_parent_and_tombstone_invariants();
+        debug_check_enforces_depth_and_cycles();
+        depth_limits_and_cycles_are_rejected_on_open();
+        dirty_since_reports_full_rebuild_above_the_changed_id_threshold();
+        from_decoded_next_seq_follows_only_local_frontier_leaves();
+        header_validation_rejects_versions_duplicates_and_small_counters();
+        legacy_record_validation_checks_finite_fields_and_ext_budget();
+        max_counter_for_accounts_for_objects_and_tombstones_of_the_replica_actor();
+        object_flags_bit_values_are_fixed();
+        object_info_reports_payload_fields_and_flags();
+        payload_validation_checks_embedded_plugin_and_other_budgets();
+        payload_validation_checks_stroke_style_and_sample_budgets();
+        resource_add_enforces_the_document_bytes_budget();
+        tree_validation_rejects_reserved_object_ids();
+        tree_validation_checks_self_parent_before_later_record_errors();
+        union_bounds_uses_nonzero_minimum_coordinates();
     }
 }

@@ -4,10 +4,10 @@
 mod support;
 
 use fastform_api::{
-    Color, Mat2x3, ObjId, Op, OrderKey, Origin, Payload, PluginId, PluginRef, Precondition,
-    PrefixVersion, Rect, Sample, StrokeStyle, TxId,
+    Color, DocView, FieldPatch, Mat2x3, ObjId, Op, OrderKey, Origin, Payload, PluginId, PluginRef,
+    Precondition, PrefixVersion, Rect, Sample, StrokeStyle, TxId,
 };
-use fastform_core::{ApplyError, StrokeCommit};
+use fastform_core::{ApplyError, Document, StrokeCommit};
 
 fn brush() -> PluginRef {
     PluginRef {
@@ -181,4 +181,196 @@ fn a_failed_stroke_apply_does_not_advance_the_sequence() {
     assert_eq!(retried.start_op, 2);
     doc.apply(&retried).expect("the retried set applies");
     assert_eq!(doc.object_count(), 1);
+}
+
+fn build_stroke_change_covers_finite_samples_and_exact_payload_limits() {
+    let mut doc = support::document();
+    let style = style();
+    let bounds = Rect::new(10.0, 20.0, 4.0, 6.0);
+    let samples = vec![
+        Sample::new(12.0, 22.0, 0.5, 0.0, 0.0, 0),
+        Sample::new(f32::INFINITY, 30.0, 0.5, 0.0, 0.0, 1),
+        Sample::new(12.0, f32::NEG_INFINITY, 0.5, 0.0, 0.0, 2),
+        Sample::new(20.0, 30.0, 0.5, 0.0, 0.0, 3),
+    ];
+    let commit = StrokeCommit {
+        brush: brush(),
+        seed: 1,
+        samples: &samples,
+        style: &style,
+        bounds,
+    };
+    let set = doc.build_stroke_change(&commit).expect("builds");
+    let Op::Add { object } = &set.ops[0] else {
+        panic!("one add");
+    };
+    assert_eq!(object.bounds, Rect::new(10.0, 20.0, 10.0, 10.0));
+
+    let max_samples = (fastform_api::MAX_PAYLOAD_BYTES - fastform_api::MAX_PAYLOAD_OVERHEAD)
+        / core::mem::size_of::<Sample>();
+    assert_eq!(max_samples, 32_736);
+    let samples_at_limit = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); max_samples];
+    let commit = StrokeCommit {
+        brush: brush(),
+        seed: 1,
+        samples: &samples_at_limit,
+        style: &style,
+        bounds,
+    };
+    assert!(doc.build_stroke_change(&commit).is_ok());
+    let samples_over = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); max_samples + 1];
+    let commit = StrokeCommit {
+        brush: brush(),
+        seed: 1,
+        samples: &samples_over,
+        style: &style,
+        bounds,
+    };
+    assert_eq!(
+        doc.build_stroke_change(&commit).err(),
+        Some(ApplyError::LimitExceeded { limit: "samples" })
+    );
+
+    let mut style_exact = style.clone();
+    style_exact.extra = vec![0; fastform_api::MAX_OPAQUE_BYTES];
+    let empty: Vec<Sample> = Vec::new();
+    let commit = StrokeCommit {
+        brush: brush(),
+        seed: 1,
+        samples: &empty,
+        style: &style_exact,
+        bounds,
+    };
+    assert!(doc.build_stroke_change(&commit).is_ok());
+    let mut style_over = style_exact.clone();
+    style_over.extra.push(0);
+    let commit = StrokeCommit {
+        brush: brush(),
+        seed: 1,
+        samples: &empty,
+        style: &style_over,
+        bounds,
+    };
+    assert_eq!(
+        doc.build_stroke_change(&commit).err(),
+        Some(ApplyError::LimitExceeded { limit: "style" })
+    );
+
+    let samples_with_extra = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); 32_608];
+    let commit = StrokeCommit {
+        brush: brush(),
+        seed: 1,
+        samples: &samples_with_extra,
+        style: &style_exact,
+        bounds,
+    };
+    assert!(doc.build_stroke_change(&commit).is_ok());
+    let samples_with_extra_over = vec![Sample::new(0.0, 0.0, 0.5, 0.0, 0.0, 0); 32_609];
+    let commit = StrokeCommit {
+        brush: brush(),
+        seed: 1,
+        samples: &samples_with_extra_over,
+        style: &style_exact,
+        bounds,
+    };
+    assert_eq!(
+        doc.build_stroke_change(&commit).err(),
+        Some(ApplyError::LimitExceeded { limit: "samples" })
+    );
+}
+
+fn add_group(driver: &mut support::Driver, doc: &mut Document, pos: &str) -> ObjId {
+    let id = driver.id();
+    driver
+        .apply(
+            doc,
+            vec![Op::Add {
+                object: support::group_object(
+                    id,
+                    ObjId::ROOT,
+                    pos,
+                    Mat2x3::IDENTITY,
+                    Rect::new(0.0, 0.0, 1.0, 1.0),
+                ),
+            }],
+        )
+        .expect("add applies");
+    id
+}
+
+fn modify_bounds(driver: &mut support::Driver, doc: &mut Document, id: ObjId) {
+    let patch = support::patch(FieldPatch::Bounds(Rect::new(1.0, 2.0, 3.0, 4.0)));
+    driver
+        .apply(doc, vec![Op::Modify { id, patch }])
+        .expect("modify applies");
+}
+
+fn dirty_since_reports_add_and_modify_generations() {
+    let mut doc = support::document();
+    let mut driver = support::Driver::remote();
+    let id = add_group(&mut driver, &mut doc, "A");
+    assert_eq!(doc.generation(), 1);
+
+    assert_eq!(doc.dirty_since(0).changed, vec![id]);
+    assert!(doc.dirty_since(0).full_rebuild);
+    assert_eq!(doc.dirty_since(1).changed.len(), 0);
+    assert!(!doc.dirty_since(1).full_rebuild);
+    assert_eq!(doc.dirty_since(2).changed.len(), 0);
+    assert!(doc.dirty_since(2).full_rebuild);
+
+    modify_bounds(&mut driver, &mut doc, id);
+    assert_eq!(doc.generation(), 2);
+    assert_eq!(doc.dirty_since(1).changed, vec![id]);
+    assert!(!doc.dirty_since(1).full_rebuild);
+    assert_eq!(doc.dirty_since(0).changed, vec![id]);
+    assert!(doc.dirty_since(0).full_rebuild);
+    assert_eq!(doc.dirty_since(2).changed.len(), 0);
+    assert!(!doc.dirty_since(2).full_rebuild);
+}
+
+fn dirty_since_treats_journal_holes_as_full_rebuilds() {
+    let mut header = support::header();
+    header.generation = 5;
+    let mut decoded = fastform_api::DecodedDocument {
+        header,
+        objects: Vec::new(),
+        tombstones: Vec::new(),
+        resources: Vec::new(),
+        unknown: Vec::new(),
+    };
+    let mut driver = support::Driver::remote();
+    let id = driver.id();
+    decoded.objects.push(support::group_object(
+        id,
+        ObjId::ROOT,
+        "A",
+        Mat2x3::IDENTITY,
+        Rect::new(0.0, 0.0, 1.0, 1.0),
+    ));
+    let mut doc = Document::from_decoded(decoded, Vec::new()).expect("opens at generation 5");
+    modify_bounds(&mut driver, &mut doc, id);
+    assert_eq!(doc.generation(), 6);
+    let report = doc.dirty_since(0);
+    assert!(report.full_rebuild);
+    assert_eq!(report.changed, Vec::<ObjId>::new());
+}
+
+fn dirty_journal_keeps_exactly_sixty_four_generations() {
+    let mut doc = support::document();
+    let mut driver = support::Driver::remote();
+    let id = add_group(&mut driver, &mut doc, "A");
+    for _ in 0..64 {
+        modify_bounds(&mut driver, &mut doc, id);
+    }
+    assert_eq!(doc.generation(), 65);
+    let report = doc.dirty_since(1);
+    assert_eq!(report.changed, vec![id]);
+    assert!(!report.full_rebuild);
+}
+#[test]
+fn added_mutation_guard_cases() {
+    build_stroke_change_covers_finite_samples_and_exact_payload_limits();
+    dirty_journal_keeps_exactly_sixty_four_generations();
+    dirty_since_reports_add_and_modify_generations();
+    dirty_since_treats_journal_holes_as_full_rebuilds();
 }

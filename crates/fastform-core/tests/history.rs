@@ -63,16 +63,17 @@ fn repeated_undo_and_redo_do_not_clear_each_other() {
 fn history_limit_evicts_the_oldest_set() {
     let mut doc = support::document();
     let mut driver = Driver::remote();
-    for index in 0..300 {
+    for index in 0..520 {
         add(&mut driver, &mut doc, index);
     }
-    assert_eq!(doc.object_count(), 300);
+    assert_eq!(doc.object_count(), 520);
+    assert_eq!(doc.history_state().undo_depth, 256);
 
     for _ in 0..256 {
         assert!(doc.undo().expect("undo runs").is_some());
     }
     assert!(doc.undo().expect("undo runs").is_none());
-    assert_eq!(doc.object_count(), 300 - 256);
+    assert_eq!(doc.object_count(), 520 - 256);
 }
 
 #[test]
@@ -199,4 +200,74 @@ fn an_undo_of_a_remove_replays_as_redo_of_the_same_transaction() {
     let last = doc.header().frontier.clone();
     assert_eq!(last.len(), 1);
     assert_eq!(last[0].tx.actor, support::local());
+}
+
+fn undo_and_redo_accept_exactly_the_operation_limit() {
+    use fastform_api::FieldPatch;
+    use fastform_api::Rect;
+
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let id = add(&mut driver, &mut doc, 0);
+
+    // 4096 Modify operations in one local-capable set: the inverse has 4096
+    // operations, the exact `MAX_OPS` boundary.
+    let patch = support::patch(FieldPatch::Bounds(Rect::new(10.0, 10.0, 2.0, 2.0)));
+    let ops = vec![Op::Modify { id, patch }; 4096];
+    let set = driver.change(&doc, ops);
+    doc.apply(&set).expect("the 4096-op set applies");
+    assert_eq!(
+        doc.object(id).expect("object").bounds,
+        Rect::new(10.0, 10.0, 2.0, 2.0)
+    );
+
+    assert!(doc.undo().expect("undo runs").is_some());
+    assert_eq!(
+        doc.object(id).expect("object").bounds,
+        Rect::new(0.0, 0.0, 1.0, 1.0)
+    );
+    assert!(doc.redo().expect("redo runs").is_some());
+    assert_eq!(
+        doc.object(id).expect("object").bounds,
+        Rect::new(10.0, 10.0, 2.0, 2.0)
+    );
+}
+
+fn a_gesture_whose_inverse_exceeds_the_operation_limit_is_rejected() {
+    use fastform_api::FieldPatch;
+    use fastform_api::Rect;
+
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let id = add(&mut driver, &mut doc, 0);
+    let patch = support::patch(FieldPatch::Bounds(Rect::new(10.0, 10.0, 2.0, 2.0)));
+    let first = driver.change(
+        &doc,
+        vec![
+            Op::Modify {
+                id,
+                patch: patch.clone()
+            };
+            2048
+        ],
+    );
+    let group = first.tx;
+    doc.apply(&first).expect("first set applies");
+    let second = driver.change_with(
+        &doc,
+        vec![Op::Modify { id, patch }; 2049],
+        Some(group),
+        Vec::new(),
+    );
+    doc.apply(&second).expect("second set applies");
+    let generation = doc.generation();
+
+    assert_eq!(doc.undo(), Err(ApplyError::LimitExceeded { limit: "ops" }));
+    assert_eq!(doc.generation(), generation);
+    assert_eq!(doc.history_state().undo_depth, 3);
+}
+#[test]
+fn added_mutation_guard_cases() {
+    a_gesture_whose_inverse_exceeds_the_operation_limit_is_rejected();
+    undo_and_redo_accept_exactly_the_operation_limit();
 }

@@ -2,6 +2,7 @@
 //! children, topmost hit-test and all-or-nothing selection bounds.
 
 #![allow(
+    clippy::assert_is_empty,
     clippy::too_many_lines,
     reason = "each named test keeps its fixture and assertions in one readable flow"
 )]
@@ -12,9 +13,13 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use fastform_api::{
-    ActorId, Color, DecodedDocument, GroupPayload, ImagePayload, Mat2x3, ObjId, ObjStamp,
-    ObjectRecord, OrderKey, Payload, PluginId, PluginRef, PrefixVersion, Rect, ResourceId,
-    Sampling, StrokePayload, StrokeStyle, UnavailablePayload, UnavailableReason, Vec2,
+    ActorId, Color, DecodedDocument, GroupPayload, Handle, HandleKind, ImagePayload, Mat2x3, ObjId,
+    ObjStamp, ObjectRecord, Op, OrderKey, Payload, PluginId, PluginRef, PrefixVersion, Rect,
+    ResourceId, Sample, Sampling, SelectMode, Selection, SelectionTool, StrokePayload, StrokeStyle,
+    ToolCtx, ToolError, UnavailablePayload, UnavailableReason, Vec2,
+};
+use fastform_core::tools::selection::{
+    T0_SELECTION, T0_SELECTION_ID, T0SelectionSession, T0SelectionTool,
 };
 use fastform_core::{ApplyError, Document, ObjectKind, object_flags};
 
@@ -488,6 +493,7 @@ fn children_are_sorted_by_pos_actor_counter() {
 
 #[test]
 fn hit_test_returns_topmost_first() {
+    support::watchdog();
     let (mut doc, image, stroke) = two_siblings("A", "B");
     let hits = doc.hit_test(Vec2::new(20.0, 20.0), 8.0);
     assert_eq!(hits.first().copied(), Some(stroke));
@@ -537,6 +543,7 @@ fn hit_test_returns_topmost_first() {
 
 #[test]
 fn hit_test_tolerance_is_eight_points() {
+    support::watchdog();
     let mut doc = support::document();
     let mut driver = Driver::remote();
     let id = driver.id();
@@ -625,6 +632,7 @@ fn selection_bounds_is_all_or_nothing() {
 
 #[test]
 fn hit_test_p95_under_one_ms_at_10k() {
+    support::watchdog();
     let actor = support::remote();
     let header = support::header();
     let mut objects = Vec::with_capacity(10_000);
@@ -702,4 +710,543 @@ fn unavailable_info_reports_the_reason() {
     assert_eq!(info.flags, 0);
     assert_eq!(info.original_type, "com.example.unknown");
     assert_eq!(info.unavailable_reason, 1);
+}
+
+/// One zero-pressure sample for selection gestures.
+fn sample_at(x: f32, y: f32) -> Sample {
+    Sample::new(x, y, 0.0, 0.0, 0.0, 0)
+}
+
+/// Adds one group object under `parent` and returns its id.
+fn add_group_with(
+    doc: &mut Document,
+    driver: &mut Driver,
+    parent: ObjId,
+    pos: u64,
+    transform: Mat2x3,
+    bounds: Rect,
+) -> ObjId {
+    let id = driver.id();
+    driver
+        .apply(
+            doc,
+            vec![Op::Add {
+                object: group_object(id, parent, &key_for(pos), transform, bounds),
+            }],
+        )
+        .expect("group add applies");
+    id
+}
+
+/// A document with root-level group objects at the given bounds.
+fn groups_at(bounds: &[Rect]) -> (Document, Vec<ObjId>) {
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let mut ids = Vec::with_capacity(bounds.len());
+    for (index, rect) in bounds.iter().enumerate() {
+        let pos = u64::try_from(index).expect("fixture index fits u64");
+        ids.push(add_group_with(
+            &mut doc,
+            &mut driver,
+            ObjId::ROOT,
+            pos,
+            Mat2x3::IDENTITY,
+            *rect,
+        ));
+    }
+    (doc, ids)
+}
+
+/// A document with `count` root-level unit groups at the origin.
+fn many_groups(count: u64) -> (Document, Vec<ObjId>) {
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let mut ops = Vec::new();
+    let mut ids = Vec::with_capacity(usize::try_from(count).expect("count fits usize"));
+    for index in 0..count {
+        let id = driver.id();
+        ops.push(Op::Add {
+            object: group_object(
+                id,
+                ObjId::ROOT,
+                &key_for(index),
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+        });
+        ids.push(id);
+    }
+    driver.apply(&mut doc, ops).expect("groups add");
+    (doc, ids)
+}
+
+/// Asserts the empty selection result.
+fn assert_empty_selection(selection: &Selection) {
+    assert!(selection.objects.is_empty());
+    assert_eq!(selection.bounds, Rect::new(0.0, 0.0, 0.0, 0.0));
+    assert!(selection.handles.is_empty());
+    assert_eq!(selection.transform, Mat2x3::IDENTITY);
+}
+
+/// Asserts the OBB result and eight handles of one identity-placed object.
+fn assert_single_obb(selection: &Selection, id: ObjId, bounds: Rect) {
+    assert_eq!(selection.objects, vec![id]);
+    assert_eq!(selection.bounds, bounds);
+    assert_eq!(selection.transform, Mat2x3::IDENTITY);
+    let Rect { x, y, w, h } = bounds;
+    let expected = vec![
+        Handle {
+            kind: HandleKind::N,
+            position: Vec2::new(x + w * 0.5, y),
+        },
+        Handle {
+            kind: HandleKind::NE,
+            position: Vec2::new(x + w, y),
+        },
+        Handle {
+            kind: HandleKind::E,
+            position: Vec2::new(x + w, y + h * 0.5),
+        },
+        Handle {
+            kind: HandleKind::SE,
+            position: Vec2::new(x + w, y + h),
+        },
+        Handle {
+            kind: HandleKind::S,
+            position: Vec2::new(x + w * 0.5, y + h),
+        },
+        Handle {
+            kind: HandleKind::SW,
+            position: Vec2::new(x, y + h),
+        },
+        Handle {
+            kind: HandleKind::W,
+            position: Vec2::new(x, y + h * 0.5),
+        },
+        Handle {
+            kind: HandleKind::NW,
+            position: Vec2::new(x, y),
+        },
+    ];
+    assert_eq!(selection.handles, expected);
+}
+
+/// Asserts the four AABB corner handles of a multi selection.
+fn assert_multi_handles(selection: &Selection, bounds: Rect) {
+    assert_eq!(selection.bounds, bounds);
+    assert_eq!(selection.transform, Mat2x3::IDENTITY);
+    let Rect { x, y, w, h } = bounds;
+    let expected = vec![
+        Handle {
+            kind: HandleKind::NE,
+            position: Vec2::new(x + w, y),
+        },
+        Handle {
+            kind: HandleKind::SE,
+            position: Vec2::new(x + w, y + h),
+        },
+        Handle {
+            kind: HandleKind::SW,
+            position: Vec2::new(x, y + h),
+        },
+        Handle {
+            kind: HandleKind::NW,
+            position: Vec2::new(x, y),
+        },
+    ];
+    assert_eq!(selection.handles, expected);
+}
+
+fn selection_begin_requires_finite_non_negative_inputs() {
+    let doc = support::document();
+    for mode in [SelectMode::Tap, SelectMode::Marquee, SelectMode::Lasso] {
+        let started = T0SelectionTool::begin_session(&doc, mode, 0.0, sample_at(1.0, 2.0))
+            .expect("zero tolerance and finite sample are accepted");
+        assert!(started.preview_ids().is_empty());
+        assert_empty_selection(&started.finish().expect("empty session finishes"));
+
+        let invalid = [
+            (f32::NAN, 0.0, 0.0),
+            (f32::INFINITY, 0.0, 0.0),
+            (f32::NEG_INFINITY, 0.0, 0.0),
+            (-1.0, 0.0, 0.0),
+            (0.0, f32::NAN, 0.0),
+            (0.0, f32::INFINITY, 0.0),
+            (0.0, f32::NEG_INFINITY, 0.0),
+            (0.0, 0.0, f32::NAN),
+            (0.0, 0.0, f32::INFINITY),
+            (0.0, 0.0, f32::NEG_INFINITY),
+        ];
+        for (tolerance, x, y) in invalid {
+            assert_eq!(
+                T0SelectionTool::begin_session(&doc, mode, tolerance, sample_at(x, y)).err(),
+                Some(ToolError::InvalidArgument),
+                "mode {mode:?}, tolerance {tolerance}, point ({x}, {y})"
+            );
+        }
+    }
+}
+
+fn selection_marquee_preview_caps_the_path_and_reports_counts() {
+    let doc = support::document();
+    let mut session =
+        T0SelectionTool::begin_session(&doc, SelectMode::Marquee, 0.0, sample_at(-1.0, -1.0))
+            .expect("session begins");
+    let initial = session.update_samples(&[]);
+    assert_eq!(initial.path, Some(vec![sample_at(-1.0, -1.0)]));
+    assert_eq!(initial.count, 0);
+    assert!(initial.valid);
+
+    let batch: Vec<Sample> = (0..600)
+        .map(|index| sample_at(f32::from(u16::try_from(index).expect("fits u16")), 0.0))
+        .collect();
+    let preview = session.update_samples(&batch);
+    let path = preview.path.expect("marquee previews its path");
+    assert_eq!(path.len(), 512);
+    assert_eq!(path[0], sample_at(-1.0, -1.0));
+    assert_eq!(path[1], sample_at(0.0, 0.0));
+    assert_eq!(path[511], sample_at(510.0, 0.0));
+    assert_eq!(preview.count, 0);
+    assert!(preview.valid);
+    assert!(session.preview_ids().is_empty());
+    assert_empty_selection(&session.finish().expect("finishes"));
+
+    let (doc, ids) = groups_at(&[Rect::new(0.0, 0.0, 1.0, 1.0)]);
+    let mut tap = T0SelectionTool::begin_session(&doc, SelectMode::Tap, 0.0, sample_at(0.5, 0.5))
+        .expect("tap begins");
+    let tap_preview = tap.update_samples(&[sample_at(10.0, 10.0)]);
+    assert_eq!(tap_preview.path, None);
+    assert_eq!(tap_preview.count, 1);
+    assert!(tap_preview.valid);
+    assert_eq!(tap.preview_ids().to_vec(), ids);
+    assert_single_obb(
+        &tap.finish().expect("tap finishes"),
+        ids[0],
+        Rect::new(0.0, 0.0, 1.0, 1.0),
+    );
+}
+
+fn selection_tap_checks_the_expanded_edges_inclusively() {
+    let bounds = Rect::new(10.0, 20.0, 4.0, 6.0);
+    let (doc, ids) = groups_at(&[bounds]);
+    let id = ids[0];
+    let hits = [
+        (8.0, 23.0),
+        (16.0, 23.0),
+        (12.0, 18.0),
+        (12.0, 28.0),
+        (12.0, 23.0),
+        (8.0, 18.0),
+        (16.0, 28.0),
+    ];
+    for (x, y) in hits {
+        let mut session =
+            T0SelectionTool::begin_session(&doc, SelectMode::Tap, 2.0, sample_at(x, y))
+                .expect("tap begins");
+        assert_eq!(
+            session.preview_ids().to_vec(),
+            vec![id],
+            "hit at ({x}, {y})"
+        );
+        let preview = session.update_samples(&[]);
+        assert_eq!(preview.count, 1);
+        assert!(preview.valid);
+        assert_single_obb(&session.finish().expect("tap finishes"), id, bounds);
+    }
+
+    let misses = [
+        (6.0, 23.0),
+        (17.0, 23.0),
+        (12.0, 16.0),
+        (12.0, 29.0),
+        (0.0, 0.0),
+    ];
+    for (x, y) in misses {
+        let session = T0SelectionTool::begin_session(&doc, SelectMode::Tap, 2.0, sample_at(x, y))
+            .expect("tap begins");
+        assert!(session.preview_ids().is_empty(), "miss at ({x}, {y})");
+        assert_empty_selection(&session.finish().expect("tap finishes"));
+    }
+}
+
+fn selection_tap_uses_the_last_drawn_object_across_nesting() {
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let parent = add_group_with(
+        &mut doc,
+        &mut driver,
+        ObjId::ROOT,
+        0,
+        Mat2x3::IDENTITY,
+        Rect::new(0.0, 0.0, 20.0, 20.0),
+    );
+    let nested = add_group_with(
+        &mut doc,
+        &mut driver,
+        parent,
+        0,
+        Mat2x3::IDENTITY,
+        Rect::new(1.0, 1.0, 3.0, 3.0),
+    );
+    let top = add_group_with(
+        &mut doc,
+        &mut driver,
+        ObjId::ROOT,
+        1,
+        Mat2x3::IDENTITY,
+        Rect::new(5.0, 5.0, 5.0, 5.0),
+    );
+
+    let cases = [
+        (2.0, 2.0, Some((nested, Rect::new(1.0, 1.0, 3.0, 3.0)))),
+        (6.0, 6.0, Some((top, Rect::new(5.0, 5.0, 5.0, 5.0)))),
+        (15.0, 15.0, Some((parent, Rect::new(0.0, 0.0, 20.0, 20.0)))),
+        (100.0, 100.0, None),
+    ];
+    for (x, y, expected) in cases {
+        let session = T0SelectionTool::begin_session(&doc, SelectMode::Tap, 0.0, sample_at(x, y))
+            .expect("tap begins");
+        match expected {
+            Some((id, bounds)) => {
+                assert_eq!(
+                    session.preview_ids().to_vec(),
+                    vec![id],
+                    "tap at ({x}, {y})"
+                );
+                assert_single_obb(&session.finish().expect("finishes"), id, bounds);
+            }
+            None => assert_empty_selection(&session.finish().expect("finishes")),
+        }
+    }
+}
+
+fn selection_single_marquee_returns_obb_handles() {
+    let bounds = Rect::new(10.0, 20.0, 4.0, 6.0);
+    let (doc, ids) = groups_at(&[bounds]);
+    let mut session =
+        T0SelectionTool::begin_session(&doc, SelectMode::Marquee, 0.0, sample_at(0.0, 0.0))
+            .expect("session begins");
+    let preview = session.update_samples(&[sample_at(100.0, 100.0)]);
+    assert_eq!(preview.count, 1);
+    assert_eq!(preview.path.as_ref().map(Vec::len), Some(2));
+    assert!(preview.valid);
+    assert_eq!(session.preview_ids().to_vec(), ids);
+    let result = session.selection_result().expect("selection computes");
+    assert_single_obb(&result, ids[0], bounds);
+    assert_single_obb(&session.finish().expect("finishes"), ids[0], bounds);
+}
+
+fn selection_marquee_intersects_the_rect_inclusively() {
+    let (doc, ids) = groups_at(&[
+        Rect::new(10.0, 22.0, 2.0, 2.0), // in
+        Rect::new(12.0, 18.0, 2.0, 3.0), // in_top
+        Rect::new(21.0, 22.0, 2.0, 2.0), // out_right
+        Rect::new(5.0, 22.0, 3.0, 2.0),  // out_left
+        Rect::new(12.0, 31.0, 2.0, 2.0), // out_below
+        Rect::new(12.0, 15.0, 2.0, 2.0), // out_above
+        Rect::new(50.0, 22.0, 2.0, 2.0), // far_right_product
+        Rect::new(12.0, 50.0, 2.0, 2.0), // far_below_product
+        Rect::new(18.0, 22.0, 1.0, 1.0), // inside_wide
+    ]);
+    let expected_ids = vec![ids[0], ids[1], ids[8]];
+    let mut session =
+        T0SelectionTool::begin_session(&doc, SelectMode::Marquee, 0.0, sample_at(10.0, 20.0))
+            .expect("session begins");
+    let preview = session.update_samples(&[sample_at(20.0, 30.0)]);
+    assert_eq!(preview.count, 3);
+    assert!(preview.valid);
+    assert_eq!(session.preview_ids(), expected_ids.as_slice());
+    let selection = session.finish().expect("finishes");
+    assert_eq!(selection.objects, expected_ids);
+    assert_multi_handles(&selection, Rect::new(10.0, 18.0, 9.0, 6.0));
+
+    // Degenerate marquee paths have no area and select nothing.
+    for endpoint in [(10.0, 24.0), (14.0, 20.0)] {
+        let mut session =
+            T0SelectionTool::begin_session(&doc, SelectMode::Marquee, 0.0, sample_at(10.0, 20.0))
+                .expect("session begins");
+        let preview = session.update_samples(&[sample_at(endpoint.0, endpoint.1)]);
+        assert_eq!(preview.count, 0, "degenerate endpoint {endpoint:?}");
+        assert!(session.preview_ids().is_empty());
+        assert_empty_selection(&session.finish().expect("finishes"));
+    }
+}
+
+fn selection_marquee_union_bounds_and_handles_cover_every_object() {
+    let (doc, ids) = groups_at(&[
+        Rect::new(10.0, 20.0, 5.0, 6.0),
+        Rect::new(30.0, 40.0, 2.0, 3.0),
+    ]);
+    let mut session =
+        T0SelectionTool::begin_session(&doc, SelectMode::Marquee, 0.0, sample_at(0.0, 0.0))
+            .expect("session begins");
+    let preview = session.update_samples(&[sample_at(100.0, 100.0)]);
+    assert_eq!(preview.count, 2);
+    assert_eq!(session.preview_ids().to_vec(), ids);
+    let before = session.selection_result().expect("selection computes");
+    assert_eq!(before.objects, ids);
+    assert_multi_handles(&before, Rect::new(10.0, 20.0, 22.0, 23.0));
+    let after = session.finish().expect("finishes");
+    assert_eq!(before, after);
+}
+
+fn selection_lasso_uses_object_aabb_centres() {
+    let (doc, ids) = groups_at(&[
+        Rect::new(10.0, 20.0, 8.0, 4.0), // centre (14, 22), inside
+        Rect::new(13.0, 21.0, 1.0, 1.0), // centre (13.5, 21.5), inside
+        Rect::new(31.0, 21.0, 2.0, 2.0), // centre (32, 22), outside
+    ]);
+    let mut session =
+        T0SelectionTool::begin_session(&doc, SelectMode::Lasso, 0.0, sample_at(12.0, 20.5))
+            .expect("session begins");
+    let two_points = session.update_samples(&[sample_at(16.0, 20.5)]);
+    assert_eq!(two_points.count, 0, "a two-point path is not a polygon");
+    assert!(session.preview_ids().is_empty());
+
+    let preview = session.update_samples(&[sample_at(16.0, 23.5), sample_at(12.0, 23.5)]);
+    assert_eq!(preview.count, 2);
+    assert!(preview.valid);
+    assert_eq!(session.preview_ids(), &ids[..2]);
+    let selection = session.finish().expect("finishes");
+    assert_eq!(selection.objects, ids[..2].to_vec());
+    assert_multi_handles(&selection, Rect::new(10.0, 20.0, 8.0, 4.0));
+}
+
+fn selection_lasso_ray_casting_classifies_points_inside_triangle() {
+    let points = [
+        (5.0, 2.0),
+        (3.0, 4.0),
+        (6.0, 5.0),
+        (2.0, 1.0),
+        (8.0, 8.0),
+        (0.0, 2.0),
+        (5.0, 11.0),
+        (5.0, -1.0),
+        (9.0, 1.0),
+        (7.5, 5.0),
+        (-1.0, 0.0),
+        (5.0, 5.0),
+        (2.0, 8.0),
+        (1.0, 3.0),
+        (0.5, 0.5),
+        (8.5, 1.0),
+        (4.0, 6.0),
+    ];
+    let rects: Vec<Rect> = points
+        .iter()
+        .map(|(x, y)| Rect::new(*x, *y, 0.0, 0.0))
+        .collect();
+    let (doc, ids) = groups_at(&rects);
+    let inside_indices = [0_usize, 1, 2, 3, 8, 11, 14, 15, 16];
+    let expected: Vec<ObjId> = inside_indices.iter().map(|index| ids[*index]).collect();
+
+    let mut session =
+        T0SelectionTool::begin_session(&doc, SelectMode::Lasso, 0.0, sample_at(0.0, 0.0))
+            .expect("session begins");
+    let preview = session.update_samples(&[sample_at(10.0, 0.0), sample_at(5.0, 10.0)]);
+    assert_eq!(preview.count, 9);
+    assert_eq!(session.preview_ids(), expected.as_slice());
+    let selection = session.finish().expect("finishes");
+    assert_eq!(selection.objects, expected);
+    assert_multi_handles(&selection, Rect::new(0.5, 0.5, 8.5, 5.5));
+}
+
+fn selection_accepts_256_ids_and_rejects_257() {
+    let (doc, ids) = many_groups(256);
+    let mut session =
+        T0SelectionTool::begin_session(&doc, SelectMode::Marquee, 0.0, sample_at(0.0, 0.0))
+            .expect("session begins");
+    let preview = session.update_samples(&[sample_at(2.0, 2.0)]);
+    assert_eq!(preview.count, 256);
+    assert_eq!(session.preview_ids().to_vec(), ids);
+    let selection = session.finish().expect("256 ids fit the result");
+    assert_eq!(selection.objects, ids);
+    assert_multi_handles(&selection, Rect::new(0.0, 0.0, 1.0, 1.0));
+
+    let (doc, ids) = many_groups(257);
+    let mut session =
+        T0SelectionTool::begin_session(&doc, SelectMode::Marquee, 0.0, sample_at(0.0, 0.0))
+            .expect("session begins");
+    let preview = session.update_samples(&[sample_at(2.0, 2.0)]);
+    assert_eq!(preview.count, 257);
+    assert_eq!(session.preview_ids().to_vec(), ids);
+    assert_eq!(
+        session.selection_result().err(),
+        Some(ToolError::LimitExceeded)
+    );
+    assert_eq!(session.finish().err(), Some(ToolError::LimitExceeded));
+}
+
+fn selection_abort_and_cancel_invalidate_the_session() {
+    let bounds = Rect::new(0.0, 0.0, 1.0, 1.0);
+    let (doc, ids) = groups_at(&[bounds]);
+    let id = ids[0];
+
+    let mut session: T0SelectionSession =
+        T0SelectionTool::begin_session(&doc, SelectMode::Marquee, 0.0, sample_at(0.0, 0.0))
+            .expect("session begins");
+    let preview = session.update_samples(&[sample_at(10.0, 10.0)]);
+    assert_eq!(preview.count, 1);
+    assert_eq!(preview.path.as_ref().map(Vec::len), Some(2));
+    assert_eq!(session.preview_ids().to_vec(), vec![id]);
+    session.abort();
+    assert!(session.preview_ids().is_empty());
+    assert_eq!(
+        session.selection_result().err(),
+        Some(ToolError::InvalidArgument)
+    );
+    let cancelled = session.update_samples(&[sample_at(20.0, 20.0)]);
+    assert_eq!(cancelled.path, None);
+    assert_eq!(cancelled.count, 0);
+    assert!(!cancelled.valid);
+    assert_eq!(session.finish().err(), Some(ToolError::InvalidArgument));
+
+    let tool = T0_SELECTION;
+    assert_eq!(tool.id(), T0_SELECTION_ID);
+    assert_eq!(tool.id().as_str(), "com.fastform.selection");
+    let ctx = ToolCtx {
+        doc: &doc,
+        mode: SelectMode::Marquee,
+        tolerance: 0.0,
+    };
+    let invalid = ToolCtx {
+        doc: &doc,
+        mode: SelectMode::Tap,
+        tolerance: f32::NAN,
+    };
+    assert_eq!(
+        tool.begin(&invalid, sample_at(0.0, 0.0)).err(),
+        Some(ToolError::InvalidArgument)
+    );
+    let mut good = tool.begin(&ctx, sample_at(0.0, 0.0)).expect("trait begin");
+    let preview = good.update(&[sample_at(10.0, 10.0)]);
+    assert_eq!(preview.count, 1);
+    assert_eq!(preview.path.as_ref().map(Vec::len), Some(2));
+    let committed = good.commit().expect("trait commit");
+    assert_single_obb(&committed, id, bounds);
+
+    let mut session = tool.begin(&ctx, sample_at(0.0, 0.0)).expect("trait begin");
+    let preview = session.update(&[sample_at(10.0, 10.0)]);
+    assert_eq!(preview.count, 1);
+    assert!(preview.valid);
+    session.cancel();
+    let cancelled = session.update(&[sample_at(20.0, 20.0)]);
+    assert_eq!(cancelled.path, None);
+    assert_eq!(cancelled.count, 0);
+    assert!(!cancelled.valid);
+    assert_eq!(session.commit().err(), Some(ToolError::InvalidArgument));
+}
+#[test]
+fn added_mutation_guard_cases() {
+    selection_abort_and_cancel_invalidate_the_session();
+    selection_accepts_256_ids_and_rejects_257();
+    selection_begin_requires_finite_non_negative_inputs();
+    selection_lasso_ray_casting_classifies_points_inside_triangle();
+    selection_lasso_uses_object_aabb_centres();
+    selection_marquee_intersects_the_rect_inclusively();
+    selection_marquee_preview_caps_the_path_and_reports_counts();
+    selection_marquee_union_bounds_and_handles_cover_every_object();
+    selection_single_marquee_returns_obb_handles();
+    selection_tap_checks_the_expanded_edges_inclusively();
+    selection_tap_uses_the_last_drawn_object_across_nesting();
 }

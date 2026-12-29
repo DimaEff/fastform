@@ -299,7 +299,7 @@ reason = "tooling: conformance harness"
 
 [[test]]
 path = "crates/fastform-core/src/apply.rs"
-sha256 = "9add5967275839035df48a9ba52e699c427c86bbf85c397aa1421914d502c3cd"
+sha256 = "690a9d6ab9d97abb87ae981684fdb889dcdfb15eb4701ef16bfce3b425f8d4f3"
 kind = "unit"
 invariant = "apply"
 red_commit = "ce6977916f33403849cee5b88835c3b2ac6dcf51"
@@ -308,7 +308,7 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-core/src/document.rs"
-sha256 = "9d65289c3acdb3bf38b8c95d2aed252f0dc682adbd4a80c3a81bcc86af3b3dfc"
+sha256 = "557b11e29b3aa80e47d736bc66d1d5f8a636be4b6883bc98c92d7c178ac861f7"
 kind = "unit"
 invariant = "document"
 red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
@@ -317,7 +317,7 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-core/src/edit.rs"
-sha256 = "7ef619f41c9a3a4ed1ede91e16db39e8a02c96ba405b9fa193a4f2e9f52d829a"
+sha256 = "dcc5809719a5673d439db872007eb12ca6873d070e12861b629738412f13ec79"
 kind = "unit"
 invariant = "edit"
 red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
@@ -326,7 +326,7 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-core/src/tools/eraser.rs"
-sha256 = "54de93ce1661cb05f835c33fd7d434f85e699421bc2d6eca641b0de95ff8ba7b"
+sha256 = "6a6551af1f69e4a80aee7c9b1640c93442dc872072d15b1ccca3d13c712fe082"
 kind = "unit"
 invariant = "eraser"
 red_commit = "ef44ef1698e356dc9ba514bd3801aed393357a3e"
@@ -344,7 +344,7 @@ reason = "greenfield: M1 core apply"
 
 [[test]]
 path = "crates/fastform-core/tests/atomicity.rs"
-sha256 = "047f45088ce518bbd81068f3f5a0b3aeba66c15ad0931706a1e5b6d403d4ab7f"
+sha256 = "47a61acb597147aaf91b3471fd2f52df5e6c6db251a6011a08a7cac93125fd19"
 kind = "integration"
 invariant = "atomicity"
 red_commit = ""
@@ -353,7 +353,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-core/tests/bounds_index.rs"
-sha256 = "07b1a34a571c3969dd27def8f88d510c37b5f2425b0c60d94b7f8cfa6a8cb8e9"
+sha256 = "ea72d0ac985e7ed35ef41011e098a23834d078bb3a08a24f089f31305ca66325"
 kind = "integration"
 invariant = "bounds_index"
 red_commit = ""
@@ -362,7 +362,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-core/tests/bridge.rs"
-sha256 = "9b8028c7d6581f76f94e4f5ba791213e50fa2a82467f28b246c7743241a1eb7b"
+sha256 = "c35876c59fce1ec19b514ea703a8cac36fc8aa4253687cbc6292a5d2debe3421"
 kind = "integration"
 invariant = "bridge"
 red_commit = ""
@@ -371,7 +371,7 @@ reason = "greenfield: M1 core apply"
 
 [[test]]
 path = "crates/fastform-core/tests/document.rs"
-sha256 = "b23d5d75abd4dc0363674ad6d6964d1ec0d41c98878544789bf1f4078244fcdd"
+sha256 = "de383008fd79019e4aa16b52c6b4c9ace3b9da24c14a087cbd6cf2c8b0388484"
 kind = "integration"
 invariant = "document"
 red_commit = ""
@@ -380,7 +380,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-core/tests/edit_semantics.rs"
-sha256 = "462bdc9694bd599ffe1b5b4886d44891120378c9696e0f21cbee052d9b4fc3df"
+sha256 = "f3dae6e97b511c18165b2501d51fa61960acfc106dce94be20cdc7fed6260e22"
 kind = "integration"
 invariant = "edit_semantics"
 red_commit = ""
@@ -389,7 +389,7 @@ reason = "greenfield: M4 edit ABI (Task 2)"
 
 [[test]]
 path = "crates/fastform-core/tests/history.rs"
-sha256 = "74cfd82c381447a739ea55185c33b81a71cb763148ab3f519b39e25f89cc2a50"
+sha256 = "a482911396e13319540859a2e5967ecc827ef93fc49c726c47841957f0fee3c4"
 kind = "integration"
 invariant = "history"
 red_commit = ""
@@ -398,7 +398,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-core/tests/model_based.rs"
-sha256 = "363e13371f24e2a8bf7eb149eb1991315e30ea837b0c655326f7a6be53cd2590"
+sha256 = "affd5ab3cf5d9d74e3445419db9b783c6e305bbc7c467aa4471d947e3b10cb65"
 kind = "integration"
 invariant = "model_based"
 red_commit = ""
@@ -407,7 +407,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-core/tests/read_api.rs"
-sha256 = "8e16ea212e7420137ecd84591383317ed182114f2027a9f923bffd5c3c25927b"
+sha256 = "24824017d37c02f1c4526c2e88ec67809fcdd3f4c0f7f1763396aa722ba387ba"
 kind = "integration"
 invariant = "read_api"
 red_commit = ""
@@ -416,7 +416,7 @@ reason = "greenfield: M4 read ABI (Task 1)"
 
 [[test]]
 path = "crates/fastform-core/tests/tombstones.rs"
-sha256 = "826bd3ed787db4cbd53c46244fc1c11d57ee613ef584f0fdfc99857d88dcc456"
+sha256 = "a73d6e84f74beb0bc1cfc4b1624bb438dce218c15bd7a11e5709a92b5d08c7c9"
 kind = "integration"
 invariant = "tombstones"
 red_commit = ""

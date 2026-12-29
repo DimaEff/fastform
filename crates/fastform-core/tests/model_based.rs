@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use fastform_api::{DocView, FieldPatch, Mat2x3, ObjId, Op, Patch, PluginId, Rect};
 use fastform_core::Document;
 
-use support::{Canonical, Driver, SplitMix64, group_object, key_for, query_oracle};
+use support::{Canonical, Driver, SplitMix64, group_object, key_for, query_oracle_in_canonical};
 
 /// The reference model: the canonical state plus the two history stacks. Each
 /// fixture set is its own gesture, so one undo reverts one successful set.
@@ -209,6 +209,7 @@ fn live_ids(doc: &Document) -> Vec<ObjId> {
 
 #[test]
 fn thousand_random_undo_redo_steps_match_the_reference_model() {
+    support::watchdog_for(std::time::Duration::from_secs(12));
     let mut doc = support::document();
     let mut driver = Driver::remote();
     let mut rng = SplitMix64::new(0x5EED);
@@ -231,11 +232,12 @@ fn thousand_random_undo_redo_steps_match_the_reference_model() {
                 // An empty set is a no-op that leaves history and redo alone;
                 // skip it so the model is not asked to model a non-change.
                 if !ops.is_empty() {
-                    let before = support::canonical(&doc);
                     let set = driver.change(&doc, ops);
                     if doc.apply(&set).is_ok() {
+                        let after = support::canonical(&doc);
+                        let before = model.current.clone();
                         live = live_ids(&doc);
-                        model.applied(before, support::canonical(&doc));
+                        model.applied(before, after);
                     }
                 }
             }
@@ -256,15 +258,15 @@ fn thousand_random_undo_redo_steps_match_the_reference_model() {
             _ => doc.debug_check().expect("invariants hold"),
         }
 
+        let canonical = support::canonical(&doc);
         assert_eq!(
-            support::canonical(&doc),
-            model.current,
+            canonical, model.current,
             "canonical state diverged at step {step}"
         );
         let window = Rect::new(rng.coord(), rng.coord(), rng.size(), rng.size());
         assert_eq!(
             doc.query(window),
-            query_oracle(&doc, window),
+            query_oracle_in_canonical(&canonical, window),
             "query diverged at step {step}"
         );
     }

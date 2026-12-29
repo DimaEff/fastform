@@ -190,6 +190,35 @@ pub fn query_oracle(doc: &Document, rect: Rect) -> Vec<ObjId> {
     ids
 }
 
+/// The same linear-scan oracle over an already captured [`Canonical`] state,
+/// so tests that compare the state can reuse it without reading the document
+/// again.
+pub fn query_oracle_in_canonical(state: &Canonical, rect: Rect) -> Vec<ObjId> {
+    let objects: BTreeMap<ObjId, &ObjectRecord> = state
+        .objects
+        .iter()
+        .map(|record| (record.id, record))
+        .collect();
+    let mut ids = Vec::new();
+    let mut stack: Vec<(ObjId, Mat2x3)> = vec![(ObjId::ROOT, Mat2x3::IDENTITY)];
+    while let Some((parent, world)) = stack.pop() {
+        let Some(children) = state.children.get(&parent) else {
+            continue;
+        };
+        for child in children {
+            let Some(record) = objects.get(child) else {
+                continue;
+            };
+            if intersects(rect_aabb(world, record.bounds), rect) {
+                ids.push(*child);
+            }
+            stack.push((*child, world.compose(record.transform)));
+        }
+    }
+    ids.sort_unstable();
+    ids
+}
+
 /// The observable state used for comparisons: objects with the last-write
 /// stamp normalized, sorted children and tombstone ids. `at` is a clock, not
 /// content (`design/46 §1.8`); the tombstone test checks it explicitly.
@@ -325,6 +354,30 @@ pub fn patch(field: fastform_api::FieldPatch) -> Patch {
     Patch {
         fields: vec![field],
     }
+}
+
+/// Aborts the test process when a fast test that exercises the lazy index
+/// runs longer than five seconds.
+///
+/// Nextest runs each test in its own process, so a test that loops forever in
+/// the bounds index must not leave the whole suite hanging: the watchdog turns
+/// non-termination into a fast failed process before cargo-mutants' timeout.
+pub fn watchdog() {
+    watchdog_for(std::time::Duration::from_secs(5));
+}
+
+/// Aborts the test process after `deadline`, for tests with a larger normal
+/// running time under parallel mutation workers.
+pub fn watchdog_for(deadline: std::time::Duration) {
+    use std::sync::Once;
+    static START: Once = Once::new();
+    START.call_once(move || {
+        std::thread::spawn(move || {
+            std::thread::sleep(deadline);
+            eprintln!("test watchdog: deadline exceeded, aborting");
+            std::process::abort();
+        });
+    });
 }
 
 /// A `SplitMix64` generator: small, deterministic and dependency-free.

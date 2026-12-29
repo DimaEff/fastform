@@ -801,6 +801,7 @@ mod tests {
     use super::*;
     use crate::tools::eraser::plan_pixel_to_change_set;
     use crate::{StrokeExtra, StrokeStyleUpdate};
+    use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
     use fastform_api::{
@@ -1045,6 +1046,16 @@ mod tests {
                 ),
                 ApplyError::InvalidArgument,
             ),
+            (
+                stroke(
+                    2,
+                    identity,
+                    valid_bounds,
+                    style(2.0, 1.0, Vec::new()),
+                    vec![Sample::new(5.0, 12.0, 0.5, 0.0, 0.0, 1)],
+                ),
+                ApplyError::InvalidArgument,
+            ),
         ];
         for (object, expected) in rejected_adds {
             let set = change(&doc, add_ops(object));
@@ -1122,6 +1133,32 @@ mod tests {
             unknown: Vec::new(),
         };
         let set = change(&doc, add_ops(embedded_zero));
+        assert_eq!(doc.apply(&set), Err(ApplyError::InvalidArgument));
+        assert_unchanged(&doc, &before);
+
+        let embedded_zero_width = ObjectRecord {
+            id: ObjId::new(actor(), 2).expect("valid id"),
+            parent: ObjId::ROOT,
+            pos: key("A"),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform: identity,
+            bounds: Rect::new(0.0, 0.0, 0.0, 10.0),
+            payload: Payload::Embedded(EmbeddedPayload {
+                media_type: MediaType::new("application/pdf").expect("valid media type"),
+                provider: None,
+                resource: ResourceId::new([1; 32]),
+                natural: [10, 10],
+                poster: None,
+                settings: Vec::new(),
+                unknown: Vec::new(),
+            }),
+            ext: alloc::collections::BTreeMap::new(),
+            unknown: Vec::new(),
+        };
+        let set = change(&doc, add_ops(embedded_zero_width));
         assert_eq!(doc.apply(&set), Err(ApplyError::InvalidArgument));
         assert_unchanged(&doc, &before);
 
@@ -1511,5 +1548,483 @@ mod tests {
         let redone = doc.to_decoded().0.objects;
         assert_eq!(redone[0].bounds, after_objects[0].bounds);
         assert_eq!(redone[0].payload, after_objects[0].payload);
+    }
+
+    fn group_record(counter: u64, parent: ObjId, pos: &str) -> ObjectRecord {
+        ObjectRecord {
+            id: ObjId::new(actor(), counter).expect("valid object id"),
+            parent,
+            pos: key(pos),
+            at: ObjStamp {
+                lamport: 0,
+                actor: actor(),
+            },
+            transform: Mat2x3::IDENTITY,
+            bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+            payload: Payload::Group(fastform_api::GroupPayload {
+                unknown: Vec::new(),
+            }),
+            ext: alloc::collections::BTreeMap::new(),
+            unknown: Vec::new(),
+        }
+    }
+
+    fn cbor_bstr(payload_len: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        if payload_len <= 23 {
+            bytes.push(0x40 | u8::try_from(payload_len).expect("small length"));
+        } else if payload_len <= 0xff {
+            bytes.push(0x58);
+            bytes.push(u8::try_from(payload_len).expect("one-byte length"));
+        } else if payload_len <= 0xffff {
+            bytes.push(0x59);
+            bytes.extend_from_slice(
+                &u16::try_from(payload_len)
+                    .expect("two-byte length")
+                    .to_be_bytes(),
+            );
+        } else {
+            bytes.push(0x5a);
+            bytes.extend_from_slice(
+                &u32::try_from(payload_len)
+                    .expect("four-byte length")
+                    .to_be_bytes(),
+            );
+        }
+        bytes.resize(bytes.len() + payload_len, 0);
+        bytes
+    }
+
+    fn envelope_of_exactly_max_bytes_is_accepted() {
+        let mut doc = document();
+        let mut set = change(&doc, Vec::new());
+        set.unknown = vec![(String::from("p"), cbor_bstr(0))];
+        let base_len = encode_change_set(&set)
+            .expect("small envelope encodes")
+            .len();
+        let extra_header = 4_usize;
+        let pad = MAX_CHANGESET_BYTES - base_len - extra_header;
+        set.unknown = vec![(String::from("p"), cbor_bstr(pad))];
+        let encoded = encode_change_set(&set).expect("exact-limit envelope encodes");
+        assert_eq!(encoded.len(), MAX_CHANGESET_BYTES);
+
+        let inverse = doc
+            .apply(&set)
+            .expect("exactly MAX_CHANGESET_BYTES is accepted");
+        assert_eq!(inverse.ops, Vec::<Op>::new());
+        assert_eq!(doc.generation(), 0);
+        assert_eq!(doc.next_seq, 2);
+
+        let mut over = change(&doc, Vec::new());
+        over.unknown = vec![(String::from("p"), cbor_bstr(pad + 1))];
+        assert_eq!(
+            doc.apply(&over),
+            Err(ApplyError::LimitExceeded { limit: "bytes" })
+        );
+        assert_eq!(doc.generation(), 0);
+    }
+
+    fn apply_accepts_exactly_the_maximum_operation_count() {
+        let mut doc = document();
+        let baseline = stroke(
+            2,
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            style(2.0, 1.0, Vec::new()),
+            vec![Sample::new(5.0, 5.0, 0.5, 0.0, 0.0, 1)],
+        );
+        let id = ObjId::new(actor(), 2).expect("valid id");
+        let seed = change(&doc, add_ops(baseline));
+        doc.apply(&seed).expect("baseline adds");
+        let patch = Patch {
+            fields: vec![FieldPatch::Bounds(Rect::new(1.0, 1.0, 5.0, 5.0))],
+        };
+        let ops = vec![Op::Modify { id, patch }; MAX_OPS];
+        let set = change(&doc, ops);
+        doc.apply(&set).expect("4096 operations are accepted");
+        assert_eq!(doc.generation(), 2);
+        assert_eq!(
+            doc.object(id).expect("object").bounds,
+            Rect::new(1.0, 1.0, 5.0, 5.0)
+        );
+
+        let too_many = vec![
+            Op::Modify {
+                id,
+                patch: Patch {
+                    fields: vec![FieldPatch::Bounds(Rect::new(2.0, 2.0, 3.0, 3.0))],
+                },
+            };
+            MAX_OPS + 1
+        ];
+        let over = change(&doc, too_many);
+        assert_eq!(
+            doc.apply(&over),
+            Err(ApplyError::LimitExceeded { limit: "ops" })
+        );
+        assert_eq!(doc.generation(), 2);
+        assert_eq!(
+            doc.object(id).expect("object").bounds,
+            Rect::new(1.0, 1.0, 5.0, 5.0)
+        );
+    }
+
+    fn local_counters_must_match_the_next_sequence_and_start_op() {
+        let mut doc = document();
+        let mut wrong_seq = change(&doc, Vec::new());
+        wrong_seq.tx.seq = 2;
+        assert_eq!(doc.apply(&wrong_seq), Err(ApplyError::Protocol));
+        assert_eq!(doc.generation(), 0);
+
+        let mut wrong_start = change(&doc, Vec::new());
+        wrong_start.start_op = 3;
+        assert_eq!(doc.apply(&wrong_start), Err(ApplyError::Protocol));
+        assert_eq!(doc.generation(), 0);
+        assert_eq!(doc.next_seq, 1);
+        assert_eq!(doc.next_op, 2);
+    }
+
+    fn apply_empty_with_pre(
+        doc: &mut Document,
+        pre: Vec<Precondition>,
+    ) -> Result<ChangeSet, ApplyError> {
+        let mut set = change(doc, Vec::new());
+        set.pre = pre;
+        doc.apply(&set)
+    }
+
+    fn record_at_precondition_checks_both_lamport_and_actor() {
+        let mut doc = document();
+        let first = group_record(2, ObjId::ROOT, "A");
+        let id = first.id;
+        let seed = change(&doc, add_ops(first));
+        doc.apply(&seed).expect("object adds");
+        let stamp = doc.object(id).expect("object").at;
+        assert_eq!(stamp.lamport, 1);
+        assert_eq!(stamp.actor, actor());
+
+        let other = ActorId::new(2).expect("valid actor");
+        assert!(
+            apply_empty_with_pre(
+                &mut doc,
+                vec![Precondition::RecordAt {
+                    id,
+                    lamport: stamp.lamport,
+                    actor: stamp.actor,
+                }]
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            apply_empty_with_pre(
+                &mut doc,
+                vec![Precondition::RecordAt {
+                    id,
+                    lamport: stamp.lamport + 1,
+                    actor: stamp.actor,
+                }]
+            ),
+            Err(ApplyError::Conflict)
+        );
+        assert_eq!(
+            apply_empty_with_pre(
+                &mut doc,
+                vec![Precondition::RecordAt {
+                    id,
+                    lamport: stamp.lamport,
+                    actor: other,
+                }]
+            ),
+            Err(ApplyError::Conflict)
+        );
+        assert_eq!(
+            apply_empty_with_pre(
+                &mut doc,
+                vec![Precondition::RecordAt {
+                    id,
+                    lamport: stamp.lamport + 1,
+                    actor: other,
+                }]
+            ),
+            Err(ApplyError::Conflict)
+        );
+        let missing = ObjId::new(actor(), 99).expect("valid id");
+        assert_eq!(
+            apply_empty_with_pre(
+                &mut doc,
+                vec![Precondition::RecordAt {
+                    id: missing,
+                    lamport: stamp.lamport,
+                    actor: stamp.actor,
+                }]
+            ),
+            Err(ApplyError::Conflict)
+        );
+    }
+
+    fn parent_precondition_checks_the_stored_parent() {
+        let mut doc = document();
+        let first = group_record(2, ObjId::ROOT, "A");
+        let second = group_record(3, ObjId::ROOT, "B");
+        let id = first.id;
+        let other_parent = second.id;
+        let seed = change(
+            &doc,
+            vec![Op::Add { object: first }, Op::Add { object: second }],
+        );
+        doc.apply(&seed).expect("objects add");
+
+        assert!(
+            apply_empty_with_pre(
+                &mut doc,
+                vec![Precondition::Parent {
+                    id,
+                    parent: ObjId::ROOT,
+                }]
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            apply_empty_with_pre(
+                &mut doc,
+                vec![Precondition::Parent {
+                    id,
+                    parent: other_parent,
+                }]
+            ),
+            Err(ApplyError::Conflict)
+        );
+        assert_eq!(
+            apply_empty_with_pre(
+                &mut doc,
+                vec![Precondition::Parent {
+                    id: ObjId::new(actor(), 99).expect("valid id"),
+                    parent: ObjId::ROOT,
+                }]
+            ),
+            Err(ApplyError::Conflict)
+        );
+    }
+
+    fn add_rejects_the_65th_level_of_nesting() {
+        let mut doc = document();
+        let id_at = |level: u64| ObjId::new(actor(), level + 1).expect("valid id");
+        let mut ops = Vec::new();
+        for level in 1..=64_u64 {
+            let parent = if level == 1 {
+                ObjId::ROOT
+            } else {
+                id_at(level - 1)
+            };
+            ops.push(Op::Add {
+                object: group_record(level + 1, parent, "A"),
+            });
+        }
+        let set = change(&doc, ops);
+        doc.apply(&set).expect("a 64-level chain is accepted");
+        assert_eq!(doc.object_count(), 64);
+
+        let too_deep = change(
+            &doc,
+            vec![Op::Add {
+                object: group_record(66, id_at(64), "A"),
+            }],
+        );
+        assert_eq!(
+            doc.apply(&too_deep),
+            Err(ApplyError::LimitExceeded { limit: "depth" })
+        );
+        assert_eq!(doc.object_count(), 64);
+        assert_eq!(doc.generation(), 1);
+    }
+
+    fn move_checks_the_new_depth_plus_subtree_height() {
+        let mut doc = document();
+        let chain_id = |level: u64| ObjId::new(actor(), level + 1).expect("valid id");
+        let sub = ObjId::new(actor(), 70).expect("valid id");
+        let mid = ObjId::new(actor(), 71).expect("valid id");
+        let leaf = ObjId::new(actor(), 72).expect("valid id");
+        let mut ops = Vec::new();
+        for level in 1..=62_u64 {
+            let parent = if level == 1 {
+                ObjId::ROOT
+            } else {
+                chain_id(level - 1)
+            };
+            ops.push(Op::Add {
+                object: group_record(level + 1, parent, "A"),
+            });
+        }
+        ops.push(Op::Add {
+            object: group_record(70, ObjId::ROOT, "B"),
+        });
+        ops.push(Op::Add {
+            object: group_record(71, sub, "A"),
+        });
+        ops.push(Op::Add {
+            object: group_record(72, mid, "A"),
+        });
+        let seed = change(&doc, ops);
+        doc.apply(&seed).expect("fixture tree adds");
+        assert_eq!(doc.object_count(), 65);
+
+        // depth(p62)=62, new_depth=63, height(sub)=2 -> 65 > 64.
+        let too_deep = change(
+            &doc,
+            vec![Op::Move {
+                id: sub,
+                parent: chain_id(62),
+                pos: key("B"),
+            }],
+        );
+        assert_eq!(
+            doc.apply(&too_deep),
+            Err(ApplyError::LimitExceeded { limit: "depth" })
+        );
+        assert_eq!(doc.parent(sub), Some(ObjId::ROOT));
+        assert_eq!(doc.generation(), 1);
+
+        // depth(p61)=61, new_depth=62, height(sub)=2 -> exactly 64.
+        let allowed = change(
+            &doc,
+            vec![Op::Move {
+                id: sub,
+                parent: chain_id(61),
+                pos: key("B"),
+            }],
+        );
+        doc.apply(&allowed).expect("exactly MAX_DEPTH is accepted");
+        assert_eq!(doc.parent(sub), Some(chain_id(61)));
+        assert_eq!(doc.children(ObjId::ROOT), &[chain_id(1)]);
+        assert_eq!(doc.children(chain_id(61)), &[chain_id(62), sub]);
+        assert_eq!(doc.children(sub), &[mid]);
+        assert_eq!(doc.children(mid), &[leaf]);
+        assert_eq!(doc.generation(), 2);
+    }
+
+    fn ext_update_writes_reads_and_inverts_opaque_bytes() {
+        let mut doc = document();
+        let baseline = group_record(2, ObjId::ROOT, "A");
+        let id = baseline.id;
+        let seed = change(&doc, add_ops(baseline));
+        doc.apply(&seed).expect("object adds");
+        let namespace = PluginId::new("com.example.plugin").expect("valid namespace");
+        let bytes = vec![1, 2, 3, 4];
+        let set = change(
+            &doc,
+            vec![Op::Ext {
+                id,
+                ns: namespace.clone(),
+                before: None,
+                after: Some(bytes.clone()),
+            }],
+        );
+        let inverse = doc.apply(&set).expect("Ext applies");
+        assert_eq!(
+            doc.object(id).expect("object").ext.get(&namespace),
+            Some(&bytes)
+        );
+        assert_eq!(doc.generation(), 2);
+        assert_eq!(
+            inverse.ops,
+            vec![Op::Ext {
+                id,
+                ns: namespace.clone(),
+                before: Some(bytes.clone()),
+                after: None,
+            }]
+        );
+
+        // Exactly MAX_OPAQUE_BYTES is accepted.
+        let largest = vec![7_u8; MAX_OPAQUE_BYTES];
+        let set = change(
+            &doc,
+            vec![Op::Ext {
+                id,
+                ns: namespace.clone(),
+                before: Some(bytes),
+                after: Some(largest.clone()),
+            }],
+        );
+        doc.apply(&set).expect("4096 opaque bytes apply");
+        assert_eq!(
+            doc.object(id).expect("object").ext.get(&namespace),
+            Some(&largest)
+        );
+        assert_eq!(doc.generation(), 3);
+    }
+
+    fn style_boundaries_accept_the_exact_limits() {
+        let mut doc = document();
+        let largest = stroke(
+            2,
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            style(MAX_STYLE_SIZE, 1.0, Vec::new()),
+            vec![Sample::new(5.0, 5.0, 0.5, 0.0, 0.0, 1)],
+        );
+        let set = change(&doc, add_ops(largest));
+        doc.apply(&set).expect("size 1024.0 is accepted");
+        let id = ObjId::new(actor(), 2).expect("valid id");
+        let Payload::Stroke(payload) = &doc.object(id).expect("object").payload else {
+            panic!("stroke expected");
+        };
+        assert_eq!(payload.style.size, MAX_STYLE_SIZE);
+
+        // Canonical CBOR byte string of exactly MAX_OPAQUE_BYTES bytes.
+        let extra = cbor_bstr(MAX_OPAQUE_BYTES - 3);
+        assert_eq!(extra.len(), MAX_OPAQUE_BYTES);
+        assert!(is_canonical_cbor(&extra));
+        let with_extra = stroke(
+            3,
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            style(2.0, 1.0, extra.clone()),
+            vec![Sample::new(5.0, 5.0, 0.5, 0.0, 0.0, 1)],
+        );
+        let set = change(&doc, add_ops(with_extra));
+        doc.apply(&set)
+            .expect("4096-byte canonical extra is accepted");
+        let extra_id = ObjId::new(actor(), 3).expect("valid id");
+        let Payload::Stroke(payload) = &doc.object(extra_id).expect("object").payload else {
+            panic!("stroke expected");
+        };
+        assert_eq!(payload.style.extra, extra);
+        assert_eq!(doc.generation(), 2);
+    }
+    fn public_apply_rejects_nonfinite_sample_axes_as_malformed() {
+        for sample in [
+            Sample::new(f32::NAN, 5.0, 0.5, 0.0, 0.0, 1),
+            Sample::new(5.0, f32::NAN, 0.5, 0.0, 0.0, 1),
+            Sample::new(f32::INFINITY, 5.0, 0.5, 0.0, 0.0, 1),
+            Sample::new(5.0, f32::NEG_INFINITY, 0.5, 0.0, 0.0, 1),
+        ] {
+            let mut doc = document();
+            let before = snapshot(&doc);
+            let object = stroke(
+                2,
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 10.0, 10.0),
+                style(2.0, 1.0, Vec::new()),
+                vec![sample],
+            );
+            let set = change(&doc, add_ops(object));
+            assert_eq!(doc.apply(&set), Err(ApplyError::Malformed));
+            assert_unchanged(&doc, &before);
+        }
+    }
+
+    #[test]
+    fn added_mutation_guard_cases() {
+        add_rejects_the_65th_level_of_nesting();
+        apply_accepts_exactly_the_maximum_operation_count();
+        envelope_of_exactly_max_bytes_is_accepted();
+        ext_update_writes_reads_and_inverts_opaque_bytes();
+        local_counters_must_match_the_next_sequence_and_start_op();
+        move_checks_the_new_depth_plus_subtree_height();
+        parent_precondition_checks_the_stored_parent();
+        record_at_precondition_checks_both_lamport_and_actor();
+        public_apply_rejects_nonfinite_sample_axes_as_malformed();
+        style_boundaries_accept_the_exact_limits();
     }
 }

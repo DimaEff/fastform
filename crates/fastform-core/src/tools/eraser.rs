@@ -693,6 +693,11 @@ pub fn plan_pixel_to_change_set(
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::assert_is_empty,
+        reason = "tests assert the exact observable result is empty"
+    )]
+
     extern crate std;
 
     use alloc::collections::BTreeMap;
@@ -701,7 +706,9 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::{
-        EraserSession, MAX_PIXEL_HITS, canonical_cut_index, pixel_hits, plan_pixel_to_change_set,
+        EraserSession, MAX_PIXEL_CUTS, MAX_PIXEL_FRAGMENTS, MAX_PIXEL_HITS, MAX_PIXEL_OBJECTS,
+        MAX_PIXEL_PATH, aabb_overlaps, canonical_cut_index, pixel_hits, plan_pixel_to_change_set,
+        plan_to_change_set, point_path_distance,
     };
     use crate::{ApplyError, Document};
     use fastform_api::{
@@ -2455,6 +2462,786 @@ mod tests {
         );
     }
 
+    fn stroke_n(counter: u64, parent: ObjId, pos: &str, sample_count: usize) -> ObjectRecord {
+        let samples = (0..sample_count)
+            .map(|index| {
+                sample(
+                    f32::from(u16::try_from(index).expect("test sample index fits in u16")) * 10.0,
+                    0.0,
+                )
+            })
+            .collect();
+        stroke_record(counter, parent, pos, Mat2x3::IDENTITY, samples, 0.2)
+    }
+
+    fn split_cuts(fragments: usize, sample_count: usize) -> Vec<Cut> {
+        (1..fragments)
+            .map(|k| Cut {
+                t: canonical_t(k, sample_count),
+            })
+            .collect()
+    }
+
+    struct RecordingEraser {
+        hits: Vec<Hit>,
+        radii: std::sync::Mutex<Vec<f32>>,
+    }
+
+    impl RecordingEraser {
+        fn new(hits: Vec<Hit>) -> Self {
+            Self {
+                hits,
+                radii: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        fn recorded_radii(&self) -> Vec<f32> {
+            self.radii.lock().expect("radii lock").clone()
+        }
+
+        fn clear_radii(&self) {
+            self.radii.lock().expect("radii lock").clear();
+        }
+    }
+
+    impl Eraser for RecordingEraser {
+        fn id(&self) -> EraserId {
+            EraserId("test.recording")
+        }
+
+        fn hit_test(&self, _doc: &dyn DocView, probe: Probe) -> Vec<Hit> {
+            self.radii.lock().expect("radii lock").push(probe.radius);
+            self.hits.clone()
+        }
+
+        fn plan(&self, _hits: &[Hit], _mode: EraseMode) -> EditPlan {
+            EditPlan {
+                ops: Vec::new(),
+                confidence: 0.0,
+            }
+        }
+    }
+
+    fn object_session_update_deduplicates_hits_and_clamps_tolerance() {
+        let eraser = RecordingEraser::new(vec![
+            Hit { id: id(2) },
+            Hit { id: id(3) },
+            Hit { id: id(2) },
+        ]);
+        let doc = open(Vec::new());
+        let mut session = EraserSession::new();
+        let samples = [sample(0.0, 0.0); 9];
+        let returned = session.update(&eraser, &doc, &samples, 2.0);
+        let expected = [Hit { id: id(2) }, Hit { id: id(3) }];
+        assert_eq!(returned, &expected[..]);
+        assert_eq!(session.hits(), &expected[..]);
+        let radii = eraser.recorded_radii();
+        assert_eq!(
+            radii.len(),
+            2,
+            "nine samples split into probes of eight and one"
+        );
+        assert!(
+            radii
+                .iter()
+                .all(|radius| radius.to_bits() == 2.0_f32.to_bits())
+        );
+
+        for (tolerance, expected_radius) in [
+            (2.0_f32, 2.0_f32),
+            (0.0, 0.0),
+            (-0.0, 0.0),
+            (-1.0, 0.0),
+            (f32::INFINITY, 0.0),
+            (f32::NAN, 0.0),
+        ] {
+            eraser.clear_radii();
+            let _ = session.update(&eraser, &doc, &[sample(0.0, 0.0)], tolerance);
+            let radii = eraser.recorded_radii();
+            assert_eq!(radii.len(), 1);
+            assert_eq!(
+                radii[0].to_bits(),
+                expected_radius.to_bits(),
+                "tolerance {tolerance} clamps to {expected_radius}"
+            );
+        }
+    }
+
+    fn sessions_report_mode_path_and_overflow_state() {
+        let object = EraserSession::new();
+        assert!(!object.is_pixel());
+        assert!(object.path().is_empty());
+        assert_eq!(object.pixel_mode(), None);
+        assert!(!object.overflowed());
+        assert!(object.hits().is_empty());
+
+        let mode = EraseMode::Mask { strength: 0.5 };
+        let mut pixel = EraserSession::new_pixel(mode, 2.0);
+        assert!(pixel.is_pixel());
+        assert_eq!(pixel.pixel_mode(), Some(mode));
+        assert!(pixel.path().is_empty());
+        assert!(!pixel.overflowed());
+        let doc = open(Vec::new());
+        let path = [sample(1.0, 2.0), sample(3.0, 4.0)];
+        pixel
+            .update_pixel(&doc, &path, &known_resolver())
+            .expect("pixel path update");
+        assert_eq!(pixel.path(), &path[..]);
+    }
+
+    fn pixel_session_rejects_nonfinite_samples_without_mutating_the_path() {
+        let doc = open(Vec::new());
+        let resolver = known_resolver();
+        let mode = EraseMode::Mask { strength: 1.0 };
+        let mut session = EraserSession::new_pixel(mode, 1.0);
+        let good = [sample(1.0, 2.0)];
+        session
+            .update_pixel(&doc, &good, &resolver)
+            .expect("valid path update");
+        let before = session.path().to_vec();
+        for bad in [
+            sample(f32::NAN, 0.0),
+            sample(0.0, f32::INFINITY),
+            sample(f32::NEG_INFINITY, 0.0),
+            sample(f32::NAN, f32::INFINITY),
+        ] {
+            assert!(matches!(
+                session.update_pixel(&doc, &[bad], &resolver),
+                Err(ApplyError::InvalidArgument)
+            ));
+            assert_eq!(session.path(), &before[..]);
+        }
+    }
+
+    fn pixel_session_accepts_the_exact_path_limit_and_rejects_one_more() {
+        let doc = open(Vec::new());
+        let resolver = known_resolver();
+        let mode = EraseMode::Mask { strength: 1.0 };
+        let mut session = EraserSession::new_pixel(mode, 1.0);
+        let max_path = vec![sample(0.0, 0.0); MAX_PIXEL_PATH];
+        session
+            .update_pixel(&doc, &max_path, &resolver)
+            .expect("4096 samples fit");
+        assert_eq!(session.path().len(), MAX_PIXEL_PATH);
+        assert!(matches!(
+            session.update_pixel(&doc, &[sample(0.0, 0.0)], &resolver),
+            Err(ApplyError::LimitExceeded { limit: "path" })
+        ));
+        assert_eq!(session.path().len(), MAX_PIXEL_PATH);
+    }
+
+    fn pixel_hits_guard_rejects_bad_radius_and_nonfinite_paths() {
+        let resolver = known_resolver();
+        let mode = EraseMode::Mask { strength: 1.0 };
+        let split = EraseMode::Split;
+        let stroke_doc = open(vec![stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            vec![sample(0.0, 0.0)],
+            4.0,
+        )]);
+        let tap = [sample(0.0, 0.0)];
+        assert_eq!(
+            pixel_hits(&stroke_doc, &tap, mode, 0.0, &resolver),
+            vec![Hit { id: id(2) }]
+        );
+        assert!(pixel_hits(&stroke_doc, &tap, mode, -1.0, &resolver).is_empty());
+        assert!(pixel_hits(&stroke_doc, &tap, mode, f32::NAN, &resolver).is_empty());
+        assert!(pixel_hits(&stroke_doc, &tap, mode, f32::INFINITY, &resolver).is_empty());
+        assert!(pixel_hits(&stroke_doc, &tap, mode, f32::NEG_INFINITY, &resolver).is_empty());
+        assert!(pixel_hits(&stroke_doc, &[], mode, 1.0, &resolver).is_empty());
+
+        let crossing = open(vec![stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            vec![sample(5.0, -5.0), sample(5.0, 5.0)],
+            0.2,
+        )]);
+        let baseline = [sample(0.0, 0.0), sample(10.0, 0.0)];
+        assert_eq!(
+            pixel_hits(&crossing, &baseline, split, 0.5, &resolver),
+            vec![Hit { id: id(2) }]
+        );
+        let nan_x = [sample(0.0, 0.0), sample(10.0, 0.0), sample(f32::NAN, 0.0)];
+        let nan_y = [
+            sample(0.0, 0.0),
+            sample(10.0, 0.0),
+            sample(0.0, f32::INFINITY),
+        ];
+        assert!(pixel_hits(&crossing, &nan_x, split, 0.5, &resolver).is_empty());
+        assert!(pixel_hits(&crossing, &nan_y, split, 0.5, &resolver).is_empty());
+        assert!(pixel_hits(&crossing, &nan_x, mode, 0.5, &resolver).is_empty());
+        assert!(pixel_hits(&crossing, &nan_y, mode, 0.5, &resolver).is_empty());
+        assert!(pixel_hits(&crossing, &baseline, EraseMode::Object, 0.5, &resolver).is_empty());
+        assert!(pixel_hits(&crossing, &baseline, EraseMode::Delete, 0.5, &resolver).is_empty());
+    }
+
+    fn geometry_helpers_reject_degenerate_scales_and_report_distances() {
+        assert_eq!(
+            super::world_scale(Mat2x3::new([3.0, 0.0, 0.0, 0.0, 4.0, 0.0])),
+            Some(4.0)
+        );
+        assert_eq!(
+            super::world_scale(Mat2x3::new([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
+            None
+        );
+        assert_eq!(
+            super::world_scale(Mat2x3::new([1e30, 0.0, 0.0, 0.0, 1e30, 0.0])),
+            None
+        );
+        assert_eq!(
+            super::world_scale(Mat2x3::new([f32::INFINITY, 0.0, 0.0, 0.0, 1.0, 0.0])),
+            None
+        );
+        assert_eq!(point_path_distance(Vec2::new(3.0, 4.0), &[]), f32::INFINITY);
+        assert!(
+            (point_path_distance(Vec2::new(3.0, 4.0), &[Vec2::new(0.0, 0.0)]) - 5.0).abs() < 1e-5
+        );
+        let path = [
+            Vec2::new(-5.0, 0.0),
+            Vec2::new(5.0, 0.0),
+            Vec2::new(5.0, 10.0),
+        ];
+        assert!((point_path_distance(Vec2::new(0.0, 8.0), &path) - 5.0).abs() < 1e-5);
+    }
+
+    fn aabb_overlaps_treats_touching_edges_as_overlapping() {
+        let bounds = Rect::new(0.0, 0.0, 10.0, 10.0);
+        assert!(!aabb_overlaps(bounds, 0.0, [20.0, 0.0, 30.0, 10.0]));
+        assert!(!aabb_overlaps(bounds, 0.0, [-30.0, 0.0, -20.0, 10.0]));
+        assert!(!aabb_overlaps(bounds, 0.0, [0.0, 20.0, 10.0, 30.0]));
+        assert!(!aabb_overlaps(bounds, 0.0, [0.0, -30.0, 10.0, -20.0]));
+        assert!(aabb_overlaps(bounds, 0.0, [10.0, 0.0, 20.0, 10.0]));
+        assert!(aabb_overlaps(bounds, 0.0, [-20.0, 0.0, 0.0, 10.0]));
+        assert!(aabb_overlaps(bounds, 0.0, [0.0, 10.0, 10.0, 20.0]));
+        assert!(aabb_overlaps(bounds, 0.0, [0.0, -10.0, 10.0, 0.0]));
+        assert!(aabb_overlaps(bounds, 1.0, [10.5, 0.0, 20.0, 10.0]));
+    }
+
+    fn pixel_radius_combines_radius_width_and_scale() {
+        let resolver = known_resolver();
+        let mode = EraseMode::Mask { strength: 1.0 };
+        let tap = [sample(0.0, 0.0)];
+        let near = open(vec![stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            vec![sample(1.5, 0.0)],
+            2.0,
+        )]);
+        assert_eq!(
+            pixel_hits(&near, &tap, mode, 1.0, &resolver),
+            vec![Hit { id: id(2) }]
+        );
+        let far = open(vec![stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            vec![sample(2.5, 0.0)],
+            2.0,
+        )]);
+        assert!(pixel_hits(&far, &tap, mode, 1.0, &resolver).is_empty());
+        let zero = open(vec![stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            vec![sample(0.0, 0.0)],
+            0.0,
+        )]);
+        assert_eq!(
+            pixel_hits(&zero, &tap, mode, 0.0, &resolver),
+            vec![Hit { id: id(2) }]
+        );
+        let overflow = open(vec![stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            vec![sample(0.0, 0.0)],
+            f32::MAX,
+        )]);
+        assert!(pixel_hits(&overflow, &tap, mode, f32::MAX, &resolver).is_empty());
+    }
+
+    fn split_hit_requires_a_close_segment_between_two_samples() {
+        let resolver = known_resolver();
+        let far = open(vec![stroke_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            vec![sample(5.0, 9.0), sample(5.0, 10.0)],
+            0.2,
+        )]);
+        let path = [sample(0.0, 0.0), sample(10.0, 0.0), sample(10.0, 10.0)];
+        assert!(pixel_hits(&far, &path, EraseMode::Split, 1.0, &resolver).is_empty());
+    }
+
+    fn canonical_cut_index_rejects_degenerate_inputs() {
+        assert_eq!(canonical_cut_index(0.5_f32, 0), None);
+        for t in [
+            0.0_f32,
+            -0.0,
+            -1.0,
+            1.5,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ] {
+            assert_eq!(canonical_cut_index(t, 2), None, "t={t}");
+            assert_eq!(canonical_cut_index(t, 1), None, "n=1 t={t}");
+        }
+        for n in 2..=64_usize {
+            for k in 1..n {
+                let t = canonical_t(k, n);
+                assert_eq!(
+                    canonical_cut_index(t, n),
+                    Some(u32::try_from(k).expect("fits"))
+                );
+            }
+        }
+    }
+
+    fn plan_to_change_set_merges_duplicate_delete_ids() {
+        let mut doc = open(vec![
+            group_record(
+                2,
+                ObjId::ROOT,
+                "A",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+            group_record(
+                3,
+                ObjId::ROOT,
+                "B",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+        ]);
+        let plan = EditPlan {
+            ops: vec![
+                EraseOp::Delete {
+                    ids: vec![id(2), id(2), id(3)],
+                },
+                EraseOp::Delete { ids: vec![id(2)] },
+            ],
+            confidence: 1.0,
+        };
+        let change = plan_to_change_set(&mut doc, &plan).expect("delete plan builds");
+        assert_eq!(change.ops.len(), 2);
+        assert!(
+            change
+                .ops
+                .iter()
+                .any(|op| matches!(op, Op::Remove { id: removed } if *removed == id(2)))
+        );
+        assert!(
+            change
+                .ops
+                .iter()
+                .any(|op| matches!(op, Op::Remove { id: removed } if *removed == id(3)))
+        );
+        let unsupported = EditPlan {
+            ops: vec![EraseOp::Split {
+                id: id(2),
+                cuts: Vec::new(),
+            }],
+            confidence: 1.0,
+        };
+        assert_eq!(
+            plan_to_change_set(&mut doc, &unsupported),
+            Err(ApplyError::Unsupported)
+        );
+        let empty = EditPlan {
+            ops: Vec::new(),
+            confidence: 1.0,
+        };
+        assert_eq!(
+            plan_to_change_set(&mut doc, &empty)
+                .expect("empty plan is a noop")
+                .ops,
+            Vec::new()
+        );
+    }
+
+    fn pixel_plan_rejects_wrong_mode_ops_before_payload_checks() {
+        let mut doc = open(vec![group_record(
+            2,
+            ObjId::ROOT,
+            "A",
+            Mat2x3::IDENTITY,
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+        )]);
+        let resolver = known_resolver();
+        let before = snapshot(&doc);
+        let split_plan = EditPlan {
+            ops: vec![EraseOp::Split {
+                id: id(2),
+                cuts: vec![Cut { t: 1.0 }],
+            }],
+            confidence: 1.0,
+        };
+        assert_eq!(
+            plan_pixel_to_change_set(
+                &mut doc,
+                &split_plan,
+                EraseMode::Mask { strength: 1.0 },
+                &resolver,
+            ),
+            Err(ApplyError::InvalidArgument)
+        );
+        let mask_plan = EditPlan {
+            ops: vec![EraseOp::Mask {
+                id: id(2),
+                ranges: vec![Range { start: 0, end: 1 }],
+            }],
+            confidence: 1.0,
+        };
+        assert_eq!(
+            plan_pixel_to_change_set(&mut doc, &mask_plan, EraseMode::Split, &resolver),
+            Err(ApplyError::InvalidArgument)
+        );
+        assert_unchanged(&doc, &before);
+    }
+
+    fn pixel_plan_accepts_exact_objects_and_ranges_limits() {
+        let resolver = known_resolver();
+        let mask = EraseMode::Mask { strength: 1.0 };
+        let mut objects = Vec::new();
+        let mut ops = Vec::new();
+        for index in 0..MAX_PIXEL_OBJECTS {
+            let counter = u64::try_from(index).expect("small") + 2;
+            objects.push(stroke_n(counter, ObjId::ROOT, &format!("{index:04}"), 2));
+            ops.push(EraseOp::Mask {
+                id: id(counter),
+                ranges: vec![Range { start: 0, end: 2 }],
+            });
+        }
+        let mut doc = open(objects);
+        let plan = EditPlan {
+            ops: ops.clone(),
+            confidence: 1.0,
+        };
+        let change =
+            plan_pixel_to_change_set(&mut doc, &plan, mask, &resolver).expect("256 objects fit");
+        assert_eq!(change.ops.len(), MAX_PIXEL_OBJECTS);
+
+        let extra_counter = u64::try_from(MAX_PIXEL_OBJECTS).expect("small") + 2;
+        let extra_stroke = stroke_n(
+            extra_counter,
+            ObjId::ROOT,
+            &format!("{MAX_PIXEL_OBJECTS:04}"),
+            2,
+        );
+        let mut extra_objects = doc.to_decoded().0.objects;
+        extra_objects.push(extra_stroke);
+        ops.push(EraseOp::Mask {
+            id: id(extra_counter),
+            ranges: vec![Range { start: 0, end: 2 }],
+        });
+        let mut too_many = open(extra_objects);
+        let plan = EditPlan {
+            ops,
+            confidence: 1.0,
+        };
+        assert_eq!(
+            plan_pixel_to_change_set(&mut too_many, &plan, mask, &resolver),
+            Err(ApplyError::LimitExceeded { limit: "objects" })
+        );
+
+        let ranges: Vec<Range> = (0..MAX_PIXEL_CUTS)
+            .map(|index| Range {
+                start: u32::try_from(index).expect("fits"),
+                end: u32::try_from(index + 1).expect("fits"),
+            })
+            .collect();
+        let mut ranges_doc = open(vec![stroke_n(2, ObjId::ROOT, "A", MAX_PIXEL_CUTS + 1)]);
+        let plan = EditPlan {
+            ops: vec![EraseOp::Mask {
+                id: id(2),
+                ranges: ranges.clone(),
+            }],
+            confidence: 1.0,
+        };
+        let change = plan_pixel_to_change_set(&mut ranges_doc, &plan, mask, &resolver)
+            .expect("256 ranges fit");
+        assert_eq!(change.ops.len(), 2);
+
+        let mut too_many_ranges_doc = open(vec![stroke_n(2, ObjId::ROOT, "A", MAX_PIXEL_CUTS + 1)]);
+        let mut too_many_ranges = ranges;
+        too_many_ranges.push(Range {
+            start: u32::try_from(MAX_PIXEL_CUTS).expect("fits"),
+            end: u32::try_from(MAX_PIXEL_CUTS + 1).expect("fits"),
+        });
+        let plan = EditPlan {
+            ops: vec![EraseOp::Mask {
+                id: id(2),
+                ranges: too_many_ranges,
+            }],
+            confidence: 1.0,
+        };
+        assert_eq!(
+            plan_pixel_to_change_set(&mut too_many_ranges_doc, &plan, mask, &resolver),
+            Err(ApplyError::LimitExceeded { limit: "ranges" })
+        );
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one observable-mutation regression scenario"
+    )]
+    fn pixel_plan_accepts_exact_cut_and_fragment_limits() {
+        let resolver = known_resolver();
+        let mask = EraseMode::Mask { strength: 1.0 };
+
+        let duplicate_cuts = vec![
+            Cut {
+                t: canonical_t(1, 2),
+            };
+            MAX_PIXEL_CUTS
+        ];
+        let mut cuts_doc = open(vec![stroke_n(2, ObjId::ROOT, "A", 2)]);
+        let plan = EditPlan {
+            ops: vec![EraseOp::Split {
+                id: id(2),
+                cuts: duplicate_cuts.clone(),
+            }],
+            confidence: 1.0,
+        };
+        let change = plan_pixel_to_change_set(&mut cuts_doc, &plan, EraseMode::Split, &resolver)
+            .expect("256 cuts fit");
+        assert_eq!(change.ops.len(), 3);
+
+        let mut cuts_over = duplicate_cuts;
+        cuts_over.push(Cut {
+            t: canonical_t(1, 2),
+        });
+        let mut cuts_over_doc = open(vec![stroke_n(2, ObjId::ROOT, "A", 2)]);
+        let plan = EditPlan {
+            ops: vec![EraseOp::Split {
+                id: id(2),
+                cuts: cuts_over,
+            }],
+            confidence: 1.0,
+        };
+        assert_eq!(
+            plan_pixel_to_change_set(&mut cuts_over_doc, &plan, EraseMode::Split, &resolver),
+            Err(ApplyError::LimitExceeded { limit: "cuts" })
+        );
+
+        let mut split_doc = open(vec![stroke_n(2, ObjId::ROOT, "A", MAX_PIXEL_FRAGMENTS)]);
+        let plan = EditPlan {
+            ops: vec![EraseOp::Split {
+                id: id(2),
+                cuts: split_cuts(MAX_PIXEL_FRAGMENTS, MAX_PIXEL_FRAGMENTS),
+            }],
+            confidence: 1.0,
+        };
+        let change = plan_pixel_to_change_set(&mut split_doc, &plan, EraseMode::Split, &resolver)
+            .expect("64 split fragments fit");
+        assert_eq!(change.ops.len(), MAX_PIXEL_FRAGMENTS + 1);
+
+        let mut split_over_doc = open(vec![stroke_n(2, ObjId::ROOT, "A", MAX_PIXEL_FRAGMENTS + 2)]);
+        let plan = EditPlan {
+            ops: vec![EraseOp::Split {
+                id: id(2),
+                cuts: split_cuts(MAX_PIXEL_FRAGMENTS + 1, MAX_PIXEL_FRAGMENTS + 2),
+            }],
+            confidence: 1.0,
+        };
+        assert_eq!(
+            plan_pixel_to_change_set(&mut split_over_doc, &plan, EraseMode::Split, &resolver),
+            Err(ApplyError::LimitExceeded { limit: "fragments" })
+        );
+
+        let ranges_64: Vec<Range> = (0..MAX_PIXEL_FRAGMENTS - 1)
+            .map(|index| Range {
+                start: u32::try_from(2 * index + 1).expect("fits"),
+                end: u32::try_from(2 * index + 2).expect("fits"),
+            })
+            .collect();
+        let mut mask_doc = open(vec![stroke_n(
+            2,
+            ObjId::ROOT,
+            "A",
+            2 * MAX_PIXEL_FRAGMENTS + 1,
+        )]);
+        let plan = EditPlan {
+            ops: vec![EraseOp::Mask {
+                id: id(2),
+                ranges: ranges_64,
+            }],
+            confidence: 1.0,
+        };
+        let change = plan_pixel_to_change_set(&mut mask_doc, &plan, mask, &resolver)
+            .expect("64 mask fragments fit");
+        assert_eq!(change.ops.len(), MAX_PIXEL_FRAGMENTS + 1);
+
+        let ranges_65: Vec<Range> = (0..MAX_PIXEL_FRAGMENTS)
+            .map(|index| Range {
+                start: u32::try_from(2 * index + 1).expect("fits"),
+                end: u32::try_from(2 * index + 2).expect("fits"),
+            })
+            .collect();
+        let mut mask_over_doc = open(vec![stroke_n(
+            2,
+            ObjId::ROOT,
+            "A",
+            2 * MAX_PIXEL_FRAGMENTS + 3,
+        )]);
+        let plan = EditPlan {
+            ops: vec![EraseOp::Mask {
+                id: id(2),
+                ranges: ranges_65,
+            }],
+            confidence: 1.0,
+        };
+        assert_eq!(
+            plan_pixel_to_change_set(&mut mask_over_doc, &plan, mask, &resolver),
+            Err(ApplyError::LimitExceeded { limit: "fragments" })
+        );
+    }
+
+    fn pixel_plan_rejects_malformed_and_overlapping_mask_ranges() {
+        let resolver = known_resolver();
+        let mask = EraseMode::Mask { strength: 1.0 };
+        let mut doc = open(vec![stroke_n(2, ObjId::ROOT, "A", 4)]);
+        let before = snapshot(&doc);
+        for invalid in [
+            vec![Range { start: 2, end: 1 }],
+            vec![Range { start: 2, end: 2 }],
+            vec![Range { start: 1, end: 5 }],
+            vec![Range { start: 0, end: 3 }, Range { start: 2, end: 4 }],
+        ] {
+            let plan = EditPlan {
+                ops: vec![EraseOp::Mask {
+                    id: id(2),
+                    ranges: invalid,
+                }],
+                confidence: 1.0,
+            };
+            assert_eq!(
+                plan_pixel_to_change_set(&mut doc, &plan, mask, &resolver),
+                Err(ApplyError::InvalidArgument)
+            );
+            assert_unchanged(&doc, &before);
+        }
+
+        let plan = EditPlan {
+            ops: vec![EraseOp::Mask {
+                id: id(2),
+                ranges: vec![Range { start: 0, end: 2 }, Range { start: 2, end: 4 }],
+            }],
+            confidence: 1.0,
+        };
+        let change = plan_pixel_to_change_set(&mut doc, &plan, mask, &resolver)
+            .expect("adjacent ranges are valid");
+        assert_eq!(change.ops, vec![Op::Remove { id: id(2) }]);
+    }
+
+    fn pixel_plan_reaches_the_operation_limit_before_the_byte_limit() {
+        let mut objects = Vec::new();
+        let mut ops = Vec::new();
+        let mut counter = 10_u64;
+        let mut specs = vec![(MAX_PIXEL_FRAGMENTS, MAX_PIXEL_FRAGMENTS); 62];
+        specs.push((62, 62));
+        specs.push((2, 2));
+        for (index, (fragments, sample_count)) in specs.into_iter().enumerate() {
+            let group_counter = counter;
+            counter += 1;
+            let stroke_counter = counter;
+            counter += 1;
+            objects.push(group_record(
+                group_counter,
+                ObjId::ROOT,
+                &format!("{index:02}"),
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ));
+            objects.push(stroke_n(
+                stroke_counter,
+                id(group_counter),
+                "A",
+                sample_count,
+            ));
+            ops.push(EraseOp::Split {
+                id: id(stroke_counter),
+                cuts: split_cuts(fragments, sample_count),
+            });
+        }
+        let mut doc = open(objects);
+        let before = snapshot(&doc);
+        let plan = EditPlan {
+            ops,
+            confidence: 1.0,
+        };
+        let resolver = known_resolver();
+        assert_eq!(
+            plan_pixel_to_change_set(&mut doc, &plan, EraseMode::Split, &resolver),
+            Err(ApplyError::LimitExceeded { limit: "bytes" })
+        );
+        assert_unchanged(&doc, &before);
+    }
+
+    fn pixel_plan_rejects_operations_over_the_limit_before_building_keys() {
+        let mut objects = vec![
+            stroke_n(2, ObjId::ROOT, "0", MAX_PIXEL_FRAGMENTS),
+            group_record(
+                3,
+                ObjId::ROOT,
+                "00",
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ),
+        ];
+        let mut ops = vec![EraseOp::Split {
+            id: id(2),
+            cuts: split_cuts(MAX_PIXEL_FRAGMENTS, MAX_PIXEL_FRAGMENTS),
+        }];
+        let mut counter = 10_u64;
+        for index in 0..63_usize {
+            let group_counter = counter;
+            counter += 1;
+            let stroke_counter = counter;
+            counter += 1;
+            objects.push(group_record(
+                group_counter,
+                ObjId::ROOT,
+                &format!("G{index:02}"),
+                Mat2x3::IDENTITY,
+                Rect::new(0.0, 0.0, 1.0, 1.0),
+            ));
+            objects.push(stroke_n(
+                stroke_counter,
+                id(group_counter),
+                "A",
+                MAX_PIXEL_FRAGMENTS,
+            ));
+            ops.push(EraseOp::Split {
+                id: id(stroke_counter),
+                cuts: split_cuts(MAX_PIXEL_FRAGMENTS, MAX_PIXEL_FRAGMENTS),
+            });
+        }
+        let mut doc = open(objects);
+        let plan = EditPlan {
+            ops,
+            confidence: 1.0,
+        };
+        let resolver = known_resolver();
+        assert_eq!(
+            plan_pixel_to_change_set(&mut doc, &plan, EraseMode::Split, &resolver),
+            Err(ApplyError::LimitExceeded { limit: "ops" })
+        );
+    }
+
     fn obj_counter(index: u64, objects: &mut Vec<ObjectRecord>) {
         objects.push(stroke_record(
             index + 2,
@@ -2467,5 +3254,25 @@ mod tests {
             ],
             2.0,
         ));
+    }
+    #[test]
+    fn added_mutation_guard_cases() {
+        aabb_overlaps_treats_touching_edges_as_overlapping();
+        canonical_cut_index_rejects_degenerate_inputs();
+        geometry_helpers_reject_degenerate_scales_and_report_distances();
+        object_session_update_deduplicates_hits_and_clamps_tolerance();
+        pixel_hits_guard_rejects_bad_radius_and_nonfinite_paths();
+        pixel_plan_accepts_exact_cut_and_fragment_limits();
+        pixel_plan_accepts_exact_objects_and_ranges_limits();
+        pixel_plan_reaches_the_operation_limit_before_the_byte_limit();
+        pixel_plan_rejects_malformed_and_overlapping_mask_ranges();
+        pixel_plan_rejects_operations_over_the_limit_before_building_keys();
+        pixel_plan_rejects_wrong_mode_ops_before_payload_checks();
+        pixel_radius_combines_radius_width_and_scale();
+        pixel_session_accepts_the_exact_path_limit_and_rejects_one_more();
+        pixel_session_rejects_nonfinite_samples_without_mutating_the_path();
+        plan_to_change_set_merges_duplicate_delete_ids();
+        sessions_report_mode_path_and_overflow_state();
+        split_hit_requires_a_close_segment_between_two_samples();
     }
 }
