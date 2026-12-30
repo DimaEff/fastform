@@ -20,11 +20,13 @@
 # reason (`fastform-api` and `fastform-math` cannot be approved at all).
 #
 # `exclude_re` below is a narrow list of provably equivalent or practically
-# unreachable `fastform-api` and `fastform-math` mutants found by the M5 L3
-# run (controller ruling, 2026-12-27/28), not a waiver: no test can
-# distinguish them without changing production behavior or allocating
-# multi-GiB buffers. Every other reachable survivor still fails
-# `xtask mutants-gate`.
+# unreachable mutants found by the M5 L3 run (controller ruling,
+# 2026-12-27..30) in `fastform-api`, `fastform-math`, and `fastform-core`,
+# not a waiver: no test can distinguish them without changing production
+# behavior or allocating multi-GiB buffers. Every other reachable survivor
+# still fails `xtask mutants-gate` (`fastform-api`/`fastform-math` have no
+# waiver path; core survivors need a human-approved `mutants/review.json`
+# entry).
 
 examine_globs = [
   "crates/fastform-api/**",
@@ -76,6 +78,93 @@ exclude_re = [
   # `point_segment_distance` (`sqrt(x*x + y*y)`, never `-0.0`); equal finite or
   # `+inf` values store the same bits and `NaN` makes both comparisons false.
   '^crates/fastform-math/src/lib\.rs:(163:18|167:18|171:18): replace < with <= in segment_segment_distance$',
+
+  # fastform-core residual equivalents/unreachable (M5 L3, controller ruling
+  # 2026-12-30; per-mutant proofs in
+  # .superpowers/sdd/60-m5-release/core-mutants-report.md, independently
+  # verified in core-mutants-review.md). Every reachable core survivor was
+  # killed by observable tests; these 44 are provably equivalent or
+  # practically unreachable, not a waiver (no mutants/review.json entry).
+
+  # apply.rs Txn guard/key/depth/hops invariants and earlier validation (14):
+  # check_envelope_size is only called with encoder output <= MAX;
+  # Undo/Redo match the wildcard arm; depth thresholds differ only at depth
+  # >= 65 where callers reject depth-64 parents with the same depth error;
+  # child keys are unique; ROOT/NONE/self are rejected by validate before
+  # Txn; hops stays 0 until the cycle guard; non-finite style/sample values
+  # are rejected earlier by validate_record_legacy/canonical_float.
+  "^crates/fastform-core/src/apply\\.rs:33:22: replace match guard bytes\\.len\\(\\) > MAX_CHANGESET_BYTES with false in check_envelope_size$",
+  "^crates/fastform-core/src/apply\\.rs:199:13: delete match arm Origin::Undo\\{\\.\\.\\} \\| Origin::Redo\\{\\.\\.\\} in Document::apply_inverse$",
+  "^crates/fastform-core/src/apply\\.rs:318:22: replace > with == in Txn<'a>::depth$",
+  "^crates/fastform-core/src/apply\\.rs:318:22: replace > with >= in Txn<'a>::depth$",
+  "^crates/fastform-core/src/apply\\.rs:351:58: replace < with <= in Txn<'a>::insert_child$",
+  "^crates/fastform-core/src/apply\\.rs:397:37: replace \\|\\| with && in Txn<'a>::add$",
+  "^crates/fastform-core/src/apply\\.rs:422:41: replace \\|\\| with && in Txn<'a>::add$",
+  "^crates/fastform-core/src/apply\\.rs:445:30: replace \\|\\| with && in Txn<'a>::remove$",
+  "^crates/fastform-core/src/apply\\.rs:536:34: replace \\|\\| with && in Txn<'a>::move_object$",
+  "^crates/fastform-core/src/apply\\.rs:555:18: replace \\+= with \\*= in Txn<'a>::move_object$",
+  "^crates/fastform-core/src/apply\\.rs:556:21: replace > with == in Txn<'a>::move_object$",
+  "^crates/fastform-core/src/apply\\.rs:556:21: replace > with >= in Txn<'a>::move_object$",
+  "^crates/fastform-core/src/apply\\.rs:681:32: replace \\|\\| with && in validate_style$",
+  "^crates/fastform-core/src/apply\\.rs:720:42: replace \\|\\| with && in validate_record$",
+
+  # document.rs resource boundary, disjoint flag OR->XOR, and
+  # loop/boundary invariants (15): add_resource needs a >= 2 GiB payload to
+  # reach the resource limit (resource-bound, not logically equivalent;
+  # MAX_RESOURCE_BYTES = 2 GiB, MAX_DOCUMENT_BYTES = 8 GiB);
+  # object_info flag sets are disjoint;
+  # is_ancestor_of loop guard, dirty_since future/equal since, debug_check
+  # count, and 1<<0 == 1>>0 are identical.
+  "^crates/fastform-core/src/document\\.rs:340:38: replace && with \\|\\| in Document::is_ancestor_of$",
+  "^crates/fastform-core/src/document\\.rs:478:17: replace > with >= in Document::add_resource$",
+  "^crates/fastform-core/src/document\\.rs:478:17: replace > with == in Document::add_resource$",
+  "^crates/fastform-core/src/document\\.rs:564:29: replace > with == in Document::dirty_since$",
+  "^crates/fastform-core/src/document\\.rs:564:29: replace > with >= in Document::dirty_since$",
+  "^crates/fastform-core/src/document\\.rs:664:44: replace \\| with \\^ in Document::object_info$",
+  "^crates/fastform-core/src/document\\.rs:664:71: replace \\| with \\^ in Document::object_info$",
+  "^crates/fastform-core/src/document\\.rs:671:71: replace \\| with \\^ in Document::object_info$",
+  "^crates/fastform-core/src/document\\.rs:678:71: replace \\| with \\^ in Document::object_info$",
+  "^crates/fastform-core/src/document\\.rs:678:44: replace \\| with \\^ in Document::object_info$",
+  "^crates/fastform-core/src/document\\.rs:682:55: replace \\| with \\^ in Document::object_info$",
+  "^crates/fastform-core/src/document\\.rs:671:44: replace \\| with \\^ in Document::object_info$",
+  "^crates/fastform-core/src/document\\.rs:694:55: replace \\| with \\^ in Document::object_info$",
+  "^crates/fastform-core/src/document\\.rs:880:27: replace > with < in Document::debug_check$",
+  "^crates/fastform-core/src/document\\.rs:1082:33: replace << with >>$",
+
+  # edit.rs validation/encoder invariants (2): ROOT/NONE are absent from
+  # objects (both branches return NotFound); encode_change_set returns Ok
+  # only when bytes.len() <= MAX_CHANGESET_BYTES.
+  "^crates/fastform-core/src/edit\\.rs:246:34: replace \\|\\| with && in Document::normalize_selection$",
+  "^crates/fastform-core/src/edit\\.rs:861:26: replace match guard bytes\\.len\\(\\) <= MAX_CHANGESET_BYTES with true in Document::finish_edit$",
+
+  # history.rs trim boundary invariants (2): at len == 256 excess = 0 and
+  # drain(..0) is a no-op; total undo+redo <= 256 makes 257 / 256 == 257 - 256.
+  # (redo extends the same history without growing the total beyond 256).
+  "^crates/fastform-core/src/history\\.rs:212:22: replace > with >= in trim$",
+  "^crates/fastform-core/src/history\\.rs:213:36: replace - with / in trim$",
+
+  # index.rs invariants (3): non-positive tolerance yields 0.0 in both
+  # branches; order_bits sign bit is clear so | and ^ agree;
+  # integer_sqrt_ceil < -> <= differs only when leaf_count is a perfect
+  # square (m^2), where ceil(m^2/m) == ceil(m^2/(m+1)) == m keeps
+  # entries_per_strip and the tree identical.
+  "^crates/fastform-core/src/index\\.rs:223:63: replace > with >= in BoundsIndex::query_hit$",
+  "^crates/fastform-core/src/index\\.rs:315:14: replace \\| with \\^ in order_bits$",
+  "^crates/fastform-core/src/index\\.rs:341:37: replace < with <= in integer_sqrt_ceil$",
+
+  # tools/eraser.rs invariant/dead-branch equivalents (8)
+  # invalid mode visits no hit pixels; deleted 0 arm falls into the same
+  # empty-window fold; canonical_cut_index early returns duplicate bit-search misses;
+  # sorted boundaries and last boundary < n make the <= comparisons identical;
+  # same encoder invariant as edit.rs.
+  "^crates/fastform-core/src/tools/eraser\\.rs:232:9: replace \\|\\| with && in pixel_hits_internal$",
+  "^crates/fastform-core/src/tools/eraser\\.rs:296:9: delete match arm 0 in point_path_distance$",
+  "^crates/fastform-core/src/tools/eraser\\.rs:400:44: replace \\|\\| with && in canonical_cut_index$",
+  "^crates/fastform-core/src/tools/eraser\\.rs:400:32: replace \\|\\| with && in canonical_cut_index$",
+  "^crates/fastform-core/src/tools/eraser\\.rs:409:26: replace \\+ with - in canonical_cut_index$",
+  "^crates/fastform-core/src/tools/eraser\\.rs:547:29: replace < with <= in plan_pixel_to_change_set$",
+  "^crates/fastform-core/src/tools/eraser\\.rs:552:25: replace < with <= in plan_pixel_to_change_set$",
+  "^crates/fastform-core/src/tools/eraser\\.rs:681:26: replace match guard bytes\\.len\\(\\) <= MAX_CHANGESET_BYTES with true in plan_pixel_to_change_set$",
 ]
 
 test_tool = "nextest"
