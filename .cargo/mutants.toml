@@ -168,3 +168,9 @@ exclude_re = [
 ]
 
 test_tool = "nextest"
+
+# Copy VCS metadata (the `.git` gitfile) into mutation scratch copies.
+# xtask tooling tests invoke `xtask doctor`, which resolves the workspace root
+# via `git rev-parse --show-toplevel`; without `.git` in the scratch tree it
+# fails and falls back to `<scratch>/xtask`, where `.config` does not exist.
+copy_vcs = true
