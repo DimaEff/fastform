@@ -1919,7 +1919,6 @@ mod tests {
         START.call_once(|| {
             std::thread::spawn(|| {
                 std::thread::sleep(DEADLINE);
-                std::eprintln!("test watchdog: deadline exceeded, aborting");
                 std::process::abort();
             });
         });

@@ -308,7 +308,7 @@ reason = ""
 
 [[test]]
 path = "crates/fastform-core/src/document.rs"
-sha256 = "557b11e29b3aa80e47d736bc66d1d5f8a636be4b6883bc98c92d7c178ac861f7"
+sha256 = "88e4658d86271dd6cf7d1df0db5c54ed83b2ea05e7cc85256d14109426c74dfa"
 kind = "unit"
 invariant = "document"
 red_commit = "794d42a35ee9b7b683d7360f714848a60de2b649"
@@ -353,7 +353,7 @@ reason = "greenfield: M2 core"
 
 [[test]]
 path = "crates/fastform-core/tests/bounds_index.rs"
-sha256 = "ea72d0ac985e7ed35ef41011e098a23834d078bb3a08a24f089f31305ca66325"
+sha256 = "e581d38b017781d386b9a0ad4286f4069d2b6c2413e52f2a2dc09dcc7b1062c3"
 kind = "integration"
 invariant = "bounds_index"
 red_commit = ""

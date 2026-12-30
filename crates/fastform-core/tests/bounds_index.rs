@@ -487,10 +487,91 @@ fn hit_test_expands_the_upper_edge_by_addition_not_multiplication() {
     let hits = doc.hit_test(fastform_api::Vec2::new(28.5, 15.0), 8.0);
     assert_eq!(hits, vec![anchor]);
 }
+
+fn scene_document(bounds: &[Rect]) -> (Document, Vec<ObjId>) {
+    let mut doc = support::document();
+    let mut driver = Driver::remote();
+    let ids: Vec<ObjId> = bounds.iter().map(|_| driver.id()).collect();
+    let ops: Vec<Op> = ids
+        .iter()
+        .zip(bounds)
+        .enumerate()
+        .map(|(index, (id, bounds))| Op::Add {
+            object: group_object(
+                *id,
+                ObjId::ROOT,
+                &key_for(u64::try_from(index).expect("fits")),
+                support::identity(),
+                *bounds,
+            ),
+        })
+        .collect();
+    driver.apply(&mut doc, ops).expect("scene adds apply");
+    (doc, ids)
+}
+
+/// Pins `hit_test` where f32 tolerance rounding makes R-tree grouping
+/// observable: the tree prunes by `aabb_intersects` on the linear query rect
+/// but filters leaf entries with `aabb_within_tolerance`.
+fn hit_test_index_grouping_is_observable_at_f32_boundaries() {
+    support::watchdog();
+    let px = 557_914.5_f32;
+    let py = 5.0_f32;
+    let tolerance = 0.036_682_524_f32;
+    let edge_x = 557_914.56_f32;
+    let point = fastform_api::Vec2::new(px, py);
+
+    let hit_rect = rect(px - 100.0, 0.0, 200.0, 10.0);
+    let far_rect = rect(557_900.0, 1000.0, 10.0, 10.0);
+    let edge_rect = rect(edge_x, 0.0, 1024.0, 10.0);
+    let tie_rect = rect(px - 100.0, 1000.0, 1224.125, 10.0);
+    let near_strip_rect = rect(px - 100.0, 1000.0, 200.0, 10.0);
+    let negative_rect = rect(-10_000_000.0, 0.0, 10.0, 10.0);
+
+    // Scene A: id0=hit_rect, ids1..=15=far_rect, id16=edge_rect.
+    let mut scene_a = vec![hit_rect];
+    scene_a.extend(std::iter::repeat_n(far_rect, 15));
+    scene_a.push(edge_rect);
+    let (mut doc, ids) = scene_document(&scene_a);
+    assert_eq!(doc.hit_test(point, tolerance), vec![ids[0]], "scene A");
+
+    // Scene A2: id0=edge_rect, id1=hit_rect, ids2..=16=far_rect.
+    let mut scene_a2 = vec![edge_rect, hit_rect];
+    scene_a2.extend(std::iter::repeat_n(far_rect, 15));
+    let (mut doc, ids) = scene_document(&scene_a2);
+    assert_eq!(doc.hit_test(point, tolerance), vec![ids[1]], "scene A2");
+
+    // Scene B: id0=hit_rect, ids1..=14=far_rect, id15=tie_rect, id16=edge_rect.
+    let mut scene_b = vec![hit_rect];
+    scene_b.extend(std::iter::repeat_n(far_rect, 14));
+    scene_b.push(tie_rect);
+    scene_b.push(edge_rect);
+    let (mut doc, ids) = scene_document(&scene_b);
+    assert_eq!(
+        doc.hit_test(point, tolerance),
+        vec![ids[16], ids[0]],
+        "scene B"
+    );
+
+    // Scene C: id0=hit_rect, ids1..=15=near_strip_rect, ids16..=31=edge_rect.
+    let mut scene_c = vec![hit_rect];
+    scene_c.extend(std::iter::repeat_n(near_strip_rect, 15));
+    scene_c.extend(std::iter::repeat_n(edge_rect, 16));
+    let (mut doc, ids) = scene_document(&scene_c);
+    assert_eq!(doc.hit_test(point, tolerance), vec![ids[0]], "scene C");
+
+    // Scene E: negative coords, id0=edge_rect, id1=hit_rect, ids2..=16=negative_rect.
+    let mut scene_e = vec![edge_rect, hit_rect];
+    scene_e.extend(std::iter::repeat_n(negative_rect, 15));
+    let (mut doc, ids) = scene_document(&scene_e);
+    assert_eq!(doc.hit_test(point, tolerance), vec![ids[1]], "scene E");
+}
+
 #[test]
 fn added_mutation_guard_cases() {
     debug_check_accepts_a_dirty_index_and_the_next_query_rebuilds_it();
     hit_test_expands_the_upper_edge_by_addition_not_multiplication();
+    hit_test_index_grouping_is_observable_at_f32_boundaries();
     hit_test_query_rect_uses_linear_tolerance_padding();
     hit_test_sanitizes_non_positive_and_non_finite_tolerance();
     query_covers_every_leaf_when_the_tree_has_several_leaves();
